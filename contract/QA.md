@@ -85,3 +85,64 @@ were modified.
 | `npm run contract:test` | 0 | 21 passed in 2 files (two full byte-identical captures included). |
 | Same tests with the pre-fix scripts and `openapi.json` restored | 1 | Exactly the 3 new tests failed, 18 passed; files restored afterwards. |
 | `npm test` (root, 440 s) | 1 | 15091 passed, 13 failed, all under `src/`/`scripts/`, none importing `contract/`. 4 pass with `LC_ALL=C` and without the run's `TMPDIR`/`GIT_CONFIG_GLOBAL`; the other 9 depend on this clone's install state (codemode store patch absent from `node_modules`) and socket-path length. |
+
+## Root `npm test` environment — 2026-11-24
+
+The root Vitest suite (`src/`, `scripts/`) is the Node reference and is not
+changed by the port. In this clone it exits 0 with the following documented
+environment. No file under `src/`, `mcp-server/` or `web/` was modified.
+
+### Install step
+
+`node_modules` in this clone had not run the `postinstall` patches, so the
+codemode store serialization fix was missing
+(`scripts/patch-codemode-store.test.ts`, `src/tools/codemode.boundaries.test.ts`
+failed). Install with scripts enabled (`npm ci`), or apply the patches to an
+existing install; both scripts are idempotent:
+
+```sh
+node scripts/patch-botbuilder-zod4.mjs
+node scripts/patch-codemode-store.mjs
+```
+
+### Command
+
+```sh
+env -u GIT_CONFIG_GLOBAL -u GH_CONFIG_DIR LC_ALL=C TMPDIR=/tmp \
+  npm test -- --retry.count=1 --retry.delay=1000
+```
+
+Each setting and the tests it affects:
+
+| Setting | Reason | Affected tests |
+| --- | --- | --- |
+| `LC_ALL=C`, `-u GIT_CONFIG_GLOBAL` | Host locale is `de_DE.utf8`; agent shells may inject a global git config. The Phase 0a run found these four pass with both settings; the per-setting split was not isolated. | `workspace-mounts`, `child-env`, `git-identity`, `space-github.isolation` (partly) |
+| `-u GH_CONFIG_DIR` | An agent shell exports the host's `gh` config dir; the test expects personal sessions to inherit none. | `src/core/spaces/space-github.isolation.test.ts` |
+| `TMPDIR=/tmp` | Egress proxy sockets must fit `sun_path` (`MAX_SOCKET_PATH = 100` in `src/security/egress-proxy.ts`). A long run-scoped `TMPDIR` makes `socketDirFor` skip the requested parent, which the tests assert against. | `src/plugins/packages/network.test.ts` (2), `src/security/shell-egress.test.ts` |
+| `--retry.count=1 --retry.delay=1000` | Known timing flake, see below. | `host-mail-calendar.isolation.test.ts` |
+
+### Known flake in the reference suite
+
+`src/plugins/packages/host-mail-calendar.isolation.test.ts` › calendar ›
+"a bad event is refused before the provider; the user's rule on the provider
+refuses" fails on a fast host with `rate_limited` instead of `denied_by_rule`.
+The preceding calendar tests drain the in-process host API bucket for
+`plugin-host:mailer:<user>` (`src/api/routes/plugin-host.ts`, capacity 60,
+refill 10/s); `beforeEach` does not call `_resetRateLimits()`. An immediate
+retry (`--retry=1`) fails the same way; a retry after 1 s passes because the
+bucket has refilled. Verified: 4 of 4 isolated runs failed the first attempt
+and passed on the delayed retry. The fix belongs in the upstream test
+(reset the buckets in `beforeEach`), not in this frozen clone.
+
+### Executed checks
+
+| Command | Exit | Evidence |
+| --- | --- | --- |
+| `node scripts/patch-codemode-store.mjs` | 0 | "codemode: corrected prototype-like store key serialization" (first run); idempotent rerun 0. |
+| `node scripts/patch-botbuilder-zod4.mjs` | 0 | Already applied. |
+| `env -u GIT_CONFIG_GLOBAL LC_ALL=C TMPDIR=/tmp npm test` | 1 | 15102 passed, 2 failed: `space-github.isolation` (`GH_CONFIG_DIR` from env), `host-mail-calendar.isolation` (`rate_limited`). |
+| same with `-u GH_CONFIG_DIR` and `--retry=1` | 1 | 15103 passed, 1 failed: calendar test, immediate retry also `rate_limited`. |
+| `npx vitest run --reporter=verbose --retry.count=1 --retry.delay=1000 <calendar file>` (4×) | 0 each | "26 passed"; target test "(retry x1)" each time. |
+| documented command above | 0 | `Test Files 1232 passed \| 22 skipped (1254)`, `Tests 15104 passed \| 247 skipped (15351)`, 425 s. |
+
+`docker ps -a` after the run showed no new containers.
