@@ -1,6 +1,6 @@
 # Octipus backend port: Node/TypeScript → Rust
 
-Status: accepted (2026-11-24), decisions D1–D6 resolved (section 8). Working clone: `/home/patrice/Github Rep/octipus-rust`, branch `rust-port`, cut from `origin/main` at `eba1b5f1`.
+Status: accepted (2026-11-24), decisions D1–D7 resolved (section 8). Working clone: `/home/patrice/Github Rep/octipus-rust`, branch `rust-port`, cut from `origin/main` at `eba1b5f1`.
 
 ## 1. Goal and definition of done
 
@@ -144,6 +144,8 @@ Each phase ends at a gate: conformance suite green for every route group marked 
 
 ### Phase 6 – Cutover
 
+- Soak source per D7: a `pg_dump` of the local Octipus database restored into a throwaway container.
+
 - Run the Rust backend as the only backend on a staging copy of a real database for a soak period; compare logs, costs and error rates with the Node backend.
 - Remove the proxy, delete `src/` backend code, `mcp-server/`, backend `package.json` entries and Node-only scripts. `web/` and the tests that need Node (Playwright) remain.
 - Exit: section 1 definition of done.
@@ -194,6 +196,7 @@ Resolved 2026-11-24:
 - **D4 Conformance suite: TypeScript** in `conformance/` with its own `package.json`, reusing `scripts/e2e`, `mcp-server/test` and Playwright. It is test tooling and is not part of the backend.
 - **D5 Plugins: ported to Rust**, including the two example plugins, the SDK, the templates and the store's acceptance of Rust plugins (section 5a).
 - **D6 Rust plugin runtime: WASM components under `wasmtime`** (resolved 2026-11-24 21:57 UTC; the user answered "yes wasm"). Shape as in section 5a: new runtime `wasm` for `wasm32-wasip2` components built with the `octipus-plugin-sdk` crate, `in-process` hooks exported through a WIT world, and the existing `package` runtime kept for native or other-language stdio servers. Rejected: native binaries per OS/arch inside the `package` runtime (several binaries or per-target store artifacts, reproducible cross-builds for every target, OS sandbox runners stay mandatory).
+- **D7 Phase 6 soak database: a dump of the local Octipus database** (resolved 2026-11-24 21:57 UTC; the user answered "you can use a dump of the local octipus database"). The live database is only read (`pg_dump`, no writes, migrations or schema changes against it). The dump is restored into a throwaway container that is removed afterwards. The dump file stays outside the repository, is deleted after the soak, and its contents are never printed or committed (personal data and vault ciphertext). The vault key is used only inside the throwaway environment.
 
 ## 9. Risks
 
