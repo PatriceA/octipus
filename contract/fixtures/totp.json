@@ -1,0 +1,53 @@
+{
+  "checks": {
+    "decrypted": {
+      "backupCodes": [
+        "GAXXIOPB",
+        "SPASPJIV",
+        "HIV08DKE",
+        "XKAM0R23",
+        "Z7YQFQII",
+        "SNZZUXYH",
+        "MHHWLVNH",
+        "JYFP6A6D",
+        "KHV5GAW7",
+        "Z596KNEF"
+      ],
+      "secret": "526AQL3SO4XXSK5RH44IXBHUYTRMA7BY"
+    }
+  },
+  "derived": {
+    "keyHex": "0fdb85e120eeab3030c785ab394d689c3e2d0c15b1d3a88fe746bc3df03193b9"
+  },
+  "description": "TOTP enrolment record (src/security/auth/totp.ts). users.totp_secret = iv:authTag:ciphertext (base64 each) of AES-256-GCM over JSON {secret, backupCodes}; key = HKDF DEK(MASTER_KEY, scope \"totp\", id \"global\"). Secret is base32 (otplib, SHA-1, 6 digits, 30 s period); codes are verified with a 30 s epoch tolerance; a used backup code is removed and the record re-encrypted.",
+  "inputs": {
+    "issuer": "Octipus",
+    "masterKey": "contract-master-key-0123456789abcdef",
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "username": "contract-user"
+  },
+  "outputs": {
+    "backupCodes": [
+      "GAXXIOPB",
+      "SPASPJIV",
+      "HIV08DKE",
+      "XKAM0R23",
+      "Z7YQFQII",
+      "SNZZUXYH",
+      "MHHWLVNH",
+      "JYFP6A6D",
+      "KHV5GAW7",
+      "Z596KNEF"
+    ],
+    "codesAtEpoch": {
+      "0": "719034",
+      "59": "158322",
+      "1111111109": "982091",
+      "1767225600": "091685"
+    },
+    "qrCodeUrl": "otpauth://totp/Octipus:contract-user?secret=526AQL3SO4XXSK5RH44IXBHUYTRMA7BY&issuer=Octipus",
+    "secret": "526AQL3SO4XXSK5RH44IXBHUYTRMA7BY",
+    "totpEnabled": false,
+    "totpSecretColumn": "OM0e24GQ/6gZCgCb:2Dv6fvh1+YEbquMKlOrgqg==:5XIr6Q1EQ2rcyMmEIUbMGKnuVXhz2mQxdOrA1sbbFUXiKXED/U7EABrkE8DOb2oNyxddAL2Y24cTnVvPIJoPujZUhfot+nrUkuQPwyZbr42wB8iSYjNP89uIbwwOtVoxKtfad5H/O8P0/PLbMpzfAbDl8pqh7m/CNM1q1PhcMqbxmHpEdc0NNeZM5msShaVijtVUi5o8j9kY53H0lt+9SEuOiAS9I4m3CsJh"
+  }
+}

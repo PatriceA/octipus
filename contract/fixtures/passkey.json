@@ -1,0 +1,41 @@
+{
+  "checks": {
+    "credentialId": "9dJu7GdAFdPosI91bVF6cw",
+    "newCounter": 1,
+    "verified": true
+  },
+  "description": "Passkey credential record as stored in users.passkey_credentials (array of these; publicKey = COSE key, standard base64) and one authentication assertion checked the way PasskeyAuth.verifyAuthentication checks it (@simplewebauthn/server). Ed25519 (COSE alg -8) keeps the signature deterministic; real authenticators mostly use ES256 (-7).",
+  "inputs": {
+    "challenge": "9V2ZnGZlwCfYo5jheKwSv9F21seYCDEViXD8M-Gssd8",
+    "origin": "http://localhost:3000",
+    "privateKeySeedHex": "96001294e1bd55a2e6a3b6d01dc39302640d3a1b5aeee250b0870f5fb6b2a703",
+    "rpId": "localhost",
+    "userId": "00000000-0000-4000-8000-000000000001"
+  },
+  "outputs": {
+    "authenticationResponse": {
+      "clientExtensionResults": {},
+      "id": "9dJu7GdAFdPosI91bVF6cw",
+      "rawId": "9dJu7GdAFdPosI91bVF6cw",
+      "response": {
+        "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAQ",
+        "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiOVYyWm5HWmx3Q2ZZbzVqaGVLd1N2OUYyMXNlWUNERVZpWEQ4TS1Hc3NkOCIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+        "signature": "iQMuJ0M5EM_bAtz0OVLxFvllbtvmp-H6LQZ5wStPw9iDjQlFX6SjT47xa1yY51N5ugsAww5FU7D8uhqK_yR6AQ",
+        "userHandle": "MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAx"
+      },
+      "type": "public-key"
+    },
+    "credentialRecord": {
+      "counter": 0,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "deviceName": "Contract key",
+      "id": "9dJu7GdAFdPosI91bVF6cw",
+      "publicKey": "pAEBAycgBiFYIMj7tfLsNaDSYpSjcxfV/5hpNFSoy+MSI4SB/gdZP0qK",
+      "transports": [
+        "internal",
+        "hybrid"
+      ]
+    },
+    "publicKeyRawHex": "c8fbb5f2ec35a0d26294a37317d5ff98693454a8cbe312238481fe07593f4a8a"
+  }
+}

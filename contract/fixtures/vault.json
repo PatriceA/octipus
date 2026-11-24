@@ -1,0 +1,185 @@
+{
+  "cases": {
+    "v0-sha256": {
+      "checks": {
+        "decryptRow": {
+          "needsReencrypt": true,
+          "plaintext": "legacy v0-sha256 secret"
+        }
+      },
+      "derived": {
+        "keyHex": "8f1b7e57369666ebb178efaaf702bc8d9cf42617d3182e1e7ca645fc4f2f8d93"
+      },
+      "inputs": {
+        "note": "Legacy rows are no longer written; the ciphertext is made with the same AES-256-GCM helper (src/utils/crypto.ts encrypt) under the legacy key, and decryptRow proves the backend still reads it.",
+        "plaintext": "legacy v0-sha256 secret",
+        "row": {
+          "scope": "user",
+          "userId": "00000000-0000-4000-8000-000000000001",
+          "workspaceId": null
+        }
+      },
+      "outputs": {
+        "encryptedValue": "vsIhILQnuhR1J24KY0AJAukPja29N7w=",
+        "encryptionAuthTag": "rgL+wlEq1BYfdEQ2ceb5QA==",
+        "encryptionIv": "LtR+awPCQL5lWuvx",
+        "keyVersion": 0
+      }
+    },
+    "v1-pbkdf2": {
+      "checks": {
+        "decryptRow": {
+          "needsReencrypt": true,
+          "plaintext": "legacy v1-pbkdf2 secret"
+        }
+      },
+      "derived": {
+        "keyHex": "6fb104a5218470957ced70a8abca0b15a197d7cf1ceb107d008dc63aa88f873c"
+      },
+      "inputs": {
+        "note": "Legacy rows are no longer written; the ciphertext is made with the same AES-256-GCM helper (src/utils/crypto.ts encrypt) under the legacy key, and decryptRow proves the backend still reads it.",
+        "plaintext": "legacy v1-pbkdf2 secret",
+        "row": {
+          "scope": "user",
+          "userId": "00000000-0000-4000-8000-000000000001",
+          "workspaceId": null
+        }
+      },
+      "outputs": {
+        "encryptedValue": "ZaSIawH2ohwy1SPFo5+Q/MS/2heuVV8=",
+        "encryptionAuthTag": "KAHyu6Ts9z5F75vkt0F8PA==",
+        "encryptionIv": "mG7zbVtXCOsS3m28",
+        "keyVersion": 1
+      }
+    },
+    "v2-space": {
+      "checks": {
+        "decryptRow": {
+          "needsReencrypt": false,
+          "plaintext": "pässwörd ✓ 🔐 unicode"
+        }
+      },
+      "derived": {
+        "dekHex": "f55e646efe27ffca19112482a09f58012db46001e5d1599f1c37f38a9d039185"
+      },
+      "inputs": {
+        "plaintext": "pässwörd ✓ 🔐 unicode",
+        "row": {
+          "scope": "space",
+          "userId": "00000000-0000-4000-8000-000000000001",
+          "workspaceId": "00000000-0000-4000-8000-000000000002"
+        }
+      },
+      "outputs": {
+        "encryptedValue": "+dD5G8VM/GpSfMbrsb+MpQ4fJtu/FP+bqrMW",
+        "encryptionAuthTag": "OiCwjXUc6ZYsuoqJFdm1Vg==",
+        "encryptionIv": "bh9GP1xcn9GcjlMY",
+        "keyVersion": 2
+      }
+    },
+    "v2-system": {
+      "checks": {
+        "decryptRow": {
+          "needsReencrypt": false,
+          "plaintext": "system-wide-secret"
+        }
+      },
+      "derived": {
+        "dekHex": "28cb0adae7e4ff7f66ee1c50ed413794bc70dd377872c0b3b11007c1521cef5b"
+      },
+      "inputs": {
+        "plaintext": "system-wide-secret",
+        "row": {
+          "scope": "system",
+          "userId": "system",
+          "workspaceId": null
+        }
+      },
+      "outputs": {
+        "encryptedValue": "JgNtvPD/P5gli0UMpDq0N5FY",
+        "encryptionAuthTag": "x03n2pMbui9MbECiYa9D1g==",
+        "encryptionIv": "5yiY4mwC+h8NwsQs",
+        "keyVersion": 2
+      }
+    },
+    "v2-user": {
+      "checks": {
+        "decryptRow": {
+          "needsReencrypt": false,
+          "plaintext": "sk-contract-user-secret-0001"
+        }
+      },
+      "derived": {
+        "dekHex": "59d577bc11b4c4e9afe0888e03f0c32f0fdfb2eaec704b05fd5d8f544701fd08"
+      },
+      "inputs": {
+        "plaintext": "sk-contract-user-secret-0001",
+        "row": {
+          "scope": "user",
+          "userId": "00000000-0000-4000-8000-000000000001",
+          "workspaceId": null
+        }
+      },
+      "outputs": {
+        "encryptedValue": "LdDqZ0nMR3KS2Jyr96s0xmwST6EZzBSg82o/nA==",
+        "encryptionAuthTag": "kQcazYZCTaM+ThkttDRxvA==",
+        "encryptionIv": "/oeGGOCgY/I+5upG",
+        "keyVersion": 2
+      }
+    },
+    "v2-user-trimmed": {
+      "checks": {
+        "decryptRow": {
+          "needsReencrypt": false,
+          "plaintext": "padded secret"
+        }
+      },
+      "derived": {
+        "dekHex": "59d577bc11b4c4e9afe0888e03f0c32f0fdfb2eaec704b05fd5d8f544701fd08"
+      },
+      "inputs": {
+        "plaintext": "  padded secret \n",
+        "row": {
+          "scope": "user",
+          "userId": "00000000-0000-4000-8000-000000000001",
+          "workspaceId": null
+        }
+      },
+      "outputs": {
+        "encryptedValue": "t6L4sMQ7YIdzk4gRwQ==",
+        "encryptionAuthTag": "QXHJQGFCk3IWGDamuwiQaA==",
+        "encryptionIv": "vP2EWfFdfCKi92RI",
+        "keyVersion": 2
+      }
+    },
+    "v2-workspace": {
+      "checks": {
+        "decryptRow": {
+          "needsReencrypt": false,
+          "plaintext": "{\"json\":\"value\",\"n\":1}"
+        }
+      },
+      "derived": {
+        "dekHex": "97a7944880d7e44ea1f8ec03ae491a1d54a171a0196cce66cd75d9ed28b64e5f"
+      },
+      "inputs": {
+        "plaintext": "{\"json\":\"value\",\"n\":1}",
+        "row": {
+          "scope": "workspace",
+          "userId": "00000000-0000-4000-8000-000000000002",
+          "workspaceId": "00000000-0000-4000-8000-000000000002"
+        }
+      },
+      "outputs": {
+        "encryptedValue": "aLyF9hU6JPjxP4YT3o4MpPSNdnfs1w==",
+        "encryptionAuthTag": "I7gk9QJdjBqN2/Ihh8yF3Q==",
+        "encryptionIv": "3v5v6MqexqCe/mCL",
+        "keyVersion": 2
+      }
+    }
+  },
+  "description": "Vault ciphertext (table vault: encrypted_value, encryption_iv, encryption_auth_tag, key_version). AES-256-GCM, 12-byte IV, 16-byte tag, all base64. key_version 2: HKDF-SHA256(ikm=MASTER_KEY bytes, salt=\"octipus-dek-salt-v2:\"+id, info=\"octipus-vault-dek-v2:\"+scope+\":\"+id, 32) with id = workspace_id for scope space, else user_id. key_version 1: PBKDF2-SHA256(MASTER_KEY, \"assistant-vault-v1\", 100000, 32). key_version 0: SHA-256(MASTER_KEY). Plaintext is trimmed before encryption.",
+  "inputs": {
+    "masterKey": "contract-master-key-0123456789abcdef"
+  }
+}
