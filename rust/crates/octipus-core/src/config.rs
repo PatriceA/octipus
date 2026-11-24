@@ -359,7 +359,9 @@ impl<'a> Reader<'a> {
         let Some(raw) = self.get(var) else {
             return default;
         };
-        match raw.parse::<T>() {
+        // Node's `parseInt` ignores surrounding whitespace (e.g. `API_PORT=" 4000\r"`
+        // from a CRLF `.env`); trailing garbage stays an error here, stricter than Node.
+        match raw.trim().parse::<T>() {
             Ok(v) if range.contains(&v) => v,
             _ => {
                 self.fail(
@@ -503,6 +505,30 @@ mod tests {
                 host: "::".into(),
                 port: 5000
             }
+        );
+    }
+
+    #[test]
+    fn numeric_vars_ignore_surrounding_whitespace_like_node_parse_int() {
+        let padded = env(&[
+            UPSTREAM,
+            ("API_PORT", " 4000\r"),
+            ("DB_POOL_SIZE", "\t20 "),
+            ("DB_IDLE_TIMEOUT", " 5000"),
+            ("DB_CONNECTION_TIMEOUT", "2500\n"),
+        ]);
+        let c = Config::from_env(&padded).unwrap();
+        assert_eq!(c.api.port, 4000);
+        assert_eq!(c.database.pool_size, 20);
+        assert_eq!(c.database.idle_timeout, Duration::from_secs(5));
+        assert_eq!(c.database.connection_timeout, Duration::from_millis(2500));
+
+        // PORT fallback is trimmed too; whitespace-only is NaN in Node, an error here.
+        let c = Config::from_env(&env(&[UPSTREAM, ("PORT", " 5000 ")])).unwrap();
+        assert_eq!(c.api.port, 5000);
+        assert_eq!(
+            invalid_vars(Config::from_env(&env(&[UPSTREAM, ("API_PORT", "  ")])).unwrap_err()),
+            ["API_PORT"]
         );
     }
 
