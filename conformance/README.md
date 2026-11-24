@@ -201,8 +201,13 @@ that is not one of its tags, a route whose group is missing from the registry
 the contract (`/health`, `/metrics`, a future WS or MCP transport) may carry no
 group or a non-tag group. Routes are matched to operations by shape, so
 renamed path parameters (`{x}`, axum `:x`) and a trailing slash do not escape
-the check, a literal path that a contract template matches (`GET /x/export`
-against `GET /x/{id}`) counts as that operation, and wildcard routes fail.
+the check. Matching works in both directions: a native route must carry the
+tag of every contract operation a request could reach it through, so a literal
+path that a contract template matches (`GET /x/export` against `GET /x/{id}`)
+and a parameter route that captures literal or foreign-tag operations
+(`GET /api/{x}` against `GET /api/notes`, or a path under a contract `{*}`
+tail) both fail unless every captured operation is of the route's group.
+Wildcard routes fail.
 On the Rust side, a native path proxies the methods it does not declare,
 including `HEAD` (Axum's implicit `GET` → `HEAD` handler is overridden unless
 `HEAD` is registered). These requests bypass static web serving as well.

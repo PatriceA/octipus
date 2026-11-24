@@ -138,7 +138,25 @@ export function groupCoverage(openapi: Json, cov: Coverage): Record<string, { to
 }
 
 /** `METHOD /template` with parameter names erased (`{id}`, `{x}` and axum `:id` all become `{}`). */
-const opShape = (op: string) => op.replace(/\{[^}]*\}|:[A-Za-z_]\w*/g, '{}').replace(/(.)\/$/, '$1');
+const opShape = (op: string) => op.replace(/\{\*[^}]*\}/g, '{*}').replace(/\{[^*}][^}]*\}|\{\}|:[A-Za-z_]\w*/g, '{}').replace(/(.)\/$/, '$1');
+
+/**
+ * Whether a request could match both shapes (same method; segments equal or either one `{}`;
+ * a trailing `{*}` takes one or more segments). Native routes take any request they match,
+ * so a parameter route captures literal contract operations and vice versa.
+ */
+const shapesOverlap = (a: string, b: string): boolean => {
+  const [am, ap] = a.split(' ', 2);
+  const [bm, bp] = b.split(' ', 2);
+  if (am !== bm) return false;
+  const x = ap.split('/');
+  const y = bp.split('/');
+  const [tx, ty] = [x.at(-1) === '{*}', y.at(-1) === '{*}'];
+  if (tx === ty ? !tx && x.length !== y.length : (tx ? y.length < x.length : x.length < y.length)) return false;
+  const n = Math.min(x.length, y.length) - (tx || ty ? 1 : 0);
+  for (let i = 0; i < n; i++) if (x[i] !== y[i] && x[i] !== '{}' && y[i] !== '{}') return false;
+  return true;
+};
 
 export interface NativeRegistry { groups: string[]; routes: Array<{ method: string; path: string; group: string | null }> }
 
@@ -147,7 +165,11 @@ export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, r
   const byTag = httpOpsByTag(openapi);
   const opTags = new Map<string, string[]>();
   // Keyed by shape so a route cannot dodge its tag by renaming a path parameter.
-  for (const [tag, ops] of byTag) for (const op of ops) opTags.set(opShape(op), [...(opTags.get(opShape(op)) ?? []), tag]);
+  const opName = new Map<string, string>();
+  for (const [tag, ops] of byTag) for (const op of ops) {
+    opTags.set(opShape(op), [...(opTags.get(opShape(op)) ?? []), tag]);
+    opName.set(opShape(op), op);
+  }
   const mcpGroups = ((mcp as Json | null)?.groups ?? {}) as Record<string, string[]>;
   const uncovered = (section: Section, items: string[]) => items.filter((x) => section.uncovered.includes(x));
   const failures: string[] = [];
@@ -169,18 +191,20 @@ export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, r
     failures.push(...missing.map((m) => `${g}: uncovered ${m}`));
   }
   const listed = new Set(reg.groups);
-  // A literal route such as GET /notes/export would steal GET /notes/{id} from Node: match it against templates too.
-  const templated = [...opTags].filter(([s]) => s.includes('{}'))
-    .map(([s, t]) => [new RegExp(`^${s.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replaceAll('{}', '[^/]+')}$`), t] as const);
   for (const r of reg.routes) {
     const op = `${r.method.toUpperCase()} ${r.path}`;
     const shape = opShape(op);
-    const tags = opTags.get(shape) ?? templated.find(([re]) => re.test(shape))?.[1];
-    if (/\{\*|\*/.test(r.path)) failures.push(`${r.group ?? 'null'}: native route ${op} is a wildcard; it could serve contract operations the gate cannot attribute`);
-    if (r.group !== null && !listed.has(r.group)) failures.push(`${r.group}: native route ${op} carries a group missing from the registry groups`);
-    if (tags && (r.group === null || !tags.includes(r.group))) {
-      failures.push(`${r.group ?? 'null'}: native route ${op} is not an operation of this tag (contract tags: ${tags.join(', ')})`);
-    } else if (!tags && r.group !== null && byTag.has(r.group)) failures.push(`${r.group}: native route ${op} is not an operation of this tag`);
+    const g = r.group ?? 'null';
+    if (/\{\*|\*/.test(r.path)) failures.push(`${g}: native route ${op} is a wildcard; it could serve contract operations the gate cannot attribute`);
+    if (r.group !== null && !listed.has(r.group)) failures.push(`${g}: native route ${op} carries a group missing from the registry groups`);
+    // Both directions: GET /notes/export steals GET /notes/{id}, GET /{x}/{y} steals GET /notes/export.
+    const hits = [...opTags].filter(([s]) => shapesOverlap(shape, s));
+    for (const [s, tags] of hits) {
+      if (r.group !== null && tags.includes(r.group)) continue;
+      const what = s === shape ? 'is not an operation of this tag' : `captures contract operation ${opName.get(s)} outside this tag`;
+      failures.push(`${g}: native route ${op} ${what} (contract tags: ${tags.join(', ')})`);
+    }
+    if (!hits.length && r.group !== null && byTag.has(r.group)) failures.push(`${g}: native route ${op} is not an operation of this tag`);
   }
   return failures;
 }

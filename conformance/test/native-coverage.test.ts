@@ -82,6 +82,38 @@ describe('native coverage boundaries', () => {
     assert.deepEqual(gate([], { method: 'GET', path: '/notes/export/raw', group: null }), []);
   });
 
+  it('rejects parameter routes that capture literal or foreign-tag contract operations', () => {
+    const api = { paths: {
+      '/api/notes': { get: { tags: ['notes'] } },
+      '/api/notes/{id}': { get: { tags: ['notes'] } },
+      '/api/tasks/export': { get: { tags: ['tasks'] } },
+      '/api/files/{*}': { get: { tags: ['files'] } },
+    } };
+    const obs = observed();
+    for (const op of ['GET /api/notes', 'GET /api/notes/{id}', 'GET /api/tasks/export', 'GET /api/files/{*}']) obs.covers.add(op);
+    const cov = computeCoverage(api, ws, mcp, obs);
+    const gate = (groups: string[], route: { method: string; path: string; group: string | null }) => nativeGateFailures(api, mcp, cov, { groups, routes: [route] });
+    assert.deepEqual(gate([], { method: 'GET', path: '/api/{segment}', group: null }), [
+      'null: native route GET /api/{segment} captures contract operation GET /api/notes outside this tag (contract tags: notes)',
+    ]);
+    assert.deepEqual(gate(['notes'], { method: 'GET', path: '/api/{one}/{two}', group: 'notes' }), [
+      'notes: native route GET /api/{one}/{two} captures contract operation GET /api/tasks/export outside this tag (contract tags: tasks)',
+      'notes: native route GET /api/{one}/{two} captures contract operation GET /api/files/{*} outside this tag (contract tags: files)',
+    ]);
+    // Captures only its own tag: allowed; the group's coverage gate still applies.
+    assert.deepEqual(gate(['notes'], { method: 'GET', path: '/api/notes/{x}', group: 'notes' }), []);
+    assert.match(gate([], { method: 'GET', path: '/api/files/a/b/c', group: null })[0], /captures contract operation GET \/api\/files\/\{\*\}/);
+    assert.deepEqual(gate([], { method: 'POST', path: '/api/{segment}', group: null }), []);
+  });
+
+  it('rejects broad null-group parameter routes against the real contract', () => {
+    const real = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), '../../../contract/openapi.json'), 'utf8'));
+    const cov = computeCoverage(real, ws, mcp, observed());
+    for (const path of ['/api/{segment}', '/api/{one}/{two}']) {
+      assert.ok(nativeGateFailures(real, mcp, cov, { groups: [], routes: [{ method: 'GET', path, group: null }] }).some((f) => f.includes('captures contract operation')), path);
+    }
+  });
+
   it('rejects method, path and tag mismatches for otherwise fully covered groups', () => {
     const obs = observed();
     obs.covers.add('GET /health');
