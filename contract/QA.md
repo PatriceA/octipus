@@ -197,8 +197,8 @@ longer depends on retyping. `npm test` itself is unchanged.
 ### Plain `npm test` in an agent shell (host locale `de_DE.utf8`)
 
 Exit 1: Test Files 7 failed, 1225 passed, 22 skipped (1254); Tests 8 failed,
-15096 passed, 247 skipped (15351); 425 s. Every failure is environmental; none is a
-product defect in the Node reference.
+15096 passed, 247 skipped (15351); 425 s. Seven failures are environmental;
+the calendar failure is an upstream test-isolation defect, as classified below.
 
 | Test | Exact error | Cause (isolated per setting) | Class |
 | --- | --- | --- | --- |
@@ -225,3 +225,70 @@ was imprecise — those two depend on `GIT_CONFIG_GLOBAL`, not on the locale.
 | `npm run test:reference` | 0 | Test Files 1232 passed, 22 skipped (1254); Tests 15104 passed, 247 skipped (15351); 426.81 s. Log `.git/root-ref.log`. |
 | `npm run lint` | 0 | No diagnostics. |
 | `git diff --exit-code eba1b5f1 -- src mcp-server web` | 0 | Reference directories unchanged. |
+
+## Independent root re-green QA — 2026-11-24
+
+Scope: item `1bb38dea-f646-4579-b40a-260d9d2f4a5c`, starting at `936ffb8d`.
+Vitest is the existing root runner. The Node reference directories remain frozen.
+This verification does not implement the Phase 1c proxy.
+
+### Fresh failure inventory
+
+Commands below ran from `/home/patrice/Github Rep/octipus-rust`. The default
+locale emitted German coreutils messages. Git/gh-config failures recorded by the
+implementation stage did not recur in these fresh runs.
+
+| Failing test (source path and line) | Exact assertion error | Run | Classification |
+| --- | --- | --- | --- |
+| `src/tools/shell/workspace-mounts.test.ts:100`, unmounted parent directories reject writes instead of losing them on exit | `AssertionError: expected 'mkdir: das Verzeichnis „/home/octipus…' to match /read-only\|permission denied/i` | Default only | Environment: English-only stderr assertion. Received `Das Dateisystem ist nur lesbar`. Passing under `LC_ALL=C` isolates locale. |
+| `src/security/shell-egress.test.ts:170`, the proxy socket is not under the workspace root, which other sandboxed commands mount | `AssertionError: expected false to be true // Object.is equality` | Default and C | Environment: long run-scoped temporary root. Passes with only `TMPDIR=/tmp` changed. |
+| `src/plugins/packages/network.test.ts:245`, the socket directory goes under the parent it is given; one too long for a socket path is not used | `AssertionError: expected false to be true // Object.is equality` | Default and C | Same temporary-root boundary. |
+| `src/plugins/packages/network.test.ts:343`, with a sandbox, direct network stays off, the files are read-only, and only the data dir and proxy socket are writable | `AssertionError: expected false to be true // Object.is equality` | Default and C | Same temporary-root boundary. |
+| `src/plugins/packages/host-mail-calendar.isolation.test.ts:569`, a bad event is refused before the provider; the user's rule on the provider refuses | `AssertionError: expected 'rate_limited' to be 'module_off' // Object.is equality` | Default | Upstream shared rate-bucket defect; existing item `7ad419d1-f3b2-48b9-897a-f7696cd78f7f`. |
+| Same calendar test, line 567 | `AssertionError: expected 'rate_limited' to be 'denied_by_rule' // Object.is equality` | Clean environment, no retry | Same upstream item; environment cleanup alone does not fix it. |
+| `src/api/routes/notes.isolation.test.ts:349`, ?archived=only lists the archived notes alone; restore brings one back; cross-tenant restore is 404 | `AssertionError: expected 1 to be less than 0` | C only | Upstream ordering/test nondeterminism; added item `d0a7d185-cee1-4c1a-a15e-f64615bb0c76`. Passes in default and clean runs. Equal archive/update timestamps are a hypothesis, not a confirmed cause. |
+
+The archive test demands strict order after two sequential archive calls.
+`note-repository.ts` sorts by archive and update timestamps without a final
+unique key. Follow-up must capture timestamps or construct a deterministic
+reproduction before choosing a fix. No source change or normalisation hides it.
+Both upstream test defects are medium severity for verification reliability;
+no production data loss or tenant-boundary failure was demonstrated.
+
+### Executed checks
+
+| Exact command | Exit | Actual stdout evidence |
+| --- | --- | --- |
+| `npm test` | 1 | `Test Files 4 failed \| 1230 passed \| 20 skipped (1254)`; `Tests 5 failed \| 15110 passed \| 236 skipped (15351)`; 433.99 s. |
+| `LC_ALL=C npm test` | 1 | `Test Files 3 failed \| 1231 passed \| 20 skipped (1254)`; `Tests 4 failed \| 15111 passed \| 236 skipped (15351)`; 435.84 s. |
+| `env -u GIT_CONFIG_GLOBAL -u GH_CONFIG_DIR LC_ALL=C TMPDIR=/tmp npm test` | 1 | `Test Files 1 failed \| 1234 passed \| 20 skipped (1255)`; `Tests 1 failed \| 15117 passed \| 236 skipped (15354)`; 420.64 s. Calendar is the only remaining failure, attributed above. |
+| `npm run test:reference` | 0 | `Test Files 1235 passed \| 20 skipped (1255)`; `Tests 15118 passed \| 236 skipped (15354)`; 417.02 s. This command enables one delayed retry; it does not establish first-attempt determinism. |
+| `npx vitest run scripts/reference-env.test.ts` | 0 | `Test Files 1 passed (1)`; `Tests 3 passed (3)`; test body 68 ms. |
+| `env TMPDIR=/tmp npx vitest run src/plugins/packages/network.test.ts src/security/shell-egress.test.ts` | 0 | `Test Files 2 passed (2)`; `Tests 29 passed (29)`. |
+| `npm run lint` | 0 | `Checked 1994 files in 273ms. No fixes applied.` |
+| `npm run typecheck` | 0 | `tsc --noEmit`; no diagnostics. |
+
+New `scripts/reference-env.test.ts` exercises the shipped `test:reference`
+command against an isolated disposable runner executable: absent optional
+settings, injected Git/gh configuration plus German locale and an overlong temp
+path, argument forwarding including spaces, and propagation of exit 23. It
+passes no host credentials or user configuration to the subprocess. Fixtures
+are removed after each test. The tests do not invoke retries or alter source.
+The first two full runs discovered tests before this file was added; the clean
+run includes its three cases.
+
+Coverage: behavioural command coverage only; no instrumented percentage or new
+benchmark claimed. Existing `tests/tui/frame-time.e2e.test.ts` benchmark in the
+reference run reported `stream p95 0.54 ms, scroll p95 1.96 ms` for a
+5,000-message transcript at 200x60, below its 16 ms frame limit.
+All full runs include existing unit,
+embedded-database integration and terminal suites; 236 tests remain skipped.
+No containers were created by this stage.
+
+Raw logs and actual process exit markers are `.git/qa-item6-{default,c,clean,reference}.log`
+and corresponding `.exit` files (local, ignored). Initial synchronous codemode
+wrapper returned `Error: Execution timed out after 300000 ms`; its shell call
+continued and wrote default exit `1`. Later runs used the background runner and
+explicit exit markers. Two exploratory `rg` probes used nonexistent paths;
+recovered by locating and reading `src/db/repositories/note-repository.ts`.
+The npm warning `Unknown env config "store-dir"` did not change recorded exits.

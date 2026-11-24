@@ -463,3 +463,28 @@ is tracked by `380dd1c0`, runtime pool connection timeout by Phase 2.
 Coordinator can close Phase 1b and proceed to root npm re-green `1bb38dea`
 before Phase 1c. Preserve D1–D5, leave D6 open, keep `serve` migration-free,
 protect Node reference directories, and never push.
+
+## Root re-green independent QA handoff — 2026-11-24
+
+Completed only item `1bb38dea-f646-4579-b40a-260d9d2f4a5c`. Added three
+isolated command regressions in `scripts/reference-env.test.ts` for clean and
+injected environments, long temporary paths, argument forwarding and nonzero
+runner status. Focused tests, lint and typecheck exit 0. Fresh full default
+`npm test` exits 1 (5 failures); `LC_ALL=C npm test` exits 1 (4 failures).
+Short temporary paths remove the three socket assertions; locale C removes
+the English-only stderr assertion. Clean environment without retries exits 1
+with only the calendar bucket defect, already tracked by `7ad419d1`.
+`npm run test:reference` exits 0: 15118 passed, 236 skipped, 417.02 s. Its
+delayed retry remains a workaround, not proof of first-attempt determinism.
+Exact errors, commands, classifications and benchmark: `contract/QA.md`.
+
+New upstream archive-order test failure (`expected 1 to be less than 0`)
+appeared only in the locale-C full run; added follow-up `d0a7d185`.
+Equal timestamps are a hypothesis requiring reproduction, not a confirmed
+cause. No source change hides either upstream defect.
+
+Proxy table and conformance baseline unchanged by this item; Rust-front
+conformance remains unrun here. No Rust code changed. Node reference
+`src/`, `mcp-server/`, `web/` still match `eba1b5f1`; no containers created.
+Proceed to Phase 1c using the documented reference-suite command, preserve
+D1–D5 and leave D6 open. Follow up calendar and archive defects separately.
