@@ -141,9 +141,16 @@ Upstream fix prepared 2026-11-24 (plan item `7ad419d1`): a three-line
 upstream repository, which was removed afterwards. Unpatched, with
 `npx vitest run --retry=0 <calendar file>`, 1 of 2 runs failed
 (`expected 'rate_limited' to be 'denied_by_rule'`). Patched, 5 of 5 runs
-exited 0 with `Tests 26 passed (26)`. No GitHub issue or pull request has been
-opened. Until the fix lands upstream and is pulled into this clone, the
-delayed-retry flags above stay in place.
+exited 0 with `Tests 26 passed (26)`.
+
+Upstream record, authorized by the owner on 2026-11-24: issue
+https://github.com/PatriceA/octipus/issues/588 and pull request
+https://github.com/PatriceA/octipus/pull/589 (branch
+`fix/calendar-test-rate-limit-isolation`, commit `517e9180` on `main`
+9f45b3bf). On that branch, five `--retry=0` runs of the calendar file exited 0,
+and `npm run typecheck` and `npm run lint` exited 0. The pull request awaits
+the owner's review and merge. Until it is merged and pulled into this clone,
+the delayed-retry flags above stay in place.
 
 ### Executed checks
 
