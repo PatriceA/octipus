@@ -26,7 +26,7 @@ use axum::extract::{Request, State};
 use axum::http::Uri;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{MethodRouter, get};
 use octipus_core::Secret;
 use prometheus::{HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder};
 
@@ -163,13 +163,63 @@ impl AppState {
     }
 }
 
+/// A route Rust answers itself instead of proxying to Node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeRoute {
+    pub method: &'static str,
+    /// Axum path syntax, which equals the `contract/openapi.json` template (`/api/x/{id}`).
+    pub path: &'static str,
+    /// Route group = `contract/openapi.json` tag of the operation; `None` for front-only
+    /// endpoints outside `contract/openapi.json` (`/health`, `/metrics`).
+    pub group: Option<&'static str>,
+}
+
+/// The native route table: the single source of [`router`]'s native routes and
+/// of `native-routes.json`, which the conformance coverage gate reads to know
+/// which route groups must be fully covered by scenarios.
+fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
+    let route = |method, path, group| NativeRoute {
+        method,
+        path,
+        group,
+    };
+    vec![
+        (route("GET", "/health", None), get(native::health)),
+        (route("GET", "/metrics", None), get(native::metrics)),
+    ]
+}
+
+/// The routes of [`native_routes`], without handlers.
+#[must_use]
+pub fn native_route_table() -> Vec<NativeRoute> {
+    native_routes().into_iter().map(|(r, _)| r).collect()
+}
+
+/// `native-routes.json` content for `routes`: every route plus the sorted,
+/// distinct native groups.
+#[must_use]
+pub fn native_registry(routes: &[NativeRoute]) -> serde_json::Value {
+    let mut groups: Vec<&str> = routes.iter().filter_map(|r| r.group).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    serde_json::json!({
+        "groups": groups,
+        "routes": routes
+            .iter()
+            .map(|r| serde_json::json!({ "method": r.method, "path": r.path, "group": r.group }))
+            .collect::<Vec<_>>(),
+    })
+}
+
 /// The whole front. Serve it with
 /// `into_make_service_with_connect_info::<SocketAddr>()`: the proxy needs the
 /// TCP peer for `X-Forwarded-For`.
 pub fn router(state: Arc<AppState>) -> Router {
-    Router::new()
-        .route("/health", get(native::health))
-        .route("/metrics", get(native::metrics))
+    native_routes()
+        .into_iter()
+        .fold(Router::new(), |r, (route, handler)| {
+            r.route(route.path, handler)
+        })
         .fallback(fallback)
         .layer(middleware::from_fn_with_state(state.clone(), track))
         .with_state(state)

@@ -13,6 +13,13 @@
  * Phase 0 gate (plan section 6): coverage may only grow. Every item listed as
  * covered in the committed coverage.json must still be covered; otherwise the
  * file is left unchanged and the command exits 1.
+ *
+ * Native-group gate: every group listed in the native registry
+ * (rust/crates/octipus-api/native-routes.json, generated from the Rust route
+ * table; override with CONFORMANCE_NATIVE_ROUTES=<file>) must be fully
+ * covered, otherwise the command exits 1. A group is an OpenAPI tag (its HTTP
+ * operations), `ws` (every WS message type) or `mcp` / `mcp:<group>` (the MCP
+ * tools of contract/mcp-tools.json, all or one group).
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -108,6 +115,53 @@ export function regressions(previous: Partial<Coverage>, current: Coverage): str
   });
 }
 
+/** HTTP operations (`METHOD /template`) per OpenAPI tag. */
+export function httpOpsByTag(openapi: Json): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [template, item] of Object.entries((openapi.paths ?? {}) as Record<string, Record<string, Json>>)) {
+    for (const [m, op] of Object.entries(item)) {
+      if (!HTTP_METHODS.test(m)) continue;
+      for (const tag of (op?.tags ?? []) as string[]) out.set(tag, [...(out.get(tag) ?? []), `${m.toUpperCase()} ${template}`]);
+    }
+  }
+  return out;
+}
+
+/** Per-tag HTTP coverage, written to coverage.json as `groups`. */
+export function groupCoverage(openapi: Json, cov: Coverage): Record<string, { total: number; covered: number }> {
+  const covered = new Set(cov.http.coveredItems);
+  return Object.fromEntries([...httpOpsByTag(openapi)].sort(([a], [b]) => a.localeCompare(b))
+    .map(([tag, ops]) => [tag, { total: ops.length, covered: ops.filter((o) => covered.has(o)).length }]));
+}
+
+export interface NativeRegistry { groups: string[]; routes: Array<{ method: string; path: string; group: string | null }> }
+
+/** Why the native registry fails the gate: unknown groups, routes outside their group, uncovered items of native groups. */
+export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, reg: NativeRegistry): string[] {
+  const byTag = httpOpsByTag(openapi);
+  const mcpGroups = ((mcp as Json | null)?.groups ?? {}) as Record<string, string[]>;
+  const uncovered = (section: Section, items: string[]) => items.filter((x) => section.uncovered.includes(x));
+  const failures: string[] = [];
+  for (const g of reg.groups) {
+    let missing: string[];
+    if (g === 'ws') missing = [...cov.wsClientToServer.uncovered, ...cov.wsServerToClient.uncovered].map((t) => `ws:${t}`);
+    else if (g === 'mcp') missing = cov.mcp.uncovered.map((t) => `mcp:${t}`);
+    else if (g.startsWith('mcp:') && mcpGroups[g.slice(4)]) missing = uncovered(cov.mcp, mcpGroups[g.slice(4)]).map((t) => `mcp:${t}`);
+    else if (byTag.has(g)) missing = uncovered(cov.http, byTag.get(g) ?? []);
+    else {
+      failures.push(`${g}: not an OpenAPI tag, ws, mcp or mcp:<group> of the contract`);
+      continue;
+    }
+    failures.push(...missing.map((m) => `${g}: uncovered ${m}`));
+  }
+  for (const r of reg.routes) {
+    if (r.group === null || !byTag.has(r.group)) continue;
+    const op = `${r.method.toUpperCase()} ${r.path}`;
+    if (!byTag.get(r.group)?.includes(op)) failures.push(`${r.group}: native route ${op} is not an operation of this tag`);
+  }
+  return failures;
+}
+
 async function main(): Promise<number> {
   const strict = process.argv.includes('--strict');
   const { SCENARIOS } = await import('./scenarios.ts');
@@ -119,7 +173,9 @@ async function main(): Promise<number> {
     if (!existsSync(p)) throw new Error(`contract file ${p} is missing; run \`npm run contract:capture\` in the repository root`);
     return JSON.parse(readFileSync(p, 'utf8')) as Json;
   };
-  const cov = computeCoverage(read('openapi.json'), read('ws-messages.schema.json'), read('mcp-tools.json'), obs);
+  const openapi = read('openapi.json');
+  const mcp = read('mcp-tools.json');
+  const cov = computeCoverage(openapi, read('ws-messages.schema.json'), mcp, obs);
   for (const [k, s] of Object.entries(cov)) console.log(`- ${k}: ${s.covered}/${s.total} covered (${((100 * s.covered) / (s.total || 1)).toFixed(1)} %)`);
 
   const file = join(HERE, 'coverage.json');
@@ -128,8 +184,17 @@ async function main(): Promise<number> {
     console.error(`\nCoverage dropped below the committed coverage.json (left unchanged):\n${lost.map((l) => `  ${l}`).join('\n')}`);
     return 1;
   }
-  writeFileSync(file, `${JSON.stringify(cov, null, 1)}\n`);
+  writeFileSync(file, `${JSON.stringify({ ...cov, groups: groupCoverage(openapi, cov) }, null, 1)}\n`);
   console.log(`\nWrote ${file}`);
+
+  const regFile = process.env.CONFORMANCE_NATIVE_ROUTES ?? resolve(HERE, '../rust/crates/octipus-api/native-routes.json');
+  const reg = JSON.parse(readFileSync(regFile, 'utf8')) as NativeRegistry;
+  const failed = nativeGateFailures(openapi, mcp, cov, reg);
+  console.log(`Native groups (${regFile}): ${reg.groups.join(', ') || 'none'}`);
+  if (failed.length) {
+    console.error(`Native-group gate failed:\n${failed.map((f) => `  ${f}`).join('\n')}`);
+    return 1;
+  }
   const uncovered = Object.values(cov).reduce((n, s) => n + s.uncovered.length, 0);
   if (strict && uncovered) {
     console.error(`--strict: ${uncovered} contract item(s) uncovered`);

@@ -964,5 +964,307 @@
    "octipus_list_tasks",
    "octipus_list_tools"
   ]
+ },
+ "groups": {
+  "__artifacts__": {
+   "total": 4,
+   "covered": 0
+  },
+  "a": {
+   "total": 4,
+   "covered": 0
+  },
+  "admin": {
+   "total": 41,
+   "covered": 1
+  },
+  "agents": {
+   "total": 14,
+   "covered": 6
+  },
+  "artifacts": {
+   "total": 21,
+   "covered": 0
+  },
+  "auth": {
+   "total": 30,
+   "covered": 3
+  },
+  "backups": {
+   "total": 3,
+   "covered": 0
+  },
+  "calendar": {
+   "total": 9,
+   "covered": 0
+  },
+  "capabilities": {
+   "total": 4,
+   "covered": 0
+  },
+  "cases": {
+   "total": 9,
+   "covered": 0
+  },
+  "channels": {
+   "total": 8,
+   "covered": 3
+  },
+  "chat": {
+   "total": 4,
+   "covered": 1
+  },
+  "code-index": {
+   "total": 4,
+   "covered": 0
+  },
+  "companion": {
+   "total": 19,
+   "covered": 0
+  },
+  "contacts": {
+   "total": 5,
+   "covered": 0
+  },
+  "context-hooks": {
+   "total": 7,
+   "covered": 0
+  },
+  "devices": {
+   "total": 6,
+   "covered": 0
+  },
+  "digest": {
+   "total": 1,
+   "covered": 0
+  },
+  "documents": {
+   "total": 6,
+   "covered": 3
+  },
+  "email": {
+   "total": 41,
+   "covered": 0
+  },
+  "eval": {
+   "total": 5,
+   "covered": 0
+  },
+  "evaluations": {
+   "total": 10,
+   "covered": 0
+  },
+  "gateway": {
+   "total": 4,
+   "covered": 4
+  },
+  "graph": {
+   "total": 2,
+   "covered": 0
+  },
+  "health": {
+   "total": 11,
+   "covered": 4
+  },
+  "heartbeat": {
+   "total": 2,
+   "covered": 0
+  },
+  "hooks": {
+   "total": 13,
+   "covered": 6
+  },
+  "knowledge": {
+   "total": 9,
+   "covered": 0
+  },
+  "local-engine": {
+   "total": 3,
+   "covered": 0
+  },
+  "logs": {
+   "total": 3,
+   "covered": 0
+  },
+  "mail": {
+   "total": 17,
+   "covered": 0
+  },
+  "mcp": {
+   "total": 15,
+   "covered": 2
+  },
+  "media": {
+   "total": 3,
+   "covered": 0
+  },
+  "memory": {
+   "total": 4,
+   "covered": 1
+  },
+  "metrics": {
+   "total": 1,
+   "covered": 0
+  },
+  "models": {
+   "total": 36,
+   "covered": 8
+  },
+  "modules": {
+   "total": 3,
+   "covered": 1
+  },
+  "notes": {
+   "total": 22,
+   "covered": 0
+  },
+  "notifications": {
+   "total": 3,
+   "covered": 2
+  },
+  "octipus-artifact-client.js": {
+   "total": 1,
+   "covered": 0
+  },
+  "onboarding": {
+   "total": 4,
+   "covered": 0
+  },
+  "openai-compat": {
+   "total": 1,
+   "covered": 0
+  },
+  "orgs": {
+   "total": 1,
+   "covered": 0
+  },
+  "permissions": {
+   "total": 2,
+   "covered": 0
+  },
+  "persona": {
+   "total": 10,
+   "covered": 0
+  },
+  "pipelines": {
+   "total": 21,
+   "covered": 6
+  },
+  "plugin-host": {
+   "total": 35,
+   "covered": 0
+  },
+  "plugin-packages": {
+   "total": 42,
+   "covered": 0
+  },
+  "plugins": {
+   "total": 5,
+   "covered": 1
+  },
+  "protection": {
+   "total": 1,
+   "covered": 0
+  },
+  "records": {
+   "total": 15,
+   "covered": 0
+  },
+  "recurring-tasks": {
+   "total": 6,
+   "covered": 5
+  },
+  "roles": {
+   "total": 4,
+   "covered": 0
+  },
+  "rooms": {
+   "total": 15,
+   "covered": 0
+  },
+  "runs": {
+   "total": 2,
+   "covered": 0
+  },
+  "saml": {
+   "total": 3,
+   "covered": 0
+  },
+  "scan-folders": {
+   "total": 5,
+   "covered": 0
+  },
+  "scim": {
+   "total": 6,
+   "covered": 0
+  },
+  "search": {
+   "total": 1,
+   "covered": 0
+  },
+  "sessions": {
+   "total": 31,
+   "covered": 7
+  },
+  "settings": {
+   "total": 21,
+   "covered": 9
+  },
+  "skills": {
+   "total": 26,
+   "covered": 5
+  },
+  "spaces": {
+   "total": 47,
+   "covered": 0
+  },
+  "spend-budgets": {
+   "total": 1,
+   "covered": 0
+  },
+  "swarm": {
+   "total": 3,
+   "covered": 1
+  },
+  "tasks": {
+   "total": 21,
+   "covered": 0
+  },
+  "tools": {
+   "total": 9,
+   "covered": 5
+  },
+  "topics": {
+   "total": 4,
+   "covered": 1
+  },
+  "trajectories": {
+   "total": 2,
+   "covered": 0
+  },
+  "vault": {
+   "total": 8,
+   "covered": 3
+  },
+  "verification": {
+   "total": 1,
+   "covered": 0
+  },
+  "voice": {
+   "total": 19,
+   "covered": 0
+  },
+  "webhooks": {
+   "total": 2,
+   "covered": 0
+  },
+  "workspace": {
+   "total": 9,
+   "covered": 0
+  },
+  "workspaces": {
+   "total": 6,
+   "covered": 0
+  }
  }
 }

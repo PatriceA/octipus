@@ -185,3 +185,19 @@ file unchanged. Commit the updated file whenever coverage grows. 100 % coverage
 is a later-phase target (plan section 6: every operation, message type and tool
 has a scenario); `npm run coverage -- --strict` already exits 1 on any
 uncovered item. Current numbers are in `coverage.json`.
+
+`coverage.json` also has `groups`: covered/total HTTP operations per OpenAPI
+tag (the route group unit of the port).
+
+Native-group gate: `npm run coverage` reads the native registry
+`rust/crates/octipus-api/native-routes.json` and exits 1 when any item owned by
+a native group lacks a scenario. A group is an OpenAPI tag (its HTTP
+operations), `ws` (every WS message type) or `mcp` / `mcp:<group>` (MCP tools,
+all or one group of `contract/mcp-tools.json`). Unknown group names and native
+routes that are not operations of their tag fail too. Groups not in the
+registry stay under the ratchet only. The registry is generated from the Rust
+route table (`native_routes()` in `octipus-api/src/lib.rs`); `cargo test`
+fails when it is stale and when the router does not serve a registered route
+natively. Regenerate with
+`UPDATE_NATIVE_ROUTES=1 cargo test -p octipus-api --test native_registry`.
+`CONFORMANCE_NATIVE_ROUTES=<file>` points the gate at another registry.

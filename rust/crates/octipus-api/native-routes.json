@@ -1,0 +1,15 @@
+{
+  "groups": [],
+  "routes": [
+    {
+      "group": null,
+      "method": "GET",
+      "path": "/health"
+    },
+    {
+      "group": null,
+      "method": "GET",
+      "path": "/metrics"
+    }
+  ]
+}

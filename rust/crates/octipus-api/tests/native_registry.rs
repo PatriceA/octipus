@@ -1,0 +1,67 @@
+//! `native-routes.json` is generated from the native route table and must
+//! match what the router actually serves natively. Regenerate after changing
+//! the table: `UPDATE_NATIVE_ROUTES=1 cargo test -p octipus-api --test native_registry`.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::Request;
+use axum::http::StatusCode;
+use octipus_api::{AppState, RouteKind, native_registry, native_route_table, router};
+use tower::ServiceExt;
+
+const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/native-routes.json");
+
+#[test]
+fn registry_file_matches_route_table() {
+    let generated = native_registry(&native_route_table());
+    if std::env::var_os("UPDATE_NATIVE_ROUTES").is_some() {
+        let text = serde_json::to_string_pretty(&generated).unwrap() + "\n";
+        std::fs::write(FILE, text).unwrap();
+    }
+    let committed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(FILE).unwrap()).unwrap();
+    assert_eq!(
+        committed, generated,
+        "{FILE} is stale; regenerate with UPDATE_NATIVE_ROUTES=1"
+    );
+}
+
+#[tokio::test]
+async fn router_serves_every_registered_route_natively() {
+    // Nothing listens on port 1: a proxied request would be tagged `Proxied`.
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
+    let app = router(Arc::new(state));
+    let table = native_route_table();
+    assert!(!table.is_empty());
+    for r in table {
+        let path = r.path.replace(['{', '}'], "");
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(r.method)
+                    .uri(&path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // 405 means the path is routed but not for this method.
+        assert_ne!(res.status(), StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
+        assert_eq!(res.extensions().get::<RouteKind>(), None, "{r:?}");
+    }
+}
+
+#[tokio::test]
+async fn unregistered_backend_path_is_proxied() {
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
+    let res = router(Arc::new(state))
+        .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        res.extensions().get::<RouteKind>(),
+        Some(&RouteKind::Proxied)
+    );
+}
