@@ -12,6 +12,11 @@
 //! must list the front's address (e.g. `127.0.0.1`) in
 //! `security.trustedProxies` (src/security/client-ip.ts) — otherwise every
 //! client shares the front's rate-limit and lockout bucket.
+//!
+//! Proxy authentication is addressed to the hop, not the origin (RFC 9110
+//! section 11.7): the front authenticates no proxy clients, so it consumes
+//! `Proxy-Authorization` instead of leaking the credentials to Node, and never
+//! relays Node's `Proxy-Authenticate` / `Proxy-Authentication-Info`.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -26,6 +31,7 @@ use axum::response::{IntoResponse, Response};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use tokio::io::AsyncWriteExt;
 
 use crate::{ApiError, AppState, error_chain};
 
@@ -57,6 +63,12 @@ const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
+
+/// Proxy-authentication headers Node must never send to the client.
+const PROXY_AUTH_RESPONSE: [HeaderName; 2] = [
+    header::PROXY_AUTHENTICATE,
+    HeaderName::from_static("proxy-authentication-info"),
+];
 
 /// The Node backend and the pooled HTTP/1.1 client that reaches it.
 pub(crate) struct Upstream {
@@ -166,7 +178,7 @@ pub(crate) async fn forward(state: Arc<AppState>, mut req: Request) -> Response 
         let upstream_upgrade = hyper::upgrade::on(&mut res);
         tokio::spawn(tunnel(state.clone(), client_upgrade, upstream_upgrade));
         let protocol = res.headers().get(header::UPGRADE).cloned();
-        strip_hop_by_hop(res.headers_mut());
+        response_headers(res.headers_mut());
         if let Some(protocol) = protocol {
             res.headers_mut().insert(header::UPGRADE, protocol);
             res.headers_mut()
@@ -174,12 +186,17 @@ pub(crate) async fn forward(state: Arc<AppState>, mut req: Request) -> Response 
         }
         return res.map(|_| Body::empty());
     }
-    strip_hop_by_hop(res.headers_mut());
+    response_headers(res.headers_mut());
     res.map(Body::new)
 }
 
-/// Relay bytes between the client and Node until either side closes; the
-/// other side's write half is then shut down, closing its connection.
+/// Relay bytes between the client and Node until either side closes, then
+/// shut down and drop both connections.
+///
+/// Not `copy_bidirectional`: it only half-closes the other side on EOF and
+/// keeps waiting for that side's EOF, so a peer that never closes would pin
+/// both sockets forever. Bytes still in flight from the open side when the
+/// other one is gone have nowhere to go anyway.
 async fn tunnel(
     state: Arc<AppState>,
     client: hyper::upgrade::OnUpgrade,
@@ -193,11 +210,19 @@ async fn tunnel(
             return;
         }
     };
-    let (mut client, mut upstream) = (TokioIo::new(client), TokioIo::new(upstream));
-    if let Err(err) = tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
+    let (mut client_rx, mut client_tx) = tokio::io::split(TokioIo::new(client));
+    let (mut upstream_rx, mut upstream_tx) = tokio::io::split(TokioIo::new(upstream));
+    let ended = tokio::select! {
+        r = tokio::io::copy(&mut client_rx, &mut upstream_tx) => r,
+        r = tokio::io::copy(&mut upstream_rx, &mut client_tx) => r,
+    };
+    if let Err(err) = ended {
         // A peer vanishing without a close handshake is normal for sockets.
         tracing::debug!(error = %error_chain(&err), "websocket tunnel ended");
     }
+    // Best effort FIN before the drop closes the sockets; errors mean the
+    // peer is already gone.
+    let _ = tokio::join!(client_tx.shutdown(), upstream_tx.shutdown());
 }
 
 /// The `Upgrade` value when the request asks for a protocol switch
@@ -228,9 +253,19 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
+/// Response headers as the client should see them: hop-by-hop and
+/// proxy-authentication headers dropped.
+fn response_headers(headers: &mut HeaderMap) {
+    strip_hop_by_hop(headers);
+    for name in &PROXY_AUTH_RESPONSE {
+        headers.remove(name);
+    }
+}
+
 /// Request headers as Node should see them behind the front.
 ///
 /// - hop-by-hop headers dropped (an upgrade keeps `Connection`/`Upgrade`);
+/// - `Proxy-Authorization` dropped: credentials for this hop, not for Node;
 /// - `X-Forwarded-For` and `X-Real-IP` replaced by the TCP peer, since only
 ///   the front knows it and Node trusts the front;
 /// - `X-Forwarded-Host` set to the original `Host`;
@@ -247,6 +282,7 @@ fn forwarded_request_headers(
     upgrade: Option<HeaderValue>,
 ) {
     strip_hop_by_hop(headers);
+    headers.remove(header::PROXY_AUTHORIZATION);
     headers.remove(X_FORWARDED_FOR);
     headers.remove(X_REAL_IP);
     if let Some(peer) = peer
@@ -324,6 +360,34 @@ mod tests {
         strip_hop_by_hop(&mut h);
         assert_eq!(h.len(), 2, "{h:?}");
         assert_eq!(values(&h, "set-cookie"), ["a=1", "b=2"]);
+    }
+
+    #[test]
+    fn request_drops_proxy_credentials_but_keeps_origin_ones() {
+        let mut h = map(&[
+            ("proxy-authorization", "Basic c2VjcmV0"),
+            ("authorization", "Bearer origin"),
+            ("proxy-authenticate", "kept: not a request header to us"),
+        ]);
+        forwarded_request_headers(&mut h, None, None, None);
+        assert!(h.get("proxy-authorization").is_none());
+        assert_eq!(values(&h, "authorization"), ["Bearer origin"]);
+        assert_eq!(h.len(), 3, "{h:?}"); // + x-forwarded-proto
+    }
+
+    #[test]
+    fn response_drops_proxy_challenges_but_keeps_origin_ones() {
+        let mut h = map(&[
+            ("proxy-authenticate", "Basic realm=\"node\""),
+            ("proxy-authentication-info", "nextnonce=\"x\""),
+            ("www-authenticate", "Bearer"),
+            ("authentication-info", "rspauth=1"),
+        ]);
+        response_headers(&mut h);
+        assert!(h.get("proxy-authenticate").is_none());
+        assert!(h.get("proxy-authentication-info").is_none());
+        assert_eq!(values(&h, "www-authenticate"), ["Bearer"]);
+        assert_eq!(values(&h, "authentication-info"), ["rspauth=1"]);
     }
 
     #[test]

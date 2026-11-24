@@ -154,3 +154,151 @@ async fn proxy_keep_alive_throughput_benchmark() {
         started.elapsed()
     );
 }
+
+#[tokio::test]
+async fn proxy_authentication_headers_stop_at_the_front_in_both_directions() {
+    let upstream = start(
+        Router::new().fallback(|headers: axum::http::HeaderMap| async move {
+            let seen = headers
+                .get("proxy-authorization")
+                .map_or("none", |v| v.to_str().unwrap())
+                .to_owned();
+            (
+                [
+                    ("proxy-authenticate", "Basic realm=\"node\""),
+                    ("proxy-authentication-info", "nextnonce=\"n\""),
+                    ("www-authenticate", "Bearer"),
+                ],
+                format!("{seen}|{}", headers["authorization"].to_str().unwrap()),
+            )
+        }),
+    )
+    .await;
+    let front = front(&upstream, None).await;
+    let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
+    let request = Request::get(format!("http://{}/api/x", front.addr))
+        .header("proxy-authorization", "Basic c2VjcmV0")
+        .header("authorization", "Bearer origin")
+        .body(Body::empty())
+        .unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(5), client.request(request))
+        .await
+        .unwrap()
+        .unwrap();
+    let headers = response.headers().clone();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body, "none|Bearer origin");
+    assert!(headers.get("proxy-authenticate").is_none(), "{headers:?}");
+    assert!(
+        headers.get("proxy-authentication-info").is_none(),
+        "{headers:?}"
+    );
+    assert_eq!(headers["www-authenticate"], "Bearer");
+}
+
+/// Raw upstream that answers any upgrade with `101` and hands the socket to
+/// `after`.
+async fn raw_upgrade_upstream<F, Fut>(after: F) -> Server
+where
+    F: FnOnce(tokio::net::TcpStream) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !head.ends_with(b"\r\n\r\n") {
+            let n = socket.read(&mut buf).await.unwrap();
+            assert_ne!(n, 0, "upgrade request truncated");
+            head.extend_from_slice(&buf[..n]);
+        }
+        socket
+            .write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: websocket\r\n\r\n")
+            .await
+            .unwrap();
+        after(socket).await;
+    });
+    Server { addr, task }
+}
+
+/// Client socket after a `101` through the front.
+async fn upgraded_client(front: &Server) -> tokio::net::TcpStream {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut socket = tokio::net::TcpStream::connect(front.addr).await.unwrap();
+    socket
+        .write_all(
+            b"GET /ws/x HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+        )
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        socket.read_exact(&mut byte).await.unwrap();
+        head.push(byte[0]);
+    }
+    assert!(
+        head.starts_with(b"HTTP/1.1 101"),
+        "{}",
+        String::from_utf8_lossy(&head)
+    );
+    socket
+}
+
+/// Reads until EOF; panics if the socket stays open.
+async fn expect_eof(what: &str, socket: &mut tokio::net::TcpStream) {
+    use tokio::io::AsyncReadExt;
+    let mut sink = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut sink))
+        .await
+        .unwrap_or_else(|_| panic!("{what}: connection still open"))
+        .ok();
+}
+
+#[tokio::test]
+async fn tunnel_closes_the_upstream_when_the_client_half_closes() {
+    let (eof_tx, eof_rx) = tokio::sync::oneshot::channel();
+    // Upstream never closes on its own: it only reports when it sees EOF and
+    // then waits for its own connection to be closed by the front.
+    let upstream = raw_upgrade_upstream(|mut socket| async move {
+        expect_eof("upstream", &mut socket).await;
+        eof_tx.send(()).unwrap();
+        std::future::pending::<()>().await;
+    })
+    .await;
+    let front = front(&upstream, None).await;
+    let mut client = upgraded_client(&front).await;
+    tokio::io::AsyncWriteExt::shutdown(&mut client)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), eof_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    expect_eof("client", &mut client).await;
+}
+
+#[tokio::test]
+async fn tunnel_closes_the_client_when_the_upstream_half_closes() {
+    let (eof_tx, eof_rx) = tokio::sync::oneshot::channel();
+    let upstream = raw_upgrade_upstream(|mut socket| async move {
+        tokio::io::AsyncWriteExt::shutdown(&mut socket)
+            .await
+            .unwrap();
+        // Read half stays open: the front must still drop this connection.
+        expect_eof("upstream", &mut socket).await;
+        eof_tx.send(()).unwrap();
+    })
+    .await;
+    let front = front(&upstream, None).await;
+    let mut client = upgraded_client(&front).await;
+    // Client keeps its write half open and still sees the close.
+    expect_eof("client", &mut client).await;
+    tokio::time::timeout(Duration::from_secs(5), eof_rx)
+        .await
+        .unwrap()
+        .unwrap();
+}
