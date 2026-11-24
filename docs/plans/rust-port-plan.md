@@ -385,3 +385,33 @@ Proxy table unchanged; Rust-front conformance remains for Phase 1c and its
 gate. No labelled test containers remain. Concurrent Node/Rust locking remains
 uncoordinated; zero connection timeout currently maps to 24 hours. Continue
 with Phase 1c using `Config::require_upstream()`; do not migrate from `serve`.
+
+## Phase 1b review fixes — 2026-11-24
+
+The review found two blocking defects; both are fixed in `octipus-db`.
+
+Cross-runtime migration race: Drizzle reads the last applied row before its
+transaction and takes no lock, so the Rust advisory lock did not stop a Node
+migrator from applying the same migrations again. The Rust transaction now
+also takes `ACCESS EXCLUSIVE` on `drizzle.__drizzle_migrations` before reading
+it, which makes a Node migrator that starts meanwhile wait and then apply
+nothing. When a Node migration is already in progress (another client session
+holds an `AccessExclusiveLock` in the database), Rust refuses with
+`MigrateError::ConcurrentMigration` and applies nothing. Remaining gap, not
+closable without changing Node: a Node run whose pending migrations are pure
+DML and that has not reached its first journal insert holds no lock Rust can
+see. Operational rule until phase 7: Node migrates on its own start, and
+`octipus migrate` runs only when no Node instance is starting against the same
+database. Regression tests start Node during a Rust run and Rust during a Node
+run; both fail with the old code.
+
+Pool timeouts: `DB_CONNECTION_TIMEOUT` was mapped to sqlx's acquire timeout,
+so a caller queued behind a busy pool failed after 10 s where postgres-js
+waits. Waiting for a slot is now unlimited, and `DB_CONNECTION_TIMEOUT` bounds
+opening the first connection. A differential test runs the same scenario
+through postgres-js and the Rust pool. Open deviation: sqlx 0.9 has one
+deadline for waiting and connecting, so connections opened later are bounded
+only by the OS TCP timeout and a refusing server is retried instead of failing
+fast; this matters once Phase 2 repositories use the pool at runtime.
+
+Proxy table unchanged. Gates and evidence are in the stage report.

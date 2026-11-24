@@ -20,15 +20,29 @@
 //! Deliberate differences, none observable after a successful single run:
 //! - All journal files are read and checked before the database is touched
 //!   ([`read_migrations`]; Node creates the extensions first).
-//! - One transaction covers steps 2 and 3 and starts with
-//!   `pg_advisory_xact_lock`, so the last applied migration is read only after
-//!   the lock is held: concurrent Rust runners serialise and never apply a
-//!   migration twice or race on creating the bookkeeping table. Node takes no
-//!   lock; if Node applies a migration concurrently, the Rust transaction fails
-//!   on the duplicate objects and rolls back instead of double-applying.
-//!   Consequence: after a failed first run, the `drizzle` schema is rolled back
-//!   too, where Node leaves the empty bookkeeping table behind.
-
+//! - One transaction covers steps 2 and 3. It starts with
+//!   `pg_advisory_xact_lock`, so concurrent Rust runners serialise and never
+//!   race on creating the bookkeeping table. Consequence: after a failed first
+//!   run, the `drizzle` schema is rolled back too, where Node leaves the empty
+//!   bookkeeping table behind.
+//! - Node cannot see that advisory lock: Drizzle reads the last applied row
+//!   *before* its own transaction, without any lock. So the Rust transaction
+//!   also locks `drizzle.__drizzle_migrations` in `ACCESS EXCLUSIVE` mode
+//!   before reading it. A Node migrator starting while Rust migrates blocks on
+//!   that read until Rust commits, then finds nothing to apply. The reverse
+//!   order is covered too: once Node has inserted a row, Rust waits for Node's
+//!   commit; before that, Node's transaction holds `AccessExclusiveLock`s on
+//!   the relations its DDL touched, and Rust refuses with
+//!   [`MigrateError::ConcurrentMigration`] instead of applying the same
+//!   migrations a second time.
+//!   Remaining gap (Node is not ours to change before phase 7): a Node run
+//!   whose pending migrations are pure DML and that has not reached its first
+//!   bookkeeping insert holds no lock Rust can see. Operational rule for
+//!   phases 1–6: Node migrates on its own start; run `octipus migrate` only
+//!   when no Node instance is starting against the same database.
+//!   On a database without the bookkeeping table, Node and Rust racing to
+//!   create it make one of them fail on the duplicate `CREATE TABLE`; nothing
+//!   is applied twice.
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -119,6 +133,13 @@ pub enum MigrateError {
     #[error("migration bookkeeping failed: {0}")]
     Database(#[from] sqlx::Error),
     /// A migration statement failed; every migration of this run was rolled back.
+    /// Another client session holds DDL locks on this database, most likely a
+    /// Node migrator in the middle of its transaction. Nothing was applied.
+    #[error(
+        "another session (pid {pid}) holds an ACCESS EXCLUSIVE lock in this database, \
+         most likely a Node migration in progress; nothing was applied, retry when it has finished"
+    )]
+    ConcurrentMigration { pid: i32 },
     #[error(
         "migration `{tag}` failed at statement {statement} (all migrations of this run rolled back): {source}"
     )]
@@ -229,6 +250,24 @@ pub async fn migrate(
     )
     .execute(&mut *tx)
     .await?;
+    sqlx::raw_sql(r#"LOCK TABLE "drizzle"."__drizzle_migrations" IN ACCESS EXCLUSIVE MODE"#)
+        .execute(&mut *tx)
+        .await?;
+    // Autovacuum may briefly take the same lock mode when truncating; only
+    // client sessions count.
+    let foreign_ddl: Option<i32> = sqlx::query_scalar(
+        "SELECT l.pid FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+         WHERE l.locktype = 'relation' AND l.mode = 'AccessExclusiveLock' AND l.granted
+           AND l.pid <> pg_backend_pid() AND a.backend_type = 'client backend'
+           AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+         LIMIT 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(pid) = foreign_ddl {
+        tx.rollback().await?;
+        return Err(MigrateError::ConcurrentMigration { pid });
+    }
     let previous: Option<i64> = sqlx::query_scalar::<_, Option<i64>>(
         r#"SELECT created_at FROM "drizzle"."__drizzle_migrations" ORDER BY created_at DESC LIMIT 1"#,
     )
