@@ -187,3 +187,41 @@ stdout and shell exit status under ignored `.git/root-qa.log` and
 `.git/root-qa.exit`. An exploratory `.octipus` directory listing returned ENOENT;
 no deliverable depended on that path. No containers were created in this stage.
 Pre-existing untracked `conformance/` remains untouched.
+
+## Root `npm test` re-green — 2026-11-24
+
+Scope: plan item 1bb38dea-f646-4579-b40a-260d9d2f4a5c. The documented environment
+above is now the root script `npm run test:reference` (POSIX `env`), so it no
+longer depends on retyping. `npm test` itself is unchanged.
+
+### Plain `npm test` in an agent shell (host locale `de_DE.utf8`)
+
+Exit 1: Test Files 7 failed, 1225 passed, 22 skipped (1254); Tests 8 failed,
+15096 passed, 247 skipped (15351); 425 s. Every failure is environmental; none is a
+product defect in the Node reference.
+
+| Test | Exact error | Cause (isolated per setting) | Class |
+| --- | --- | --- | --- |
+| `src/tools/shell/workspace-mounts.test.ts` › unmounted parent directories reject writes | `expected 'mkdir: das Verzeichnis „/home/octipus…' to match /read-only\|permission denied/i` (received "… Das Dateisystem ist nur lesbar") | Localised coreutils message; passes with `LC_ALL=C` alone, fails with only `-u GIT_CONFIG_GLOBAL` | Environment (locale); English-only assertion is an upstream test fragility |
+| `src/security/child-env.test.ts` › git environment configuration is dropped as a unit | `expected [ 'GIT_CONFIG_GLOBAL' ] to deeply equal []` | Agent shell exports `GIT_CONFIG_GLOBAL`; passes with `-u GIT_CONFIG_GLOBAL` alone, fails with `LC_ALL=C` alone | Environment |
+| `src/tools/shell/git-identity.test.ts` › sandboxed gate can commit using personal Git identity (#65) | `AssertionError: Identität des Autors unbekannt` (exit 1 ≠ 0) | Injected `GIT_CONFIG_GLOBAL` hides the personal identity; passes with `-u GIT_CONFIG_GLOBAL` alone, fails with `LC_ALL=C` alone | Environment |
+| `src/core/spaces/space-github.isolation.test.ts` › personal sessions keep the host's gh | `expected '/home/patrice/.config/gh' to be undefined` | Agent shell exports `GH_CONFIG_DIR` | Environment |
+| `src/plugins/packages/network.test.ts` › socket directory goes under the parent it is given | `expected false to be true` | Run-scoped `TMPDIR` too long for `sun_path` (`MAX_SOCKET_PATH = 100`) | Environment |
+| `src/plugins/packages/network.test.ts` › sandboxed server: network off, files read-only | `expected false to be true` | Same `TMPDIR` length | Environment |
+| `src/security/shell-egress.test.ts` › proxy socket is not under the workspace root | `expected false to be true` | Same `TMPDIR` length | Environment |
+| `src/plugins/packages/host-mail-calendar.isolation.test.ts` › calendar › bad event refused before the provider | `expected 'rate_limited' to be 'denied_by_rule'` | Shared in-process rate bucket not reset between tests | Upstream test defect, tracked by item 7ad419d1-f3b2-48b9-897a-f7696cd78f7f; delayed retry is the workaround |
+
+The Phase 1b review observation that `workspace-mounts` passes only under
+`LC_ALL=C` is confirmed; its earlier grouping with `child-env` and `git-identity`
+was imprecise — those two depend on `GIT_CONFIG_GLOBAL`, not on the locale.
+
+### Executed checks
+
+| Command (repository root) | Exit | Evidence |
+| --- | --- | --- |
+| `npm test` | 1 | 8 failures listed above. |
+| `LC_ALL=C npx vitest run <file>` / `env -u GIT_CONFIG_GLOBAL npx vitest run <file>` for the three locale/git files | — | Split as in the table (5/5 vs 4/5; 7/8 vs 8/8; 1/2 vs 2/2). |
+| `env -u GIT_CONFIG_GLOBAL LC_ALL=C npx vitest run` (same three files) | 0 | 15 passed. |
+| `npm run test:reference` | 0 | Test Files 1232 passed, 22 skipped (1254); Tests 15104 passed, 247 skipped (15351); 426.81 s. Log `.git/root-ref.log`. |
+| `npm run lint` | 0 | No diagnostics. |
+| `git diff --exit-code eba1b5f1 -- src mcp-server web` | 0 | Reference directories unchanged. |
