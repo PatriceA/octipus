@@ -1,6 +1,6 @@
 # Octipus backend port: Node/TypeScript → Rust
 
-Status: accepted (2026-11-24), decisions D1–D5 resolved; D6 open (section 8). Working clone: `/home/patrice/Github Rep/octipus-rust`, branch `rust-port`, cut from `origin/main` at `eba1b5f1`.
+Status: accepted (2026-11-24), decisions D1–D6 resolved (section 8). Working clone: `/home/patrice/Github Rep/octipus-rust`, branch `rust-port`, cut from `origin/main` at `eba1b5f1`.
 
 ## 1. Goal and definition of done
 
@@ -156,7 +156,7 @@ Each phase ends at a gate: conformance suite green for every route group marked 
 
 Current state: a plugin package is a platform-neutral, content-hashed, signed tarball. Runtime `package` starts `server.command` (in practice `node server.mjs`) as a stdio MCP server inside an OS sandbox runner (bwrap/firejail, sandbox-exec, the Windows AppContainer helper); it reaches Octipus only through the host API via the egress proxy (`OCTIPUS_HOST_URL`). Runtime `in-process` imports one bundled ES module into the Node server process (`octi.*` hooks, tools, providers). Authoring uses `plugin-sdk/` (TS) and the JS templates in `src/plugins/templates/`. The marketplace is the separate repository `octipus-plugins` (plus `octipus-plugins-submissions`), whose CI runs the pinned Octipus CLI (`OCTIPUS_REF`).
 
-What changes (recommended shape, decision D6):
+What changes (decided shape, decision D6):
 
 - **New runtime `wasm`**: the plugin is a WebAssembly component (`wasm32-wasip2`) built from Rust with a new `octipus-plugin-sdk` crate. The host runs it in-process under `wasmtime`: stdio MCP over WASI streams, no filesystem except the package (read-only) and its data directory (preopens), outbound HTTP only through `wasi:http` routed to the host API and the declared `network` hosts, fuel and memory limits replacing the job-object/cgroup caps. One artifact for every OS/arch, so the store keeps a single content hash per version, and the sandbox no longer depends on bwrap/firejail/sandbox-exec/AppContainer being present.
 - **`in-process` becomes a wasm component too**: a WIT world exporting the hook points (`tool:before/after`, prompt sections, providers) instead of `octi.*` in JS. Trust stays as today (explicit in-process approval recorded with the hash); isolation becomes stronger than it is now.
@@ -193,10 +193,7 @@ Resolved 2026-11-24:
 - **D3 TUIs (`tui-pi`, `tui-editor`, `tui-kit`): frontend**, unchanged, out of scope.
 - **D4 Conformance suite: TypeScript** in `conformance/` with its own `package.json`, reusing `scripts/e2e`, `mcp-server/test` and Playwright. It is test tooling and is not part of the backend.
 - **D5 Plugins: ported to Rust**, including the two example plugins, the SDK, the templates and the store's acceptance of Rust plugins (section 5a).
-
-Open:
-
-- **D6 Rust plugin runtime.** (a) WASM components under `wasmtime` (recommended, section 5a: one portable artifact per version, sandbox without OS runners, store keeps one hash); (b) native binaries per OS/arch inside the existing `package` runtime (no new runtime, but one package must carry several binaries or the store must index per-target artifacts, every target needs reproducible cross-builds, and the OS sandbox runners stay mandatory). Not blocking phases 0–3.
+- **D6 Rust plugin runtime: WASM components under `wasmtime`** (resolved 2026-11-24 21:57 UTC; the user answered "yes wasm"). Shape as in section 5a: new runtime `wasm` for `wasm32-wasip2` components built with the `octipus-plugin-sdk` crate, `in-process` hooks exported through a WIT world, and the existing `package` runtime kept for native or other-language stdio servers. Rejected: native binaries per OS/arch inside the `package` runtime (several binaries or per-target store artifacts, reproducible cross-builds for every target, OS sandbox runners stay mandatory).
 
 ## 9. Risks
 
