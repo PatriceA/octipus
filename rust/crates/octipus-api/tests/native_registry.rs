@@ -111,3 +111,38 @@ async fn unregistered_backend_path_is_proxied() {
         Some(&RouteKind::Proxied)
     );
 }
+
+#[tokio::test]
+async fn undeclared_method_on_native_path_is_proxied() {
+    // Consistency the other way round: a native path serves natively only the
+    // declared methods; every other method still belongs to Node, so Rust must
+    // proxy it instead of answering 405 itself.
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
+    let app = router(Arc::new(state));
+    let table = native_route_table();
+    for r in &table {
+        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+            if table.iter().any(|d| d.path == r.path && d.method == method) {
+                continue;
+            }
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(r.path.replace(['{', '}'], ""))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.extensions().get::<RouteKind>(),
+                Some(&RouteKind::Proxied),
+                "{method} {} answered natively ({})",
+                r.path,
+                res.status()
+            );
+        }
+    }
+}

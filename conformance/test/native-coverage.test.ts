@@ -75,6 +75,11 @@ describe('native coverage boundaries', () => {
       assert.deepEqual(gate(['shared'], { method: 'GET', path, group: 'shared' }).filter((x) => x.includes('native route')), []);
     }
     assert.match(gate([], { method: 'GET', path: '/{*rest}', group: null })[0], /is a wildcard/);
+    // A literal path that a contract template matches serves that operation (GET /notes/{id} with id=export).
+    assert.match(gate([], { method: 'GET', path: '/notes/export', group: null })[0], /contract tags: notes, shared/);
+    assert.deepEqual(gate(['shared'], { method: 'GET', path: '/notes/export', group: 'shared' }).filter((x) => x.includes('native route')), []);
+    assert.deepEqual(gate([], { method: 'POST', path: '/notes/export', group: null }), []);
+    assert.deepEqual(gate([], { method: 'GET', path: '/notes/export/raw', group: null }), []);
   });
 
   it('rejects method, path and tag mismatches for otherwise fully covered groups', () => {

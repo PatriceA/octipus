@@ -201,7 +201,9 @@ that is not one of its tags, a route whose group is missing from the registry
 the contract (`/health`, `/metrics`, a future WS or MCP transport) may carry no
 group or a non-tag group. Routes are matched to operations by shape, so
 renamed path parameters (`{x}`, axum `:x`) and a trailing slash do not escape
-the check; wildcard routes fail. The command also fails closed when a contract
+the check, a literal path that a contract template matches (`GET /x/export`
+against `GET /x/{id}`) counts as that operation, and wildcard routes fail.
+On the Rust side, a native path proxies the methods it does not declare. The command also fails closed when a contract
 section is empty, the baseline has no recordings or `coverage.json` is missing
 (start a new ratchet with `{}`). Groups not in the
 registry stay under the ratchet only. The registry is generated from the Rust

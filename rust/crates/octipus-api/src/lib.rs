@@ -221,6 +221,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             r.route(route.path, handler)
         })
         .fallback(fallback)
+        // A native path still proxies its undeclared methods: Node owns them.
+        .method_not_allowed_fallback(fallback)
         .layer(middleware::from_fn_with_state(state.clone(), track))
         .with_state(state)
 }

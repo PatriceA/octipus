@@ -169,9 +169,13 @@ export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, r
     failures.push(...missing.map((m) => `${g}: uncovered ${m}`));
   }
   const listed = new Set(reg.groups);
+  // A literal route such as GET /notes/export would steal GET /notes/{id} from Node: match it against templates too.
+  const templated = [...opTags].filter(([s]) => s.includes('{}'))
+    .map(([s, t]) => [new RegExp(`^${s.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replaceAll('{}', '[^/]+')}$`), t] as const);
   for (const r of reg.routes) {
     const op = `${r.method.toUpperCase()} ${r.path}`;
-    const tags = opTags.get(opShape(op));
+    const shape = opShape(op);
+    const tags = opTags.get(shape) ?? templated.find(([re]) => re.test(shape))?.[1];
     if (/\{\*|\*/.test(r.path)) failures.push(`${r.group ?? 'null'}: native route ${op} is a wildcard; it could serve contract operations the gate cannot attribute`);
     if (r.group !== null && !listed.has(r.group)) failures.push(`${r.group}: native route ${op} carries a group missing from the registry groups`);
     if (tags && (r.group === null || !tags.includes(r.group))) {
