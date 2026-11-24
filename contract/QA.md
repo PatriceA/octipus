@@ -134,6 +134,17 @@ bucket has refilled. Verified: 4 of 4 isolated runs failed the first attempt
 and passed on the delayed retry. The fix belongs in the upstream test
 (reset the buckets in `beforeEach`), not in this frozen clone.
 
+Upstream fix prepared 2026-11-24 (plan item `7ad419d1`): a three-line
+`beforeEach` addition calling `_resetRateLimits()`, saved as
+`docs/plans/upstream/calendar-rate-limit-isolation.patch` against upstream
+`main` 9f45b3bf. It was verified in a throwaway detached worktree of the
+upstream repository, which was removed afterwards. Unpatched, with
+`npx vitest run --retry=0 <calendar file>`, 1 of 2 runs failed
+(`expected 'rate_limited' to be 'denied_by_rule'`). Patched, 5 of 5 runs
+exited 0 with `Tests 26 passed (26)`. No GitHub issue or pull request has been
+opened. Until the fix lands upstream and is pulled into this clone, the
+delayed-retry flags above stay in place.
+
 ### Executed checks
 
 | Command | Exit | Evidence |
