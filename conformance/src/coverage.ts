@@ -137,13 +137,17 @@ export function groupCoverage(openapi: Json, cov: Coverage): Record<string, { to
     .map(([tag, ops]) => [tag, { total: ops.length, covered: ops.filter((o) => covered.has(o)).length }]));
 }
 
+/** `METHOD /template` with parameter names erased (`{id}`, `{x}` and axum `:id` all become `{}`). */
+const opShape = (op: string) => op.replace(/\{[^}]*\}|:[A-Za-z_]\w*/g, '{}').replace(/(.)\/$/, '$1');
+
 export interface NativeRegistry { groups: string[]; routes: Array<{ method: string; path: string; group: string | null }> }
 
 /** Why the native registry fails the gate: unknown groups, routes outside their group, uncovered items of native groups. */
 export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, reg: NativeRegistry): string[] {
   const byTag = httpOpsByTag(openapi);
   const opTags = new Map<string, string[]>();
-  for (const [tag, ops] of byTag) for (const op of ops) opTags.set(op, [...(opTags.get(op) ?? []), tag]);
+  // Keyed by shape so a route cannot dodge its tag by renaming a path parameter.
+  for (const [tag, ops] of byTag) for (const op of ops) opTags.set(opShape(op), [...(opTags.get(opShape(op)) ?? []), tag]);
   const mcpGroups = ((mcp as Json | null)?.groups ?? {}) as Record<string, string[]>;
   const uncovered = (section: Section, items: string[]) => items.filter((x) => section.uncovered.includes(x));
   const failures: string[] = [];
@@ -167,7 +171,8 @@ export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, r
   const listed = new Set(reg.groups);
   for (const r of reg.routes) {
     const op = `${r.method.toUpperCase()} ${r.path}`;
-    const tags = opTags.get(op);
+    const tags = opTags.get(opShape(op));
+    if (/\{\*|\*/.test(r.path)) failures.push(`${r.group ?? 'null'}: native route ${op} is a wildcard; it could serve contract operations the gate cannot attribute`);
     if (r.group !== null && !listed.has(r.group)) failures.push(`${r.group}: native route ${op} carries a group missing from the registry groups`);
     if (tags && (r.group === null || !tags.includes(r.group))) {
       failures.push(`${r.group ?? 'null'}: native route ${op} is not an operation of this tag (contract tags: ${tags.join(', ')})`);
@@ -181,6 +186,7 @@ async function main(): Promise<number> {
   const { SCENARIOS } = await import('./scenarios.ts');
   const baseline = join(HERE, 'baseline');
   if (!existsSync(join(baseline, 'index.json'))) throw new Error('no baseline recorded; run `npm run baseline` first');
+  if (!readdirSync(baseline).some((x) => x.endsWith('.json') && x !== 'index.json')) throw new Error(`baseline ${baseline} has no recordings`);
   const obs = observedFrom(baseline, SCENARIOS.flatMap((s) => s.covers ?? []));
   const read = (name: string): Json => {
     const p = join(CONTRACT, name);
@@ -190,10 +196,14 @@ async function main(): Promise<number> {
   const openapi = read('openapi.json');
   const mcp = read('mcp-tools.json');
   const cov = computeCoverage(openapi, read('ws-messages.schema.json'), mcp, obs);
+  // Fail closed: an empty contract section would make every gate pass vacuously.
+  const empty = Object.entries(cov).filter(([, s]) => s.total === 0).map(([k]) => k);
+  if (empty.length) throw new Error(`contract has no items for: ${empty.join(', ')}; recapture with \`npm run contract:capture\``);
   for (const [k, s] of Object.entries(cov)) console.log(`- ${k}: ${s.covered}/${s.total} covered (${((100 * s.covered) / (s.total || 1)).toFixed(1)} %)`);
 
   const file = join(HERE, 'coverage.json');
-  const lost = existsSync(file) ? regressions(JSON.parse(readFileSync(file, 'utf8')) as Partial<Coverage>, cov) : [];
+  if (!existsSync(file)) throw new Error(`${file} is missing; the ratchet needs the committed report (start a new one with \`{}\`)`);
+  const lost = regressions(JSON.parse(readFileSync(file, 'utf8')) as Partial<Coverage>, cov);
   if (lost.length) {
     console.error(`\nCoverage dropped below the committed coverage.json (left unchanged):\n${lost.map((l) => `  ${l}`).join('\n')}`);
     return 1;

@@ -199,7 +199,11 @@ a native route that is a contract operation but carries no group or a group
 that is not one of its tags, a route whose group is missing from the registry
 `groups`, and a route claiming a tag it is not an operation of. Routes outside
 the contract (`/health`, `/metrics`, a future WS or MCP transport) may carry no
-group or a non-tag group. Groups not in the
+group or a non-tag group. Routes are matched to operations by shape, so
+renamed path parameters (`{x}`, axum `:x`) and a trailing slash do not escape
+the check; wildcard routes fail. The command also fails closed when a contract
+section is empty, the baseline has no recordings or `coverage.json` is missing
+(start a new ratchet with `{}`). Groups not in the
 registry stay under the ratchet only. The registry is generated from the Rust
 route table (`native_routes()` in `octipus-api/src/lib.rs`); `cargo test`
 fails when it is stale and when the router does not serve a registered route

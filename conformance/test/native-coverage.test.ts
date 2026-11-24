@@ -69,6 +69,12 @@ describe('native coverage boundaries', () => {
     assert.match(gate(['ws'], { method: 'GET', path: '/notes/{id}', group: 'ws' }).at(-1) ?? '', /^ws: native route GET \/notes\/\{id\} is not an operation/);
     assert.match(gate([], { method: 'GET', path: '/health', group: 'health' })[0], /group missing from the registry groups/);
     assert.deepEqual(gate([], { method: 'GET', path: '/metrics', group: null }), []);
+    // Renamed parameters, axum `:id` syntax and a trailing slash are the same operation.
+    for (const path of ['/notes/{qaParam}', '/notes/:noteId', '/notes/{id}/']) {
+      assert.match(gate([], { method: 'get', path, group: null })[0], /contract tags: notes, shared/);
+      assert.deepEqual(gate(['shared'], { method: 'GET', path, group: 'shared' }).filter((x) => x.includes('native route')), []);
+    }
+    assert.match(gate([], { method: 'GET', path: '/{*rest}', group: null })[0], /is a wildcard/);
   });
 
   it('rejects method, path and tag mismatches for otherwise fully covered groups', () => {
@@ -125,6 +131,7 @@ describe('native coverage CLI', () => {
       cwd: conf, encoding: 'utf8', timeout: 15000,
       env: { PATH: process.env.PATH, ...(override ? { CONFORMANCE_NATIVE_ROUTES: override } : {}) },
     });
+    json(join(conf, 'coverage.json'), {});
     return { root, conf, registry, json, run };
   }
 
@@ -178,5 +185,26 @@ describe('native coverage CLI', () => {
     const strict = f.run(['--strict']);
     assert.equal(strict.status, 1, strict.stderr);
     assert.match(strict.stderr, /--strict: \d+ contract item\(s\) uncovered/);
+  });
+
+  it('fails closed on empty contract sections, missing report or recording-free baseline', (t) => {
+    const f = fixture(t);
+    f.json(join(f.root, 'contract/openapi.json'), { paths: {} });
+    const noHttp = f.run();
+    assert.equal(noHttp.status, 1, noHttp.stderr);
+    assert.match(noHttp.stderr, /contract has no items for: http/);
+    f.json(join(f.root, 'contract/openapi.json'), openapi);
+    f.json(join(f.root, 'contract/mcp-tools.json'), {});
+    assert.match(f.run().stderr, /no items for: mcp/);
+    f.json(join(f.root, 'contract/mcp-tools.json'), mcp);
+    rmSync(join(f.conf, 'coverage.json'));
+    const noReport = f.run();
+    assert.equal(noReport.status, 1, noReport.stderr);
+    assert.match(noReport.stderr, /coverage\.json is missing/);
+    f.json(join(f.conf, 'coverage.json'), {});
+    rmSync(join(f.conf, 'baseline/01.json'));
+    const noRec = f.run();
+    assert.equal(noRec.status, 1, noRec.stderr);
+    assert.match(noRec.stderr, /has no recordings/);
   });
 });
