@@ -330,4 +330,139 @@ mod tests {
         assert!(!secure_compare("abc", "abd"));
         assert!(!secure_compare("abc", "abcd"));
     }
+
+    #[tokio::test]
+    async fn metrics_query_decoding_and_header_precedence_match_node() {
+        let app = app(Some("test token+encoded"), "http://127.0.0.1:1");
+        for (uri, auth, expected) in [
+            ("/metrics?token=test+token%2Bencoded", None, StatusCode::OK),
+            (
+                "/metrics?token=test%20token%2Bencoded",
+                Some("Basic ignored"),
+                StatusCode::OK,
+            ),
+            (
+                "/metrics?token=wrong&token=test+token%2Bencoded",
+                None,
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                "/metrics?token=test+token%2Bencoded&token=wrong",
+                None,
+                StatusCode::OK,
+            ),
+            (
+                "/metrics?token=test+token%2Bencoded",
+                Some("Bearer "),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                "/metrics?token=wrong",
+                Some("Bearer test token+encoded"),
+                StatusCode::OK,
+            ),
+            (
+                "/metrics",
+                Some("bearer test token+encoded"),
+                StatusCode::UNAUTHORIZED,
+            ),
+        ] {
+            assert_eq!(call(&app, uri, auth).await.0, expected, "{uri} {auth:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn health_treats_non_success_status_as_down_without_following_redirects() {
+        for upstream_status in [
+            StatusCode::NO_CONTENT,
+            StatusCode::FOUND,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("http://{}/", listener.local_addr().unwrap());
+            let node = Router::new().route(
+                "/api/health/live",
+                get(move || async move { upstream_status }),
+            );
+            let task = tokio::spawn(async move { axum::serve(listener, node).await });
+            let app = app(Some("test-token"), &origin);
+            let (status, body) = call(&app, "/health", None).await;
+            task.abort();
+            let _ = task.await;
+            assert_eq!(status, StatusCode::OK);
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(
+                body["upstream"],
+                if upstream_status.is_success() {
+                    "up"
+                } else {
+                    "down"
+                }
+            );
+            let (_, metrics) = call(&app, "/metrics?token=test-token", None).await;
+            assert_eq!(
+                metrics.contains("upstream_errors_total{kind=\"health_probe\"} 1"),
+                !upstream_status.is_success()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn health_times_out_when_upstream_never_sends_headers() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let node = Router::new().route(
+            "/api/health/live",
+            get(|| async { std::future::pending::<StatusCode>().await }),
+        );
+        let task = tokio::spawn(async move { axum::serve(listener, node).await });
+        let app = app(Some("test-token"), &origin);
+        let result =
+            tokio::time::timeout(Duration::from_secs(15), call(&app, "/health", None)).await;
+        task.abort();
+        let _ = task.await;
+        let (status, body) = result.expect("health probe must have a bounded timeout");
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("\"upstream\":\"down\""), "{body}");
+        let (_, metrics) = call(&app, "/metrics?token=test-token", None).await;
+        assert!(metrics.contains("upstream_errors_total{kind=\"health_probe\"} 1"));
+    }
+
+    #[tokio::test]
+    async fn metrics_content_type_status_counters_and_registry_isolation() {
+        let app = app(Some("test-token"), "http://127.0.0.1:1");
+        assert_eq!(
+            call(&app, "/metrics", None).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/metrics?token=test-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.headers()[header::CONTENT_TYPE], prometheus::TEXT_FORMAT);
+        let (_, metrics) = call(&app, "/metrics?token=test-token", None).await;
+        assert!(metrics.contains("http_requests_total{route_kind=\"native\",status=\"401\"} 1"));
+        assert!(metrics.contains("http_request_duration_seconds_count{route_kind=\"native\"} 2"));
+        let fresh = super::tests::app(Some("test-token"), "http://127.0.0.1:1");
+        let (_, metrics) = call(&fresh, "/metrics?token=test-token", None).await;
+        assert!(!metrics.contains("status=\"401\""));
+    }
+
+    #[tokio::test]
+    async fn metrics_scrape_benchmark() {
+        let app = app(Some("test-token"), "http://127.0.0.1:1");
+        let started = Instant::now();
+        for _ in 0..1000 {
+            assert_eq!(
+                call(&app, "/metrics?token=test-token", None).await.0,
+                StatusCode::OK
+            );
+        }
+        eprintln!("metrics scrape: 1000 iterations in {:?}", started.elapsed());
+    }
 }

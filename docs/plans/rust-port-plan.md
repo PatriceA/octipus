@@ -323,3 +323,22 @@ carry numbered ids; size unchanged at 2.9 MB). `npm test` (82 passed),
 `npm run coverage` exits 0 with the ratchet unchanged (HTTP 88/796, WS 4/26 +
 6/24, MCP 15/88). The nine scenarios with recorded Node assertion failures are
 unchanged. No `octipus-conformance=1` container remains. Proxy table unchanged.
+
+## Phase 1a independent QA handoff — 2026-11-24
+
+QA expanded the Rust suite from 17 to 34 passing tests, including config
+boundaries and literal env-file semantics, health timeout/status handling,
+metrics auth and isolation, real HTTP startup, and graceful in-flight draining
+on SIGTERM/SIGINT. Fixed env-file interpolation/quoting differences, relative
+file resolution and parse-error content disclosure; secret lengths now use
+JavaScript UTF-16 semantics and upstream URLs reject embedded credentials.
+
+All four Rust gates exit 0: format, pedantic clippy, tests and cargo-deny.
+Exact commands, reproduced failures, benchmark evidence and coverage limits
+are in `rust/QA.md`. No instrumented coverage percentage is claimed.
+
+Proxy table: only top-level `/health` and `/metrics` are native; no contract
+route is native or proxied yet. Node baseline unchanged; Rust-front conformance
+is not run until Phase 1c and the Phase 1 gate. No containers were created.
+Continue with Phase 1b, require DATABASE_URL for `migrate`, preserve the
+Drizzle journal, and use a throwaway Postgres. D6 remains out of scope.
