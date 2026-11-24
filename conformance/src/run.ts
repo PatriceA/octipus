@@ -1,0 +1,255 @@
+/**
+ * Differential conformance runner.
+ *
+ *   tsx src/run.ts record [outDir]   run every scenario against the target, write recordings (default runs/<target>)
+ *   tsx src/run.ts baseline          record the Node baseline into baseline/
+ *   tsx src/run.ts compare [runDir]  diff runDir (or a fresh recording of the target) against baseline/; exit 1 on any diff
+ *
+ * Env: CONFORMANCE_TARGET=node|rust (default node), CONFORMANCE_START_CMD (shell command starting the backend;
+ * required for rust), CONFORMANCE_ONLY=name,name (subset; order is kept and earlier state-setting scenarios are
+ * still the caller's job), CONFORMANCE_KEEP=1 (leave the work dir for inspection).
+ */
+import { type ChildProcess, spawn } from 'node:child_process';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { compareDirs } from './compare.ts';
+import { type Database, type DbSnapshot, removeStrayContainers, snapshot, startDatabase } from './db.ts';
+import { type FakeProvider, type ProviderScript, startFakeProvider } from './fake-provider.ts';
+import { canonicalWsFrames, type NormalizeContext, normalize, RULES, runReplacements, sortArraysDeep, sortRows } from './normalize.ts';
+import { beginRecording, endRecording, installRecorder } from './recorder.ts';
+import { SCENARIOS } from './scenarios.ts';
+
+const HERE = resolve(import.meta.dirname, '..');
+const REPO = resolve(HERE, '..');
+const target = process.env.CONFORMANCE_TARGET ?? 'node';
+
+function startCommand(): string {
+  if (process.env.CONFORMANCE_START_CMD) return process.env.CONFORMANCE_START_CMD;
+  if (target === 'node') return `"${REPO}/node_modules/.bin/tsx" --import "${REPO}/scripts/md-loader.mjs" "${REPO}/src/index.ts"`;
+  throw new Error(`CONFORMANCE_TARGET=${target} needs CONFORMANCE_START_CMD (a shell command that starts the backend; it receives API_PORT, DATABASE_URL, … in its environment)`);
+}
+
+function loadScript(name: string): ProviderScript {
+  const path = join(HERE, 'scenarios', `${name}.json`);
+  if (!existsSync(path)) throw new Error(`provider script ${path} does not exist`);
+  return JSON.parse(readFileSync(path, 'utf8')) as ProviderScript;
+}
+
+async function freePort(): Promise<number> {
+  const srv = createServer();
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const { port } = srv.address() as { port: number };
+  await new Promise<void>((r) => srv.close(() => r()));
+  return port;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Deterministic secrets: runs must be comparable, and nothing here protects real data. */
+const FIXED_SECRET = (label: string) => Buffer.from(`conformance-${label}`.padEnd(32, '.')).toString('hex').slice(0, 64);
+
+interface Backend { proc: ChildProcess; origin: string; stop(): Promise<void> }
+
+async function startBackend(env: Record<string, string>, logPath: string, port: number): Promise<Backend> {
+  const proc = spawn('sh', ['-c', startCommand()], { cwd: REPO, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const log = createWriteStream(logPath);
+  proc.stdout?.pipe(log);
+  proc.stderr?.pipe(log);
+  const origin = `http://127.0.0.1:${port}`;
+  const stop = async () => {
+    if (proc.exitCode !== null || proc.pid === undefined) return;
+    const exited = new Promise((r) => proc.once('exit', r));
+    try { process.kill(-proc.pid, 'SIGTERM'); } catch { return; }
+    const killed = await Promise.race([exited.then(() => true), sleep(10_000).then(() => false)]);
+    if (!killed) try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* already gone */ }
+  };
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null) throw new Error(`backend exited with ${proc.exitCode} before it was ready; see ${logPath}`);
+    try {
+      if ((await fetch(`${origin}/api/health/ready`, { signal: AbortSignal.timeout(1000) })).ok) return { proc, origin, stop };
+    } catch { /* still booting */ }
+    await sleep(500);
+  }
+  await stop();
+  throw new Error(`backend not ready after 180s; see ${logPath}`);
+}
+
+/**
+ * Wait until background work has settled: the DB snapshot and the provider log stay unchanged for `quietMs`.
+ * After model activity the window must outlast the backend's slowest debounced writer (the skill usage
+ * tracker flushes every 5 s), hence 6 s then and 1.5 s otherwise.
+ */
+async function settle(db: Database, ctx: NormalizeContext, provider: FakeProvider, previous: DbSnapshot | undefined, quietMs: number): Promise<DbSnapshot> {
+  const sig = (s: DbSnapshot) => Object.entries(s).map(([t, v]) => `${t}:${v.sha}`).join(',');
+  let last = snapshot(db, ctx, previous);
+  let calls = provider.log.length;
+  let quietSince = Date.now();
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    await sleep(750);
+    const next = snapshot(db, ctx, previous);
+    if (sig(next) !== sig(last) || provider.log.length !== calls) quietSince = Date.now();
+    else if (Date.now() - quietSince >= quietMs) return next;
+    last = next;
+    calls = provider.log.length;
+  }
+  process.stderr.write('[runner] DB did not settle within 90s; recording the last snapshot\n');
+  return last;
+}
+
+export async function record(outDir: string): Promise<{ failedScenarios: string[] }> {
+  const work = join(tmpdir(), `octipus-conformance-${target}`);
+  rmSync(work, { recursive: true, force: true });
+  for (const d of ['home', 'workspace', 'data', 'documents', 'bin']) mkdirSync(join(work, d), { recursive: true });
+  // PATH holds node and the system dirs only: agent CLIs installed for the user (claude, codex, …) would
+  // otherwise be detected by the backend and make the recording depend on the workstation.
+  symlinkSync(process.execPath, join(work, 'bin', 'node'));
+  writeFileSync(join(work, 'empty.env'), '');
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+
+  // A run killed before its cleanup (SIGKILL, crash in startup) leaves its labelled database behind.
+  removeStrayContainers();
+  const provider = await startFakeProvider(loadScript('default'));
+  const db = await startDatabase(`octipus-conformance-${target}-${process.pid}`);
+  let backend: Backend | undefined;
+  const cleanup = async () => {
+    await backend?.stop();
+    await provider.close();
+    db.stop();
+    if (!process.env.CONFORMANCE_KEEP) rmSync(work, { recursive: true, force: true });
+  };
+  const onSignal = () => { void cleanup().finally(() => process.exit(130)); };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  try {
+    const port = await freePort();
+    const env: Record<string, string> = {
+      PATH: `${join(work, 'bin')}:/usr/local/bin:/usr/bin:/bin`,
+      LANG: 'C.UTF-8',
+      TZ: 'UTC',
+      HOME: join(work, 'home'),
+      ENV_FILE: join(work, 'empty.env'),
+      NODE_ENV: 'production',
+      LOG_LEVEL: 'warn',
+      STORAGE_MODE: 'external',
+      DATABASE_URL: db.url,
+      API_HOST: '127.0.0.1',
+      API_PORT: String(port),
+      DATA_DIR: join(work, 'data'),
+      WORKSPACE_PATH: join(work, 'workspace'),
+      DOCUMENTS_PATH: join(work, 'documents'),
+      MASTER_KEY: FIXED_SECRET('master'),
+      JWT_SECRET: FIXED_SECRET('jwt'),
+      SESSION_SECRET: FIXED_SECRET('session'),
+      API_RATE_LIMIT_PER_MINUTE: '1000000',
+      RATE_LIMIT_MAX: '1000000',
+      // Every provider endpoint the backend might reach points at the fake.
+      BOOTSTRAP_PROVIDER: 'custom-openai',
+      BOOTSTRAP_MODEL: 'fake-model',
+      BOOTSTRAP_API_KEY: 'conformance-fake-key',
+      BOOTSTRAP_BASE_URL: `${provider.url}/v1`,
+      OLLAMA_URL: provider.url,
+      LITELLM_URL: `${provider.url}/v1`,
+      LITELLM_PROXY_URL: `${provider.url}/v1`,
+    };
+    mkdirSync(join(HERE, 'runs'), { recursive: true });
+    backend = await startBackend(env, join(HERE, 'runs', `backend-${target}.log`), port);
+    const replace = runReplacements({ work, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
+
+    let previous = await settle(db, { replace }, provider, undefined, 6000);
+    writeFileSync(join(outDir, '00-boot.json'), `${JSON.stringify({ scenario: 'boot', db: previous }, null, 1)}\n`);
+
+    process.env.API_URL = `${backend.origin}/api`;
+    process.env.E2E_USERNAME = 'conformance_user';
+    installRecorder(backend.origin);
+    const { TestRunner } = await import('../../scripts/e2e/runner.ts');
+    const { APIClient } = await import('../../scripts/e2e/client.ts');
+    const client = new APIClient(process.env.API_URL);
+
+    const only = process.env.CONFORMANCE_ONLY?.split(',').map((s) => s.trim());
+    const failedScenarios: string[] = [];
+    let afterConcurrent = false;
+    const index: Array<{ name: string; tests: number; failed: number; unmatched: number }> = [];
+    for (const [i, sc] of SCENARIOS.entries()) {
+      if (only && !only.includes(sc.name)) continue;
+      process.stdout.write(`\n── ${sc.name}\n`);
+      provider.load(loadScript(sc.script ?? 'default'));
+      const rec = beginRecording();
+      const runner = new TestRunner();
+      let crash: string | null = null;
+      try {
+        for (const suite of await sc.load()) await suite(runner, client);
+      } catch (err) {
+        crash = (err as Error).message;
+        process.stdout.write(`  scenario crashed: ${crash}\n`);
+      }
+      // Concurrent scenarios: sibling agents interleave their events in any order, so ids are not numbered
+      // (numbering follows first appearance) and each WS stream is compared as a sorted multiset of frames.
+      afterConcurrent ||= Boolean(sc.concurrent);
+      const ctx: NormalizeContext = { ids: sc.concurrent ? undefined : new Map(), replace, afterConcurrent };
+      const dbSnap = await settle(db, ctx, provider, previous, provider.log.length ? 6000 : 1500);
+      previous = dbSnap;
+      endRecording();
+      const result = {
+        scenario: sc.name,
+        crash,
+        tests: runner.results.map((r) => ({ name: r.name, passed: r.passed, error: r.error ?? null })),
+        http: rec.http.filter((p) => !RULES.dropStatuses.includes(p.status)),
+        ws: rec.ws.map((s) => ({ path: s.path, frames: canonicalWsFrames(s.frames) })),
+        // Sorted: concurrent children call the provider in either order; which calls happened is the contract, not their interleaving.
+        provider: sortRows(provider.log.map((e) => ({ ...e }))),
+        unmatched: provider.unmatched.map((u) => ({ path: u.path, lastUser: u.view.lastUser.slice(0, 200) })),
+      };
+      const file = `${String(i + 1).padStart(2, '0')}-${sc.name}.json`;
+      const norm = normalize(result, ctx) as { ws: Array<{ frames: unknown[] }>; http: unknown[] };
+      if (sc.concurrent) {
+        norm.ws = norm.ws.map((s) => ({ ...s, frames: sortRows(s.frames) }));
+        norm.http = sortArraysDeep(norm.http) as unknown[];
+      }
+      writeFileSync(join(outDir, file), `${JSON.stringify({ ...norm, db: dbSnap }, null, 1)}\n`);
+      const failed = result.tests.filter((t) => !t.passed).length;
+      index.push({ name: sc.name, tests: result.tests.length, failed, unmatched: result.unmatched.length });
+      if (failed || crash || result.unmatched.length) failedScenarios.push(sc.name);
+    }
+    writeFileSync(join(outDir, 'index.json'), `${JSON.stringify({ target, scenarios: index }, null, 1)}\n`);
+    return { failedScenarios };
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    await cleanup();
+  }
+}
+
+async function main(): Promise<number> {
+  const [mode, arg] = process.argv.slice(2);
+  if (mode === 'record' || mode === 'baseline') {
+    if (mode === 'baseline' && target !== 'node') throw new Error('the baseline is recorded from the Node backend (CONFORMANCE_TARGET=node)');
+    const out = mode === 'baseline' ? join(HERE, 'baseline') : resolve(arg ?? join(HERE, 'runs', target));
+    const { failedScenarios } = await record(out);
+    console.log(`\nRecorded into ${out}`);
+    // Failing suite assertions are part of the recorded behaviour, not a harness error; they are listed, not fatal.
+    if (failedScenarios.length) console.log(`Scenarios with failing assertions or unmatched provider requests: ${failedScenarios.join(', ')}`);
+    return 0;
+  }
+  if (mode === 'compare') {
+    const runDir = arg ? resolve(arg) : join(HERE, 'runs', target);
+    if (!arg) await record(runDir);
+    const failed = compareDirs(join(HERE, 'baseline'), runDir);
+    console.log(failed ? `\n${failed} recording(s) differ from the baseline` : '\nNo differences from the baseline');
+    return failed ? 1 : 0;
+  }
+  console.error('usage: run.ts record [outDir] | baseline | compare [runDir]');
+  return 2;
+}
+
+if (import.meta.main) {
+  main().then((code) => process.exit(code), (err) => {
+    console.error((err as Error).stack ?? err);
+    process.exit(1);
+  });
+}

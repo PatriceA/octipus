@@ -1,0 +1,1520 @@
+{
+ "crash": null,
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/pipelines/templates",
+   "request": null,
+   "response": {
+    "templates": [
+     {
+      "createdAt": "<time>",
+      "description": "Structured bug fix pipeline: reproduce, diagnose root cause, implement fix, test, and verify.",
+      "id": "<uuid:1>",
+      "isPreset": true,
+      "name": "Bug Fix",
+      "parameters": [
+       {
+        "default": "",
+        "description": "Command that decides whether the work is done, e.g. \"npm test\", \"pytest -q\", \"python3 -m unittest discover\". Plain argv — no pipes, redirects or a leading cd.",
+        "inputType": "string",
+        "key": "verifyCommand",
+        "requirement": "optional"
+       }
+      ],
+      "shippedHash": "<redacted>",
+      "steps": [
+       {
+        "description": "Reproduce the bug and identify the root cause.",
+        "name": "Reproduce & Diagnose",
+        "promptTemplate": "Investigate and diagnose the following bug.\n\nBug report: {{description}}\n\nSteps:\n1. Read the relevant code to understand the expected behavior\n2. Try to reproduce the bug (run tests, check logs)\n3. Identify the root cause — trace through the code path\n4. Check git history for recent changes that might have introduced it\n5. Identify ALL locations that need to be fixed (not just the symptom)\n\nReport:\n- Steps to reproduce\n- Root cause analysis\n- Affected files and line numbers\n- Proposed fix approach",
+        "requiresApproval": true,
+        "toolIds": [
+         "filesystem",
+         "shell",
+         "git"
+        ],
+        "topic": "coding"
+       },
+       {
+        "description": "Implement the fix based on the diagnosis.",
+        "mechanical": true,
+        "name": "Implement Fix",
+        "producesArtifacts": true,
+        "promptTemplate": "Implement the bug fix based on the diagnosis.\n\nBug: {{description}}\n\nDiagnosis:\n{{previousOutput}}\n\nInstructions:\n1. Apply the fix to all affected locations\n2. Add a regression test that would have caught this bug\n3. Run existing tests to verify no regressions\n4. Commit with a clear message explaining the fix\n\nReport what was changed and why.",
+        "requiresApproval": false,
+        "toolIds": [
+         "filesystem",
+         "shell",
+         "git"
+        ],
+        "topic": "coding"
+       },
+       {
+        "description": "Verify the fix resolves the bug without regressions.",
+        "name": "Verify Fix",
+        "promptTemplate": "Verify the bug fix is correct and complete.\n\nBug: {{description}}\n\nFix details:\n{{previousOutput}}\n\nIf a VERIFY COMMAND result is shown above, that is the ground truth — do not\nre-run it, explain it. Otherwise establish for yourself whether the fix holds.\n\nVerification:\n1. Does the regression test for THIS bug pass?\n2. Does the rest of the suite still pass?\n3. Do the original reproduction steps now behave correctly?\n4. Anything the fix plausibly broke that the suite does not cover\n\nReport: FIXED / NOT FIXED / PARTIALLY FIXED with evidence.",
+        "requiresApproval": false,
+        "retryTargetStage": 1,
+        "runsCommands": true,
+        "stageType": "qa_validation",
+        "toolIds": [
+         "filesystem",
+         "shell"
+        ],
+        "topic": "qa",
+        "verifyCommand": "{{param.verifyCommand}}"
+       }
+      ],
+      "updatedAt": "<time>",
+      "userId": null
+     },
+     {
+      "createdAt": "<time>",
+      "description": "Two-stage research pipeline: deep investigation followed by structured analysis and recommendations.",
+      "id": "<uuid:2>",
+      "isPreset": true,
+      "name": "Research & Analysis",
+      "parameters": [],
+      "shippedHash": "<redacted>",
+      "steps": [
+       {
+        "description": "Thoroughly research the topic using web search and browsing.",
+        "name": "Deep Investigation",
+        "promptTemplate": "Investigate the following topic thoroughly. Search the web, find documentation, examples, and expert opinions.\n\nTopic: {{description}}\n\nProvide detailed findings with:\n1. Key facts and data points\n2. Multiple perspectives and viewpoints\n3. Primary sources and references\n4. Current state of the art\n5. Historical context (if relevant)",
+        "requiresApproval": false,
+        "toolIds": [
+         "browser",
+         "websearch"
+        ],
+        "topic": "research"
+       },
+       {
+        "description": "Analyze findings and produce actionable recommendations.",
+        "name": "Analysis & Recommendations",
+        "promptTemplate": "Analyze the research findings and produce a clear, actionable report.\n\nTopic: {{description}}\n\nResearch findings:\n{{previousOutput}}\n\nProduce:\n1. **Executive Summary** - 2-3 sentence overview\n2. **Key Insights** - Top 5 findings with evidence\n3. **Comparison** (if applicable) - Pros/cons table of options\n4. **Recommendations** - Specific, prioritized action items\n5. **Next Steps** - What to do after reading this report\n6. **Sources** - Numbered list of references",
+        "requiresApproval": false,
+        "toolIds": [],
+        "topic": "general"
+       }
+      ],
+      "updatedAt": "<time>",
+      "userId": null
+     },
+     {
+      "createdAt": "<time>",
+      "description": "End-to-end development pipeline: research, requirements & architecture brainstorming with user approval, coding, testing, code review, QA validation, and final summary.",
+      "id": "<uuid:3>",
+      "isPreset": true,
+      "name": "Full Development Cycle",
+      "parameters": [
+       {
+        "default": "",
+        "description": "Command that decides whether the work is done, e.g. \"npm test\", \"pytest -q\", \"python3 -m unittest discover\". Plain argv — no pipes, redirects or a leading cd.",
+        "inputType": "string",
+        "key": "verifyCommand",
+        "requirement": "optional"
+       }
+      ],
+      "shippedHash": "<redacted>",
+      "steps": [
+       {
+        "description": "Research the topic, find relevant docs, libraries, and best practices.",
+        "name": "Research & Discovery",
+        "promptTemplate": "You are a research specialist. Investigate the following development task thoroughly.\n\nTask: {{description}}\n\nResearch and provide:\n1. Relevant documentation and references\n2. Existing implementations or examples\n3. Best practices and common patterns\n4. Recommended libraries/packages with rationale\n5. Potential risks, challenges, or edge cases\n6. Security considerations\n\nBe thorough but concise. Cite sources where possible.",
+        "requiresApproval": false,
+        "toolIds": [
+         "browser",
+         "websearch"
+        ],
+        "topic": "research"
+       },
+       {
+        "description": "Define requirements and design the architecture. Requires user approval before proceeding.",
+        "name": "Requirements & Architecture",
+        "producesPlan": true,
+        "promptTemplate": "Based on the research findings, create a detailed requirements document and architecture plan.\n\nTask: {{description}}\n\nResearch findings:\n{{previousOutput}}\n\nProduce:\n1. **Requirements**\n   - Functional requirements (what it should do)\n   - Non-functional requirements (performance, security, scalability)\n   - Acceptance criteria for each requirement\n\n2. **Architecture Plan**\n   - High-level architecture diagram (describe in text)\n   - File-by-file changes (new files, modifications)\n   - Data model / schema changes (if any)\n   - API endpoints or interfaces\n   - Implementation order (dependencies between components)\n\n3. **Testing Strategy**\n   - Unit test plan\n   - Integration test plan\n   - Edge cases to cover\n\nKeep it PROPORTIONATE to the task: a three-function module needs a page, not a\ntreatise. If you write the plan to a file, commit it — an untracked document\nbeside the product is litter, not a deliverable.\n\nPresent this clearly so the user can review and approve before coding begins.\n\nFINALLY — and this is not optional — call `plan__add_items` with the implementation\nplan as a list of items, in the order they should be carried out. Each item is ONE\nindependently completable piece of work (`title`, plus `detail` for the specifics\nthe implementer will need, plus `acceptance`: 1-5 checkable statements of what \"done\"\nmeans for that item — \"`npm test` passes\", \"GET /users returns 404 for an unknown id\",\nnot \"works well\"). QA reports every criterion as met or not met, with evidence, so write\nones a reviewer can actually check. The pipeline runs implementation, testing, review and QA\nonce PER ITEM, so an item that bundles five unrelated changes cannot be reviewed\nhonestly, and an item too small to review on its own wastes a full loop.",
+        "requiresApproval": false,
+        "toolIds": [
+         "filesystem",
+         "git"
+        ],
+        "topic": "architecture"
+       },
+       {
+        "description": "Write the code following the approved architecture plan.",
+        "loopOverPlan": true,
+        "mechanical": true,
+        "name": "Implementation",
+        "producesArtifacts": true,
+        "promptTemplate": "Implement the approved plan. Write clean, well-documented code following project conventions.\n\nTask: {{description}}\n\nApproved plan:\n{{previousOutput}}\n\nInstructions:\n1. Read existing code to understand project structure and conventions\n2. Implement each component in the order specified by the plan\n3. Follow existing naming conventions, code style, and patterns\n4. Add inline comments only where logic is non-obvious\n5. After each file change, verify it works (no syntax errors)\n6. Create a git commit for each logical unit of work\n\nReport what you implemented and any deviations from the plan.",
+        "requiresApproval": true,
+        "toolIds": [
+         "filesystem",
+         "shell",
+         "git"
+        ],
+        "topic": "coding"
+       },
+       {
+        "description": "Discover, write, and run tests for the implementation.",
+        "hostServices": true,
+        "loopOverPlan": true,
+        "mechanical": true,
+        "name": "Testing",
+        "promptTemplate": "Write tests for the implementation and run them.\n\nTask: {{description}}\n\nImplementation details:\n{{previousOutput}}\n\nTEST SUITE DISCOVERY — before writing tests, find the project's test framework:\n1. Check for package.json (npm/bun: look at \"scripts\" for test commands)\n2. Check for pubspec.yaml (Flutter: use \"flutter test\")\n3. Check for Cargo.toml (Rust: use \"cargo test\")\n4. Check for pyproject.toml/setup.py (Python: use \"pytest\")\n5. Check for go.mod (Go: use \"go test ./...\")\n6. Check for Makefile (use \"make test\")\nRun the existing test suite FIRST to see what's already covered.\n\nInstructions:\n1. Run existing tests to establish a baseline\n2. Write unit tests covering the main functionality\n3. Write integration tests for API endpoints or inter-component communication\n4. Test edge cases identified in the architecture plan\n5. Run all tests and report results\n6. Fix any failing tests\n\nCOMMIT YOUR WORK: the tests you write are part of the deliverable. Commit them\nbefore reporting, the same way the implementation stage commits its code. A run\nthat ends with test files modified-but-uncommitted leaves the repository saying\nsomething different from the working tree, and the next reader cannot tell which\none is the product.\n\nReport:\n- Tests written (file paths and descriptions)\n- Test results (pass/fail counts)\n- Code coverage summary\n- Any issues found during testing",
+        "requiresApproval": false,
+        "runsCommands": true,
+        "toolIds": [
+         "filesystem",
+         "shell",
+         "browser",
+         "git"
+        ],
+        "topic": "qa"
+       },
+       {
+        "description": "Review the implementation for quality, bugs, and security. Run tests and linters.",
+        "hostServices": true,
+        "loopOverPlan": true,
+        "name": "Code Review",
+        "promptTemplate": "Review the implementation and test results for quality, bugs, and security.\n\nTask: {{description}}\n\nImplementation and test results:\n{{previousOutput}}\n\nFIRST: Run the project's test suite, linter, and type checker to verify everything passes. Check package.json scripts, Makefile, or equivalent for available commands.\n\nReview checklist:\n1. **Correctness** - Does the code do what it should? Are there logic errors?\n2. **Security** - SQL injection, XSS, command injection, auth bypass, data exposure?\n3. **Performance** - N+1 queries, unnecessary allocations, missing indexes?\n4. **Error handling** - Are errors caught and handled gracefully?\n5. **Code quality** - Is the code readable, maintainable, following conventions?\n6. **Test coverage** - Are critical paths tested? Are edge cases covered?\n7. **Dependencies** - Are new dependencies justified and up-to-date?\n8. **Test/lint/build results** - Do all tests pass? Any lint warnings or type errors?\n\nIMPORTANT: Do NOT modify any code files. Only READ source code. Use shell to run tests, linters, type checkers, and build checks — but do not fix issues yourself.\n\nProvide specific, actionable feedback with file paths and line numbers.\nRate overall quality: Excellent / Good / Needs Work / Critical Issues.",
+        "readOnly": true,
+        "requiresApproval": false,
+        "runsCommands": true,
+        "toolIds": [
+         "filesystem",
+         "shell",
+         "git",
+         "knowledge"
+        ],
+        "topic": "review"
+       },
+       {
+        "description": "Act on the review: fix what it found, answer open review threads on the PR, push.",
+        "loopOverPlan": true,
+        "name": "Address Review",
+        "promptTemplate": "Act on the code review below. You are the coder; the reviewer could not change files.\n\nTask: {{description}}\n\nCode review results:\n{{previousOutput}}\n\n1. List every actionable finding from the review (file:line, what is wrong). Skip praise and \"consider\" remarks that change nothing.\n2. If the work is on a pull request, call github pr_review_threads for the open threads human reviewers left, and add those to the list. If github is unavailable or there is no PR, say so in one line and move on.\n3. Fix each item: read the file, make the change, run the project's checks for the part you touched (report the exact command and exit code). Commit with a message that names what the review asked for. Push when the branch has a remote.\n4. For each PR thread you addressed, reply in the thread (pr_review_comment with reply_to, naming the commit) and pr_resolve_thread. A thread you disagree with gets a reply saying why, and stays open.\n5. If the review found nothing actionable and there are no open threads, say \"Nothing to address\" and stop — do not invent work.\n\nReport: findings addressed (file:line → what changed, commit), threads answered, anything you left open and why, and the check commands you ran with their exit codes.",
+        "requiresApproval": false,
+        "toolIds": [
+         "filesystem",
+         "shell",
+         "git",
+         "github",
+         "knowledge"
+        ],
+        "topic": "coding"
+       },
+       {
+        "description": "Validate the implementation works end-to-end. Run full test suite and check for regressions.",
+        "hostServices": true,
+        "loopOverPlan": true,
+        "name": "QA Validation",
+        "promptTemplate": "Perform QA validation on the implementation. Test it end-to-end.\n\nTask: {{description}}\n\nCode review results:\n{{previousOutput}}\n\nIf a VERIFY COMMAND result is shown above, that is the ground truth — do not\nre-run it, explain it. Otherwise establish for yourself whether the work holds.\n\nTEST SUITE DISCOVERY — find and run the project's test commands:\n1. Check for package.json (npm/bun: look at \"scripts\" for test/build commands)\n2. Check for pubspec.yaml (Flutter: use \"flutter test\", \"flutter analyze\")\n3. Check for Cargo.toml (Rust: use \"cargo test\")\n4. Check for pyproject.toml/setup.py (Python: use \"pytest\")\n5. Check for go.mod (Go: use \"go test ./...\")\n6. Check for Makefile (use \"make test\")\n\nValidation steps:\n1. Run the FULL test suite to check for regressions\n2. Verify the feature works as described in the requirements\n3. Test the happy path end-to-end\n4. Test error scenarios and edge cases\n5. Check UI/UX if applicable (responsiveness, accessibility)\n6. Performance spot-check (response times, memory usage)\n\nSCRATCH FILES: write probe/experiment scripts to a temp directory (e.g. via\nmktemp -d), never into the workspace beside the deliverable. A QA run that\nleaves qa_probe_*.py next to the product has changed the thing it was\nvalidating. Delete anything you did create there before reporting.\n\nReport (prose, ABOVE the json verdict block the pipeline asks for at the end):\n- Overall status: PASS / FAIL / PASS WITH NOTES\n- Test suite results (pass/fail counts)\n- Issues found (with severity: critical/major/minor)\n- Recommendations for improvement\n- Screenshots or evidence (if applicable)",
+        "readOnly": true,
+        "requiresApproval": false,
+        "retryTargetStage": 2,
+        "runsCommands": true,
+        "stageType": "qa_validation",
+        "toolIds": [
+         "browser",
+         "browser-ext",
+         "shell",
+         "filesystem"
+        ],
+        "topic": "qa",
+        "verifyCommand": "{{param.verifyCommand}}"
+       },
+       {
+        "description": "Generate a summary of everything that was done.",
+        "name": "Summary & Handoff",
+        "promptTemplate": "Create a final summary of the completed development work.\n\nTask: {{description}}\n\nQA and review results:\n{{previousOutput}}\n\nProduce a clear summary including:\n1. **What was built** - Brief description of the feature/change\n2. **Key decisions** - Important architectural or design choices made\n3. **Files changed** - List of new and modified files\n4. **How to test** - Steps to verify the feature works\n5. **Known limitations** - Any shortcuts taken or future improvements needed\n6. **Open items** - Anything that still needs attention\n\nKeep it concise and actionable.",
+        "requiresApproval": false,
+        "toolIds": [],
+        "topic": "general"
+       }
+      ],
+      "updatedAt": "<time>",
+      "userId": null
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/pipelines/templates",
+   "request": {
+    "description": "Test template",
+    "name": "E2E Test Pipeline",
+    "steps": [
+     {
+      "name": "Step 1",
+      "topic": "general"
+     },
+     {
+      "name": "Step 2",
+      "requiresApproval": true,
+      "topic": "coding"
+     }
+    ]
+   },
+   "response": {
+    "createdAt": "<time>",
+    "description": "Test template",
+    "id": "<uuid:4>",
+    "isPreset": false,
+    "name": "E2E Test Pipeline",
+    "parameters": [],
+    "shippedHash": null,
+    "steps": [
+     {
+      "name": "Step 1",
+      "requiresApproval": false,
+      "toolIds": [],
+      "topic": "general"
+     },
+     {
+      "name": "Step 2",
+      "requiresApproval": true,
+      "toolIds": [],
+      "topic": "coding"
+     }
+    ],
+    "updatedAt": "<time>",
+    "userId": "<uuid:5>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/pipelines/templates/<uuid:4>",
+   "request": {
+    "name": "E2E Test Pipeline (Updated)",
+    "steps": [
+     {
+      "name": "Updated Step",
+      "topic": "research"
+     }
+    ]
+   },
+   "response": {
+    "createdAt": "<time>",
+    "description": "Test template",
+    "id": "<uuid:4>",
+    "isPreset": false,
+    "name": "E2E Test Pipeline (Updated)",
+    "parameters": [],
+    "shippedHash": null,
+    "steps": [
+     {
+      "name": "Updated Step",
+      "requiresApproval": false,
+      "toolIds": [],
+      "topic": "research"
+     }
+    ],
+    "updatedAt": "<time>",
+    "userId": "<uuid:5>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/pipelines/templates/<uuid:4>",
+   "request": null,
+   "response": {
+    "deleted": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/pipelines",
+   "request": null,
+   "response": {
+    "pipelines": []
+   },
+   "status": 200
+  }
+ ],
+ "provider": [],
+ "scenario": "pipelines",
+ "tests": [
+  {
+   "error": null,
+   "name": "GET /pipelines/templates returns template list",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /pipelines/templates creates template",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /pipelines/templates/:id updates template",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "DELETE /pipelines/templates/:id deletes template",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /pipelines returns pipeline runs",
+   "passed": true
+  }
+ ],
+ "unmatched": [],
+ "ws": [],
+ "db": {
+  "agent_approvals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agent_events": {
+   "count": 6,
+   "sha": "276bad264424ef40"
+  },
+  "agents": {
+   "count": 1,
+   "sha": "afede5b8685f8dd6"
+  },
+  "api_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_agent_refresh": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_snapshots": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_sources": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_exports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_share_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_transforms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_versions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_widgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "audit_log": {
+   "count": 30,
+   "sha": "81aaa7f468f01898",
+   "rows": [
+    {
+     "action": "agent_completed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "role": "general",
+      "totalTokensUsed": "<redacted>"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_spawned",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "topic": "general"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/pipelines/templates/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/sessions/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/vault/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/models/custom-openai%20fake-model",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "models",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/sessions/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents/<hex>/stop",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents/route",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/pipelines/templates",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions/<uuid>/complete",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/list_directory/execute",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/nonexistent_tool/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/read_file/execute",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/nonexistent/tools/something/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/pipelines/templates/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "custom-openai_api_key",
+      "scope": "system"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "e2e_test_key",
+      "scope": "user"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_deleted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "bad_password",
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "unknown_user",
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "permission_granted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "list",
+      "agentId": "api-<time36>",
+      "authorizationSource": "rule",
+      "toolId": "filesystem"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "filesystem.list",
+     "resource_type": "tool",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "permission_granted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "read",
+      "agentId": "api-<time36>",
+      "authorizationSource": "rule",
+      "toolId": "filesystem"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "filesystem.read",
+     "resource_type": "tool",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "user_created",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "isAdmin": true,
+      "selfRegistered": true,
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    }
+   ]
+  },
+  "background_jobs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "capabilities": {
+   "count": 42,
+   "sha": "e4fc4959bc871fc9"
+  },
+  "case_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_deliveries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_identities": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_link_codes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cleanup_audit_log": {
+   "count": 1,
+   "sha": "17ffa16eedead0cf"
+  },
+  "compaction_entries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_activations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_admission_mutex": {
+   "count": 1,
+   "sha": "425341e2863ac4fa"
+  },
+  "companion_claim_mutex": {
+   "count": 1,
+   "sha": "9da8faab72ddb588"
+  },
+  "companion_claims": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_goals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_incidents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_instructions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_reports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_session_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_settings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_stage_reservations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_wakes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "conformance_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "contacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_hooks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_turns": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cost_log": {
+   "count": 1,
+   "sha": "f5e833e248e01efd"
+  },
+  "docker_project_owners": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "documents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_channel_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_handled": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_snoozes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_triage_labels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "embeddings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "eval_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "federation_instances": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "file_leases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "form_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_rooms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "heartbeat_checks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hidden_skills": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_executions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_thread_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hooks": {
+   "count": 1,
+   "sha": "d71ccb67c4954c9d"
+  },
+  "impersonation_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "index_backlog": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "inline_ui_blocks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "knowledge_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_accounts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_raw": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "memories": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "model_config": {
+   "count": 1,
+   "sha": "9ce3cfd855c050ec"
+  },
+  "monitors": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_edit_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_revisions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notification_destinations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notifications": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_sso_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "organizations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "permission_requests": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_checkpoints": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_edges": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_templates": {
+   "count": 3,
+   "sha": "f7a30db79cc3051c"
+  },
+  "pipelines": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plan_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_listing_pins": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_marketplace_keys": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_packages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_registry_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_revocations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store_usage": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_update_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "profiles": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "push_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "record_types": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "records": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "recurring_tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "remote_spaces": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "retention_policies": {
+   "count": 6,
+   "sha": "554f15878102e07b"
+  },
+  "roles": {
+   "count": 16,
+   "sha": "0ca31626a4a718fe"
+  },
+  "room_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_modes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_reads": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "run_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folder_files": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folders": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "sessions": {
+   "count": 1,
+   "sha": "3268257d30c7bf41"
+  },
+  "settings": {
+   "count": 9,
+   "sha": "cd844b0ecdd7e017"
+  },
+  "skill_permissions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_registry_installs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_selections": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_topic_assignments": {
+   "count": 53,
+   "sha": "57c7cbb9656abe9e"
+  },
+  "skills": {
+   "count": 23,
+   "sha": "b5eb26997cbae1fe"
+  },
+  "space_member_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "space_memory": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "spend_budgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "swarm_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_comments": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_lists": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_note_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_user_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tool_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "topics_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "trajectory_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_model_bindings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_quotas": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "users": {
+   "count": 1,
+   "sha": "34ef0498d94fa271"
+  },
+  "vault": {
+   "count": 2,
+   "sha": "c977ba7668d23bc9"
+  },
+  "verification_evidence": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_invites": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_repos": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspaces": {
+   "count": 1,
+   "sha": "ac1c9cdf2d71457a"
+  }
+ }
+}

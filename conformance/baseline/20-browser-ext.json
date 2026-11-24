@@ -1,0 +1,1054 @@
+{
+ "crash": null,
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/tools/browser-ext",
+   "request": null,
+   "response": {
+    "description": "Interact with the user's real browser via Octipus Chrome extension. Full browser control: navigate, click, type, screenshot, tabs, cookies, storage, network, console, and more. Uses existing cookies and sessions — no bot detection.",
+    "id": "browser-ext",
+    "isInitialized": true,
+    "name": "Browser Extension",
+    "permissions": [
+     {
+      "action": "navigate",
+      "defaultLevel": "ASK",
+      "description": "Navigate your real browser tabs to URLs via the Chrome extension"
+     },
+     {
+      "action": "interact",
+      "defaultLevel": "ASK",
+      "description": "Click, hover, type, scroll, select, drag, and press keys in your real browser"
+     },
+     {
+      "action": "screenshot",
+      "defaultLevel": "ALLOW",
+      "description": "Capture screenshots of your real browser tabs"
+     },
+     {
+      "action": "extract",
+      "defaultLevel": "ALLOW",
+      "description": "Extract text, links, forms, console logs, and network requests"
+     },
+     {
+      "action": "evaluate",
+      "dangerous": true,
+      "defaultLevel": "ASK",
+      "description": "Run arbitrary JavaScript in your real browser page context"
+     },
+     {
+      "action": "cookies",
+      "dangerous": true,
+      "defaultLevel": "ASK",
+      "description": "Read/write cookies and localStorage/sessionStorage"
+     },
+     {
+      "action": "tabs",
+      "defaultLevel": "ASK",
+      "description": "Create, close, and switch browser tabs"
+     }
+    ],
+    "status": "active",
+    "tools": [
+     {
+      "description": "Fill a domain-bound vault Login without exposing credentials. Does not submit.",
+      "name": "fill_login",
+      "parameters": {
+       "credential": {
+        "description": "Login name",
+        "required": true,
+        "type": "string"
+       },
+       "passwordSelector": {
+        "description": "Password input selector",
+        "required": true,
+        "type": "string"
+       },
+       "tabId": {
+        "description": "Exact tab ID",
+        "required": true,
+        "type": "number"
+       },
+       "usernameSelector": {
+        "description": "Username input selector",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Filled confirmation"
+     },
+     {
+      "description": "Read a pinned page status",
+      "name": "observe",
+      "parameters": {},
+      "returns": "URL and status text"
+     },
+     {
+      "description": "Navigate the active tab to a URL",
+      "name": "navigate",
+      "parameters": {
+       "url": {
+        "description": "URL",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Page URL and title"
+     },
+     {
+      "description": "Open a new browser tab",
+      "name": "new_tab",
+      "parameters": {
+       "url": {
+        "description": "URL to open",
+        "type": "string"
+       }
+      },
+      "returns": "New tab info"
+     },
+     {
+      "description": "Close a browser tab",
+      "name": "close_tab",
+      "parameters": {
+       "tabId": {
+        "description": "Tab ID to close",
+        "type": "number"
+       }
+      },
+      "returns": "Confirmation"
+     },
+     {
+      "description": "Switch to a specific tab",
+      "name": "select_tab",
+      "parameters": {
+       "tabId": {
+        "description": "Tab ID",
+        "required": true,
+        "type": "number"
+       }
+      },
+      "returns": "Tab info"
+     },
+     {
+      "description": "List all open browser tabs",
+      "name": "get_tabs",
+      "parameters": {},
+      "returns": "List of tabs"
+     },
+     {
+      "description": "Take a screenshot of the active tab",
+      "name": "screenshot",
+      "parameters": {},
+      "returns": "The screenshot's workspace path (shown to a model that reads images)"
+     },
+     {
+      "description": "Extract text, links, and forms from the page",
+      "name": "extract_content",
+      "parameters": {
+       "selector": {
+        "description": "CSS selector scope",
+        "type": "string"
+       }
+      },
+      "returns": "Page content"
+     },
+     {
+      "description": "Click an element by CSS selector",
+      "name": "click",
+      "parameters": {
+       "selector": {
+        "description": "CSS selector",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Click result"
+     },
+     {
+      "description": "Fill an input field",
+      "name": "fill",
+      "parameters": {
+       "selector": {
+        "description": "CSS selector",
+        "required": true,
+        "type": "string"
+       },
+       "value": {
+        "description": "Value",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Fill result"
+     },
+     {
+      "description": "Select a dropdown option",
+      "name": "select",
+      "parameters": {
+       "selector": {
+        "description": "CSS selector",
+        "required": true,
+        "type": "string"
+       },
+       "value": {
+        "description": "Option value or text",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Selected option"
+     },
+     {
+      "description": "Hover over an element",
+      "name": "hover",
+      "parameters": {
+       "selector": {
+        "description": "CSS selector",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Hover result"
+     },
+     {
+      "description": "Press a keyboard key",
+      "name": "press_key",
+      "parameters": {
+       "key": {
+        "description": "Key name (Enter, Tab, Escape, etc.)",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Key press result"
+     },
+     {
+      "description": "Scroll the page",
+      "name": "scroll",
+      "parameters": {
+       "direction": {
+        "description": "up/down/left/right/top/bottom",
+        "type": "string"
+       }
+      },
+      "returns": "Scroll position"
+     },
+     {
+      "description": "Drag element to target",
+      "name": "drag",
+      "parameters": {
+       "sourceSelector": {
+        "description": "Source CSS selector",
+        "required": true,
+        "type": "string"
+       },
+       "targetSelector": {
+        "description": "Target CSS selector",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Drag result"
+     },
+     {
+      "description": "Wait for element or text to appear",
+      "name": "wait_for",
+      "parameters": {
+       "selector": {
+        "description": "CSS selector",
+        "type": "string"
+       },
+       "text": {
+        "description": "Text to wait for",
+        "type": "string"
+       }
+      },
+      "returns": "Wait result"
+     },
+     {
+      "description": "Highlight an element for debugging",
+      "name": "highlight",
+      "parameters": {
+       "selector": {
+        "description": "CSS selector",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Highlight result"
+     },
+     {
+      "description": "Execute JavaScript in the page",
+      "name": "evaluate",
+      "parameters": {
+       "expression": {
+        "description": "JS expression",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Eval result"
+     },
+     {
+      "description": "Get cookies for a domain",
+      "name": "get_cookies",
+      "parameters": {
+       "domain": {
+        "description": "Domain",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Cookies"
+     },
+     {
+      "description": "Set a cookie",
+      "name": "set_cookies",
+      "parameters": {
+       "name": {
+        "description": "Cookie name",
+        "required": true,
+        "type": "string"
+       },
+       "url": {
+        "description": "URL for the cookie",
+        "required": true,
+        "type": "string"
+       },
+       "value": {
+        "description": "Cookie value",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Set result"
+     },
+     {
+      "description": "Read localStorage or sessionStorage",
+      "name": "get_storage",
+      "parameters": {
+       "storageType": {
+        "description": "local or session",
+        "type": "string"
+       }
+      },
+      "returns": "Storage entries"
+     },
+     {
+      "description": "Write to localStorage or sessionStorage",
+      "name": "set_storage",
+      "parameters": {
+       "key": {
+        "description": "Key",
+        "required": true,
+        "type": "string"
+       },
+       "value": {
+        "description": "Value",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Set result"
+     },
+     {
+      "description": "Get captured console logs",
+      "name": "get_console",
+      "parameters": {
+       "level": {
+        "description": "Filter by level: log, warn, error, info",
+        "type": "string"
+       }
+      },
+      "returns": "Console entries"
+     },
+     {
+      "description": "Get captured network requests",
+      "name": "get_network",
+      "parameters": {
+       "filter": {
+        "description": "Filter by URL or type",
+        "type": "string"
+       }
+      },
+      "returns": "Network entries"
+     },
+     {
+      "description": "Set handler for next alert/confirm/prompt",
+      "name": "handle_dialog",
+      "parameters": {
+       "action": {
+        "description": "accept or dismiss",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Handler status"
+     }
+    ],
+    "version": "2.0.0"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/tools/browser",
+   "request": null,
+   "response": {
+    "description": "Web browser automation using Playwright",
+    "id": "browser",
+    "isInitialized": true,
+    "name": "Browser",
+    "permissions": [
+     {
+      "action": "navigate",
+      "defaultLevel": "ASK",
+      "description": "Open and navigate to URLs in a headless Playwright browser"
+     },
+     {
+      "action": "interact",
+      "defaultLevel": "ASK",
+      "description": "Click buttons, fill forms, and type text on web pages via Playwright"
+     },
+     {
+      "action": "screenshot",
+      "defaultLevel": "ALLOW",
+      "description": "Capture PNG screenshots of web pages in the headless browser"
+     },
+     {
+      "action": "execute",
+      "dangerous": true,
+      "defaultLevel": "ASK",
+      "description": "Run arbitrary JavaScript code in the context of the loaded web page"
+     }
+    ],
+    "status": "inactive",
+    "statusReason": "Playwright browsers not installed (run: npx playwright install chromium)",
+    "tools": [
+     {
+      "description": "Fill a domain-bound vault Login without exposing its credentials. Does not submit.",
+      "name": "fill_login",
+      "parameters": {
+       "credential": {
+        "description": "Login name",
+        "required": true,
+        "type": "string"
+       },
+       "pageId": {
+        "description": "Page ID",
+        "required": true,
+        "type": "string"
+       },
+       "passwordSelector": {
+        "description": "Password input selector",
+        "required": true,
+        "type": "string"
+       },
+       "usernameSelector": {
+        "description": "Username input selector",
+        "required": true,
+        "type": "string"
+       }
+      },
+      "returns": "Filled confirmation"
+     }
+    ],
+    "version": "1.0.0"
+   },
+   "status": 200
+  }
+ ],
+ "provider": [],
+ "scenario": "browser-ext",
+ "tests": [
+  {
+   "error": null,
+   "name": "GET /tools/browser-ext returns browser-ext tool with v2 tools",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /tools/browser returns Playwright browser tool",
+   "passed": true
+  }
+ ],
+ "unmatched": [],
+ "ws": [],
+ "db": {
+  "agent_approvals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agent_events": {
+   "count": 18,
+   "sha": "ec4103093aa49cf1"
+  },
+  "agents": {
+   "count": 3,
+   "sha": "64f9a92b39dc2ea2"
+  },
+  "api_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_agent_refresh": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_snapshots": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_sources": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_exports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_share_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_transforms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_versions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_widgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "audit_log": {
+   "count": 62,
+   "sha": "aa712e8e086d0687"
+  },
+  "background_jobs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "capabilities": {
+   "count": 42,
+   "sha": "e4fc4959bc871fc9"
+  },
+  "case_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_deliveries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_identities": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_link_codes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cleanup_audit_log": {
+   "count": 1,
+   "sha": "17ffa16eedead0cf"
+  },
+  "compaction_entries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_activations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_admission_mutex": {
+   "count": 1,
+   "sha": "425341e2863ac4fa"
+  },
+  "companion_claim_mutex": {
+   "count": 1,
+   "sha": "9da8faab72ddb588"
+  },
+  "companion_claims": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_goals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_incidents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_instructions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_reports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_session_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_settings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_stage_reservations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_wakes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "conformance_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "contacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_hooks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_turns": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cost_log": {
+   "count": 3,
+   "sha": "037dabb83f5a9096"
+  },
+  "docker_project_owners": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "documents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_channel_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_handled": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_snoozes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_triage_labels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "embeddings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "eval_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "federation_instances": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "file_leases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "form_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_rooms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "heartbeat_checks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hidden_skills": {
+   "count": 1,
+   "sha": "61cca15171824d6e"
+  },
+  "hook_executions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_thread_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hooks": {
+   "count": 1,
+   "sha": "d71ccb67c4954c9d"
+  },
+  "impersonation_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "index_backlog": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "inline_ui_blocks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "knowledge_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_accounts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_raw": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "memories": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "messages": {
+   "count": 4,
+   "sha": "46c40bb79265e06d"
+  },
+  "model_config": {
+   "count": 1,
+   "sha": "9ce3cfd855c050ec"
+  },
+  "monitors": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_edit_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_revisions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notification_destinations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notifications": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_sso_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "organizations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "permission_requests": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_checkpoints": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_edges": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_templates": {
+   "count": 3,
+   "sha": "f7a30db79cc3051c"
+  },
+  "pipelines": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plan_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_listing_pins": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_marketplace_keys": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_packages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_registry_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_revocations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store_usage": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_update_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "profiles": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "push_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "record_types": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "records": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "recurring_tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "remote_spaces": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "retention_policies": {
+   "count": 6,
+   "sha": "554f15878102e07b"
+  },
+  "roles": {
+   "count": 16,
+   "sha": "0ca31626a4a718fe"
+  },
+  "room_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_modes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_reads": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "run_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folder_files": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folders": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "sessions": {
+   "count": 2,
+   "sha": "0db60d5cd2b4a6db"
+  },
+  "settings": {
+   "count": 10,
+   "sha": "1afac0c8eaaacb40"
+  },
+  "skill_permissions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_registry_installs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_selections": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_topic_assignments": {
+   "count": 53,
+   "sha": "57c7cbb9656abe9e"
+  },
+  "skills": {
+   "count": 23,
+   "sha": "76e74128c3b15d68"
+  },
+  "space_member_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "space_memory": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "spend_budgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "swarm_nodes": {
+   "count": 2,
+   "sha": "c0c963b335a1fc07"
+  },
+  "task_comments": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_lists": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_note_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_user_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tool_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "topics_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "trajectory_runs": {
+   "count": 2,
+   "sha": "0bef0a925ad354ef"
+  },
+  "user_model_bindings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_quotas": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "users": {
+   "count": 1,
+   "sha": "34ef0498d94fa271"
+  },
+  "vault": {
+   "count": 2,
+   "sha": "7b55908fa4a3138f"
+  },
+  "verification_evidence": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_invites": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_repos": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspaces": {
+   "count": 1,
+   "sha": "ac1c9cdf2d71457a"
+  }
+ }
+}

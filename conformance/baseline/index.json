@@ -1,0 +1,179 @@
+{
+ "target": "node",
+ "scenarios": [
+  {
+   "name": "health",
+   "tests": 5,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "auth",
+   "tests": 5,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "model-setup",
+   "tests": 1,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "models",
+   "tests": 6,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "vault",
+   "tests": 3,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "sessions",
+   "tests": 8,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "agents",
+   "tests": 8,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "tools",
+   "tests": 9,
+   "failed": 2,
+   "unmatched": 0
+  },
+  {
+   "name": "mcp",
+   "tests": 2,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "pipelines",
+   "tests": 5,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "notifications",
+   "tests": 2,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "hooks",
+   "tests": 8,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "settings",
+   "tests": 13,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "audit",
+   "tests": 1,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "experts",
+   "tests": 8,
+   "failed": 2,
+   "unmatched": 0
+  },
+  {
+   "name": "skills",
+   "tests": 6,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "recurring-tasks",
+   "tests": 7,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "chat",
+   "tests": 3,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "documents",
+   "tests": 6,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "browser-ext",
+   "tests": 2,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "messaging",
+   "tests": 2,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "knowledge",
+   "tests": 4,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "channels",
+   "tests": 3,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "gateway",
+   "tests": 5,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "gateway-ws",
+   "tests": 6,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "mcp-tools",
+   "tests": 16,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "expert-routing-flow",
+   "tests": 4,
+   "failed": 4,
+   "unmatched": 0
+  },
+  {
+   "name": "expert-registry-parity",
+   "tests": 4,
+   "failed": 4,
+   "unmatched": 0
+  },
+  {
+   "name": "swarm-flow",
+   "tests": 7,
+   "failed": 0,
+   "unmatched": 0
+  }
+ ]
+}

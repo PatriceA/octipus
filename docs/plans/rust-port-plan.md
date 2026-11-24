@@ -241,3 +241,31 @@ and `web/` match `eba1b5f1`; no containers created. Calendar rate-bucket
 isolation remains an upstream defect tracked by pipeline item
 `7ad419d1-f3b2-48b9-897a-f7696cd78f7f`; retries are a workaround.
 Proceed to Phase 0b without reopening D1-D5 or starting D6.
+
+## Phase 0b handoff — 2026-11-24
+
+The conformance harness in `conformance/` is complete and the Node baseline is
+recorded in `conformance/baseline/` (30 files: boot state plus 29 scenarios —
+the 27 `scripts/e2e` suites unchanged, `model-setup` and the new `mcp-tools`
+scenario, which drives the MCP server's read tools against the backend). The
+`mcp-server/test` files stub the backend and are not backend scenarios; they
+are listed with reasons in `conformance/README.md` and belong to work package
+2d. Two consecutive `npm run compare` runs after recording the baseline exited
+0 with no differences; `npm test` (64 tests), `npm run lint` and
+`npm run typecheck` in `conformance/` exit 0.
+
+Coverage of the contract by the baseline (`conformance/coverage.json`, a
+ratchet that may only grow): HTTP 88/796 operations, WS client → server 4/26,
+server → client 6/24, MCP tools 15/88. Reaching 100 % is later-phase work.
+
+Normalisation found three races in the Node backend that are normalised only
+after a concurrent scenario: `vault.access_count` (unlocked read-modify-write,
+`src/security/vault.ts`), `sessions.context.activeAgentId`/`currentTopic`
+(last concurrent spawn wins, `src/core/agent-manager.ts`). The `session.stats`
+gateway event is dropped because it races the client's close. Nine scenarios
+record failing suite assertions against Node (README table); the Rust side
+must reproduce them.
+
+Proxy table unchanged: no Rust routes. Rust-front comparison belongs to the
+Phase 1 gate (`CONFORMANCE_TARGET=rust CONFORMANCE_START_CMD=… npm run compare`).
+No `octipus-conformance=1` containers remain.

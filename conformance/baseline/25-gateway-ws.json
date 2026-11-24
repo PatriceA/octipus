@@ -1,0 +1,4182 @@
+{
+ "crash": null,
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/sessions",
+   "request": {
+    "channel": "webchat"
+   },
+   "response": {
+    "channelId": "api",
+    "channelType": "api",
+    "completedAt": null,
+    "context": {},
+    "createdAt": "<time>",
+    "flowLabel": null,
+    "groupChannelId": null,
+    "id": "<uuid:1>",
+    "kind": "chat",
+    "messageCount": 0,
+    "metadata": {},
+    "nativeConversation": null,
+    "pinned": false,
+    "protectionLevel": null,
+    "roomVisibility": null,
+    "status": "active",
+    "threadId": null,
+    "title": null,
+    "tokenCount": "<redacted>",
+    "updatedAt": "<time>",
+    "userId": "<uuid:2>",
+    "workspaceId": "<uuid:3>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/gateway/status",
+   "request": null,
+   "response": {
+    "connections": {
+     "authenticated": 0,
+     "preAuth": 0,
+     "total": 0
+    },
+    "events": {
+     "activeSubscriptions": 4,
+     "replayBufferSessions": 3,
+     "totalPublished": 49
+    },
+    "started": true
+   },
+   "status": 200
+  }
+ ],
+ "provider": [
+  {
+   "afterTool": false,
+   "api": "openai",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "model": "fake-model",
+   "path": "/v1/chat/completions",
+   "rule": 0,
+   "tools": 15
+  }
+ ],
+ "scenario": "gateway-ws",
+ "tests": [
+  {
+   "error": null,
+   "name": "WS connects and completes auth handshake",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "WS ping/pong round-trip",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "WS chat.send produces a chat.response event",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "WS rejects pre-auth non-auth messages",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "WS rejects malformed JSON frames post-auth",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "WS disconnect closes cleanly without hanging server",
+   "passed": true
+  }
+ ],
+ "unmatched": [],
+ "ws": [
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "ahead": 0,
+      "mode": "auto",
+      "outcome": "queued",
+      "sessionId": "<uuid:1>",
+      "type": "chat.delivery"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:4>",
+       "payload": {
+        "budgets": {
+         "depth": 0,
+         "fanOut": {
+          "cap": 6,
+          "used": 0
+         },
+         "tokens": {
+          "cap": 2000000,
+          "used": 0
+         },
+         "wallClockMs": {
+          "cap": 36000000,
+          "startedAt": "<time>"
+         }
+        },
+        "depth": 0,
+        "kind": "root",
+        "model": "fake-model",
+        "nodeId": "<hex>",
+        "parentNodeId": null,
+        "role": "general",
+        "rootSessionId": "<uuid:1>",
+        "taskBriefPreview": "Reply with just the word \"ok\".",
+        "topicPath": "root"
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.node_spawned",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:5>",
+       "payload": {
+        "agentId": "<hex>",
+        "model": "fake-model",
+        "role": "general",
+        "root": true
+       },
+       "sessionId": "<uuid:1>",
+       "source": "root",
+       "timestamp": "<time>",
+       "type": "agent.spawned",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:6>",
+       "payload": {
+        "sourceEventId": "<id:4>",
+        "sourceEventType": "swarm.node_spawned",
+        "text": "Octipus dispatches a general arm. to handle this."
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.narration",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:7>",
+       "payload": {
+        "agentEvent": "status_change",
+        "agentId": "<hex>",
+        "status": "running"
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "agent.event",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:8>",
+       "payload": {
+        "agentId": "<hex>",
+        "iteration": 1
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "agent.iteration",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:9>",
+       "payload": {
+        "agentId": "<hex>",
+        "delta": "Conformance fake reply.",
+        "iteration": 1
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "chat.delta",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:10>",
+       "payload": {
+        "agentEvent": "status_change",
+        "agentId": "<hex>",
+        "status": "completed"
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "agent.event",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:11>",
+       "payload": {
+        "agentEvent": "complete",
+        "agentId": "<hex>",
+        "result": "Conformance fake reply."
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "agent.event",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:12>",
+       "payload": {
+        "durationMs": "<num>",
+        "iterations": 1,
+        "model": "fake-model",
+        "result": "",
+        "role": "general",
+        "root": true,
+        "totalTokens": 125,
+        "workerId": "<hex>"
+       },
+       "sessionId": "<uuid:1>",
+       "source": "root",
+       "timestamp": "<time>",
+       "type": "agent.completed",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:13>",
+       "payload": {
+        "depth": 0,
+        "durationMs": "<num>",
+        "kind": "root",
+        "nodeId": "<hex>",
+        "parentNodeId": null,
+        "role": "general",
+        "rootSessionId": "<uuid:1>",
+        "status": "completed",
+        "topicPath": "root",
+        "usedTokens": 125
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.node_completed",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:14>",
+       "payload": {
+        "sourceEventId": "<id:13>",
+        "sourceEventType": "swarm.node_completed",
+        "text": "general arm returned."
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.narration",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:15>",
+       "payload": {
+        "response": {
+         "agentId": "<hex>",
+         "classification": {
+          "complexity": "simple",
+          "confidence": 0.4,
+          "outputMode": "inline",
+          "topic": "communication",
+          "type": "task"
+         },
+         "metadata": {
+          "latencyMs": "<num>"
+         },
+         "outcome": "success",
+         "response": "Conformance fake reply.\n\n_Sources: classifier(communication)_",
+         "sessionId": "<uuid:1>"
+        }
+       },
+       "sessionId": "<uuid:1>",
+       "source": "rootAgent",
+       "timestamp": "<time>",
+       "type": "chat.response",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "content": "Reply with just the word \"ok\".",
+      "sessionId": "<uuid:1>",
+      "type": "chat.send"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1005
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "code": "AUTH_REQUIRED",
+      "message": "First message must be auth",
+      "type": "error"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "content": "should be rejected",
+      "sessionId": "<uuid:16>",
+      "type": "chat.send"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "code": "INVALID_MESSAGE",
+      "message": "Invalid JSON",
+      "type": "error"
+     },
+     "dir": "in"
+    },
+    {
+     "data": "{not valid json",
+     "dir": "out"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  }
+ ],
+ "db": {
+  "agent_approvals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agent_events": {
+   "count": 24,
+   "sha": "2f1a87ab62459fda",
+   "rows": [
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "iteration": 1,
+      "type": "iteration_update"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "iteration": 1,
+      "type": "iteration_update"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "iteration": 1,
+      "type": "iteration_update"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "iteration": 1,
+      "type": "iteration_update"
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 1,
+      "model": "fake-model"
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 3,
+      "model": "fake-model"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 3,
+      "model": "fake-model"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 5,
+      "model": "fake-model"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "result": "Conformance fake reply."
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "complete",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "result": "Conformance fake reply."
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "complete",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "result": "Conformance fake reply."
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "complete",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "result": "Conformance fake reply."
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "complete",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "completed"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "completed"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "completed"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "completed"
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "running"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "running"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "running"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "running"
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "text": "Conformance fake reply.",
+      "truncated": false
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "text": "Conformance fake reply.",
+      "truncated": false
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "text": "Conformance fake reply.",
+      "truncated": false
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "text": "Conformance fake reply.",
+      "truncated": false
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "agents": {
+   "count": 4,
+   "sha": "229e6b1e440b9f8f",
+   "rows": [
+    {
+     "billable_tokens": 125,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "duration_ms": "<num>",
+     "error": null,
+     "funding": "own",
+     "id": "<hex>",
+     "iterations": 1,
+     "metadata": {
+      "modelName": "custom-openai fake-model",
+      "root": false
+     },
+     "model": "fake-model",
+     "origin": {
+      "source": "chat"
+     },
+     "parent_agent_id": null,
+     "role": "general",
+     "session_id": "<uuid>",
+     "source": "chat",
+     "status": "completed",
+     "swarm_node_id": null,
+     "tool_calls": [],
+     "topic": "general",
+     "total_tokens": 125,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "billable_tokens": 125,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "duration_ms": "<num>",
+     "error": null,
+     "funding": "own",
+     "id": "<hex>",
+     "iterations": 1,
+     "metadata": {
+      "modelName": "custom-openai fake-model",
+      "root": true
+     },
+     "model": "fake-model",
+     "origin": {
+      "channel": "api",
+      "source": "chat"
+     },
+     "parent_agent_id": null,
+     "role": "general",
+     "session_id": "<uuid>",
+     "source": "chat",
+     "status": "completed",
+     "swarm_node_id": null,
+     "tool_calls": [],
+     "topic": "everyday",
+     "total_tokens": 125,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "billable_tokens": 125,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "duration_ms": "<num>",
+     "error": null,
+     "funding": "own",
+     "id": "<hex>",
+     "iterations": 1,
+     "metadata": {
+      "modelName": "custom-openai fake-model",
+      "root": true
+     },
+     "model": "fake-model",
+     "origin": {
+      "channel": "api",
+      "source": "chat"
+     },
+     "parent_agent_id": null,
+     "role": "general",
+     "session_id": "<uuid>",
+     "source": "chat",
+     "status": "completed",
+     "swarm_node_id": null,
+     "tool_calls": [],
+     "topic": "everyday",
+     "total_tokens": 125,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "billable_tokens": 125,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "duration_ms": "<num>",
+     "error": null,
+     "funding": "own",
+     "id": "<hex>",
+     "iterations": 1,
+     "metadata": {
+      "modelName": "custom-openai fake-model",
+      "root": true
+     },
+     "model": "fake-model",
+     "origin": {
+      "channel": "webchat",
+      "source": "chat"
+     },
+     "parent_agent_id": null,
+     "role": "general",
+     "session_id": "<uuid>",
+     "source": "chat",
+     "status": "completed",
+     "swarm_node_id": null,
+     "tool_calls": [],
+     "topic": "everyday",
+     "total_tokens": 125,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "api_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_agent_refresh": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_snapshots": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_sources": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_exports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_share_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_transforms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_versions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_widgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "audit_log": {
+   "count": 71,
+   "sha": "8498646e2dcf8113",
+   "rows": [
+    {
+     "action": "agent_completed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "role": "general",
+      "totalTokensUsed": "<redacted>"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_completed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "role": "general",
+      "totalTokensUsed": "<redacted>"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_completed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "role": "general",
+      "totalTokensUsed": "<redacted>"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_completed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "role": "general",
+      "totalTokensUsed": "<redacted>"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_spawned",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "topic": "everyday"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_spawned",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "topic": "everyday"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_spawned",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "topic": "everyday"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_spawned",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "topic": "general"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/hooks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/pipelines/templates/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/recurring-tasks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "recurring-tasks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/sessions/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/skills/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "skills",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/skills/software-architecture",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "skills",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/vault/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/hooks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/hooks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/models/custom-openai%20fake-model",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "models",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/recurring-tasks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "recurring-tasks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/sessions/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/skills/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "skills",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents/<hex>/stop",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents/route",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/channels/teams/webhook",
+      "principalKind": "anonymous",
+      "status": 404
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "channels",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/chat",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "chat",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/chat",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "chat",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/documents/upload",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "documents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/experts",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "experts",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/hooks",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notifications/read-all",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notifications",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/pipelines/templates",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/recurring-tasks",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "recurring-tasks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions/<uuid>/complete",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/logging.level/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/nonexistent.key/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/setup-complete",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/skills",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "skills",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/list_directory/execute",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/nonexistent_tool/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/read_file/execute",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/knowledge/tools/search_knowledge/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/knowledge/tools/search_knowledge/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/knowledge/tools/search_knowledge/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/messaging/tools/list_channels/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/nonexistent/tools/something/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/pipelines/templates/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/batch",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/batch",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/logging.level",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/nonexistent.key",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "custom-openai_api_key",
+      "scope": "system"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "e2e_test_key",
+      "scope": "user"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_deleted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "bad_password",
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "unknown_user",
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "permission_granted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "list",
+      "agentId": "api-<time36>",
+      "authorizationSource": "rule",
+      "toolId": "filesystem"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "filesystem.list",
+     "resource_type": "tool",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "permission_granted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "read",
+      "agentId": "api-<time36>",
+      "authorizationSource": "rule",
+      "toolId": "filesystem"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "filesystem.read",
+     "resource_type": "tool",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "logging.level"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "logging.level",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "errorCount": 1,
+      "keys": [
+       "logging.level"
+      ]
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "batch",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "logging.level"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "logging.level",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "user_created",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "isAdmin": true,
+      "selfRegistered": true,
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    }
+   ]
+  },
+  "background_jobs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "capabilities": {
+   "count": 42,
+   "sha": "e4fc4959bc871fc9"
+  },
+  "case_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_deliveries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_identities": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_link_codes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cleanup_audit_log": {
+   "count": 1,
+   "sha": "17ffa16eedead0cf"
+  },
+  "compaction_entries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_activations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_admission_mutex": {
+   "count": 1,
+   "sha": "425341e2863ac4fa"
+  },
+  "companion_claim_mutex": {
+   "count": 1,
+   "sha": "9da8faab72ddb588"
+  },
+  "companion_claims": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_goals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_incidents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_instructions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_reports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_session_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_settings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_stage_reservations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_wakes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "conformance_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "contacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_hooks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_turns": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cost_log": {
+   "count": 4,
+   "sha": "fbda4c61e61fdfcf",
+   "rows": [
+    {
+     "agent_id": "<hex>",
+     "cache_creation_tokens": 0,
+     "cached_input_tokens": 0,
+     "created_at": "<time>",
+     "funding": "own",
+     "id": "<uuid>",
+     "input_tokens": 100,
+     "metadata": {
+      "actualModel": "fake-model",
+      "costSource": "unknown",
+      "estimatedCacheSavings": null,
+      "estimatedCost": null,
+      "incomplete": false,
+      "iteration": 1,
+      "pricingSnapshot": {
+       "input": 0,
+       "output": 0
+      },
+      "pricingSource": "model configuration",
+      "provider": "custom-openai",
+      "reasoningTokens": 0,
+      "reportedCostSource": null,
+      "requestId": "chatcmpl-fake",
+      "unattributed": false,
+      "usageAvailable": true
+     },
+     "model_name": "custom-openai fake-model",
+     "output_tokens": 25,
+     "request_type": "chat",
+     "session_id": "<uuid>",
+     "total_cost": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "cache_creation_tokens": 0,
+     "cached_input_tokens": 0,
+     "created_at": "<time>",
+     "funding": "own",
+     "id": "<uuid>",
+     "input_tokens": 100,
+     "metadata": {
+      "actualModel": "fake-model",
+      "costSource": "unknown",
+      "estimatedCacheSavings": null,
+      "estimatedCost": null,
+      "incomplete": false,
+      "iteration": 1,
+      "pricingSnapshot": {
+       "input": 0,
+       "output": 0
+      },
+      "pricingSource": "model configuration",
+      "provider": "custom-openai",
+      "reasoningTokens": 0,
+      "reportedCostSource": null,
+      "requestId": "chatcmpl-fake",
+      "unattributed": false,
+      "usageAvailable": true
+     },
+     "model_name": "custom-openai fake-model",
+     "output_tokens": 25,
+     "request_type": "chat",
+     "session_id": "<uuid>",
+     "total_cost": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "cache_creation_tokens": 0,
+     "cached_input_tokens": 0,
+     "created_at": "<time>",
+     "funding": "own",
+     "id": "<uuid>",
+     "input_tokens": 100,
+     "metadata": {
+      "actualModel": "fake-model",
+      "costSource": "unknown",
+      "estimatedCacheSavings": null,
+      "estimatedCost": null,
+      "incomplete": false,
+      "iteration": 1,
+      "pricingSnapshot": {
+       "input": 0,
+       "output": 0
+      },
+      "pricingSource": "model configuration",
+      "provider": "custom-openai",
+      "reasoningTokens": 0,
+      "reportedCostSource": null,
+      "requestId": "chatcmpl-fake",
+      "unattributed": false,
+      "usageAvailable": true
+     },
+     "model_name": "custom-openai fake-model",
+     "output_tokens": 25,
+     "request_type": "chat",
+     "session_id": "<uuid>",
+     "total_cost": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "cache_creation_tokens": 0,
+     "cached_input_tokens": 0,
+     "created_at": "<time>",
+     "funding": "own",
+     "id": "<uuid>",
+     "input_tokens": 100,
+     "metadata": {
+      "actualModel": "fake-model",
+      "costSource": "unknown",
+      "estimatedCacheSavings": null,
+      "estimatedCost": null,
+      "incomplete": false,
+      "iteration": 1,
+      "pricingSnapshot": {
+       "input": 0,
+       "output": 0
+      },
+      "pricingSource": "model configuration",
+      "provider": "custom-openai",
+      "reasoningTokens": 0,
+      "reportedCostSource": null,
+      "requestId": "chatcmpl-fake",
+      "unattributed": false,
+      "usageAvailable": true
+     },
+     "model_name": "custom-openai fake-model",
+     "output_tokens": 25,
+     "request_type": "chat",
+     "session_id": "<uuid>",
+     "total_cost": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "docker_project_owners": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "documents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_channel_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_handled": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_snoozes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_triage_labels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "embeddings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "eval_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "federation_instances": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "file_leases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "form_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_rooms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "heartbeat_checks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hidden_skills": {
+   "count": 1,
+   "sha": "61cca15171824d6e"
+  },
+  "hook_executions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_thread_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hooks": {
+   "count": 1,
+   "sha": "d71ccb67c4954c9d"
+  },
+  "impersonation_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "index_backlog": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "inline_ui_blocks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "knowledge_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_accounts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_raw": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "memories": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "messages": {
+   "count": 6,
+   "sha": "a0d202555c95d7b9",
+   "rows": [
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Conformance fake reply.",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "sessionGeneration": ""
+     },
+     "role": "assistant",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    },
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Conformance fake reply.",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "sessionGeneration": ""
+     },
+     "role": "assistant",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    },
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Conformance fake reply.\n\n_Sources: classifier(communication)_",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "sessionGeneration": ""
+     },
+     "role": "assistant",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    },
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Follow-up: say ok.",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "promptComposition": {
+       "contextWindow": 128000,
+       "estimator": "chars/4",
+       "measuredAt": "<time>",
+       "model": "fake-model",
+       "registeredToolCount": 153,
+       "role": "general",
+       "sections": [
+        {
+         "category": "guardrails",
+         "chars": 2785,
+         "label": "Vault guidance",
+         "tier": "static",
+         "tokens": 697
+        },
+        {
+         "category": "guardrails",
+         "chars": 1857,
+         "label": "Security preamble",
+         "tier": "static",
+         "tokens": 465
+        },
+        {
+         "category": "guardrails",
+         "chars": 459,
+         "label": "Output formatting",
+         "tier": "static",
+         "tokens": 115
+        },
+        {
+         "category": "guardrails",
+         "chars": 430,
+         "label": "Outside content",
+         "tier": "static",
+         "tokens": 108
+        },
+        {
+         "category": "role",
+         "chars": 4147,
+         "label": "general role prompt (lite)",
+         "tier": "static",
+         "tokens": 1037
+        },
+        {
+         "category": "role",
+         "chars": 706,
+         "label": "Persona",
+         "tier": "static",
+         "tokens": 177
+        },
+        {
+         "category": "delegation",
+         "chars": 1577,
+         "label": "Delegation policy",
+         "tier": "static",
+         "tokens": 395
+        },
+        {
+         "category": "workspace",
+         "chars": 1035,
+         "label": "Workspace folders",
+         "note": "as first seen in this conversation (replayed so the cached prefix holds)",
+         "tier": "static",
+         "tokens": 259
+        },
+        {
+         "category": "tools",
+         "chars": 2909,
+         "label": "update_work_plan",
+         "tier": "tools",
+         "tokens": 728
+        },
+        {
+         "category": "tools",
+         "chars": 2690,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 673
+        },
+        {
+         "category": "tools",
+         "chars": 1818,
+         "label": "spawn_child",
+         "tier": "tools",
+         "tokens": 455
+        },
+        {
+         "category": "tools",
+         "chars": 1226,
+         "label": "run_test_container",
+         "tier": "tools",
+         "tokens": 307
+        },
+        {
+         "category": "tools",
+         "chars": 883,
+         "label": "update_skill",
+         "tier": "tools",
+         "tokens": 221
+        },
+        {
+         "category": "tools",
+         "chars": 824,
+         "label": "steer_child",
+         "tier": "tools",
+         "tokens": 206
+        },
+        {
+         "category": "tools",
+         "chars": 786,
+         "label": "exit_plan_mode",
+         "tier": "tools",
+         "tokens": 197
+        },
+        {
+         "category": "tools",
+         "chars": 782,
+         "label": "run_skill_script",
+         "tier": "tools",
+         "tokens": 196
+        },
+        {
+         "category": "tools",
+         "chars": 666,
+         "label": "list_tools",
+         "tier": "tools",
+         "tokens": 167
+        },
+        {
+         "category": "tools",
+         "chars": 603,
+         "label": "collect_children",
+         "tier": "tools",
+         "tokens": 151
+        },
+        {
+         "category": "tools",
+         "chars": 1653,
+         "count": 5,
+         "label": "5 more tools",
+         "note": "read_skill_resource, get_skill, describe_tool, get_work_plan, list_skills",
+         "tier": "tools",
+         "tokens": 414
+        },
+        {
+         "category": "turn",
+         "chars": 403,
+         "label": "Current date & time",
+         "tier": "volatile",
+         "tokens": 101
+        },
+        {
+         "category": "conversation",
+         "chars": 23,
+         "count": 1,
+         "label": "Assistant messages and tool calls",
+         "tier": "history",
+         "tokens": 6
+        },
+        {
+         "category": "conversation",
+         "chars": 430,
+         "count": 1,
+         "label": "Earlier user messages",
+         "note": "includes the turn context stored with each one",
+         "tier": "history",
+         "tokens": 108
+        },
+        {
+         "category": "conversation",
+         "chars": 18,
+         "label": "Your new message",
+         "tier": "volatile",
+         "tokens": 5
+        }
+       ],
+       "toolCount": 15,
+       "totals": {
+        "historyTokens": 114,
+        "prefixTokens": 6968,
+        "tokens": 7188,
+        "turnTokens": 106
+       },
+       "version": 1
+      },
+      "promptContext": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.",
+      "sessionGeneration": "",
+      "trigger": "user"
+     },
+     "role": "user",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    },
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Hello, this is an E2E test.",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "promptComposition": {
+       "contextWindow": 128000,
+       "estimator": "chars/4",
+       "measuredAt": "<time>",
+       "model": "fake-model",
+       "registeredToolCount": 153,
+       "role": "general",
+       "sections": [
+        {
+         "category": "guardrails",
+         "chars": 2785,
+         "label": "Vault guidance",
+         "tier": "static",
+         "tokens": 697
+        },
+        {
+         "category": "guardrails",
+         "chars": 1857,
+         "label": "Security preamble",
+         "tier": "static",
+         "tokens": 465
+        },
+        {
+         "category": "guardrails",
+         "chars": 459,
+         "label": "Output formatting",
+         "tier": "static",
+         "tokens": 115
+        },
+        {
+         "category": "guardrails",
+         "chars": 430,
+         "label": "Outside content",
+         "tier": "static",
+         "tokens": 108
+        },
+        {
+         "category": "role",
+         "chars": 4147,
+         "label": "general role prompt (lite)",
+         "tier": "static",
+         "tokens": 1037
+        },
+        {
+         "category": "role",
+         "chars": 706,
+         "label": "Persona",
+         "tier": "static",
+         "tokens": 177
+        },
+        {
+         "category": "delegation",
+         "chars": 1577,
+         "label": "Delegation policy",
+         "tier": "static",
+         "tokens": 395
+        },
+        {
+         "category": "workspace",
+         "chars": 1035,
+         "label": "Workspace folders",
+         "tier": "static",
+         "tokens": 259
+        },
+        {
+         "category": "tools",
+         "chars": 2909,
+         "label": "update_work_plan",
+         "tier": "tools",
+         "tokens": 728
+        },
+        {
+         "category": "tools",
+         "chars": 2690,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 673
+        },
+        {
+         "category": "tools",
+         "chars": 1818,
+         "label": "spawn_child",
+         "tier": "tools",
+         "tokens": 455
+        },
+        {
+         "category": "tools",
+         "chars": 1226,
+         "label": "run_test_container",
+         "tier": "tools",
+         "tokens": 307
+        },
+        {
+         "category": "tools",
+         "chars": 883,
+         "label": "update_skill",
+         "tier": "tools",
+         "tokens": 221
+        },
+        {
+         "category": "tools",
+         "chars": 824,
+         "label": "steer_child",
+         "tier": "tools",
+         "tokens": 206
+        },
+        {
+         "category": "tools",
+         "chars": 786,
+         "label": "exit_plan_mode",
+         "tier": "tools",
+         "tokens": 197
+        },
+        {
+         "category": "tools",
+         "chars": 782,
+         "label": "run_skill_script",
+         "tier": "tools",
+         "tokens": 196
+        },
+        {
+         "category": "tools",
+         "chars": 666,
+         "label": "list_tools",
+         "tier": "tools",
+         "tokens": 167
+        },
+        {
+         "category": "tools",
+         "chars": 603,
+         "label": "collect_children",
+         "tier": "tools",
+         "tokens": 151
+        },
+        {
+         "category": "tools",
+         "chars": 1653,
+         "count": 5,
+         "label": "5 more tools",
+         "note": "read_skill_resource, get_skill, describe_tool, get_work_plan, list_skills",
+         "tier": "tools",
+         "tokens": 414
+        },
+        {
+         "category": "turn",
+         "chars": 403,
+         "label": "Current date & time",
+         "tier": "volatile",
+         "tokens": 101
+        },
+        {
+         "category": "conversation",
+         "chars": 27,
+         "label": "Your new message",
+         "tier": "volatile",
+         "tokens": 7
+        }
+       ],
+       "toolCount": 15,
+       "totals": {
+        "historyTokens": 0,
+        "prefixTokens": 6968,
+        "tokens": 7076,
+        "turnTokens": 108
+       },
+       "version": 1
+      },
+      "promptContext": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.",
+      "sessionGeneration": "",
+      "trigger": "user"
+     },
+     "role": "user",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    },
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Reply with just the word \"ok\".",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "promptComposition": {
+       "contextWindow": 128000,
+       "estimator": "chars/4",
+       "measuredAt": "<time>",
+       "model": "fake-model",
+       "registeredToolCount": 153,
+       "role": "general",
+       "sections": [
+        {
+         "category": "guardrails",
+         "chars": 2785,
+         "label": "Vault guidance",
+         "tier": "static",
+         "tokens": 697
+        },
+        {
+         "category": "guardrails",
+         "chars": 1857,
+         "label": "Security preamble",
+         "tier": "static",
+         "tokens": 465
+        },
+        {
+         "category": "guardrails",
+         "chars": 459,
+         "label": "Output formatting",
+         "tier": "static",
+         "tokens": 115
+        },
+        {
+         "category": "guardrails",
+         "chars": 430,
+         "label": "Outside content",
+         "tier": "static",
+         "tokens": 108
+        },
+        {
+         "category": "role",
+         "chars": 4147,
+         "label": "general role prompt (lite)",
+         "tier": "static",
+         "tokens": 1037
+        },
+        {
+         "category": "role",
+         "chars": 706,
+         "label": "Persona",
+         "tier": "static",
+         "tokens": 177
+        },
+        {
+         "category": "delegation",
+         "chars": 1577,
+         "label": "Delegation policy",
+         "tier": "static",
+         "tokens": 395
+        },
+        {
+         "category": "workspace",
+         "chars": 1035,
+         "label": "Workspace folders",
+         "tier": "static",
+         "tokens": 259
+        },
+        {
+         "category": "tools",
+         "chars": 2909,
+         "label": "update_work_plan",
+         "tier": "tools",
+         "tokens": 728
+        },
+        {
+         "category": "tools",
+         "chars": 2690,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 673
+        },
+        {
+         "category": "tools",
+         "chars": 1818,
+         "label": "spawn_child",
+         "tier": "tools",
+         "tokens": 455
+        },
+        {
+         "category": "tools",
+         "chars": 1226,
+         "label": "run_test_container",
+         "tier": "tools",
+         "tokens": 307
+        },
+        {
+         "category": "tools",
+         "chars": 883,
+         "label": "update_skill",
+         "tier": "tools",
+         "tokens": 221
+        },
+        {
+         "category": "tools",
+         "chars": 824,
+         "label": "steer_child",
+         "tier": "tools",
+         "tokens": 206
+        },
+        {
+         "category": "tools",
+         "chars": 786,
+         "label": "exit_plan_mode",
+         "tier": "tools",
+         "tokens": 197
+        },
+        {
+         "category": "tools",
+         "chars": 782,
+         "label": "run_skill_script",
+         "tier": "tools",
+         "tokens": 196
+        },
+        {
+         "category": "tools",
+         "chars": 666,
+         "label": "list_tools",
+         "tier": "tools",
+         "tokens": 167
+        },
+        {
+         "category": "tools",
+         "chars": 603,
+         "label": "collect_children",
+         "tier": "tools",
+         "tokens": 151
+        },
+        {
+         "category": "tools",
+         "chars": 1653,
+         "count": 5,
+         "label": "5 more tools",
+         "note": "read_skill_resource, get_skill, describe_tool, get_work_plan, list_skills",
+         "tier": "tools",
+         "tokens": 414
+        },
+        {
+         "category": "turn",
+         "chars": 403,
+         "label": "Current date & time",
+         "tier": "volatile",
+         "tokens": 101
+        },
+        {
+         "category": "turn",
+         "chars": 137,
+         "label": "Topic hint",
+         "tier": "volatile",
+         "tokens": 35
+        },
+        {
+         "category": "conversation",
+         "chars": 30,
+         "label": "Your new message",
+         "tier": "volatile",
+         "tokens": 8
+        }
+       ],
+       "toolCount": 15,
+       "totals": {
+        "historyTokens": 0,
+        "prefixTokens": 6968,
+        "tokens": 7112,
+        "turnTokens": 144
+       },
+       "version": 1
+      },
+      "promptContext": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nThe message looks like a \"communication\" task (confidence: 0.40); use that as the child role unless the request plainly says otherwise.",
+      "sessionGeneration": "",
+      "trigger": "user"
+     },
+     "role": "user",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    }
+   ]
+  },
+  "model_config": {
+   "count": 1,
+   "sha": "9ce3cfd855c050ec"
+  },
+  "monitors": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_edit_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_revisions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notification_destinations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notifications": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_sso_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "organizations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "permission_requests": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_checkpoints": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_edges": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_templates": {
+   "count": 3,
+   "sha": "f7a30db79cc3051c"
+  },
+  "pipelines": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plan_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_listing_pins": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_marketplace_keys": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_packages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_registry_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_revocations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store_usage": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_update_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "profiles": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "push_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "record_types": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "records": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "recurring_tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "remote_spaces": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "retention_policies": {
+   "count": 6,
+   "sha": "554f15878102e07b"
+  },
+  "roles": {
+   "count": 16,
+   "sha": "0ca31626a4a718fe"
+  },
+  "room_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_modes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_reads": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "run_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folder_files": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folders": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "sessions": {
+   "count": 3,
+   "sha": "143874e6e41e01aa",
+   "rows": [
+    {
+     "channel_id": "<id>",
+     "channel_type": "webchat",
+     "completed_at": null,
+     "context": {
+      "activeAgentId": "<hex>",
+      "currentTopic": "everyday",
+      "staticPrompt": {
+       "drift": {
+        "workspace-listing": "\nWORKSPACE: Root is <work>/workspace/users/<uuid>/workspaces/default/files\n\nIMPORTANT: When the user references \"this project\" or a project by name, resolve it to the FULL ABSOLUTE PATH and include that path explicitly in every worker task description. For example, if the user says \"audit this project (octipus)\", your task descriptions must say \"audit the project at <work>/workspace/users/<uuid>/workspaces/default/files/octipus\". Workers do NOT know which project the user means unless you tell them the exact path.\n\nWhen a repo is flagged \"(has AGENTS.md)\", tell the worker to read that repo's AGENTS.md first — it is the curated guide to the repo's structure and commands. For cross-repo work, name every repo involved and its path.\nThis listing is as of the start of this conversation; list the workspace directory for anything added since."
+       },
+       "generation": "",
+       "shape": "cd7c467d3020cdb5"
+      },
+      "toolGroups": {
+       "generation": "",
+       "ids": [
+        "filesystem",
+        "shell",
+        "skill-distill",
+        "vision",
+        "audio"
+       ]
+      }
+     },
+     "created_at": "<time>",
+     "flow_label": null,
+     "group_channel_id": null,
+     "id": "<uuid>",
+     "kind": "chat",
+     "message_count": 6,
+     "metadata": {},
+     "native_conversation": {
+      "acknowledged": {
+       "createdAt": "<time>",
+       "id": "<uuid>"
+      },
+      "generation": "",
+      "lane": "everyday",
+      "messages": [
+       {
+        "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nHello, this is an E2E test.",
+        "role": "user",
+        "sourceMessageId": "<uuid>",
+        "timestamp": "<time>"
+       },
+       {
+        "content": "Conformance fake reply.",
+        "role": "assistant",
+        "timestamp": "<time>"
+       },
+       {
+        "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nFollow-up: say ok.",
+        "role": "user",
+        "sourceMessageId": "<uuid>",
+        "timestamp": "<time>"
+       },
+       {
+        "content": "Conformance fake reply.",
+        "role": "assistant",
+        "timestamp": "<time>"
+       }
+      ],
+      "model": "fake-model",
+      "modelName": "custom-openai fake-model",
+      "ownerAgentId": "<hex>",
+      "prefixFingerprint": "<hex>"
+     },
+     "pinned": false,
+     "protection_level": null,
+     "room_visibility": null,
+     "status": "active",
+     "thread_id": null,
+     "title": "Hello, this is an E2E test.",
+     "token_count": 250,
+     "updated_at": "<time>",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "channel_id": "api",
+     "channel_type": "api",
+     "completed_at": null,
+     "context": {
+      "activeAgentId": "<hex>",
+      "currentTopic": "everyday",
+      "staticPrompt": {
+       "drift": {
+        "workspace-listing": "\nWORKSPACE: Root is <work>/workspace/users/<uuid>/workspaces/default/files\n\nIMPORTANT: When the user references \"this project\" or a project by name, resolve it to the FULL ABSOLUTE PATH and include that path explicitly in every worker task description. For example, if the user says \"audit this project (octipus)\", your task descriptions must say \"audit the project at <work>/workspace/users/<uuid>/workspaces/default/files/octipus\". Workers do NOT know which project the user means unless you tell them the exact path.\n\nWhen a repo is flagged \"(has AGENTS.md)\", tell the worker to read that repo's AGENTS.md first — it is the curated guide to the repo's structure and commands. For cross-repo work, name every repo involved and its path.\nThis listing is as of the start of this conversation; list the workspace directory for anything added since."
+       },
+       "generation": "",
+       "shape": "cd7c467d3020cdb5"
+      },
+      "toolGroups": {
+       "generation": "",
+       "ids": [
+        "filesystem",
+        "shell",
+        "skill-distill",
+        "vision",
+        "audio"
+       ]
+      }
+     },
+     "created_at": "<time>",
+     "flow_label": null,
+     "group_channel_id": null,
+     "id": "<uuid>",
+     "kind": "chat",
+     "message_count": 3,
+     "metadata": {},
+     "native_conversation": {
+      "acknowledged": {
+       "createdAt": "<time>",
+       "id": "<uuid>"
+      },
+      "generation": "",
+      "lane": "everyday",
+      "messages": [
+       {
+        "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nThe message looks like a \"communication\" task (confidence: 0.40); use that as the child role unless the request plainly says otherwise.\n\nReply with just the word \"ok\".",
+        "role": "user",
+        "sourceMessageId": "<uuid>",
+        "timestamp": "<time>"
+       },
+       {
+        "content": "Conformance fake reply.",
+        "role": "assistant",
+        "timestamp": "<time>"
+       }
+      ],
+      "model": "fake-model",
+      "modelName": "custom-openai fake-model",
+      "ownerAgentId": "<hex>",
+      "prefixFingerprint": "<hex>"
+     },
+     "pinned": false,
+     "protection_level": null,
+     "room_visibility": null,
+     "status": "active",
+     "thread_id": null,
+     "title": "Reply with just the word \"ok\".",
+     "token_count": 125,
+     "updated_at": "<time>",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "channel_id": "api",
+     "channel_type": "api",
+     "completed_at": null,
+     "context": {
+      "activeAgentId": "<hex>",
+      "currentTopic": "general"
+     },
+     "created_at": "<time>",
+     "flow_label": null,
+     "group_channel_id": null,
+     "id": "<uuid>",
+     "kind": "chat",
+     "message_count": 0,
+     "metadata": {},
+     "native_conversation": null,
+     "pinned": false,
+     "protection_level": null,
+     "room_visibility": null,
+     "status": "active",
+     "thread_id": null,
+     "title": null,
+     "token_count": 0,
+     "updated_at": "<time>",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "settings": {
+   "count": 10,
+   "sha": "1afac0c8eaaacb40"
+  },
+  "skill_permissions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_registry_installs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_selections": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_topic_assignments": {
+   "count": 53,
+   "sha": "57c7cbb9656abe9e"
+  },
+  "skills": {
+   "count": 23,
+   "sha": "76e74128c3b15d68"
+  },
+  "space_member_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "space_memory": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "spend_budgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "swarm_nodes": {
+   "count": 3,
+   "sha": "3c9d5866fecd44b7",
+   "rows": [
+    {
+     "brief_hash": "<redacted>",
+     "cache_hits": 0,
+     "collected_at": null,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "depth": 0,
+     "error": null,
+     "expert_id": null,
+     "fan_out_cap": 6,
+     "fan_out_used": 0,
+     "id": "<hex>",
+     "kind": "root",
+     "model": "fake-model",
+     "parent_node_id": null,
+     "planned": false,
+     "result": null,
+     "role": "general",
+     "root_session_id": "<uuid>",
+     "spawn_mode": "await",
+     "status": "completed",
+     "subtopic": null,
+     "task_brief_preview": "Follow-up: say ok.",
+     "token_cap": "<redacted>",
+     "tokens_used": "<redacted>",
+     "topic_path": "root",
+     "user_id": null,
+     "wall_clock_cap_ms": "<num>",
+     "workspace_id": null
+    },
+    {
+     "brief_hash": "<redacted>",
+     "cache_hits": 0,
+     "collected_at": null,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "depth": 0,
+     "error": null,
+     "expert_id": null,
+     "fan_out_cap": 6,
+     "fan_out_used": 0,
+     "id": "<hex>",
+     "kind": "root",
+     "model": "fake-model",
+     "parent_node_id": null,
+     "planned": false,
+     "result": null,
+     "role": "general",
+     "root_session_id": "<uuid>",
+     "spawn_mode": "await",
+     "status": "completed",
+     "subtopic": null,
+     "task_brief_preview": "Hello, this is an E2E test.",
+     "token_cap": "<redacted>",
+     "tokens_used": "<redacted>",
+     "topic_path": "root",
+     "user_id": null,
+     "wall_clock_cap_ms": "<num>",
+     "workspace_id": null
+    },
+    {
+     "brief_hash": "<redacted>",
+     "cache_hits": 0,
+     "collected_at": null,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "depth": 0,
+     "error": null,
+     "expert_id": null,
+     "fan_out_cap": 6,
+     "fan_out_used": 0,
+     "id": "<hex>",
+     "kind": "root",
+     "model": "fake-model",
+     "parent_node_id": null,
+     "planned": false,
+     "result": null,
+     "role": "general",
+     "root_session_id": "<uuid>",
+     "spawn_mode": "await",
+     "status": "completed",
+     "subtopic": null,
+     "task_brief_preview": "Reply with just the word \"ok\".",
+     "token_cap": "<redacted>",
+     "tokens_used": "<redacted>",
+     "topic_path": "root",
+     "user_id": null,
+     "wall_clock_cap_ms": "<num>",
+     "workspace_id": null
+    }
+   ]
+  },
+  "task_comments": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_lists": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_note_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_user_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tool_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "topics_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "trajectory_runs": {
+   "count": 3,
+   "sha": "ab84e6dcd16f0bd4",
+   "rows": [
+    {
+     "created_at": "<time>",
+     "ended_at": "<time>",
+     "id": "<uuid>",
+     "jsonl_line": 1,
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "outcome": "success",
+     "root_session_id": "<uuid>",
+     "started_at": "<time>",
+     "total_tokens": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "created_at": "<time>",
+     "ended_at": "<time>",
+     "id": "<uuid>",
+     "jsonl_line": 2,
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "outcome": "success",
+     "root_session_id": "<uuid>",
+     "started_at": "<time>",
+     "total_tokens": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "created_at": "<time>",
+     "ended_at": "<time>",
+     "id": "<uuid>",
+     "jsonl_line": 3,
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "outcome": "success",
+     "root_session_id": "<uuid>",
+     "started_at": "<time>",
+     "total_tokens": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "user_model_bindings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_quotas": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "users": {
+   "count": 1,
+   "sha": "34ef0498d94fa271"
+  },
+  "vault": {
+   "count": 2,
+   "sha": "8b13acaff32b9111",
+   "rows": [
+    {
+     "access_count": "0",
+     "allowed_agents": [],
+     "allowed_skills": [],
+     "created_at": "<time>",
+     "credential_type": "<redacted>",
+     "description": null,
+     "encrypted_value": "<redacted>",
+     "encryption_auth_tag": "<redacted>",
+     "encryption_iv": "<redacted>",
+     "expires_at": null,
+     "id": "<uuid>",
+     "is_active": false,
+     "key_version": 2,
+     "last_accessed_at": null,
+     "metadata": {},
+     "name": "e2e_test_key",
+     "scope": "user",
+     "tags": [],
+     "updated_at": "<time>",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "access_count": "4",
+     "allowed_agents": [],
+     "allowed_skills": [],
+     "created_at": "<time>",
+     "credential_type": "<redacted>",
+     "description": "Bootstrap custom-openai API key (auto-configured by setup)",
+     "encrypted_value": "<redacted>",
+     "encryption_auth_tag": "<redacted>",
+     "encryption_iv": "<redacted>",
+     "expires_at": null,
+     "id": "<uuid>",
+     "is_active": true,
+     "key_version": 2,
+     "last_accessed_at": "<time>",
+     "metadata": {},
+     "name": "custom-openai_api_key",
+     "scope": "system",
+     "tags": [
+      "bootstrap",
+      "custom-openai"
+     ],
+     "updated_at": "<time>",
+     "user_id": "system",
+     "workspace_id": null
+    }
+   ]
+  },
+  "verification_evidence": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_invites": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_repos": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspaces": {
+   "count": 1,
+   "sha": "ac1c9cdf2d71457a"
+  }
+ }
+}

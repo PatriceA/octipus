@@ -1,0 +1,166 @@
+# Conformance harness
+
+Black-box differential conformance for the Rust port (plan
+`docs/plans/rust-port-plan.md`, section 6, decision D4). The harness starts a
+backend against a throwaway Postgres and a deterministic fake model provider,
+runs every scenario through it, and records normalised HTTP request/response
+pairs, WebSocket streams, provider calls and a per-table DB snapshot per
+scenario. A recording of the Node backend is the baseline; any other backend
+(the Rust front, later the Rust backend) is recorded the same way and diffed
+against it.
+
+## Commands
+
+Run from `conformance/` after `npm install` here and in the repository root
+(the harness imports the root `scripts/e2e` suites and `src/test-helpers`, and
+`mcp-server/node_modules` for the MCP scenario). Docker must be available.
+
+| Command | What it does |
+|---|---|
+| `npm test` | Unit tests of the harness: fake provider (every dialect × stream mode × tool call), normalisation rules (each with a negative case), compare, coverage. |
+| `npm run lint` / `npm run typecheck` | Biome over `src/` and `test/`; `tsc --noEmit` with `tsconfig.json`. |
+| `npm run baseline` | Record the Node backend into `baseline/` (committed). |
+| `npm run record [-- dir]` | Record the target into `runs/<target>/` (or `dir`). |
+| `npm run compare [-- dir]` | Record the target into `runs/<target>/` (or use an existing `dir`) and diff it against `baseline/`. Exit 1 on any difference. |
+| `npm run coverage` | Coverage of `contract/*.json` by the baseline; writes `coverage.json`. |
+
+A full recording takes about two minutes. `runs/` (recordings, backend logs) is
+git-ignored; `baseline/` and `coverage.json` are committed.
+
+### Environment
+
+| Variable | Meaning |
+|---|---|
+| `CONFORMANCE_TARGET` | `node` (default) or any other name, e.g. `rust`. Names the output directory and the work dir. `baseline` refuses anything but `node`. |
+| `CONFORMANCE_START_CMD` | Shell command that starts the backend under test, run with the repository root as cwd. Required for targets other than `node`. It receives the backend environment (`API_PORT`, `API_HOST`, `DATABASE_URL`, `ENV_FILE`, `MASTER_KEY`, …) and must answer `GET /api/health/ready` on `API_PORT` within 180 s. For the Rust front this is a command that starts the Node backend on another port and the front on `API_PORT`. |
+| `CONFORMANCE_ONLY` | Comma-separated scenario names to run. Scenarios share state (the auth token, sessions), so a subset must include the scenarios it depends on (at least `auth`, `model-setup`). |
+| `CONFORMANCE_KEEP` | `1` keeps the temporary work dir (home, workspace, data) after the run. |
+| `CONFORMANCE_PG_IMAGE` | Postgres image, default `pgvector/pgvector:pg16`. |
+
+The backend runs with a fixed environment: `TZ=UTC`, `NODE_ENV=production`,
+fixed `MASTER_KEY`/`JWT_SECRET`/`SESSION_SECRET`, rate limits lifted, an empty
+`ENV_FILE`, and a `PATH` holding only `node` and the system directories, so
+agent CLIs installed on the workstation are not detected. Every provider URL
+points at the fake provider.
+
+### Database
+
+Each run starts a `pgvector/pgvector:pg16` container named
+`octipus-conformance-<target>-<pid>` with the label `octipus-conformance=1`, on
+tmpfs, initialised with `tests/integration/postgres-init.sql` (the backend
+connects as the non-superuser `octipus` role so RLS applies). It is removed in
+the run's `finally` and on SIGINT/SIGTERM; a run also removes every container
+with that label left behind by a killed run before it starts. Do not run two
+recordings at the same time.
+
+## Scenarios
+
+`src/scenarios.ts` lists them in run order; each gets its own recording file
+`NN-<name>.json` (`00-boot.json` is the state after startup).
+
+- The 27 suites of `scripts/e2e/tests/*.ts` run unchanged, in the order of
+  `scripts/e2e/index.ts`: every file in that directory maps to exactly one
+  scenario (`tools` runs both of its exports).
+- `model-setup` (conformance-owned) gives the bootstrap model row the
+  custom-provider metadata it needs, as `scripts/e2e/acceptance.ts` does.
+- `mcp-tools` (conformance-owned, `src/mcp-scenario.ts`) runs the standalone MCP
+  server's `createServer()` in-process against the backend and calls every
+  `octipus_list_*` / `octipus_get_*` tool without required arguments; its
+  backend traffic is recorded like any other. It runs before the agent flows,
+  whose concurrently created agents have no defined list order.
+- `swarm-flow` is `concurrent`: its children run in parallel, so uuids are not
+  numbered and WS frames and HTTP arrays are compared as sorted multisets.
+
+Provider scripts live in `scenarios/<name>.json` (`default.json` unless the
+scenario names another).
+
+### Not ported: `mcp-server/test`
+
+The plan names the `mcp-server/test` suite as a source. None of its files
+exercises the backend; each replaces it with a stub, so none is a backend
+conformance scenario. They test the MCP server itself and run against the Rust
+MCP binary in plan work package 2d.
+
+| File | Why it cannot be a backend scenario |
+|---|---|
+| `auth.test.mjs` | `AuthSession`/`OctiClient` against a stubbed `fetch`: token caching and login retry of the MCP client. |
+| `compact.test.mjs` | Compact toolset ranking, stdio server against a stub HTTP backend. |
+| `http.test.mjs` | The MCP HTTP/SSE bridge's own transport, auth and origin checks against a stub backend. |
+| `inline-ui.test.mjs` | A pure formatting helper. |
+| `media.test.mjs` | Media tools over stdio against a stub backend returning canned media. |
+| `retry-key.test.mjs` | Idempotency-key pass-through, register functions with an in-memory fake client. |
+| `skills.test.mjs` | Skill tool registration with a fake client. |
+| `stdio.test.mjs` | The stdio entry point and agent-bridge mode against a stub backend. |
+| `tool-deadline.test.mjs` | A pure timeout helper. |
+
+The backend side of the MCP surface is covered by the `mcp-tools` scenario.
+
+### Failing suite assertions in the Node baseline
+
+The baseline records the Node backend's behaviour, including suite assertions
+that fail against it. They are recorded, not hidden, and the runner prints the
+list after every recording. The Rust side must reproduce them until the suite
+or the backend is changed deliberately.
+
+| Recording | Test | Recorded result |
+|---|---|---|
+| `01-health` | GET /health/redis returns redis status | 401 (suite expects 200) |
+| `08-tools` | POST /tools/:toolId/tools/:toolName/execute runs filesystem.read_file | 400 |
+| `08-tools` | POST /tools/:toolId/tools/:toolName/execute works without args | 400 |
+| `15-experts` | GET /experts returns system experts | 404 |
+| `15-experts` | POST /experts creates a custom expert | 404 |
+| `16-skills` | DELETE /skills/:id rejects deleting system skills | no error returned |
+| `21-messaging` | GET /tools/messaging returns messaging tool | no `id` in the response |
+| `23-channels` | POST /channels/whatsapp/webhook accepts incoming payload | 404 |
+| `24-gateway` | GET /health/time returns server timezone | 401 |
+| `27-expert-routing-flow` | all 4 tests | `/expert` is an unknown command |
+| `28-expert-registry-parity` | all 4 tests | `/expert` is an unknown command |
+
+No scenario crashes and no provider request is unmatched.
+
+## Normalisation policy
+
+Every rule that decides which differences are noise lives in `RULES` in
+`src/normalize.ts`, each with the reason it exists, and each has a positive and
+a negative test in `test/harness.test.ts` (a test fails when a pattern is added
+without one). Nothing else masks values: `run.ts`, `compare.ts` and `db.ts` only
+call into `normalize.ts`.
+
+A rule may be added only for a value that is provably volatile: an id, a clock,
+a secret, a run-specific path or port, or a race inside the backend whose
+outcome depends on scheduling (named with its source location). A rule is never
+added to make a Rust-side difference go away; such a difference is a bug or an
+accepted deviation recorded in the plan.
+
+Races currently normalised, all only after a concurrent scenario has run:
+`vault.access_count` (unlocked read-modify-write) and
+`sessions.context.activeAgentId` / `currentTopic` (last concurrent spawn wins).
+The `session.stats` gateway event is dropped everywhere: it is published after
+the turn without ordering against the client's next step, and its numbers are
+compared through the cost log in the DB snapshot.
+
+## Fake provider
+
+`src/fake-provider.ts` serves the OpenAI-compatible (`/v1/chat/completions`,
+`/v1/embeddings`, `/v1/models`), Anthropic (`/v1/messages`) and Ollama
+(`/api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings`, `/api/tags`,
+`/api/show`, `/api/version`) dialects, JSON and streaming (SSE / NDJSON), with
+scripted text and tool calls. Embeddings are the backend's own deterministic
+`src/test-helpers/fake-embedding.ts`. A chat request no rule matches is answered
+500, logged to stderr and recorded under `unmatched`; the runner lists the
+scenario as failing.
+
+## Coverage
+
+`npm run coverage` matches the baseline against `contract/openapi.json` (method
++ path template), `contract/ws-messages.schema.json` (`x-messages`, client →
+server types sent and server → client types received) and
+`contract/mcp-tools.json` (tools called by `mcp-tools`), plus each scenario's
+`covers` list, and writes `coverage.json`.
+
+The Phase 0 gate is a ratchet: every item covered in the committed
+`coverage.json` must stay covered, otherwise the command exits 1 and leaves the
+file unchanged. Commit the updated file whenever coverage grows. 100 % coverage
+is a later-phase target (plan section 6: every operation, message type and tool
+has a scenario); `npm run coverage -- --strict` already exits 1 on any
+uncovered item. Current numbers are in `coverage.json`.

@@ -1,0 +1,978 @@
+{
+ "crash": null,
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/models",
+   "request": null,
+   "response": {
+    "models": [
+     {
+      "apiKeyRef": "<redacted>",
+      "contextWindow": 128000,
+      "costPerInputToken": "<redacted>",
+      "costPerOutputToken": "<redacted>",
+      "defaultMaxTokens": 16384,
+      "endpoint": "<provider>/v1",
+      "id": "<uuid:1>",
+      "isDefault": true,
+      "isEnabled": true,
+      "maxTokens": 16384,
+      "metadata": {
+       "customProvider": {
+        "auth": {
+         "type": "bearer"
+        },
+        "pathOverride": "/chat/completions"
+       }
+      },
+      "modelId": "fake-model",
+      "name": "custom-openai fake-model",
+      "priority": 0,
+      "provider": "custom-openai",
+      "providerControls": {
+       "cachePolicy": true,
+       "cachedContent": false,
+       "reasoning": false,
+       "strictTools": false,
+       "thinkingBudget": false
+      },
+      "supportsStreaming": true,
+      "supportsTools": true,
+      "supportsVision": false,
+      "topics": [
+       "build",
+       "everyday",
+       "verify",
+       "research",
+       "background"
+      ]
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/models/health",
+   "request": null,
+   "response": {
+    "circuitBreakers": [],
+    "overall": "degraded",
+    "providers": [],
+    "rateLimits": [],
+    "services": [
+     {
+      "lastChecked": "<ts>",
+      "message": "HTTP 404",
+      "service": "litellm",
+      "status": "unhealthy"
+     },
+     {
+      "lastChecked": "<ts>",
+      "latency": "<num>",
+      "service": "ollama",
+      "status": "healthy"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/models/cli/status",
+   "request": null,
+   "response": {
+    "tools": [
+     {
+      "adapter": "Claude Code",
+      "available": false,
+      "billingInfo": {
+       "billingMode": "mixed",
+       "modelFlagDocUrl": "https://code.claude.com/docs/en/cli-reference",
+       "modelsDocUrl": "https://docs.anthropic.com/en/docs/about-claude/models/overview",
+       "planNote": "Claude Pro / Max / Team / Enterprise, or Console (API) auth",
+       "pricingDocUrl": "https://www.anthropic.com/pricing",
+       "vendor": "Anthropic",
+       "warning": "Subscription vs. metered-API spillover is vendor-controlled and changes. Consult your Anthropic account for what counts toward your plan."
+      },
+      "capabilities": "Octipus tools via scoped MCP · visible plans and feedback · streamed activity. Guidance arrives with the next Octipus tool response. Late guidance can use a bounded follow-up turn. Octipus tool approvals use this session; vendor-native controls vary.",
+      "modelFlag": "--model",
+      "modelPatterns": [
+       "cli/claude",
+       "cli/claude-code"
+      ],
+      "modelProvider": "anthropic",
+      "name": "Claude Code",
+      "quota": {
+       "exhausted": false,
+       "hasQuota": true,
+       "provider": "claude-code"
+      },
+      "quotaProvider": "claude-code"
+     },
+     {
+      "adapter": "Antigravity",
+      "available": false,
+      "billingInfo": {
+       "billingMode": "mixed",
+       "modelFlagDocUrl": "https://antigravity.google/docs/cli",
+       "modelsDocUrl": "https://ai.google.dev/gemini-api/docs/models",
+       "planNote": "Google account via `agy` (antigravity) auth in ~/.gemini — same backend as Gemini CLI",
+       "pricingDocUrl": "https://ai.google.dev/pricing",
+       "vendor": "Google",
+       "warning": "Uses the existing Antigravity login and its own model catalog. Managed runs use only Octipus tools; native tools, plugins and agent spawning are excluded. Vendor credits and model availability apply."
+      },
+      "capabilities": "Octipus tools via scoped MCP · visible plans and feedback · streamed activity. Guidance arrives with the next Octipus tool response. Late guidance can use a bounded follow-up turn. All actions use this session’s Octipus permissions; vendor-native tools are disabled.",
+      "modelFlag": "--model",
+      "modelPatterns": [
+       "cli/antigravity",
+       "cli/agy",
+       "cli/gemini",
+       "cli/gemini-cli"
+      ],
+      "modelProvider": "google",
+      "models": [],
+      "name": "Antigravity",
+      "quota": {
+       "exhausted": false,
+       "hasQuota": true,
+       "provider": "antigravity"
+      },
+      "quotaProvider": "antigravity"
+     },
+     {
+      "adapter": "Codex CLI",
+      "available": false,
+      "billingInfo": {
+       "billingMode": "mixed",
+       "modelFlagDocUrl": "https://developers.openai.com/codex/cli/features",
+       "modelsDocUrl": "https://platform.openai.com/docs/models",
+       "planNote": "ChatGPT Plus / Pro / Business / Edu / Enterprise (subscription), or OPENAI_API_KEY (usage-based)",
+       "pricingDocUrl": "https://openai.com/api/pricing/",
+       "vendor": "OpenAI",
+       "warning": "Plan entitlements (incl. Fast mode) are vendor-controlled. ChatGPT-account auth and API-key auth bill differently."
+      },
+      "capabilities": "Octipus tools via scoped MCP · visible plans and feedback · streamed activity. Guidance arrives with the next Octipus tool response. Late guidance can use a bounded follow-up turn. Octipus tool approvals use this session; vendor-native controls vary.",
+      "modelFlag": "-m",
+      "modelPatterns": [
+       "cli/codex",
+       "cli/codex-cli"
+      ],
+      "modelProvider": "openai",
+      "name": "Codex CLI",
+      "quota": {
+       "exhausted": false,
+       "hasQuota": true,
+       "provider": "codex-cli"
+      },
+      "quotaProvider": "codex-cli"
+     },
+     {
+      "adapter": "Mistral Vibe",
+      "available": false,
+      "billingInfo": {
+       "billingMode": "mixed",
+       "modelFlagDocUrl": "https://docs.mistral.ai/",
+       "modelsDocUrl": "https://docs.mistral.ai/getting-started/models/models_overview/",
+       "planNote": "Le Chat Pro / Team (account login via console.mistral.ai — covers Vibe CLI usage), or a metered MISTRAL_API_KEY",
+       "pricingDocUrl": "https://mistral.ai/pricing",
+       "vendor": "Mistral AI",
+       "warning": "vibe manages its own auth and model selection in ~/.vibe: log in to a Mistral account (subscription, browser auth) or set an API key via `vibe --setup`. Octipus stores no credential for it; subscription vs. metered split is vendor-controlled."
+      },
+      "capabilities": "Octipus tools via scoped MCP · visible plans and feedback · activity reported at completion. Guidance arrives with the next Octipus tool response. Late guidance is reported with the result and needs another message. Octipus tool approvals use this session; vendor-native controls vary. Not available in shared spaces or on personal models: it has no mode in which its own tools stay behind Octipus's permission checks.",
+      "modelFlag": "",
+      "modelPatterns": [
+       "cli/vibe",
+       "cli/mistral-vibe"
+      ],
+      "modelProvider": "mistral",
+      "name": "Mistral Vibe",
+      "quota": {
+       "exhausted": false,
+       "hasQuota": true,
+       "provider": "mistral-vibe"
+      },
+      "quotaProvider": "mistral-vibe"
+     },
+     {
+      "adapter": "Muse Code",
+      "available": false,
+      "billingInfo": {
+       "billingMode": "mixed",
+       "modelFlagDocUrl": "https://dev.meta.ai",
+       "modelsDocUrl": "https://dev.meta.ai",
+       "planNote": "Muse Code subscription via `muse login` (Meta account), or a metered META_API_KEY, which takes priority over the login",
+       "pricingDocUrl": "https://accountscenter.meta.com/muse_code/",
+       "vendor": "Meta",
+       "warning": "muse keeps one login per OS account in ~/.config/muse: on a multi-user install every user's runs use that login. Octipus passes META_API_KEY only when \"Pass server API keys\" is on; subscription allowance vs. metered API is vendor-controlled."
+      },
+      "capabilities": "Octipus tools via scoped MCP · visible plans and feedback · streamed activity. Guidance arrives with the next Octipus tool response. Late guidance can use a bounded follow-up turn. All actions use this session’s Octipus permissions; vendor-native tools are disabled. Not available in shared spaces or on personal models: it keeps one login and its session logs in the server account's ~/.config/muse and ~/.local/share/muse, which Octipus cannot yet separate per member or per credential.",
+      "modelFlag": "--model",
+      "modelPatterns": [
+       "cli/muse"
+      ],
+      "modelProvider": "meta",
+      "models": [],
+      "name": "Muse Code",
+      "quota": {
+       "exhausted": false,
+       "hasQuota": true,
+       "provider": "muse-code"
+      },
+      "quotaProvider": "muse-code"
+     },
+     {
+      "adapter": "Claude Code",
+      "available": false,
+      "billingInfo": {
+       "billingMode": "mixed",
+       "modelFlagDocUrl": "https://docs.z.ai/scenario-example/develop-tools/claude",
+       "modelsDocUrl": "https://docs.z.ai/guides/llm/glm-4.6",
+       "planNote": "GLM Coding Plan or pay-per-token API key",
+       "pricingDocUrl": "https://z.ai/model-api",
+       "vendor": "z.ai (Zhipu)",
+       "warning": "Runs the Claude Code binary against z.ai’s Anthropic-compatible endpoint. Requires the `claude` CLI installed and a z.ai key (ZAI_API_KEY / zai_api_key). Pick the GLM model via ZAI_CLI_MODEL."
+      },
+      "capabilities": "Octipus tools via scoped MCP · visible plans and feedback · streamed activity. Guidance arrives with the next Octipus tool response. Late guidance can use a bounded follow-up turn. Octipus tool approvals use this session; vendor-native controls vary.",
+      "modelFlag": "ANTHROPIC_MODEL (env)",
+      "modelPatterns": [
+       "cli/glm",
+       "cli/glm-code",
+       "cli/zai"
+      ],
+      "modelProvider": "zai",
+      "models": [],
+      "name": "Claude Code (z.ai GLM)",
+      "quota": {
+       "exhausted": false,
+       "hasQuota": true,
+       "provider": "zai-cli"
+      },
+      "quotaProvider": "zai-cli"
+     },
+     {
+      "adapter": "Claude Code",
+      "available": false,
+      "billingInfo": {
+       "billingMode": "mixed",
+       "modelFlagDocUrl": "https://platform.kimi.ai/docs/api/overview",
+       "modelsDocUrl": "https://platform.kimi.ai/docs/models",
+       "planNote": "Kimi Code plan or pay-per-token Moonshot API key",
+       "pricingDocUrl": "https://platform.moonshot.ai/",
+       "vendor": "Moonshot (Kimi)",
+       "warning": "Runs the Claude Code binary against Moonshot’s Anthropic-compatible endpoint. Requires the `claude` CLI installed and a Kimi Code key (KIMI_API_KEY / kimi_api_key; legacy Moonshot key bindings remain accepted). Choose an account model in Models. Explicit MOONSHOT_ANTHROPIC_BASE_URL overrides are preserved. Note: Moonshot rescales temperature (×0.6)."
+      },
+      "capabilities": "Octipus tools via scoped MCP · visible plans and feedback · streamed activity. Guidance arrives with the next Octipus tool response. Late guidance can use a bounded follow-up turn. Octipus tool approvals use this session; vendor-native controls vary.",
+      "modelFlag": "ANTHROPIC_MODEL (env)",
+      "modelPatterns": [
+       "cli/kimi",
+       "cli/kimi-code",
+       "cli/moonshot"
+      ],
+      "modelProvider": "moonshot",
+      "models": [],
+      "name": "Claude Code (Moonshot Kimi)",
+      "quota": {
+       "exhausted": false,
+       "hasQuota": true,
+       "provider": "moonshot-cli"
+      },
+      "quotaProvider": "moonshot-cli"
+     },
+     {
+      "adapter": "Grok Build",
+      "available": false,
+      "billingInfo": {
+       "billingMode": "mixed",
+       "modelFlagDocUrl": "https://docs.x.ai/build/cli/headless-scripting",
+       "modelsDocUrl": "https://docs.x.ai/build/cli/reference",
+       "planNote": "Existing Grok Build login, or an explicitly enabled XAI_API_KEY",
+       "pricingDocUrl": "https://x.ai/grok",
+       "vendor": "xAI",
+       "warning": "Run grok login as the Octipus OS account. Managed runs use Octipus tools, not vendor-native tools or workstation MCP servers. Agent use only; billing and model availability are controlled by xAI."
+      },
+      "capabilities": "Octipus tools via scoped MCP · visible plans and feedback · streamed activity. Guidance arrives with the next Octipus tool response. Late guidance can use a bounded follow-up turn. All actions use this session’s Octipus permissions; vendor-native tools are disabled.",
+      "modelFlag": "--model",
+      "modelPatterns": [
+       "cli/grok-build",
+       "cli/grok"
+      ],
+      "modelProvider": "grok",
+      "models": [],
+      "name": "Grok Build",
+      "quota": {
+       "exhausted": false,
+       "hasQuota": true,
+       "provider": "grok-build"
+      },
+      "quotaProvider": "grok-build"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/models/usage",
+   "request": null,
+   "response": {
+    "byModel": [],
+    "stats": {
+     "cacheCreationTokens": 0,
+     "cacheReadTokens": 0,
+     "estimatedCacheSavings": 0,
+     "estimatedCost": 0,
+     "reportedCost": 0,
+     "requestCount": 0,
+     "totalCost": 0,
+     "totalInputTokens": 0,
+     "totalOutputTokens": 0,
+     "unknownCostRequests": 0,
+     "unknownUsageRequests": 0
+    }
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/models/providers/ollama/models",
+   "request": null,
+   "response": {
+    "models": [
+     {
+      "modifiedAt": "<time>",
+      "name": "fake-model",
+      "size": 1
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/models/providers/litellm/models",
+   "request": null,
+   "response": {
+    "error": "LiteLLM unreachable (404)"
+   },
+   "status": 200
+  }
+ ],
+ "provider": [],
+ "scenario": "models",
+ "tests": [
+  {
+   "error": null,
+   "name": "GET /models returns model list",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /models/health returns health status",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /models/cli/status returns CLI tools status",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /models/usage returns user usage stats",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /models/providers/ollama/models lists ollama models",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /models/providers/litellm/models lists litellm models",
+   "passed": true
+  }
+ ],
+ "unmatched": [],
+ "ws": [],
+ "db": {
+  "agent_approvals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agent_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "api_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_agent_refresh": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_snapshots": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_sources": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_exports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_share_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_transforms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_versions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_widgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "audit_log": {
+   "count": 6,
+   "sha": "a2f9dbc89044dcab"
+  },
+  "background_jobs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "capabilities": {
+   "count": 42,
+   "sha": "e4fc4959bc871fc9"
+  },
+  "case_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_deliveries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_identities": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_link_codes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cleanup_audit_log": {
+   "count": 1,
+   "sha": "17ffa16eedead0cf"
+  },
+  "compaction_entries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_activations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_admission_mutex": {
+   "count": 1,
+   "sha": "425341e2863ac4fa"
+  },
+  "companion_claim_mutex": {
+   "count": 1,
+   "sha": "9da8faab72ddb588"
+  },
+  "companion_claims": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_goals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_incidents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_instructions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_reports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_session_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_settings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_stage_reservations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_wakes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "conformance_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "contacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_hooks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_turns": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cost_log": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "docker_project_owners": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "documents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_channel_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_handled": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_snoozes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_triage_labels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "embeddings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "eval_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "federation_instances": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "file_leases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "form_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_rooms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "heartbeat_checks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hidden_skills": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_executions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_thread_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hooks": {
+   "count": 1,
+   "sha": "d71ccb67c4954c9d"
+  },
+  "impersonation_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "index_backlog": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "inline_ui_blocks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "knowledge_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_accounts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_raw": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "memories": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "model_config": {
+   "count": 1,
+   "sha": "9ce3cfd855c050ec"
+  },
+  "monitors": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_edit_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_revisions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notification_destinations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notifications": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_sso_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "organizations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "permission_requests": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_checkpoints": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_edges": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_templates": {
+   "count": 3,
+   "sha": "f7a30db79cc3051c"
+  },
+  "pipelines": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plan_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_listing_pins": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_marketplace_keys": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_packages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_registry_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_revocations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store_usage": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_update_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "profiles": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "push_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "record_types": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "records": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "recurring_tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "remote_spaces": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "retention_policies": {
+   "count": 6,
+   "sha": "554f15878102e07b"
+  },
+  "roles": {
+   "count": 16,
+   "sha": "0ca31626a4a718fe"
+  },
+  "room_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_modes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_reads": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "run_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folder_files": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folders": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "settings": {
+   "count": 9,
+   "sha": "cd844b0ecdd7e017"
+  },
+  "skill_permissions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_registry_installs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_selections": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_topic_assignments": {
+   "count": 53,
+   "sha": "57c7cbb9656abe9e"
+  },
+  "skills": {
+   "count": 23,
+   "sha": "b5eb26997cbae1fe"
+  },
+  "space_member_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "space_memory": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "spend_budgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "swarm_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_comments": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_lists": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_note_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_user_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tool_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "topics_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "trajectory_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_model_bindings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_quotas": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "users": {
+   "count": 1,
+   "sha": "34ef0498d94fa271"
+  },
+  "vault": {
+   "count": 1,
+   "sha": "241e2f0a52978907"
+  },
+  "verification_evidence": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_invites": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_repos": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspaces": {
+   "count": 1,
+   "sha": "ac1c9cdf2d71457a"
+  }
+ }
+}

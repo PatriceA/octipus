@@ -1,0 +1,85 @@
+/**
+ * Scenario index. A scenario is an ordered step of one recorded run: it runs
+ * suite code against the backend under test and gets its own record file and
+ * DB snapshot. Besides one conformance-owned setup step, the 27 black-box suites from scripts/e2e/tests are reused
+ * unchanged (decision D4), plus `mcp-tools` (src/mcp-scenario.ts), in the order scripts/e2e/index.ts runs them — they
+ * share state through scripts/e2e/fixtures.ts (auth token, session ids), so
+ * order matters.
+ *
+ * `script` names a provider script in conformance/scenarios/<script>.json
+ * (default: `default`). `covers` lists contract operations the scenario
+ * exercises beyond what its recorded traffic shows (used by `npm run coverage`).
+ * `concurrent` marks scenarios whose agents run in parallel (order-free WS comparison).
+ *
+ * Modules are imported lazily: scripts/e2e/fixtures.ts reads API_URL at load.
+ */
+import type { APIClient } from '../../scripts/e2e/client.ts';
+import type { TestRunner } from '../../scripts/e2e/runner.ts';
+
+export type Suite = (runner: TestRunner, client: APIClient) => Promise<void>;
+
+export interface Scenario {
+  name: string;
+  load: () => Promise<Suite[]>;
+  script?: string;
+  covers?: string[];
+  /** Runs agents in parallel: ids are unnumbered and WS frames compared order-free (see run.ts). */
+  concurrent?: boolean;
+}
+
+/**
+ * Conformance-owned setup: give the bootstrap model row the custom-provider
+ * metadata it needs to be callable (same PATCH as scripts/e2e/acceptance.ts).
+ * Runs right after `auth`, which creates the first (admin) user.
+ */
+const modelSetup: Suite = async (runner, client) => {
+  await runner.test('PATCH bootstrap model with custom-provider metadata', async () => {
+    const { status, data } = await client.request('PATCH', `/models/${encodeURIComponent('custom-openai fake-model')}`, {
+      supportsTools: true, supportsStreaming: true, contextWindow: 128000,
+      metadata: { customProvider: { auth: { type: 'bearer' }, pathOverride: '/chat/completions' } },
+    });
+    if (status !== 200) throw new Error(`PATCH model: ${status} ${JSON.stringify(data)}`);
+  });
+};
+
+const e2e = (file: string, ...fns: string[]) => async (): Promise<Suite[]> => {
+  const mod = (await import(`../../scripts/e2e/tests/${file}.ts`)) as Record<string, Suite>;
+  return fns.map((fn) => {
+    if (typeof mod[fn] !== 'function') throw new Error(`scripts/e2e/tests/${file}.ts has no export ${fn}`);
+    return mod[fn];
+  });
+};
+
+export const SCENARIOS: Scenario[] = [
+  { name: 'health', load: e2e('health', 'testHealth') },
+  { name: 'auth', load: e2e('auth', 'testAuth') },
+  { name: 'model-setup', load: async () => [modelSetup] },
+  { name: 'models', load: e2e('models', 'testModels') },
+  { name: 'vault', load: e2e('vault', 'testVault') },
+  { name: 'sessions', load: e2e('sessions', 'testSessions') },
+  { name: 'agents', load: e2e('agents', 'testAgents') },
+  { name: 'tools', load: e2e('tools', 'testTools', 'testToolExecution') },
+  { name: 'mcp', load: e2e('mcp', 'testMCP') },
+  { name: 'pipelines', load: e2e('pipelines', 'testPipelines') },
+  { name: 'notifications', load: e2e('notifications', 'testNotifications') },
+  { name: 'hooks', load: e2e('hooks', 'testHooks') },
+  { name: 'settings', load: e2e('settings', 'testSettings') },
+  { name: 'audit', load: e2e('audit', 'testAudit') },
+  { name: 'experts', load: e2e('experts', 'testExperts') },
+  { name: 'skills', load: e2e('skills', 'testSkills') },
+  { name: 'recurring-tasks', load: e2e('recurring-tasks', 'testRecurringTasks') },
+  { name: 'chat', load: e2e('chat', 'testChat') },
+  { name: 'documents', load: e2e('documents', 'testDocuments') },
+  { name: 'browser-ext', load: e2e('browser-ext', 'testBrowserExt') },
+  { name: 'messaging', load: e2e('messaging', 'testMessaging') },
+  { name: 'knowledge', load: e2e('knowledge', 'testKnowledge') },
+  { name: 'channels', load: e2e('channels', 'testChannels') },
+  { name: 'gateway', load: e2e('gateway', 'testGateway') },
+  { name: 'gateway-ws', load: e2e('gateway-ws', 'testGatewayWS') },
+  // Conformance-owned: the MCP server's read tools against the backend (src/mcp-scenario.ts). Before the agent flows:
+  // their children are created concurrently, tie on created_at and so have no defined order in the lists read here.
+  { name: 'mcp-tools', load: async () => [(await import('./mcp-scenario.ts')).testMcpTools] },
+  { name: 'expert-routing-flow', load: e2e('expert-routing-flow', 'testExpertRoutingFlow') },
+  { name: 'expert-registry-parity', load: e2e('expert-registry-parity', 'testExpertRegistryParity') },
+  { name: 'swarm-flow', load: e2e('swarm-flow', 'testSwarmFlow'), script: 'swarm-flow', concurrent: true },
+];

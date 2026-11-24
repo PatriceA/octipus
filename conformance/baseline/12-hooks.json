@@ -1,0 +1,1672 @@
+{
+ "crash": null,
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/hooks",
+   "request": null,
+   "response": {
+    "hooks": [
+     {
+      "action": "spawn_agent",
+      "actionConfig": {
+       "agentPrompt": "Prepare my daily briefing for today. Use only what tools actually return; skip any section whose integration is not connected, and say so in one line instead of inventing content.\n\n0. While I was away: a \"While you were away\" block precedes this message with what finished, failed or is waiting on me since yesterday. Lead with it — approvals and failures first — and do not re-query what it already lists.\n1. To-dos: list_tasks with view \"next\" — it returns active tasks already ranked (in progress, overdue, due today, high priority, new from email/research, due this week, backlog, then waiting on other tasks) with a reason each. Show the top items in that order with their reasons; do not re-sort them, and leave the waiting ones out unless nothing else is left.\n2. Calendar: if a calendar tool is available, today's events with times; flag conflicts and anything without an agenda.\n3. Inbox: if a mail tool is available, unread mail since yesterday — the ones that need a reply or a decision, grouped by sender. Do not summarize newsletters.\n4. Code: if GitHub is available, my open pull requests (review state, failing checks) and issues assigned to me.\n5. Notifications: anything unread that needs me.\n\nFinish with \"Next three\": the three actions I should take first today, one line each, with the reason. Keep the whole briefing scannable — bullets, not paragraphs.",
+       "awayDigestHours": 24,
+       "notifyRoot": true,
+       "orchestrated": true
+      },
+      "conditions": [],
+      "cooldownMs": "<num>",
+      "createdAt": "<time>",
+      "description": "Weekday-morning digest: to-dos, calendar, inbox, code, notifications — and the three things to do first.",
+      "executionCount": 0,
+      "id": "<uuid:1>",
+      "invalidTargets": [],
+      "isEnabled": true,
+      "lastError": null,
+      "lastExecutedAt": null,
+      "maxExecutions": null,
+      "metadata": {},
+      "name": "Daily Briefing",
+      "nextRunAt": "<time>",
+      "priority": 0,
+      "sessionId": null,
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 8 * * 1-5",
+       "timezone": "UTC"
+      },
+      "updatedAt": "<time>",
+      "userId": "<uuid:2>",
+      "workspaceId": null
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/hooks/suggestions",
+   "request": null,
+   "response": {
+    "suggestions": [
+     {
+      "action": "spawn_agent",
+      "actionConfig": {
+       "agentPrompt": "Prepare my daily standup summary. Check the workspace and git:\n1. What I worked on yesterday — list recent git commits from the last 24 hours\n2. What I'm working on today — check any in-progress branches or uncommitted changes\n3. Any blockers — failing tests, build errors, or unresolved merge conflicts\n4. Check git status for any uncommitted work\n\nFormat as a standup-ready summary I can paste directly.",
+       "notifyRoot": true,
+       "orchestrated": true
+      },
+      "category": "developer",
+      "description": "Morning standup prep: git activity, open PRs, recent commits, and blockers",
+      "id": "dev-daily-standup",
+      "integration": "system",
+      "name": "Dev Standup Prep",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "45 8 * * 1-5"
+      }
+     },
+     {
+      "action": "spawn_agent",
+      "actionConfig": {
+       "agentPrompt": "Check for code review tasks:\n1. List any open pull requests in the workspace repositories using git/github tools\n2. For each PR: show title, author, files changed, and a brief summary of what it does\n3. Flag any PRs that have been open for more than 2 days\n4. Check if any of my PRs have new comments or review feedback\n\nPrioritize by age — oldest PRs first.",
+       "notifyRoot": true,
+       "orchestrated": true
+      },
+      "category": "developer",
+      "description": "Check for open PRs waiting for review and summarize changes",
+      "id": "dev-code-review",
+      "integration": "system",
+      "name": "Code Review Check",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 10,14 * * 1-5"
+      }
+     },
+     {
+      "action": "spawn_agent",
+      "actionConfig": {
+       "agentPrompt": "Run a dependency audit on the workspace:\n1. Check for outdated packages (npm outdated, pip list --outdated, etc.)\n2. Check for known security vulnerabilities (npm audit, etc.)\n3. Summarize: total packages, outdated count, critical vulnerabilities\n4. Recommend which updates are safe to apply (patch/minor) vs risky (major)\n\nDon't apply any updates — just report findings.",
+       "notifyRoot": true,
+       "orchestrated": true
+      },
+      "category": "developer",
+      "description": "Check for outdated dependencies, security vulnerabilities, and updates",
+      "id": "dev-dependency-check",
+      "integration": "system",
+      "name": "Weekly Dependency Audit",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 10 * * 1"
+      }
+     },
+     {
+      "action": "spawn_agent",
+      "actionConfig": {
+       "agentPrompt": "Run a quick server health check:\n1. Check disk usage (df -h) — alert if any partition is over 85%\n2. Check memory usage (free -h) — alert if available memory is under 1GB\n3. Check running Docker containers (docker ps) — note any that are restarting or unhealthy\n4. Check system load average\n\nOnly report problems. If everything is healthy, just say \"All systems healthy\" with a one-line summary.",
+       "notifyRoot": true,
+       "orchestrated": true
+      },
+      "category": "monitoring",
+      "description": "Hourly check of system resources, disk usage, running services",
+      "id": "server-health-check",
+      "integration": "system",
+      "name": "Server Health Check",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 * * * *"
+      }
+     },
+     {
+      "action": "spawn_agent",
+      "actionConfig": {
+       "agentPrompt": "Check Docker resource usage and recommend cleanup:\n1. List stopped containers (docker ps -a --filter status=exited)\n2. List dangling images (docker images -f dangling=true)\n3. Check volume usage (docker system df)\n4. Show total disk space used by Docker\n\nReport what can be cleaned up and how much space it would free. Don't run docker prune without confirmation.",
+       "notifyRoot": true,
+       "orchestrated": true
+      },
+      "category": "monitoring",
+      "description": "Clean up unused Docker images, volumes, and stopped containers",
+      "id": "docker-cleanup",
+      "integration": "system",
+      "name": "Weekly Docker Cleanup",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 3 * * 0"
+      }
+     },
+     {
+      "action": "spawn_agent",
+      "actionConfig": {
+       "agentPrompt": "Check Octipus backend log for recent errors:\n1. Read the last 200 lines of ~/.octipus/backend.log\n2. Filter for ERROR and WARN entries from the last 15 minutes\n3. Group errors by type/source\n4. If there are repeated errors, identify the pattern\n\nOnly notify if there are actual errors. Skip routine info messages.",
+       "notifyRoot": true,
+       "orchestrated": true
+      },
+      "category": "monitoring",
+      "description": "Check application logs every 15 minutes for errors and warnings",
+      "id": "log-monitor",
+      "integration": "system",
+      "name": "Log Error Monitor",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "*/15 * * * *"
+      }
+     },
+     {
+      "action": "spawn_agent",
+      "actionConfig": {
+       "agentPrompt": "Research and compile a weekly tech digest:\n1. Search the web for the top AI and technology news from this week\n2. Focus on: new model releases, framework updates, notable open source projects, industry trends\n3. For each item: one-paragraph summary with why it matters\n4. Include links to sources\n\nAim for 5-7 items. Quality over quantity — skip minor updates and marketing announcements.",
+       "notifyRoot": true,
+       "orchestrated": true
+      },
+      "category": "productivity",
+      "description": "Friday afternoon research digest — top AI and tech developments of the week",
+      "id": "research-digest",
+      "integration": "any",
+      "name": "Weekly AI/Tech Research",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 15 * * 5"
+      }
+     },
+     {
+      "action": "spawn_agent",
+      "actionConfig": {
+       "agentPrompt": "Perform knowledge base maintenance:\n1. Run cleanup_knowledge with dry_run=true first to preview\n2. If there are entries to clean up, run it for real with max_age_days=30 and min_content_length=50\n3. Report what was removed: orphaned documents, stale agent outputs, short entries, duplicates\n4. Show knowledge base stats after cleanup",
+       "notifyRoot": true,
+       "orchestrated": true
+      },
+      "category": "productivity",
+      "description": "Clean up the knowledge base: remove orphaned entries, stale outputs, duplicates",
+      "id": "knowledge-maintenance",
+      "integration": "system",
+      "name": "Weekly Knowledge Base Cleanup",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 2 * * 6"
+      }
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/hooks",
+   "request": {
+    "action": "spawn_agent",
+    "actionConfig": {
+     "agentPrompt": "Test prompt",
+     "orchestrated": true
+    },
+    "description": "Created by e2e test suite",
+    "isEnabled": false,
+    "name": "E2E Test Hook",
+    "trigger": "webhook",
+    "triggerConfig": {
+     "webhookPath": "e2e-test"
+    }
+   },
+   "response": {
+    "action": "spawn_agent",
+    "actionConfig": {
+     "agentPrompt": "Test prompt",
+     "orchestrated": true
+    },
+    "conditions": [],
+    "cooldownMs": "<num>",
+    "createdAt": "<time>",
+    "description": "Created by e2e test suite",
+    "executionCount": 0,
+    "id": "<uuid:3>",
+    "isEnabled": false,
+    "lastError": null,
+    "lastExecutedAt": null,
+    "maxExecutions": null,
+    "metadata": {},
+    "name": "E2E Test Hook",
+    "nextRunAt": null,
+    "priority": 0,
+    "sessionId": null,
+    "trigger": "webhook",
+    "triggerConfig": {
+     "webhookPath": "e2e-test"
+    },
+    "updatedAt": "<time>",
+    "userId": "<uuid:2>",
+    "workspaceId": null
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/hooks/<uuid:3>",
+   "request": null,
+   "response": {
+    "action": "spawn_agent",
+    "actionConfig": {
+     "agentPrompt": "Test prompt",
+     "orchestrated": true
+    },
+    "conditions": [],
+    "cooldownMs": "<num>",
+    "createdAt": "<time>",
+    "description": "Created by e2e test suite",
+    "executionCount": 0,
+    "id": "<uuid:3>",
+    "invalidTargets": [],
+    "isEnabled": false,
+    "lastError": null,
+    "lastExecutedAt": null,
+    "maxExecutions": null,
+    "metadata": {},
+    "name": "E2E Test Hook",
+    "nextRunAt": null,
+    "priority": 0,
+    "sessionId": null,
+    "trigger": "webhook",
+    "triggerConfig": {
+     "webhookPath": "e2e-test"
+    },
+    "updatedAt": "<time>",
+    "userId": "<uuid:2>",
+    "workspaceId": null
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PATCH",
+   "path": "/api/hooks/<uuid:3>",
+   "request": {
+    "actionConfig": {
+     "agentPrompt": "Updated prompt",
+     "orchestrated": false
+    },
+    "description": "Updated by e2e test",
+    "name": "E2E Updated Hook"
+   },
+   "response": {
+    "action": "spawn_agent",
+    "actionConfig": {
+     "agentPrompt": "Updated prompt",
+     "orchestrated": false
+    },
+    "conditions": [],
+    "cooldownMs": "<num>",
+    "createdAt": "<time>",
+    "description": "Updated by e2e test",
+    "executionCount": 0,
+    "id": "<uuid:3>",
+    "isEnabled": false,
+    "lastError": null,
+    "lastExecutedAt": null,
+    "maxExecutions": null,
+    "metadata": {},
+    "name": "E2E Updated Hook",
+    "nextRunAt": null,
+    "priority": 0,
+    "sessionId": null,
+    "trigger": "webhook",
+    "triggerConfig": {
+     "webhookPath": "e2e-test"
+    },
+    "updatedAt": "<time>",
+    "userId": "<uuid:2>",
+    "workspaceId": null
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PATCH",
+   "path": "/api/hooks/<uuid:3>",
+   "request": {
+    "isEnabled": true
+   },
+   "response": {
+    "action": "spawn_agent",
+    "actionConfig": {
+     "agentPrompt": "Updated prompt",
+     "orchestrated": false
+    },
+    "conditions": [],
+    "cooldownMs": "<num>",
+    "createdAt": "<time>",
+    "description": "Updated by e2e test",
+    "executionCount": 0,
+    "id": "<uuid:3>",
+    "isEnabled": true,
+    "lastError": null,
+    "lastExecutedAt": null,
+    "maxExecutions": null,
+    "metadata": {},
+    "name": "E2E Updated Hook",
+    "nextRunAt": null,
+    "priority": 0,
+    "sessionId": null,
+    "trigger": "webhook",
+    "triggerConfig": {
+     "webhookPath": "e2e-test"
+    },
+    "updatedAt": "<time>",
+    "userId": "<uuid:2>",
+    "workspaceId": null
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/hooks/<uuid:3>",
+   "request": null,
+   "response": {
+    "deleted": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/hooks/<uuid:4>",
+   "request": null,
+   "response": {
+    "error": "Hook not found"
+   },
+   "status": 200
+  }
+ ],
+ "provider": [],
+ "scenario": "hooks",
+ "tests": [
+  {
+   "error": null,
+   "name": "GET /hooks returns hook list",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /hooks/suggestions returns suggestions array",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /hooks creates a hook",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /hooks/:id returns the created hook",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PATCH /hooks/:id updates hook name and config",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PATCH /hooks/:id toggles isEnabled",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "DELETE /hooks/:id deletes the hook",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /hooks/:id returns error for deleted hook",
+   "passed": true
+  }
+ ],
+ "unmatched": [],
+ "ws": [],
+ "db": {
+  "agent_approvals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agent_events": {
+   "count": 6,
+   "sha": "276bad264424ef40"
+  },
+  "agents": {
+   "count": 1,
+   "sha": "afede5b8685f8dd6"
+  },
+  "api_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_agent_refresh": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_snapshots": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_sources": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_exports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_share_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_transforms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_versions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_widgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "audit_log": {
+   "count": 35,
+   "sha": "efdcf0051cc5448c",
+   "rows": [
+    {
+     "action": "agent_completed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "role": "general",
+      "totalTokensUsed": "<redacted>"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_spawned",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "topic": "general"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/hooks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/pipelines/templates/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/sessions/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/vault/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/hooks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/hooks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/models/custom-openai%20fake-model",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "models",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/sessions/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents/<hex>/stop",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents/route",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/hooks",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notifications/read-all",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notifications",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/pipelines/templates",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions/<uuid>/complete",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/list_directory/execute",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/nonexistent_tool/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/read_file/execute",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/nonexistent/tools/something/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/pipelines/templates/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "custom-openai_api_key",
+      "scope": "system"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "e2e_test_key",
+      "scope": "user"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_deleted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "bad_password",
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "unknown_user",
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "permission_granted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "list",
+      "agentId": "api-<time36>",
+      "authorizationSource": "rule",
+      "toolId": "filesystem"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "filesystem.list",
+     "resource_type": "tool",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "permission_granted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "read",
+      "agentId": "api-<time36>",
+      "authorizationSource": "rule",
+      "toolId": "filesystem"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "filesystem.read",
+     "resource_type": "tool",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "user_created",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "isAdmin": true,
+      "selfRegistered": true,
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    }
+   ]
+  },
+  "background_jobs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "capabilities": {
+   "count": 42,
+   "sha": "e4fc4959bc871fc9"
+  },
+  "case_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_deliveries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_identities": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_link_codes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cleanup_audit_log": {
+   "count": 1,
+   "sha": "17ffa16eedead0cf"
+  },
+  "compaction_entries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_activations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_admission_mutex": {
+   "count": 1,
+   "sha": "425341e2863ac4fa"
+  },
+  "companion_claim_mutex": {
+   "count": 1,
+   "sha": "9da8faab72ddb588"
+  },
+  "companion_claims": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_goals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_incidents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_instructions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_reports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_session_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_settings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_stage_reservations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_wakes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "conformance_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "contacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_hooks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_turns": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cost_log": {
+   "count": 1,
+   "sha": "f5e833e248e01efd"
+  },
+  "docker_project_owners": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "documents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_channel_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_handled": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_snoozes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_triage_labels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "embeddings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "eval_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "federation_instances": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "file_leases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "form_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_rooms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "heartbeat_checks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hidden_skills": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_executions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_thread_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hooks": {
+   "count": 1,
+   "sha": "d71ccb67c4954c9d"
+  },
+  "impersonation_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "index_backlog": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "inline_ui_blocks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "knowledge_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_accounts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_raw": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "memories": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "model_config": {
+   "count": 1,
+   "sha": "9ce3cfd855c050ec"
+  },
+  "monitors": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_edit_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_revisions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notification_destinations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notifications": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_sso_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "organizations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "permission_requests": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_checkpoints": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_edges": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_templates": {
+   "count": 3,
+   "sha": "f7a30db79cc3051c"
+  },
+  "pipelines": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plan_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_listing_pins": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_marketplace_keys": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_packages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_registry_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_revocations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store_usage": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_update_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "profiles": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "push_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "record_types": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "records": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "recurring_tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "remote_spaces": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "retention_policies": {
+   "count": 6,
+   "sha": "554f15878102e07b"
+  },
+  "roles": {
+   "count": 16,
+   "sha": "0ca31626a4a718fe"
+  },
+  "room_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_modes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_reads": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "run_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folder_files": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folders": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "sessions": {
+   "count": 1,
+   "sha": "3268257d30c7bf41"
+  },
+  "settings": {
+   "count": 9,
+   "sha": "cd844b0ecdd7e017"
+  },
+  "skill_permissions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_registry_installs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_selections": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_topic_assignments": {
+   "count": 53,
+   "sha": "57c7cbb9656abe9e"
+  },
+  "skills": {
+   "count": 23,
+   "sha": "b5eb26997cbae1fe"
+  },
+  "space_member_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "space_memory": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "spend_budgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "swarm_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_comments": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_lists": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_note_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_user_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tool_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "topics_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "trajectory_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_model_bindings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_quotas": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "users": {
+   "count": 1,
+   "sha": "34ef0498d94fa271"
+  },
+  "vault": {
+   "count": 2,
+   "sha": "c977ba7668d23bc9"
+  },
+  "verification_evidence": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_invites": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_repos": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspaces": {
+   "count": 1,
+   "sha": "ac1c9cdf2d71457a"
+  }
+ }
+}

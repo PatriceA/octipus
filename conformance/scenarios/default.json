@@ -1,0 +1,9 @@
+{
+  "rules": [
+    {
+      "note": "Catch-all text reply. Declared explicitly: scenario scripts without it fail loudly on any request they do not script.",
+      "match": {},
+      "reply": { "text": "Conformance fake reply." }
+    }
+  ]
+}

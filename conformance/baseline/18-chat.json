@@ -1,0 +1,4399 @@
+{
+ "crash": null,
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/chat",
+   "request": {
+    "message": "Hello, this is an E2E test."
+   },
+   "response": {
+    "agentId": "<hex>",
+    "classification": {
+     "complexity": "simple",
+     "confidence": 0.6,
+     "outputMode": "inline",
+     "type": "casual"
+    },
+    "metadata": {
+     "latencyMs": "<num>"
+    },
+    "response": "Conformance fake reply.",
+    "sessionId": "<uuid:1>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/chat",
+   "request": {
+    "message": "Follow-up: say ok.",
+    "sessionId": "<uuid:1>"
+   },
+   "response": {
+    "agentId": "<hex>",
+    "classification": {
+     "complexity": "simple",
+     "confidence": 0.6,
+     "outputMode": "inline",
+     "type": "casual"
+    },
+    "metadata": {
+     "latencyMs": "<num>"
+    },
+    "response": "Conformance fake reply.",
+    "sessionId": "<uuid:1>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/sessions/<uuid:1>/messages",
+   "request": null,
+   "response": {
+    "aggregated": false,
+    "messages": [
+     {
+      "agentId": "<hex>",
+      "authorUserId": null,
+      "content": "Hello, this is an E2E test.",
+      "createdAt": "<time>",
+      "id": "<uuid:2>",
+      "metadata": {
+       "promptComposition": {
+        "contextWindow": 128000,
+        "estimator": "chars/4",
+        "measuredAt": "<time>",
+        "model": "fake-model",
+        "registeredToolCount": 153,
+        "role": "general",
+        "sections": [
+         {
+          "category": "guardrails",
+          "chars": 2785,
+          "label": "Vault guidance",
+          "tier": "static",
+          "tokens": 697
+         },
+         {
+          "category": "guardrails",
+          "chars": 1857,
+          "label": "Security preamble",
+          "tier": "static",
+          "tokens": 465
+         },
+         {
+          "category": "guardrails",
+          "chars": 459,
+          "label": "Output formatting",
+          "tier": "static",
+          "tokens": 115
+         },
+         {
+          "category": "guardrails",
+          "chars": 430,
+          "label": "Outside content",
+          "tier": "static",
+          "tokens": 108
+         },
+         {
+          "category": "role",
+          "chars": 4147,
+          "label": "general role prompt (lite)",
+          "tier": "static",
+          "tokens": 1037
+         },
+         {
+          "category": "role",
+          "chars": 706,
+          "label": "Persona",
+          "tier": "static",
+          "tokens": 177
+         },
+         {
+          "category": "delegation",
+          "chars": 1577,
+          "label": "Delegation policy",
+          "tier": "static",
+          "tokens": 395
+         },
+         {
+          "category": "workspace",
+          "chars": 1035,
+          "label": "Workspace folders",
+          "tier": "static",
+          "tokens": 259
+         },
+         {
+          "category": "tools",
+          "chars": 2909,
+          "label": "update_work_plan",
+          "tier": "tools",
+          "tokens": 728
+         },
+         {
+          "category": "tools",
+          "chars": 2690,
+          "label": "codemode",
+          "tier": "tools",
+          "tokens": 673
+         },
+         {
+          "category": "tools",
+          "chars": 1818,
+          "label": "spawn_child",
+          "tier": "tools",
+          "tokens": 455
+         },
+         {
+          "category": "tools",
+          "chars": 1226,
+          "label": "run_test_container",
+          "tier": "tools",
+          "tokens": 307
+         },
+         {
+          "category": "tools",
+          "chars": 883,
+          "label": "update_skill",
+          "tier": "tools",
+          "tokens": 221
+         },
+         {
+          "category": "tools",
+          "chars": 824,
+          "label": "steer_child",
+          "tier": "tools",
+          "tokens": 206
+         },
+         {
+          "category": "tools",
+          "chars": 786,
+          "label": "exit_plan_mode",
+          "tier": "tools",
+          "tokens": 197
+         },
+         {
+          "category": "tools",
+          "chars": 782,
+          "label": "run_skill_script",
+          "tier": "tools",
+          "tokens": 196
+         },
+         {
+          "category": "tools",
+          "chars": 666,
+          "label": "list_tools",
+          "tier": "tools",
+          "tokens": 167
+         },
+         {
+          "category": "tools",
+          "chars": 603,
+          "label": "collect_children",
+          "tier": "tools",
+          "tokens": 151
+         },
+         {
+          "category": "tools",
+          "chars": 1653,
+          "count": 5,
+          "label": "5 more tools",
+          "note": "read_skill_resource, get_skill, describe_tool, get_work_plan, list_skills",
+          "tier": "tools",
+          "tokens": 414
+         },
+         {
+          "category": "turn",
+          "chars": 403,
+          "label": "Current date & time",
+          "tier": "volatile",
+          "tokens": 101
+         },
+         {
+          "category": "conversation",
+          "chars": 27,
+          "label": "Your new message",
+          "tier": "volatile",
+          "tokens": 7
+         }
+        ],
+        "toolCount": 15,
+        "totals": {
+         "historyTokens": 0,
+         "prefixTokens": 6968,
+         "tokens": 7076,
+         "turnTokens": 108
+        },
+        "version": 1
+       },
+       "promptContext": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.",
+       "sessionGeneration": "",
+       "trigger": "user"
+      },
+      "role": "user",
+      "sessionId": "<uuid:1>",
+      "toolCallId": null,
+      "toolCalls": null,
+      "toolName": null
+     },
+     {
+      "agentId": "<hex>",
+      "authorUserId": null,
+      "content": "Conformance fake reply.",
+      "createdAt": "<time>",
+      "id": "<uuid:3>",
+      "metadata": {
+       "sessionGeneration": ""
+      },
+      "role": "assistant",
+      "sessionId": "<uuid:1>",
+      "toolCallId": null,
+      "toolCalls": null,
+      "toolName": null
+     },
+     {
+      "agentId": "<hex>",
+      "authorUserId": null,
+      "content": "Follow-up: say ok.",
+      "createdAt": "<time>",
+      "id": "<uuid:4>",
+      "metadata": {
+       "promptComposition": {
+        "contextWindow": 128000,
+        "estimator": "chars/4",
+        "measuredAt": "<time>",
+        "model": "fake-model",
+        "registeredToolCount": 153,
+        "role": "general",
+        "sections": [
+         {
+          "category": "guardrails",
+          "chars": 2785,
+          "label": "Vault guidance",
+          "tier": "static",
+          "tokens": 697
+         },
+         {
+          "category": "guardrails",
+          "chars": 1857,
+          "label": "Security preamble",
+          "tier": "static",
+          "tokens": 465
+         },
+         {
+          "category": "guardrails",
+          "chars": 459,
+          "label": "Output formatting",
+          "tier": "static",
+          "tokens": 115
+         },
+         {
+          "category": "guardrails",
+          "chars": 430,
+          "label": "Outside content",
+          "tier": "static",
+          "tokens": 108
+         },
+         {
+          "category": "role",
+          "chars": 4147,
+          "label": "general role prompt (lite)",
+          "tier": "static",
+          "tokens": 1037
+         },
+         {
+          "category": "role",
+          "chars": 706,
+          "label": "Persona",
+          "tier": "static",
+          "tokens": 177
+         },
+         {
+          "category": "delegation",
+          "chars": 1577,
+          "label": "Delegation policy",
+          "tier": "static",
+          "tokens": 395
+         },
+         {
+          "category": "workspace",
+          "chars": 1035,
+          "label": "Workspace folders",
+          "note": "as first seen in this conversation (replayed so the cached prefix holds)",
+          "tier": "static",
+          "tokens": 259
+         },
+         {
+          "category": "tools",
+          "chars": 2909,
+          "label": "update_work_plan",
+          "tier": "tools",
+          "tokens": 728
+         },
+         {
+          "category": "tools",
+          "chars": 2690,
+          "label": "codemode",
+          "tier": "tools",
+          "tokens": 673
+         },
+         {
+          "category": "tools",
+          "chars": 1818,
+          "label": "spawn_child",
+          "tier": "tools",
+          "tokens": 455
+         },
+         {
+          "category": "tools",
+          "chars": 1226,
+          "label": "run_test_container",
+          "tier": "tools",
+          "tokens": 307
+         },
+         {
+          "category": "tools",
+          "chars": 883,
+          "label": "update_skill",
+          "tier": "tools",
+          "tokens": 221
+         },
+         {
+          "category": "tools",
+          "chars": 824,
+          "label": "steer_child",
+          "tier": "tools",
+          "tokens": 206
+         },
+         {
+          "category": "tools",
+          "chars": 786,
+          "label": "exit_plan_mode",
+          "tier": "tools",
+          "tokens": 197
+         },
+         {
+          "category": "tools",
+          "chars": 782,
+          "label": "run_skill_script",
+          "tier": "tools",
+          "tokens": 196
+         },
+         {
+          "category": "tools",
+          "chars": 666,
+          "label": "list_tools",
+          "tier": "tools",
+          "tokens": 167
+         },
+         {
+          "category": "tools",
+          "chars": 603,
+          "label": "collect_children",
+          "tier": "tools",
+          "tokens": 151
+         },
+         {
+          "category": "tools",
+          "chars": 1653,
+          "count": 5,
+          "label": "5 more tools",
+          "note": "read_skill_resource, get_skill, describe_tool, get_work_plan, list_skills",
+          "tier": "tools",
+          "tokens": 414
+         },
+         {
+          "category": "turn",
+          "chars": 403,
+          "label": "Current date & time",
+          "tier": "volatile",
+          "tokens": 101
+         },
+         {
+          "category": "conversation",
+          "chars": 23,
+          "count": 1,
+          "label": "Assistant messages and tool calls",
+          "tier": "history",
+          "tokens": 6
+         },
+         {
+          "category": "conversation",
+          "chars": 430,
+          "count": 1,
+          "label": "Earlier user messages",
+          "note": "includes the turn context stored with each one",
+          "tier": "history",
+          "tokens": 108
+         },
+         {
+          "category": "conversation",
+          "chars": 18,
+          "label": "Your new message",
+          "tier": "volatile",
+          "tokens": 5
+         }
+        ],
+        "toolCount": 15,
+        "totals": {
+         "historyTokens": 114,
+         "prefixTokens": 6968,
+         "tokens": 7188,
+         "turnTokens": 106
+        },
+        "version": 1
+       },
+       "promptContext": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.",
+       "sessionGeneration": "",
+       "trigger": "user"
+      },
+      "role": "user",
+      "sessionId": "<uuid:1>",
+      "toolCallId": null,
+      "toolCalls": null,
+      "toolName": null
+     },
+     {
+      "agentId": "<hex>",
+      "authorUserId": null,
+      "content": "Conformance fake reply.",
+      "createdAt": "<time>",
+      "id": "<uuid:5>",
+      "metadata": {
+       "sessionGeneration": ""
+      },
+      "role": "assistant",
+      "sessionId": "<uuid:1>",
+      "toolCallId": null,
+      "toolCalls": null,
+      "toolName": null
+     }
+    ],
+    "total": 6
+   },
+   "status": 200
+  }
+ ],
+ "provider": [
+  {
+   "afterTool": false,
+   "api": "openai",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "model": "fake-model",
+   "path": "/v1/chat/completions",
+   "rule": 0,
+   "tools": 15
+  },
+  {
+   "afterTool": false,
+   "api": "openai",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "model": "fake-model",
+   "path": "/v1/chat/completions",
+   "rule": 0,
+   "tools": 15
+  }
+ ],
+ "scenario": "chat",
+ "tests": [
+  {
+   "error": null,
+   "name": "POST /chat sends a message and returns response with metadata",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /chat continues existing session",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "Chat session has messages persisted",
+   "passed": true
+  }
+ ],
+ "unmatched": [],
+ "ws": [],
+ "db": {
+  "agent_approvals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agent_events": {
+   "count": 18,
+   "sha": "ec4103093aa49cf1",
+   "rows": [
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "iteration": 1,
+      "type": "iteration_update"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "iteration": 1,
+      "type": "iteration_update"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "iteration": 1,
+      "type": "iteration_update"
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 1,
+      "model": "fake-model"
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 3,
+      "model": "fake-model"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 5,
+      "model": "fake-model"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "result": "Conformance fake reply."
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "complete",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "result": "Conformance fake reply."
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "complete",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "result": "Conformance fake reply."
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "complete",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "completed"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "completed"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "completed"
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "running"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "running"
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "status": "running"
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "status_change",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "text": "Conformance fake reply.",
+      "truncated": false
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "text": "Conformance fake reply.",
+      "truncated": false
+     },
+     "run_id": "run_<uuid>",
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "text": "Conformance fake reply.",
+      "truncated": false
+     },
+     "run_id": null,
+     "session_id": "<uuid>",
+     "type": "thought",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "agents": {
+   "count": 3,
+   "sha": "64f9a92b39dc2ea2",
+   "rows": [
+    {
+     "billable_tokens": 125,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "duration_ms": "<num>",
+     "error": null,
+     "funding": "own",
+     "id": "<hex>",
+     "iterations": 1,
+     "metadata": {
+      "modelName": "custom-openai fake-model",
+      "root": false
+     },
+     "model": "fake-model",
+     "origin": {
+      "source": "chat"
+     },
+     "parent_agent_id": null,
+     "role": "general",
+     "session_id": "<uuid>",
+     "source": "chat",
+     "status": "completed",
+     "swarm_node_id": null,
+     "tool_calls": [],
+     "topic": "general",
+     "total_tokens": 125,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "billable_tokens": 125,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "duration_ms": "<num>",
+     "error": null,
+     "funding": "own",
+     "id": "<hex>",
+     "iterations": 1,
+     "metadata": {
+      "modelName": "custom-openai fake-model",
+      "root": true
+     },
+     "model": "fake-model",
+     "origin": {
+      "channel": "api",
+      "source": "chat"
+     },
+     "parent_agent_id": null,
+     "role": "general",
+     "session_id": "<uuid>",
+     "source": "chat",
+     "status": "completed",
+     "swarm_node_id": null,
+     "tool_calls": [],
+     "topic": "everyday",
+     "total_tokens": 125,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "billable_tokens": 125,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "duration_ms": "<num>",
+     "error": null,
+     "funding": "own",
+     "id": "<hex>",
+     "iterations": 1,
+     "metadata": {
+      "modelName": "custom-openai fake-model",
+      "root": true
+     },
+     "model": "fake-model",
+     "origin": {
+      "channel": "api",
+      "source": "chat"
+     },
+     "parent_agent_id": null,
+     "role": "general",
+     "session_id": "<uuid>",
+     "source": "chat",
+     "status": "completed",
+     "swarm_node_id": null,
+     "tool_calls": [],
+     "topic": "everyday",
+     "total_tokens": 125,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "api_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_agent_refresh": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_snapshots": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_sources": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_exports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_share_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_transforms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_versions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_widgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "audit_log": {
+   "count": 61,
+   "sha": "f09f4d58677dde0c",
+   "rows": [
+    {
+     "action": "agent_completed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "role": "general",
+      "totalTokensUsed": "<redacted>"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_completed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "role": "general",
+      "totalTokensUsed": "<redacted>"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_completed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "role": "general",
+      "totalTokensUsed": "<redacted>"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_spawned",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "topic": "everyday"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_spawned",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "topic": "everyday"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "agent_spawned",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "topic": "general"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<hex>",
+     "resource_type": "agent",
+     "session_id": "<uuid>",
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/hooks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/pipelines/templates/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/recurring-tasks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "recurring-tasks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/sessions/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/skills/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "skills",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/skills/software-architecture",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "skills",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/vault/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/hooks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/hooks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/models/custom-openai%20fake-model",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "models",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/recurring-tasks/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "recurring-tasks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/sessions/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/skills/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "skills",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents/<hex>/stop",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/agents/route",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "agents",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/chat",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "chat",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/chat",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "chat",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/experts",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "experts",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/hooks",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "hooks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notifications/read-all",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notifications",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/pipelines/templates",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/recurring-tasks",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "recurring-tasks",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/sessions/<uuid>/complete",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "sessions",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/logging.level/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/nonexistent.key/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/setup-complete",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/skills",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "skills",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/list_directory/execute",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/nonexistent_tool/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/read_file/execute",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/tools/nonexistent/tools/something/execute",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "tools",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/pipelines/templates/<uuid>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "pipelines",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/batch",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/batch",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/logging.level",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/nonexistent.key",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "custom-openai_api_key",
+      "scope": "system"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "e2e_test_key",
+      "scope": "user"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_deleted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "<uuid>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "bad_password",
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "unknown_user",
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "permission_granted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "list",
+      "agentId": "api-<time36>",
+      "authorizationSource": "rule",
+      "toolId": "filesystem"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "filesystem.list",
+     "resource_type": "tool",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "permission_granted",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "read",
+      "agentId": "api-<time36>",
+      "authorizationSource": "rule",
+      "toolId": "filesystem"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "filesystem.read",
+     "resource_type": "tool",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "logging.level"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "logging.level",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "errorCount": 1,
+      "keys": [
+       "logging.level"
+      ]
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "batch",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "logging.level"
+     },
+     "id": "<uuid>",
+     "ip_address": null,
+     "resource_id": "logging.level",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "action": "user_created",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "isAdmin": true,
+      "selfRegistered": true,
+      "username": "conformance_user"
+     },
+     "id": "<uuid>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    }
+   ]
+  },
+  "background_jobs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "capabilities": {
+   "count": 42,
+   "sha": "e4fc4959bc871fc9"
+  },
+  "case_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_deliveries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_identities": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_link_codes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cleanup_audit_log": {
+   "count": 1,
+   "sha": "17ffa16eedead0cf"
+  },
+  "compaction_entries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_activations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_admission_mutex": {
+   "count": 1,
+   "sha": "425341e2863ac4fa"
+  },
+  "companion_claim_mutex": {
+   "count": 1,
+   "sha": "9da8faab72ddb588"
+  },
+  "companion_claims": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_goals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_incidents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_instructions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_reports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_session_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_settings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_stage_reservations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_wakes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "conformance_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "contacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_hooks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_turns": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cost_log": {
+   "count": 3,
+   "sha": "037dabb83f5a9096",
+   "rows": [
+    {
+     "agent_id": "<hex>",
+     "cache_creation_tokens": 0,
+     "cached_input_tokens": 0,
+     "created_at": "<time>",
+     "funding": "own",
+     "id": "<uuid>",
+     "input_tokens": 100,
+     "metadata": {
+      "actualModel": "fake-model",
+      "costSource": "unknown",
+      "estimatedCacheSavings": null,
+      "estimatedCost": null,
+      "incomplete": false,
+      "iteration": 1,
+      "pricingSnapshot": {
+       "input": 0,
+       "output": 0
+      },
+      "pricingSource": "model configuration",
+      "provider": "custom-openai",
+      "reasoningTokens": 0,
+      "reportedCostSource": null,
+      "requestId": "chatcmpl-fake",
+      "unattributed": false,
+      "usageAvailable": true
+     },
+     "model_name": "custom-openai fake-model",
+     "output_tokens": 25,
+     "request_type": "chat",
+     "session_id": "<uuid>",
+     "total_cost": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "cache_creation_tokens": 0,
+     "cached_input_tokens": 0,
+     "created_at": "<time>",
+     "funding": "own",
+     "id": "<uuid>",
+     "input_tokens": 100,
+     "metadata": {
+      "actualModel": "fake-model",
+      "costSource": "unknown",
+      "estimatedCacheSavings": null,
+      "estimatedCost": null,
+      "incomplete": false,
+      "iteration": 1,
+      "pricingSnapshot": {
+       "input": 0,
+       "output": 0
+      },
+      "pricingSource": "model configuration",
+      "provider": "custom-openai",
+      "reasoningTokens": 0,
+      "reportedCostSource": null,
+      "requestId": "chatcmpl-fake",
+      "unattributed": false,
+      "usageAvailable": true
+     },
+     "model_name": "custom-openai fake-model",
+     "output_tokens": 25,
+     "request_type": "chat",
+     "session_id": "<uuid>",
+     "total_cost": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "agent_id": "<hex>",
+     "cache_creation_tokens": 0,
+     "cached_input_tokens": 0,
+     "created_at": "<time>",
+     "funding": "own",
+     "id": "<uuid>",
+     "input_tokens": 100,
+     "metadata": {
+      "actualModel": "fake-model",
+      "costSource": "unknown",
+      "estimatedCacheSavings": null,
+      "estimatedCost": null,
+      "incomplete": false,
+      "iteration": 1,
+      "pricingSnapshot": {
+       "input": 0,
+       "output": 0
+      },
+      "pricingSource": "model configuration",
+      "provider": "custom-openai",
+      "reasoningTokens": 0,
+      "reportedCostSource": null,
+      "requestId": "chatcmpl-fake",
+      "unattributed": false,
+      "usageAvailable": true
+     },
+     "model_name": "custom-openai fake-model",
+     "output_tokens": 25,
+     "request_type": "chat",
+     "session_id": "<uuid>",
+     "total_cost": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "docker_project_owners": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "documents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_channel_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_handled": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_snoozes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_triage_labels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "embeddings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "eval_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "federation_instances": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "file_leases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "form_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_rooms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "heartbeat_checks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hidden_skills": {
+   "count": 1,
+   "sha": "61cca15171824d6e"
+  },
+  "hook_executions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_thread_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hooks": {
+   "count": 1,
+   "sha": "d71ccb67c4954c9d"
+  },
+  "impersonation_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "index_backlog": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "inline_ui_blocks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "knowledge_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_accounts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_raw": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "memories": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "messages": {
+   "count": 4,
+   "sha": "46c40bb79265e06d",
+   "rows": [
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Conformance fake reply.",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "sessionGeneration": ""
+     },
+     "role": "assistant",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    },
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Conformance fake reply.",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "sessionGeneration": ""
+     },
+     "role": "assistant",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    },
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Follow-up: say ok.",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "promptComposition": {
+       "contextWindow": 128000,
+       "estimator": "chars/4",
+       "measuredAt": "<time>",
+       "model": "fake-model",
+       "registeredToolCount": 153,
+       "role": "general",
+       "sections": [
+        {
+         "category": "guardrails",
+         "chars": 2785,
+         "label": "Vault guidance",
+         "tier": "static",
+         "tokens": 697
+        },
+        {
+         "category": "guardrails",
+         "chars": 1857,
+         "label": "Security preamble",
+         "tier": "static",
+         "tokens": 465
+        },
+        {
+         "category": "guardrails",
+         "chars": 459,
+         "label": "Output formatting",
+         "tier": "static",
+         "tokens": 115
+        },
+        {
+         "category": "guardrails",
+         "chars": 430,
+         "label": "Outside content",
+         "tier": "static",
+         "tokens": 108
+        },
+        {
+         "category": "role",
+         "chars": 4147,
+         "label": "general role prompt (lite)",
+         "tier": "static",
+         "tokens": 1037
+        },
+        {
+         "category": "role",
+         "chars": 706,
+         "label": "Persona",
+         "tier": "static",
+         "tokens": 177
+        },
+        {
+         "category": "delegation",
+         "chars": 1577,
+         "label": "Delegation policy",
+         "tier": "static",
+         "tokens": 395
+        },
+        {
+         "category": "workspace",
+         "chars": 1035,
+         "label": "Workspace folders",
+         "note": "as first seen in this conversation (replayed so the cached prefix holds)",
+         "tier": "static",
+         "tokens": 259
+        },
+        {
+         "category": "tools",
+         "chars": 2909,
+         "label": "update_work_plan",
+         "tier": "tools",
+         "tokens": 728
+        },
+        {
+         "category": "tools",
+         "chars": 2690,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 673
+        },
+        {
+         "category": "tools",
+         "chars": 1818,
+         "label": "spawn_child",
+         "tier": "tools",
+         "tokens": 455
+        },
+        {
+         "category": "tools",
+         "chars": 1226,
+         "label": "run_test_container",
+         "tier": "tools",
+         "tokens": 307
+        },
+        {
+         "category": "tools",
+         "chars": 883,
+         "label": "update_skill",
+         "tier": "tools",
+         "tokens": 221
+        },
+        {
+         "category": "tools",
+         "chars": 824,
+         "label": "steer_child",
+         "tier": "tools",
+         "tokens": 206
+        },
+        {
+         "category": "tools",
+         "chars": 786,
+         "label": "exit_plan_mode",
+         "tier": "tools",
+         "tokens": 197
+        },
+        {
+         "category": "tools",
+         "chars": 782,
+         "label": "run_skill_script",
+         "tier": "tools",
+         "tokens": 196
+        },
+        {
+         "category": "tools",
+         "chars": 666,
+         "label": "list_tools",
+         "tier": "tools",
+         "tokens": 167
+        },
+        {
+         "category": "tools",
+         "chars": 603,
+         "label": "collect_children",
+         "tier": "tools",
+         "tokens": 151
+        },
+        {
+         "category": "tools",
+         "chars": 1653,
+         "count": 5,
+         "label": "5 more tools",
+         "note": "read_skill_resource, get_skill, describe_tool, get_work_plan, list_skills",
+         "tier": "tools",
+         "tokens": 414
+        },
+        {
+         "category": "turn",
+         "chars": 403,
+         "label": "Current date & time",
+         "tier": "volatile",
+         "tokens": 101
+        },
+        {
+         "category": "conversation",
+         "chars": 23,
+         "count": 1,
+         "label": "Assistant messages and tool calls",
+         "tier": "history",
+         "tokens": 6
+        },
+        {
+         "category": "conversation",
+         "chars": 430,
+         "count": 1,
+         "label": "Earlier user messages",
+         "note": "includes the turn context stored with each one",
+         "tier": "history",
+         "tokens": 108
+        },
+        {
+         "category": "conversation",
+         "chars": 18,
+         "label": "Your new message",
+         "tier": "volatile",
+         "tokens": 5
+        }
+       ],
+       "toolCount": 15,
+       "totals": {
+        "historyTokens": 114,
+        "prefixTokens": 6968,
+        "tokens": 7188,
+        "turnTokens": 106
+       },
+       "version": 1
+      },
+      "promptContext": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.",
+      "sessionGeneration": "",
+      "trigger": "user"
+     },
+     "role": "user",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    },
+    {
+     "agent_id": "<hex>",
+     "author_user_id": null,
+     "content": "Hello, this is an E2E test.",
+     "created_at": "<time>",
+     "id": "<uuid>",
+     "metadata": {
+      "promptComposition": {
+       "contextWindow": 128000,
+       "estimator": "chars/4",
+       "measuredAt": "<time>",
+       "model": "fake-model",
+       "registeredToolCount": 153,
+       "role": "general",
+       "sections": [
+        {
+         "category": "guardrails",
+         "chars": 2785,
+         "label": "Vault guidance",
+         "tier": "static",
+         "tokens": 697
+        },
+        {
+         "category": "guardrails",
+         "chars": 1857,
+         "label": "Security preamble",
+         "tier": "static",
+         "tokens": 465
+        },
+        {
+         "category": "guardrails",
+         "chars": 459,
+         "label": "Output formatting",
+         "tier": "static",
+         "tokens": 115
+        },
+        {
+         "category": "guardrails",
+         "chars": 430,
+         "label": "Outside content",
+         "tier": "static",
+         "tokens": 108
+        },
+        {
+         "category": "role",
+         "chars": 4147,
+         "label": "general role prompt (lite)",
+         "tier": "static",
+         "tokens": 1037
+        },
+        {
+         "category": "role",
+         "chars": 706,
+         "label": "Persona",
+         "tier": "static",
+         "tokens": 177
+        },
+        {
+         "category": "delegation",
+         "chars": 1577,
+         "label": "Delegation policy",
+         "tier": "static",
+         "tokens": 395
+        },
+        {
+         "category": "workspace",
+         "chars": 1035,
+         "label": "Workspace folders",
+         "tier": "static",
+         "tokens": 259
+        },
+        {
+         "category": "tools",
+         "chars": 2909,
+         "label": "update_work_plan",
+         "tier": "tools",
+         "tokens": 728
+        },
+        {
+         "category": "tools",
+         "chars": 2690,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 673
+        },
+        {
+         "category": "tools",
+         "chars": 1818,
+         "label": "spawn_child",
+         "tier": "tools",
+         "tokens": 455
+        },
+        {
+         "category": "tools",
+         "chars": 1226,
+         "label": "run_test_container",
+         "tier": "tools",
+         "tokens": 307
+        },
+        {
+         "category": "tools",
+         "chars": 883,
+         "label": "update_skill",
+         "tier": "tools",
+         "tokens": 221
+        },
+        {
+         "category": "tools",
+         "chars": 824,
+         "label": "steer_child",
+         "tier": "tools",
+         "tokens": 206
+        },
+        {
+         "category": "tools",
+         "chars": 786,
+         "label": "exit_plan_mode",
+         "tier": "tools",
+         "tokens": 197
+        },
+        {
+         "category": "tools",
+         "chars": 782,
+         "label": "run_skill_script",
+         "tier": "tools",
+         "tokens": 196
+        },
+        {
+         "category": "tools",
+         "chars": 666,
+         "label": "list_tools",
+         "tier": "tools",
+         "tokens": 167
+        },
+        {
+         "category": "tools",
+         "chars": 603,
+         "label": "collect_children",
+         "tier": "tools",
+         "tokens": 151
+        },
+        {
+         "category": "tools",
+         "chars": 1653,
+         "count": 5,
+         "label": "5 more tools",
+         "note": "read_skill_resource, get_skill, describe_tool, get_work_plan, list_skills",
+         "tier": "tools",
+         "tokens": 414
+        },
+        {
+         "category": "turn",
+         "chars": 403,
+         "label": "Current date & time",
+         "tier": "volatile",
+         "tokens": 101
+        },
+        {
+         "category": "conversation",
+         "chars": 27,
+         "label": "Your new message",
+         "tier": "volatile",
+         "tokens": 7
+        }
+       ],
+       "toolCount": 15,
+       "totals": {
+        "historyTokens": 0,
+        "prefixTokens": 6968,
+        "tokens": 7076,
+        "turnTokens": 108
+       },
+       "version": 1
+      },
+      "promptContext": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.",
+      "sessionGeneration": "",
+      "trigger": "user"
+     },
+     "role": "user",
+     "session_id": "<uuid>",
+     "tool_call_id": null,
+     "tool_calls": null,
+     "tool_name": null
+    }
+   ]
+  },
+  "model_config": {
+   "count": 1,
+   "sha": "9ce3cfd855c050ec"
+  },
+  "monitors": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_edit_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_revisions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notification_destinations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notifications": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_sso_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "organizations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "permission_requests": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_checkpoints": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_edges": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_templates": {
+   "count": 3,
+   "sha": "f7a30db79cc3051c"
+  },
+  "pipelines": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plan_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_listing_pins": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_marketplace_keys": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_packages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_registry_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_revocations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store_usage": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_update_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "profiles": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "push_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "record_types": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "records": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "recurring_tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "remote_spaces": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "retention_policies": {
+   "count": 6,
+   "sha": "554f15878102e07b"
+  },
+  "roles": {
+   "count": 16,
+   "sha": "0ca31626a4a718fe"
+  },
+  "room_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_modes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_reads": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "run_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folder_files": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folders": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "sessions": {
+   "count": 2,
+   "sha": "0db60d5cd2b4a6db",
+   "rows": [
+    {
+     "channel_id": "<id>",
+     "channel_type": "webchat",
+     "completed_at": null,
+     "context": {
+      "activeAgentId": "<hex>",
+      "currentTopic": "everyday",
+      "staticPrompt": {
+       "drift": {
+        "workspace-listing": "\nWORKSPACE: Root is <work>/workspace/users/<uuid>/workspaces/default/files\n\nIMPORTANT: When the user references \"this project\" or a project by name, resolve it to the FULL ABSOLUTE PATH and include that path explicitly in every worker task description. For example, if the user says \"audit this project (octipus)\", your task descriptions must say \"audit the project at <work>/workspace/users/<uuid>/workspaces/default/files/octipus\". Workers do NOT know which project the user means unless you tell them the exact path.\n\nWhen a repo is flagged \"(has AGENTS.md)\", tell the worker to read that repo's AGENTS.md first — it is the curated guide to the repo's structure and commands. For cross-repo work, name every repo involved and its path.\nThis listing is as of the start of this conversation; list the workspace directory for anything added since."
+       },
+       "generation": "",
+       "shape": "cd7c467d3020cdb5"
+      },
+      "toolGroups": {
+       "generation": "",
+       "ids": [
+        "filesystem",
+        "shell",
+        "skill-distill",
+        "vision",
+        "audio"
+       ]
+      }
+     },
+     "created_at": "<time>",
+     "flow_label": null,
+     "group_channel_id": null,
+     "id": "<uuid>",
+     "kind": "chat",
+     "message_count": 6,
+     "metadata": {},
+     "native_conversation": {
+      "acknowledged": {
+       "createdAt": "<time>",
+       "id": "<uuid>"
+      },
+      "generation": "",
+      "lane": "everyday",
+      "messages": [
+       {
+        "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nHello, this is an E2E test.",
+        "role": "user",
+        "sourceMessageId": "<uuid>",
+        "timestamp": "<time>"
+       },
+       {
+        "content": "Conformance fake reply.",
+        "role": "assistant",
+        "timestamp": "<time>"
+       },
+       {
+        "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nFollow-up: say ok.",
+        "role": "user",
+        "sourceMessageId": "<uuid>",
+        "timestamp": "<time>"
+       },
+       {
+        "content": "Conformance fake reply.",
+        "role": "assistant",
+        "timestamp": "<time>"
+       }
+      ],
+      "model": "fake-model",
+      "modelName": "custom-openai fake-model",
+      "ownerAgentId": "<hex>",
+      "prefixFingerprint": "<hex>"
+     },
+     "pinned": false,
+     "protection_level": null,
+     "room_visibility": null,
+     "status": "active",
+     "thread_id": null,
+     "title": "Hello, this is an E2E test.",
+     "token_count": 250,
+     "updated_at": "<time>",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "channel_id": "api",
+     "channel_type": "api",
+     "completed_at": null,
+     "context": {
+      "activeAgentId": "<hex>",
+      "currentTopic": "general"
+     },
+     "created_at": "<time>",
+     "flow_label": null,
+     "group_channel_id": null,
+     "id": "<uuid>",
+     "kind": "chat",
+     "message_count": 0,
+     "metadata": {},
+     "native_conversation": null,
+     "pinned": false,
+     "protection_level": null,
+     "room_visibility": null,
+     "status": "active",
+     "thread_id": null,
+     "title": null,
+     "token_count": 0,
+     "updated_at": "<time>",
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "settings": {
+   "count": 10,
+   "sha": "1afac0c8eaaacb40"
+  },
+  "skill_permissions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_registry_installs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_selections": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_topic_assignments": {
+   "count": 53,
+   "sha": "57c7cbb9656abe9e"
+  },
+  "skills": {
+   "count": 23,
+   "sha": "76e74128c3b15d68",
+   "rows": [
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Automating a broken process instead of fixing it first",
+      "Silent failures — no alerting when automation stops working",
+      "Tight coupling between workflow steps via shared mutable state",
+      "Over-engineering simple cron jobs into complex orchestration"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use workflow engines (Temporal/N8N) for multi-step processes with retries",
+      "Implement dead-letter queues for failed event processing",
+      "Version workflows — support in-flight migrations",
+      "Log every step with correlation IDs for end-to-end tracing",
+      "Start with manual + script before building full automation"
+     ],
+     "category": "automation",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Workflow engines, event-driven automation, orchestration vs choreography.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "BPMN",
+      "Temporal",
+      "N8N",
+      "Apache Airflow",
+      "Event-Driven Architecture"
+     ],
+     "id": "automation-patterns",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Automation Patterns",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Automate the toil — repetitive, tactical, no lasting value work",
+      "Idempotency — running the same automation twice yields the same result",
+      "Orchestration for complex flows, choreography for loose coupling",
+      "Event-driven triggers over polling for responsiveness and efficiency",
+      "Every automated process needs a manual override escape hatch"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Big Ball of Mud — no discernible structure or boundaries",
+      "God class/module that handles too many responsibilities",
+      "Circular dependencies between layers or modules",
+      "Premature abstraction — adding layers before complexity warrants them"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use hexagonal/ports-and-adapters to isolate business logic from I/O",
+      "Define explicit module boundaries with public APIs and internal implementations",
+      "Apply CQRS when read/write patterns diverge significantly",
+      "Document architecture decisions with lightweight ADRs",
+      "Prefer composition over inheritance for flexible behavior"
+     ],
+     "category": "architecture",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Clean architecture, domain-driven design, and structural patterns for maintainable systems.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "Clean Architecture",
+      "DDD",
+      "Hexagonal Architecture",
+      "SOLID",
+      "C4 Model"
+     ],
+     "id": "software-architecture",
+     "is_system": true,
+     "last_used_at": "<time>",
+     "name": "Software Architecture",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Separate concerns into distinct layers (presentation, domain, infrastructure)",
+      "Depend on abstractions, not concretions (Dependency Inversion)",
+      "Single Responsibility — each module has one reason to change",
+      "Open/Closed — extend behavior without modifying existing code",
+      "Bounded contexts encapsulate domain logic and language"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 1,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Chasing recent winners (recency bias)",
+      "Concentrated positions without understanding tail risk",
+      "Ignoring expense ratios and transaction costs",
+      "Emotional trading during market volatility"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use low-cost index ETFs as core portfolio holdings",
+      "Rebalance periodically to maintain target asset allocation",
+      "Analyze P/E, P/B, and free cash flow for equity valuation",
+      "Stress-test portfolios against historical drawdown scenarios",
+      "Account for fees, taxes, and inflation in return calculations"
+     ],
+     "category": "finance",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Market analysis, portfolio theory, risk management, and investment strategies.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "Modern Portfolio Theory",
+      "CAPM",
+      "DCF Analysis",
+      "Sharpe Ratio",
+      "Monte Carlo Simulation"
+     ],
+     "id": "financial-analysis",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Financial Analysis",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Diversification reduces unsystematic risk across asset classes",
+      "Risk and return are correlated — higher return demands higher risk",
+      "Time in the market beats timing the market for long-term investors",
+      "Compound interest is the most powerful force in wealth building",
+      "Past performance does not guarantee future results"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Chatty APIs requiring many round-trips for one task",
+      "Exposing internal database IDs or schema directly",
+      "Inconsistent error formats across endpoints",
+      "Breaking changes in minor versions without deprecation"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use cursor-based pagination for large, changing datasets",
+      "Return structured errors with code, message, and details",
+      "Version via URL path (/v1/) or Accept header",
+      "Document with OpenAPI/Swagger and generate client SDKs",
+      "Use rate limiting and request validation at the gateway"
+     ],
+     "category": "coding",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "REST, GraphQL, gRPC best practices — versioning, pagination, error handling.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "REST",
+      "GraphQL",
+      "gRPC",
+      "OpenAPI 3.x",
+      "JSON:API"
+     ],
+     "id": "api-design",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "API Design",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "APIs are contracts — breaking changes need explicit versioning",
+      "Use nouns for resources, HTTP verbs for actions (REST)",
+      "Be consistent in naming, casing, and response structure",
+      "Design for the consumer, not the internal data model",
+      "Idempotent operations (PUT, DELETE) simplify retries"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Dark patterns that trick users into unintended actions",
+      "Ignoring keyboard navigation and focus management",
+      "Overloading screens with options (Hick's Law)",
+      "Designing for pixel-perfect at one breakpoint only"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Mobile-first responsive design with fluid layouts",
+      "Use semantic HTML and ARIA labels for screen readers",
+      "Maintain 4.5:1 minimum contrast ratio for text",
+      "Design with real content, not Lorem Ipsum",
+      "Validate designs with usability testing early and often"
+     ],
+     "category": "design",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "UI/UX fundamentals, accessibility, responsive design, and user-centered thinking.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "WCAG 2.1",
+      "Material Design",
+      "Human Interface Guidelines",
+      "Gestalt Principles",
+      "Nielsen Heuristics"
+     ],
+     "id": "design-principles",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Design Principles",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Design for the user, not the developer — empathy first",
+      "Maintain visual hierarchy through size, color, and spacing",
+      "Accessibility is not optional — WCAG AA minimum",
+      "Consistency reduces cognitive load across the interface",
+      "Progressive disclosure — show only what is needed at each step"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "EAV (Entity-Attribute-Value) when a proper schema would work",
+      "Missing indexes on foreign keys and frequent filter columns",
+      "Storing JSON blobs in SQL when you query inside them constantly",
+      "N+1 queries — fetching related records one at a time in loops"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use EXPLAIN/ANALYZE to understand and optimize query plans",
+      "Add composite indexes matching your most frequent WHERE clauses",
+      "Use connection pooling to manage database connections efficiently",
+      "Partition large tables by time or tenant for manageability",
+      "Use migrations for all schema changes — never manual DDL in production"
+     ],
+     "category": "data",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Relational, NoSQL, and graph databases — schema design, indexing, and selection criteria.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "PostgreSQL",
+      "Redis",
+      "MongoDB",
+      "Neo4j",
+      "Drizzle/Prisma ORM"
+     ],
+     "id": "database-design",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Database Design",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Choose the database based on query patterns, not hype",
+      "Normalize for write integrity, denormalize for read performance",
+      "Indexes speed reads but slow writes — index deliberately",
+      "ACID for correctness-critical data, eventual consistency where tolerable",
+      "Schema design is driven by access patterns, not entity relationships alone"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Fine-tuning when prompt engineering or RAG would suffice",
+      "No evaluation harness — shipping prompts without regression tests",
+      "Unbounded agent loops without max iterations or cost limits",
+      "Ignoring token costs and latency in production architectures"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Chunk documents with overlap for effective vector retrieval",
+      "Use structured output (JSON mode) for reliable downstream parsing",
+      "Implement fallback chains: primary model > fallback > cached response",
+      "Log all LLM calls with inputs/outputs for debugging and evaluation",
+      "Use few-shot examples to steer model behavior consistently"
+     ],
+     "category": "ai",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "LLM applications, prompt engineering, RAG pipelines, fine-tuning, and agent architectures.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "RAG",
+      "ReAct Agents",
+      "LangChain/LlamaIndex",
+      "DSPy",
+      "LMQL"
+     ],
+     "id": "ai-engineering",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "AI Engineering",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Garbage in, garbage out — data quality drives model quality",
+      "Use RAG before fine-tuning — retrieval is cheaper and more flexible",
+      "Evaluate with task-specific metrics, not just perplexity",
+      "Agents need guardrails — constrain tool use and output validation",
+      "Prompt engineering is iterative — version and test systematically"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Ice-cream cone — too many slow E2E tests, too few unit tests",
+      "Flaky tests that pass/fail non-deterministically",
+      "Testing private methods instead of public contracts",
+      "Copy-paste test setup instead of shared fixtures"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use BDD-style descriptions (given/when/then) for readability",
+      "Mock external dependencies at boundaries, not internal modules",
+      "Maintain a fast CI feedback loop — under 10 minutes for unit tests",
+      "Use property-based testing for edge-case discovery",
+      "Track coverage trends, not absolute thresholds"
+     ],
+     "category": "qa",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Test-driven development, test pyramid strategies, and reliable automated testing.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "TDD",
+      "BDD",
+      "Test Pyramid",
+      "Property-Based Testing",
+      "Mutation Testing"
+     ],
+     "id": "test-automation",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Test Automation",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Follow the test pyramid: many unit tests, fewer integration, fewest E2E",
+      "Tests should be fast, isolated, repeatable, and self-validating",
+      "Write the test first (TDD) to drive design and catch regressions early",
+      "Test behavior, not implementation details",
+      "Each test should have a single clear reason to fail"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Lift-and-shift without re-architecting for cloud patterns",
+      "Single-AZ deployments for production workloads",
+      "Over-provisioning instead of auto-scaling",
+      "Vendor lock-in without abstraction layers where it matters"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use serverless (Lambda/Cloud Functions) for event-driven workloads",
+      "Tag all resources for cost allocation and governance",
+      "Enable VPC flow logs and CloudTrail for audit trails",
+      "Use CDN (CloudFront/Cloud CDN) for static asset delivery",
+      "Implement landing zones and account-per-workload isolation"
+     ],
+     "category": "devops",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "AWS, GCP, Azure patterns, serverless architectures, and well-architected principles.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "AWS Well-Architected",
+      "GCP Architecture Framework",
+      "FinOps",
+      "Serverless Framework",
+      "Pulumi"
+     ],
+     "id": "cloud-platforms",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Cloud Platforms",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Design for failure — assume any component can fail at any time",
+      "Use managed services to reduce operational burden",
+      "Multi-AZ/region for high availability and disaster recovery",
+      "Pay for what you use — right-size and auto-scale",
+      "Shared responsibility model — know what you own vs the provider"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Manual deployments with undocumented steps",
+      "Snowflake servers configured by hand",
+      "Alert fatigue from noisy, non-actionable notifications",
+      "Long-lived feature branches causing merge conflicts"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Trunk-based development with short-lived feature branches",
+      "Blue-green or canary deployments for zero-downtime releases",
+      "Define SLIs/SLOs and alert on error budgets, not thresholds",
+      "Use GitOps — Git as single source of truth for desired state",
+      "Immutable infrastructure — replace, never patch in place"
+     ],
+     "category": "devops",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "CI/CD pipelines, infrastructure as code, GitOps, monitoring, and site reliability.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "GitOps",
+      "SRE",
+      "DORA Metrics",
+      "Terraform",
+      "ArgoCD"
+     ],
+     "id": "devops-practices",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "DevOps Practices",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Automate everything repeatable — builds, tests, deployments, rollbacks",
+      "Infrastructure as Code — version-controlled, reviewable, reproducible",
+      "Shift left on security and testing — catch issues early in the pipeline",
+      "Observability triad: metrics, logs, traces",
+      "Blameless postmortems drive continuous improvement"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Monolithic pipelines that are impossible to debug or restart partially",
+      "No schema validation — garbage data propagates silently",
+      "Tightly coupling dashboards to raw source tables",
+      "Manual CSV uploads as a permanent data integration strategy"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use medallion architecture: bronze (raw), silver (cleaned), gold (aggregated)",
+      "Implement data contracts between producers and consumers",
+      "Add data quality checks (nulls, ranges, freshness) in pipelines",
+      "Use streaming (Kafka/Kinesis) for real-time, batch for historical",
+      "Track data lineage for debugging and compliance"
+     ],
+     "category": "data",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "ETL/ELT pipelines, data warehousing, streaming, and data quality practices.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "dbt",
+      "Apache Kafka",
+      "Apache Spark",
+      "Medallion Architecture",
+      "Great Expectations"
+     ],
+     "id": "data-engineering",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Data Engineering",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "ELT over ETL — load raw data first, transform in the warehouse",
+      "Idempotent pipelines — safe to re-run without duplicating data",
+      "Schema evolution must be backward-compatible",
+      "Data quality is enforced at ingestion, not after analysis",
+      "Partition and cluster data by common query dimensions"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Premature optimization without measurement",
+      "Cache-everything approach leading to stale data bugs",
+      "Load testing only in dev with unrealistic data sizes",
+      "Ignoring tail latency (P99) while optimizing averages"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use flame graphs and CPU/memory profilers to find hot paths",
+      "Cache at multiple layers: CDN, reverse proxy, application, database",
+      "Benchmark with realistic data volumes and concurrency levels",
+      "Lazy-load resources and defer non-critical work",
+      "Set P50, P95, P99 latency targets for key endpoints"
+     ],
+     "category": "coding",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Profiling, caching strategies, optimization techniques, and benchmarking.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "Flame Graphs",
+      "K6/Locust",
+      "Core Web Vitals",
+      "Redis Caching",
+      "CDN Edge Caching"
+     ],
+     "id": "performance-engineering",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Performance Engineering",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Measure first — never optimize without profiling data",
+      "Optimize the bottleneck — Amdahl's Law limits parallel gains",
+      "Caching trades freshness for speed — define acceptable staleness",
+      "Latency budgets distribute acceptable delay across components",
+      "Performance is a feature — set and enforce SLOs"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Running containers as root without security contexts",
+      "Fat images with build tools included in production",
+      "Hardcoded config instead of ConfigMaps/Secrets",
+      "No resource limits leading to OOM kills and instability"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Multi-stage builds for minimal production images",
+      "Use namespaces and RBAC for workload isolation",
+      "Helm charts or Kustomize for templated, reusable manifests",
+      "Set CPU/memory requests and limits on every pod",
+      "Use service mesh (Istio/Linkerd) for mTLS and traffic control"
+     ],
+     "category": "devops",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Docker, Kubernetes, Helm charts, service mesh, and container lifecycle management.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "Docker",
+      "Kubernetes",
+      "Helm",
+      "Istio",
+      "Kustomize"
+     ],
+     "id": "container-orchestration",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Container Orchestration",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "One process per container — single responsibility",
+      "Containers are ephemeral — store state externally",
+      "Declarative desired state over imperative commands",
+      "Resource limits prevent noisy-neighbor problems",
+      "Health checks (liveness/readiness) enable self-healing"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Scope creep without re-negotiating timelines",
+      "Estimation by decree instead of team consensus",
+      "Zombie projects — no one cancels failing initiatives",
+      "Cargo-cult Agile — ceremonies without understanding the values"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use story points for relative sizing, not hours",
+      "Keep sprints short (1-2 weeks) for faster course correction",
+      "Visualize work with Kanban boards and track cycle time",
+      "Identify and mitigate risks weekly — maintain a risk register",
+      "Define clear Definition of Done before starting work"
+     ],
+     "category": "pm",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Agile methodologies, estimation, prioritization, and delivery risk management.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "Scrum",
+      "Kanban",
+      "SAFe",
+      "Shape Up",
+      "RICE Prioritization"
+     ],
+     "id": "project-management",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Project Management",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Deliver working increments early and often for fast feedback",
+      "Prioritize ruthlessly — focus on highest value, lowest effort first",
+      "Estimates are ranges, not commitments — communicate uncertainty",
+      "Limit work in progress to maximize throughput",
+      "Retrospectives drive continuous process improvement"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Security through obscurity as primary defense",
+      "Hardcoded secrets or API keys in source code",
+      "Overly permissive CORS or IAM policies",
+      "Ignoring dependency vulnerabilities (unpatched CVEs)",
+      "Logging sensitive data (PII, tokens, passwords)"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Validate and sanitize all input at trust boundaries",
+      "Use parameterized queries to prevent SQL injection",
+      "Rotate secrets regularly, store in vaults (not code)",
+      "Run SAST/DAST scans in CI pipelines",
+      "Conduct threat modeling (STRIDE) for new features"
+     ],
+     "category": "security",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Application security, threat modeling, zero trust architecture, and compliance.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "OWASP Top 10",
+      "STRIDE",
+      "Zero Trust",
+      "NIST CSF",
+      "CIS Benchmarks"
+     ],
+     "id": "security-practices",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Security Practices",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Zero Trust — never trust, always verify, least privilege",
+      "Defense in depth — multiple layers of security controls",
+      "Secure by default — safe configuration out of the box",
+      "Assume breach — design for detection and containment",
+      "Shift left — integrate security testing into CI/CD"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Single point of failure — no redundant DNS, LB, or links",
+      "Unbounded retry storms amplifying network failures",
+      "Exposing internal services directly to the public internet",
+      "Ignoring MTU and fragmentation in high-throughput paths"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use L7 load balancers for path-based routing and health checks",
+      "Enable HTTP/2 or HTTP/3 for multiplexed, low-latency connections",
+      "Place CDN edges close to users for static and cacheable content",
+      "Implement connection timeouts and circuit breakers for resilience",
+      "Use private subnets and security groups for network segmentation"
+     ],
+     "category": "devops",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "TCP/IP, DNS, load balancing, CDN, and network protocol fundamentals.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "TCP/IP",
+      "HTTP/2-3",
+      "DNS",
+      "BGP",
+      "WireGuard/IPSec"
+     ],
+     "id": "networking",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Networking",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "End-to-end principle — keep intelligence at the edges, network simple",
+      "Layered protocols (OSI/TCP-IP) isolate concerns at each level",
+      "DNS is the first point of failure — low TTLs enable fast failover",
+      "TLS everywhere — encrypt all traffic in transit",
+      "Latency is distance divided by speed of light — physics matters"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Snowflake components that duplicate existing patterns",
+      "Design system as afterthought — built after product ships",
+      "No governance — anyone adds components without review",
+      "Over-engineering components before validating real use cases"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Build a shared component library with versioned releases",
+      "Document components with live examples and usage guidelines",
+      "Use Figma auto-layout and variants to mirror code components",
+      "Enforce design tokens in CSS/JS to prevent one-off values",
+      "Review design system adoption metrics regularly"
+     ],
+     "category": "design",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Design systems, component libraries, and structured approaches to scalable UI design.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "Atomic Design",
+      "Storybook",
+      "Figma Dev Mode",
+      "Design Tokens (W3C)",
+      "Tailwind/Radix"
+     ],
+     "id": "design-frameworks",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Design Frameworks",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Design tokens encode decisions (color, spacing, type) as reusable variables",
+      "Atomic design: atoms > molecules > organisms > templates > pages",
+      "Components should be composable, themeable, and self-documenting",
+      "Single source of truth — design and code stay in sync"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Training on test data (data leakage)",
+      "Using accuracy as sole metric for imbalanced datasets",
+      "Skipping exploratory data analysis before modeling",
+      "Deploying models without monitoring for feature/concept drift"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Start with a simple baseline (logistic regression, decision tree)",
+      "Use cross-validation to get robust performance estimates",
+      "Track experiments with versioned data, code, and hyperparameters",
+      "Monitor model drift in production with statistical tests",
+      "Use SHAP/LIME for model interpretability and stakeholder trust"
+     ],
+     "category": "ai",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "ML algorithms, feature engineering, model evaluation, and deployment patterns.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "Scikit-learn",
+      "XGBoost",
+      "MLflow",
+      "SHAP",
+      "Weights & Biases"
+     ],
+     "id": "machine-learning",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Machine Learning",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "No free lunch — no single algorithm is best for all problems",
+      "More data often beats a better algorithm",
+      "Bias-variance tradeoff governs model generalization",
+      "Feature engineering is where domain knowledge creates value",
+      "Validate on held-out data that mirrors production distribution"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Using linked lists when arrays suffice (poor cache performance)",
+      "Nested loops when a hash set would eliminate O(n) lookups",
+      "Premature optimization without profiling evidence",
+      "Ignoring worst-case complexity in latency-sensitive paths"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Profile before optimizing — measure actual bottlenecks",
+      "Use built-in standard library implementations over custom ones",
+      "Consider cache locality — arrays beat linked lists for iteration",
+      "Pick the simplest structure that meets performance requirements",
+      "Use priority queues for scheduling and top-K problems"
+     ],
+     "category": "coding",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Choosing and applying the right data structures and algorithms for efficient solutions.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "Big-O Analysis",
+      "Amortized Analysis",
+      "Bloom Filters",
+      "B-Trees",
+      "Skip Lists"
+     ],
+     "id": "data-structures",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Data Structures & Algorithms",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Choose data structures based on access patterns (read-heavy vs write-heavy)",
+      "Understand time/space complexity tradeoffs for every operation",
+      "Prefer hash maps for O(1) lookups, trees for ordered data",
+      "Use graphs when relationships between entities matter",
+      "Amortized analysis reveals true cost of dynamic structures"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [
+      "Write-once docs that rot and mislead",
+      "Wiki sprawl — no ownership, no structure, no search",
+      "Documenting how instead of why for design decisions",
+      "Tribal knowledge locked in Slack threads and meetings"
+     ],
+     "archived_at": null,
+     "best_practices": [
+      "Use ADRs (Architecture Decision Records) for significant choices",
+      "Write runbooks with exact commands and expected outputs",
+      "Auto-generate API docs from OpenAPI specs",
+      "Include diagrams (Mermaid/PlantUML) for architecture and flows",
+      "Review docs in PRs alongside code changes"
+     ],
+     "category": "writing",
+     "content": "",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Documentation, architecture decision records, runbooks, and API documentation.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "Diátaxis",
+      "ADR",
+      "OpenAPI",
+      "Mermaid",
+      "Docs-as-Code"
+     ],
+     "id": "technical-writing",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Technical Writing",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [
+      "Write for the reader — match their skill level and context",
+      "Conciseness over completeness — remove what does not help",
+      "Structure content with headings, lists, and progressive detail",
+      "Keep docs close to code — co-locate and version together",
+      "Docs are a product — maintain, review, and deprecate them"
+     ],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [],
+     "archived_at": null,
+     "best_practices": [],
+     "category": "coding",
+     "content": "This skill is superseded. Octipus plugins are no longer files placed in an extensions/ directory: they are sandboxed plugin packages (docs/PLUGIN-PACKAGES.md).\n\nTo build one, follow the \"Write an Octipus plugin\" skill (id octipus-plugin-package): read the contract with plugin_api, start from a template (plugin_template), write the package in your workspace, check it with plugin_validate, then install it with plugin_install. It is installed disabled; an admin reviews its content hash and enables it.\n\nDo not write code into OCTIPUS_HOME/extensions: in-process extensions run with the server's full authority and are installed by an admin, never by an agent.",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Superseded: Octipus plugins are now sandboxed plugin packages; use the \"Write an Octipus plugin\" skill and the plugin_dev tools.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [],
+     "id": "plugin-development",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Plugin Development",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [],
+     "archived_at": null,
+     "best_practices": [],
+     "category": "coding",
+     "content": "Use this when the user wants a new capability as an Octipus plugin: a sandboxed plugin package (an MCP server over stdio with declared tools, and optionally slash commands, schedules, events, a prompt section or turn context). You write it in your workspace; an admin reviews and enables it. The source stays in the user's workspace and the installed copy in this install's plugin directory: never in the Octipus repository or its `plugins/` directory, which holds only the example plugins. You never install code that runs in the server process (runtime \"in-process\"), and you cannot enable a plugin.\n\n## The loop\n\n1. **Plan compatibility before building.** Establish the data classification, interface and required capabilities with the user or known project context. Call the API tool with `needs: {protectionLevel, interface: \"page\"|\"dashboard\"|\"tools\", host: [...]}` to check that combination; if unsupported, explain it before writing code. Never lower classification to make a page work.\n   **Read the contract.** Call `plugin_dev__plugin_api`. It is the live source: the manifest JSON schema, rules the schema cannot express, tool effects, events, cron syntax, limits, the MCP stdio contract, the environment variables a package gets, the sandbox and network rules on this host, the templates, and `install.youCanInstall`. Do not rely on memory for any of it.\n2. **Start from a template.** `plugin_dev__plugin_template` lists them; `plugin_dev__plugin_template` with `name` returns its files. Write every file into one new directory of your workspace with the filesystem tool (e.g. `my-plugins/<name>/`). Rename the package: `name` in octipus-plugin.json (lower-case, digits, `-`) and `NAME` in server.mjs.\n   Use the guided-connection template for reusable host transport and native resource selectors; with-store shows per-user persistence. These template files are returned by the tool; copy them into the new plugin, never edit the template in Octipus itself.\n3. **Implement.** Prefer the guided-connection template and its vendored host client. Declare setup.resources for existing connections, folders and environments, and a read-only setup.check returning actual {ok,message} evidence. Never claim connectivity from configuration alone. Keep the server dependency-free (plain `.mjs`, Node built-ins) or vendor what it needs inside the package. Every tool the server lists must be declared in `tools` with the narrowest true effect: `read` reads, `write` changes data in the connected system, `external` acts outside the organisation (payments, messages to people). Declare every host it talks to in `network`; nothing else is reachable under the sandbox. Keep its own state (caches, tokens it refreshes) only in `OCTIPUS_PLUGIN_DATA_DIR`; the package directory is read-only and its files are pinned by hash. That data directory is **shared by every user of the install**: never keep a user's data there (notes, preferences, history, anything one user typed or owns), or a later call for another user can read it. Keep per-user data in the store instead (host scopes `store:read` and `store:write`, with `store: { \"quotaBytes\": … }` in the manifest; the `with-store` template shows how): Octipus keeps it for each user apart, and in each workspace apart, on the user and workspace of the call. Credentials are `secrets` (an admin sets them), never in files. Log to stderr; stdout carries only JSON-RPC.\n4. **Validate.** `plugin_dev__plugin_validate` with the directory. Fix every problem and validate again until `ok` is true. Read the warnings too.\n5. **Test the server, only in a sandboxed shell.** Only if `sandbox.shellCommandsSandboxed` in `plugin_dev__plugin_api` is true (and you have a shell): starting the server runs the code you wrote, and without the shell sandbox it would run as the Octipus server's user, with its files and network. Otherwise skip this step: do not run the server, rely on `plugin_dev__plugin_validate`, and say in the hand-over that the server was not run. From the package directory, with a scratch data directory outside it:\n   ```\n   printf '%s\\n' \\\n     '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}' \\\n     '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' \\\n     '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}' \\\n     '{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"<tool>\",\"arguments\":{}}}' \\\n     | OCTIPUS_PLUGIN_DATA_DIR=\"$(mktemp -d)\" node server.mjs\n   ```\n   Each request must get exactly one line back with its `id`; a tool failure is a result with `isError: true`. Call every tool once. Remove anything the test wrote into the package directory, then validate again.\n6. **Install.** Only if `install.youCanInstall` is true: `plugin_dev__plugin_install` with the directory (`upgrade: true` to replace a version you installed before). The user is asked to approve. It installs the package **disabled** and returns its content hash. If you may not install, stop after step 5 and tell the user where the package is so an admin can install it.\n7. **Hand over one setup link.** Use the returned guided setup URL. The user selects existing resources, reviews access and checks readiness there. Do not hand them a list of CLI/PATCH commands, internal IDs or content hashes to copy. Local private use requires no signing key or marketplace publication. Keep marketplace publishing as a separate publisher-only task. You cannot enable or approve a plugin yourself.\n\n\n## Existing-plugin protection refusals\n\nBefore proposing a code change, call plugin_api with installedPlugin set to the package name to inspect current data access (admins only); other users can read the bundled guide with knowledge.search_product_docs and knowledge.read_product_doc. Then guide the owner to Administration → Plugin packages → Data access (direct link: /admin/plugins?dataAccess=<name>). Keep the true classification and the existing conversation. The owner can approve supported levels and trusted named destinations without editing or re-signing the package. Check the displayed maximum; direct network or broad outbound capabilities can still make a higher level unsupported. Protected results use Octipus’s native tools view, not arbitrary plugin browser code. After an upgrade, renew a stale content-bound approval rather than deleting saved data. Retry only unfinished work after checking receipts. The full user/agent procedure is docs/PLUGIN-DATA-ACCESS.md. Never tell the owner to relabel Internal data Public or promise an approval that the capability limit does not allow.\n\n## Rules\n\n- Never claim the plugin works or is active before an admin enabled it.\n- Never run code of the plugin on the host outside the shell sandbox (step 5).\n- Never ask the user to paste a secret into the chat; declare it in `secrets` and let the admin set it.\n- Never keep one user's data where another user's call can read it: per-user data goes in the store, never in `OCTIPUS_PLUGIN_DATA_DIR`.\n- A schedule runs unattended as the installing admin: a `write` tool needs their ALLOW rule, an `external` one never runs. Prefer `read` tools for schedules and context.\n- Do not write into another installed package, the plugin directory or the Octipus install or repository; work only in your workspace.\n- Leave `model` out of the manifest. Set `model.trustedInput` only when every prompt the plugin sends to `model:complete` is built from its own constants or from sources the admin trusts, never from web pages, mail, files, the user's text or other outside data, and give the honest `reason`. It lets its model calls run on CLI agents with their own tools, and only after an admin approves it.",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Write a sandboxed Octipus plugin package with the plugin_dev tools: contract, template, validate, test, install disabled for an admin to enable.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [
+      "MCP",
+      "Octipus plugin packages"
+     ],
+     "id": "octipus-plugin-package",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Write an Octipus plugin",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [],
+     "triggers": [
+      "octipus plugin",
+      "plugin package",
+      "write a plugin",
+      "build a plugin",
+      "create a plugin",
+      "make a plugin",
+      "new plugin"
+     ],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    },
+    {
+     "always_inject": false,
+     "anti_patterns": [],
+     "archived_at": null,
+     "best_practices": [],
+     "category": "general",
+     "content": "Respond terse like smart caveman. All technical substance stay. Only fluff die.\n\n## Persistence\n\nACTIVE EVERY RESPONSE. No revert after many turns. No filler drift.\n\n## Rules\n\nDrop: articles (a/an/the), filler (just/really/basically/actually/simply), pleasantries (sure/certainly/of course/happy to), hedging. Fragments OK. Short synonyms (big not extensive, fix not \"implement a solution for\"). Technical terms exact. Code blocks unchanged. Errors quoted exact.\n\nPattern: [thing] [action] [reason]. [next step].\n\nNot: \"Sure! I'd be happy to help you with that. The issue you're experiencing is likely caused by...\"\nYes: \"Bug in auth middleware. Token expiry check use < not <=. Fix:\"\n\n## Auto-Clarity\n\nDrop caveman for: security warnings, irreversible action confirmations, multi-step sequences where fragment order risks misread. Resume caveman after clear part done.\n\n## Boundaries\n\nCode/commits/PRs: write normal. Structured output (JSON, SQL, configs): write normal.",
+     "created_at": "<time>",
+     "curation_notes": null,
+     "description": "Ultra-compressed output mode. Cuts token usage ~75% by dropping filler words while keeping full technical accuracy. Attachable to any topic to reduce output verbosity.",
+     "description_embedding": null,
+     "description_hash": null,
+     "frameworks": [],
+     "id": "caveman",
+     "is_system": true,
+     "last_used_at": null,
+     "name": "Caveman Mode",
+     "org_id": null,
+     "owner_edited_at": null,
+     "principles": [],
+     "triggers": [],
+     "updated_at": "<time>",
+     "usage_count": 0,
+     "user_id": null
+    }
+   ]
+  },
+  "space_member_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "space_memory": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "spend_budgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "swarm_nodes": {
+   "count": 2,
+   "sha": "c0c963b335a1fc07",
+   "rows": [
+    {
+     "brief_hash": "<redacted>",
+     "cache_hits": 0,
+     "collected_at": null,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "depth": 0,
+     "error": null,
+     "expert_id": null,
+     "fan_out_cap": 6,
+     "fan_out_used": 0,
+     "id": "<hex>",
+     "kind": "root",
+     "model": "fake-model",
+     "parent_node_id": null,
+     "planned": false,
+     "result": null,
+     "role": "general",
+     "root_session_id": "<uuid>",
+     "spawn_mode": "await",
+     "status": "completed",
+     "subtopic": null,
+     "task_brief_preview": "Follow-up: say ok.",
+     "token_cap": "<redacted>",
+     "tokens_used": "<redacted>",
+     "topic_path": "root",
+     "user_id": null,
+     "wall_clock_cap_ms": "<num>",
+     "workspace_id": null
+    },
+    {
+     "brief_hash": "<redacted>",
+     "cache_hits": 0,
+     "collected_at": null,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "depth": 0,
+     "error": null,
+     "expert_id": null,
+     "fan_out_cap": 6,
+     "fan_out_used": 0,
+     "id": "<hex>",
+     "kind": "root",
+     "model": "fake-model",
+     "parent_node_id": null,
+     "planned": false,
+     "result": null,
+     "role": "general",
+     "root_session_id": "<uuid>",
+     "spawn_mode": "await",
+     "status": "completed",
+     "subtopic": null,
+     "task_brief_preview": "Hello, this is an E2E test.",
+     "token_cap": "<redacted>",
+     "tokens_used": "<redacted>",
+     "topic_path": "root",
+     "user_id": null,
+     "wall_clock_cap_ms": "<num>",
+     "workspace_id": null
+    }
+   ]
+  },
+  "task_comments": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_lists": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_note_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_user_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tool_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "topics_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "trajectory_runs": {
+   "count": 2,
+   "sha": "0bef0a925ad354ef",
+   "rows": [
+    {
+     "created_at": "<time>",
+     "ended_at": "<time>",
+     "id": "<uuid>",
+     "jsonl_line": 1,
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "outcome": "success",
+     "root_session_id": "<uuid>",
+     "started_at": "<time>",
+     "total_tokens": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    },
+    {
+     "created_at": "<time>",
+     "ended_at": "<time>",
+     "id": "<uuid>",
+     "jsonl_line": 2,
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "outcome": "success",
+     "root_session_id": "<uuid>",
+     "started_at": "<time>",
+     "total_tokens": 0,
+     "user_id": "<uuid>",
+     "workspace_id": "<uuid>"
+    }
+   ]
+  },
+  "user_model_bindings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_quotas": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "users": {
+   "count": 1,
+   "sha": "34ef0498d94fa271"
+  },
+  "vault": {
+   "count": 2,
+   "sha": "7b55908fa4a3138f",
+   "rows": [
+    {
+     "access_count": "0",
+     "allowed_agents": [],
+     "allowed_skills": [],
+     "created_at": "<time>",
+     "credential_type": "<redacted>",
+     "description": null,
+     "encrypted_value": "<redacted>",
+     "encryption_auth_tag": "<redacted>",
+     "encryption_iv": "<redacted>",
+     "expires_at": null,
+     "id": "<uuid>",
+     "is_active": false,
+     "key_version": 2,
+     "last_accessed_at": null,
+     "metadata": {},
+     "name": "e2e_test_key",
+     "scope": "user",
+     "tags": [],
+     "updated_at": "<time>",
+     "user_id": "<uuid>",
+     "workspace_id": null
+    },
+    {
+     "access_count": "3",
+     "allowed_agents": [],
+     "allowed_skills": [],
+     "created_at": "<time>",
+     "credential_type": "<redacted>",
+     "description": "Bootstrap custom-openai API key (auto-configured by setup)",
+     "encrypted_value": "<redacted>",
+     "encryption_auth_tag": "<redacted>",
+     "encryption_iv": "<redacted>",
+     "expires_at": null,
+     "id": "<uuid>",
+     "is_active": true,
+     "key_version": 2,
+     "last_accessed_at": "<time>",
+     "metadata": {},
+     "name": "custom-openai_api_key",
+     "scope": "system",
+     "tags": [
+      "bootstrap",
+      "custom-openai"
+     ],
+     "updated_at": "<time>",
+     "user_id": "system",
+     "workspace_id": null
+    }
+   ]
+  },
+  "verification_evidence": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_invites": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_repos": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspaces": {
+   "count": 1,
+   "sha": "ac1c9cdf2d71457a"
+  }
+ }
+}
