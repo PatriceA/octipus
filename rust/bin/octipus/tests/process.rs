@@ -1,9 +1,12 @@
 //! Exercise the shipped executable, real TCP listener and Unix signal handling.
 #![cfg(unix)]
+// Test-only helpers outside #[test] fns panic on setup failure by design.
+#![allow(clippy::unwrap_used)]
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -72,40 +75,80 @@ fn migrate_requires_database_url_but_not_upstream() {
     assert_eq!(result.status.code(), Some(0));
 }
 
+/// Starts `octipus serve` on a free loopback port and returns once it has
+/// logged that it listens, together with a channel of its stdout lines.
+///
+/// A port freed for the child can be taken by another process (for example a
+/// docker-proxy from a concurrently running `PostgreSQL` test) before the child
+/// binds it. Connecting by polling would then reach that foreign listener, so
+/// readiness comes from the child's own log line, and a lost bind race (the
+/// child exits before listening) is retried on a new port.
+fn start_server(upstream: &TcpListener) -> (Server, SocketAddr, Receiver<String>) {
+    for _ in 0..5 {
+        let addr = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let mut server = Server(
+            command()
+                .arg("serve")
+                .env("API_HOST", "127.0.0.1")
+                .env("API_PORT", addr.port().to_string())
+                .env(
+                    "OCTIPUS_UPSTREAM_URL",
+                    format!("http://{}", upstream.local_addr().unwrap()),
+                )
+                .env("LOG_FORMAT", "json")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let stdout = server.0.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut early = Vec::new();
+        // Times out after 15 s; EOF (child exited, e.g. port taken) retries.
+        while let Ok(line) = rx.recv_timeout(Duration::from_secs(15)) {
+            let listening = line.contains("octipus front listening");
+            early.push(line);
+            if listening {
+                let (replay, logs) = mpsc::channel();
+                for line in early.into_iter().chain(rx.try_iter()) {
+                    replay.send(line).unwrap();
+                }
+                // Forward the rest so callers see one complete log stream.
+                thread::spawn(move || {
+                    for line in rx {
+                        if replay.send(line).is_err() {
+                            break;
+                        }
+                    }
+                });
+                return (server, addr, logs);
+            }
+        }
+        // Dropping `server` reaps the child before the next attempt.
+        eprintln!("server did not listen, retrying: {early:?}");
+    }
+    panic!("server could not bind a free port in five attempts");
+}
+
 #[test]
 fn serve_exposes_health_and_drains_on_sigterm_and_sigint() {
     for signal in ["-TERM", "-INT"] {
-        let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = reservation.local_addr().unwrap();
         // Hold an unserved upstream socket: metrics requests must never probe it.
         let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
-        drop(reservation);
-        let child = command()
-            .arg("serve")
-            .env("API_HOST", "127.0.0.1")
-            .env("API_PORT", addr.port().to_string())
-            .env(
-                "OCTIPUS_UPSTREAM_URL",
-                format!("http://{}", upstream.local_addr().unwrap()),
-            )
-            .env("LOG_FORMAT", "json")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut server = Server(child);
+        let (mut server, addr, logs) = start_server(&upstream);
         let deadline = Instant::now() + Duration::from_secs(15);
-        let mut stream = loop {
-            if let Ok(stream) = TcpStream::connect(addr) {
-                break stream;
-            }
-            assert!(
-                server.0.try_wait().unwrap().is_none(),
-                "server exited before listening"
-            );
-            assert!(Instant::now() < deadline, "server did not listen");
-            thread::sleep(Duration::from_millis(10));
-        };
+        let mut stream = TcpStream::connect(addr).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -158,14 +201,8 @@ fn serve_exposes_health_and_drains_on_sigterm_and_sigint() {
             assert!(Instant::now() < deadline, "server did not terminate");
             thread::sleep(Duration::from_millis(10));
         }
-        let mut logs = String::new();
-        server
-            .0
-            .stdout
-            .take()
-            .unwrap()
-            .read_to_string(&mut logs)
-            .unwrap();
+        // The reader thread ends at stdout EOF, i.e. once the child exited.
+        let logs: String = logs.iter().map(|line| line + "\n").collect();
         for line in logs.lines() {
             let _: serde_json::Value = serde_json::from_str(line).unwrap();
         }
