@@ -88,3 +88,28 @@ bounded-lock-release regression. No fix for task abortion is claimed here.
 
 The existing post-startup pool connection-timeout deviation remains Phase 2
 work. Root npm tests and Phase 1c remain separate plan items.
+
+## Process test flake re-check (after 6da3e1bd)
+
+QA had seen `serve_exposes_health_and_drains_on_sigterm_and_sigint` fail
+intermittently with `ConnectionReset`. Commit `6da3e1bd` replaced connect
+polling on a released port with waiting for the child's own
+`octipus front listening` log line (emitted after `bind` in `main.rs`), and
+retries on a new port when the child exits first. The retry relies on `serve`
+exiting non-zero without the readiness line when the port is taken; the new
+test `serve_fails_loud_without_listening_when_port_is_taken` pins that.
+
+Evidence from `rust/`:
+
+| Command | Exit | Result |
+|---|---:|---|
+| `cargo test --workspace` before the new test, three consecutive runs | 0, 0, 0 | 68 passed, 0 failed each |
+| `cargo test -p octipus --test process`, 20 loops while `cargo test -p octipus-db --test migrate_pg` ran concurrently | 0 ×20; 0 | 0 process failures; 17 PostgreSQL tests passed |
+| `cargo fmt --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo test --workspace` | 0 | 69 passed, 0 failed |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+
+The original `ConnectionReset` was never reproduced, so the root cause
+(a foreign listener on the released port) stays a strong hypothesis. No
+`octipus-rust-test=1` containers remained afterwards.

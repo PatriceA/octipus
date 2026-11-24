@@ -75,6 +75,30 @@ fn migrate_requires_database_url_but_not_upstream() {
     assert_eq!(result.status.code(), Some(0));
 }
 
+/// `start_server` retries when the child loses the bind race; that relies on
+/// serve failing loud and never logging readiness when the port is taken.
+#[test]
+fn serve_fails_loud_without_listening_when_port_is_taken() {
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let result = command()
+        .arg("serve")
+        .env("API_HOST", "127.0.0.1")
+        .env("API_PORT", taken.local_addr().unwrap().port().to_string())
+        .env(
+            "OCTIPUS_UPSTREAM_URL",
+            format!("http://{}", upstream.local_addr().unwrap()),
+        )
+        .env("LOG_FORMAT", "json")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(!stdout.contains("octipus front listening"), "{stdout}");
+    assert!(stderr.contains("cannot listen on 127.0.0.1:"), "{stderr}");
+}
+
 /// Starts `octipus serve` on a free loopback port and returns once it has
 /// logged that it listens, together with a channel of its stdout lines.
 ///
