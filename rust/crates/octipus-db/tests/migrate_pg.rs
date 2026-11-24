@@ -448,6 +448,75 @@ async fn concurrent_rust_runners_apply_each_migration_once() {
 }
 
 #[tokio::test]
+async fn journal_insert_failure_rolls_back_successful_sql_and_all_pending_entries() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    let migrations = [
+        Migration::new("initial", 1, "CREATE TABLE ledger (value int)"),
+        Migration::new("second", 2, "INSERT INTO ledger VALUES (2)"),
+        Migration::new("third", 3, "INSERT INTO ledger VALUES (3)"),
+    ];
+    migrate(&mut conn, &migrations[..1]).await.unwrap();
+    let before = journal_rows(&mut conn).await;
+    // Fail after both pending SQL bodies and the first journal insert succeed.
+    // A bookkeeping failure must be atomic too, not only a SQL body failure.
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_journal_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN
+             IF NEW.created_at = 3 THEN RAISE EXCEPTION 'test journal insert rejected'; END IF;
+             RETURN NEW;
+           END $$;
+         CREATE TRIGGER reject_insert BEFORE INSERT ON drizzle.__drizzle_migrations
+           FOR EACH ROW EXECUTE FUNCTION reject_journal_insert()",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let err = migrate(&mut conn, &migrations).await.unwrap_err();
+    match err {
+        MigrateError::Database(source) => assert_eq!(
+            source.as_database_error().unwrap().code().as_deref(),
+            Some("P0001")
+        ),
+        other => panic!("unexpected error: {other:?}"),
+    }
+    // Flush the transaction's drop rollback and bound leaked-lock detection.
+    sqlx::raw_sql("SET statement_timeout = '5s'")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let mut observer = pg.conn().await;
+    sqlx::raw_sql("SET statement_timeout = '5s'")
+        .execute(&mut observer)
+        .await
+        .unwrap();
+    assert_eq!(journal_rows(&mut observer).await, before);
+    let values: Vec<i32> = sqlx::query_scalar("SELECT value FROM ledger ORDER BY value")
+        .fetch_all(&mut observer)
+        .await
+        .unwrap();
+    assert!(values.is_empty(), "pending data survived: {values:?}");
+    observer.close().await.unwrap();
+
+    sqlx::raw_sql("DROP TRIGGER reject_insert ON drizzle.__drizzle_migrations")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let report = migrate(&mut conn, &migrations).await.unwrap();
+    assert_eq!(report.previous, Some(1));
+    assert_eq!(report.applied, ["second", "third"]);
+    assert_eq!(
+        without_ids(journal_rows(&mut conn).await),
+        expected_rows(&migrations)
+    );
+    let values: Vec<i32> = sqlx::query_scalar("SELECT value FROM ledger ORDER BY value")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(values, [2, 3]);
+}
+
+#[tokio::test]
 async fn journal_watermark_uses_timestamp_not_id_or_hash() {
     let pg = Pg::start();
     let mut conn = pg.conn().await;

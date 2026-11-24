@@ -443,3 +443,23 @@ journal lock beyond five seconds; follow-up item
 `380dd1c0-2f66-481a-9a1f-36dabf5b4f09` tracks this separate cancellation issue.
 Continue with root npm re-green item `1bb38dea` before Phase 1c; keep `serve`
 migration-free.
+
+## Phase 1b final independent QA handoff — 2026-11-24
+
+Re-ran the existing suite at `b79e7679`, then added three passing regressions:
+exact migration-skip flag semantics, default/custom migration directory
+resolution from the process cwd, and atomic rollback/retry when bookkeeping
+insertion fails after successful SQL. Final `cargo test` exits 0: 72 passed,
+0 failed, 0 ignored, including all 18 disposable PostgreSQL integration tests.
+Fresh Rust and partial Node/Rust schemas equal the contract; a Node-migrated
+journal remains unchanged. Format, pedantic clippy and cargo-deny exit 0.
+Exact command evidence and benchmark: `rust/QA-phase1b-activity-guard.md`.
+No production files changed; no labelled test containers remain.
+
+Proxy table unchanged: only `/health` and `/metrics` are native; contract
+traffic is not yet proxied. Node baseline unchanged; Rust-front conformance
+not run in this item. Existing deviations remain: task-abort lock retention
+is tracked by `380dd1c0`, runtime pool connection timeout by Phase 2.
+Coordinator can close Phase 1b and proceed to root npm re-green `1bb38dea`
+before Phase 1c. Preserve D1–D5, leave D6 open, keep `serve` migration-free,
+protect Node reference directories, and never push.

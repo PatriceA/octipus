@@ -113,3 +113,60 @@ Evidence from `rust/`:
 The original `ConnectionReset` was never reproduced, so the root cause
 (a foreign listener on the released port) stays a strong hypothesis. No
 `octipus-rust-test=1` containers remained afterwards.
+
+## Independent final QA after b79e7679 — 2026-11-24
+
+Started from clean `rust-port` at `b79e7679`. Existing `cargo test` ran first
+and exited 0, including all 17 PostgreSQL integration tests. Added three
+regressions without changing production code:
+
+- `bin/octipus/tests/process.rs`:
+  `migrate_skip_requires_the_exact_true_value_and_bypasses_file_loading`
+  checks empty, `false`, `TRUE`, `1` and `true`. Only the exact value `true`
+  succeeds with a nonexistent migrations directory and unreachable database;
+  other values report the missing journal rather than skipping.
+- Same file: `migrate_resolves_default_and_custom_directories_from_the_process_cwd`
+  checks the default path and an explicit relative path containing spaces.
+  Both find a fixture journal and report its missing SQL file before connecting.
+  Each test uses an isolated temporary directory and a cleared child environment.
+- `crates/octipus-db/tests/migrate_pg.rs`:
+  `journal_insert_failure_rolls_back_successful_sql_and_all_pending_entries`
+  installs a trigger that rejects the second pending journal insert after both
+  SQL bodies succeed. Requires database error `P0001`, unchanged prior journal,
+  no pending data visible from a second connection, and successful retry after
+  removing the trigger. A five-second statement timeout bounds leaked-lock
+  detection. Test owns and removes its PostgreSQL container.
+
+The binary's dev-dependencies and lockfile add the already-workspace-owned
+`tempfile` dependency for those isolated fixtures; no version change.
+
+Commands from `rust/`, in order:
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test` (baseline) | 0 | All groups passed, including 17 PostgreSQL tests |
+| `cargo test -p octipus --test process migrate_` | 0 | `3 passed; 0 failed; 0 ignored`, 3 filtered |
+| `cargo test -p octipus-db --test migrate_pg journal_insert_failure -- --nocapture` | 0 | `1 passed; 0 failed; 0 ignored`, 17 filtered |
+| `cargo fmt --check` (first attempt) | 1 | Formatting diff for the new three-element `.args` array |
+| `cargo fmt` | 0 | No output; corrected that array layout |
+| `cargo fmt --check` | 0 | No output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | `Finished dev profile`; workspace pedantic enabled |
+| `cargo test` (final) | 0 | 72 passed, 0 failed, 0 ignored; 18 PostgreSQL tests |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo test -p octipus-db --test migrate_pg no_op_migration_benchmark -- --nocapture` | 0 | `1 passed; 0 failed`; `20 no-op migration runs: 129.447964ms` |
+
+Final group counts: 11 + 6 + 13 + 10 + 11 + 3 + 18 = 72. Schema parity,
+Node no-op/partial completion, rollback, mixed-runtime concurrency, pool
+queuing and activity visibility checks all ran. Benchmark is informational,
+without a host-speed threshold. No instrumented coverage was collected;
+test counts are not a line/branch coverage percentage.
+
+Root commands `git diff --check` and
+`git diff --name-only -- src/ mcp-server/ web/` exited 0 with empty output.
+No dedicated Docker tool was discoverable; registered shell command
+`docker ps -a --filter label=octipus-rust-test=1 --format {{.Names}}`
+exited 0 with empty output after the final tests. No unrelated container was
+changed. No new product defect found. Previously tracked task-abort lock
+retention and Phase 2 runtime pool timeout remain unresolved; this QA does
+not claim to fix or re-test them. Root npm re-green is a separate item and
+was not run here. Rust-front conformance remains the Phase 1 gate.

@@ -75,6 +75,64 @@ fn migrate_requires_database_url_but_not_upstream() {
     assert_eq!(result.status.code(), Some(0));
 }
 
+#[test]
+fn migrate_skip_requires_the_exact_true_value_and_bypasses_file_loading() {
+    let work = tempfile::tempdir().unwrap();
+    for skip in ["", "false", "TRUE", "1", "true"] {
+        let result = command()
+            .args([
+                "migrate",
+                "--migrations-dir",
+                "missing directory with spaces",
+            ])
+            .current_dir(work.path())
+            .env("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+            .env("SKIP_MIGRATIONS", skip)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        if skip == "true" {
+            assert_eq!(result.status.code(), Some(0), "{stderr}");
+            assert!(stdout.contains("Skipping migrations"), "{stdout}");
+        } else {
+            assert_eq!(result.status.code(), Some(1), "{skip}: {stderr}");
+            assert!(stderr.contains("_journal.json"), "{skip}: {stderr}");
+            assert!(!stdout.contains("Skipping migrations"), "{skip}: {stdout}");
+        }
+    }
+}
+
+#[test]
+fn migrate_resolves_default_and_custom_directories_from_the_process_cwd() {
+    let work = tempfile::tempdir().unwrap();
+    for path in ["src/db/migrations", "custom migrations with spaces"] {
+        let dir = work.path().join(path);
+        std::fs::create_dir_all(dir.join("meta")).unwrap();
+        std::fs::write(
+            dir.join("meta/_journal.json"),
+            r#"{"entries":[{"tag":"missing_sql","when":1}]}"#,
+        )
+        .unwrap();
+        let mut cmd = command();
+        cmd.arg("migrate");
+        if path != "src/db/migrations" {
+            cmd.args(["--migrations-dir", path]);
+        }
+        let result = cmd
+            .current_dir(work.path())
+            .env("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(1), "{stderr}");
+        // Finding the journal but not its SQL proves the selected directory
+        // was used, before any database connection is attempted.
+        assert!(stderr.contains("missing_sql.sql"), "{path}: {stderr}");
+        assert!(!stderr.contains("OCTIPUS_UPSTREAM_URL"), "{stderr}");
+    }
+}
+
 /// `start_server` retries when the child loses the bind race; that relies on
 /// serve failing loud and never logging readiness when the port is taken.
 #[test]
