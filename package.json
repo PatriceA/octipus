@@ -54,6 +54,7 @@
     "catalog:check": "tsx --import ./scripts/md-loader.mjs scripts/gen-catalog.ts --check",
     "contract:capture": "tsx --import ./scripts/md-loader.mjs contract/scripts/capture.ts",
     "contract:check": "tsc -p contract/tsconfig.json && biome lint contract",
+    "contract:test": "vitest run --config contract/vitest.config.ts",
     "benchmark:sessions:openrouter": "tsx --import ./scripts/md-loader.mjs scripts/benchmark-openrouter-sessions.ts",
     "root-agent-cost": "tsx --import ./scripts/md-loader.mjs scripts/root-agent-cost.ts",
     "measure:cache": "tsx --import ./scripts/md-loader.mjs scripts/measure-prompt-cache.ts",

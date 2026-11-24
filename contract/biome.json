@@ -3,6 +3,6 @@
   "root": false,
   "extends": "//",
   "files": {
-    "includes": ["scripts/**/*.ts"]
+    "includes": ["scripts/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
   }
 }

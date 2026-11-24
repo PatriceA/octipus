@@ -21,7 +21,7 @@ const STEPS: Record<string, string> = {
 };
 
 const wanted = process.argv.slice(2);
-for (const name of wanted) if (!(name in STEPS)) throw new Error(`Unknown step "${name}"; steps: ${Object.keys(STEPS).join(', ')}`);
+for (const name of wanted) if (!Object.hasOwn(STEPS, name)) throw new Error(`Unknown step "${name}"; steps: ${Object.keys(STEPS).join(', ')}`);
 const steps = wanted.length ? wanted : Object.keys(STEPS);
 
 const counts: Record<string, unknown> = {};

@@ -209,3 +209,21 @@ Open:
 | Prompt text drift changes agent behaviour | prompts loaded from the same template files; `insta` snapshots; eval:decisions baseline |
 | Wasm plugins cannot do something a Node plugin did (native modules, raw sockets, child processes) | host API covers the needs of the two bundled plugins and the store template; anything else stays on the `package` runtime |
 | Scope creep from Node-era features already slated for removal | before porting a module, check `ROADMAP.md`/plans; delete instead of port where removal is planned |
+
+## Phase 0a QA handoff — 2026-11-24
+
+Contract capture QA adds 18 regression/integration tests, exposed as
+`npm run contract:test`, and fixes inherited CLI step acceptance and loss of
+JSON `__proto__` keys during stable serialization. Final suite and
+`npm run contract:check` exit 0. Two full captures inside the suite exit 0 and
+retain identical SHA-256 hashes for all 17 generated files including README;
+seven vault cases decrypt through Node code, with tampered tags and a wrong
+owner rejected. Commands, earlier failures and benchmark evidence are in
+`contract/QA.md`. No instrumented code coverage was run.
+
+Proxy table: no Rust routes implemented in this item; Phase 1 remains pending.
+Conformance baseline and proxy comparison: not run, belong to Phase 0b and the
+Phase 1 gate. Open deviation: database capture still uses floating image tag
+`pgvector/pgvector:pg16` (this run PostgreSQL 16.13). No capture containers remain;
+reference backend directories were unchanged. Continue with Phase 0b, reading
+`conformance/src/run.ts` and `normalize.ts` before executing that harness.
