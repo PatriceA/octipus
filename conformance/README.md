@@ -38,7 +38,7 @@ comparison gate.
 | Variable | Meaning |
 |---|---|
 | `CONFORMANCE_TARGET` | `node` (default) or any other name, e.g. `rust`. Names the output directory and the work dir. `baseline` refuses anything but `node`. |
-| `CONFORMANCE_START_CMD` | Shell command that starts the backend under test, run with the repository root as cwd. Required for targets other than `node`. It receives the backend environment (`API_PORT`, `API_HOST`, `DATABASE_URL`, `ENV_FILE`, `MASTER_KEY`, …) and must answer `GET /api/health/ready` on `API_PORT` within 180 s. For the Rust front this is a command that starts the Node backend on another port and the front on `API_PORT`. |
+| `CONFORMANCE_START_CMD` | Shell command that starts the backend under test, run with the repository root as cwd. Required for targets other than `node` and `rust`. It receives the backend environment (`API_PORT`, `API_HOST`, `DATABASE_URL`, `ENV_FILE`, `MASTER_KEY`, …) and must answer `GET /api/health/ready` on `API_PORT` within 180 s. `rust` defaults to `scripts/start-rust-front.sh` after `cargo build --release --bin octipus`: Node on a free loopback port, the front (`octipus serve`) on `API_PORT` with `OCTIPUS_UPSTREAM_URL` pointing at it; if either exits, the script stops the other. |
 | `CONFORMANCE_ONLY` | Comma-separated scenario names to run. Scenarios share state (the auth token, sessions), so a subset must include the scenarios it depends on (at least `auth`, `model-setup`). |
 | `CONFORMANCE_KEEP` | `1` keeps the temporary work dir (home, workspace, data) after the run. |
 | `CONFORMANCE_PG_IMAGE` | Postgres image, default `pgvector/pgvector:pg16`. |

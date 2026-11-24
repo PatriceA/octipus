@@ -5,11 +5,12 @@
  *   tsx src/run.ts baseline          record the Node baseline into baseline/
  *   tsx src/run.ts compare [runDir]  diff runDir (or a fresh recording of the target) against baseline/; exit 1 on any diff
  *
- * Env: CONFORMANCE_TARGET=node|rust (default node), CONFORMANCE_START_CMD (shell command starting the backend;
- * required for rust), CONFORMANCE_ONLY=name,name (subset; order is kept and earlier state-setting scenarios are
+ * Env: CONFORMANCE_TARGET=node|rust|… (default node), CONFORMANCE_START_CMD (shell command starting the backend;
+ * required for targets other than node and rust; rust defaults to scripts/start-rust-front.sh after a release
+ * build of the front), CONFORMANCE_ONLY=name,name (subset; order is kept and earlier state-setting scenarios are
  * still the caller's job), CONFORMANCE_KEEP=1 (leave the work dir for inspection).
  */
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -28,6 +29,11 @@ const target = process.env.CONFORMANCE_TARGET ?? 'node';
 function startCommand(): string {
   if (process.env.CONFORMANCE_START_CMD) return process.env.CONFORMANCE_START_CMD;
   if (target === 'node') return `"${REPO}/node_modules/.bin/tsx" --import "${REPO}/scripts/md-loader.mjs" "${REPO}/src/index.ts"`;
+  if (target === 'rust') {
+    // The backend PATH holds no cargo, so the front is built here, with the caller's environment.
+    execFileSync('cargo', ['build', '--release', '--bin', 'octipus'], { cwd: join(REPO, 'rust'), stdio: 'inherit' });
+    return `"${HERE}/scripts/start-rust-front.sh"`;
+  }
   throw new Error(`CONFORMANCE_TARGET=${target} needs CONFORMANCE_START_CMD (a shell command that starts the backend; it receives API_PORT, DATABASE_URL, … in its environment)`);
 }
 

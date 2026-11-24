@@ -544,3 +544,99 @@ tests and 15 front integration tests. `cargo fmt --check`,
 No line/branch coverage measurement was run. No product changes or new
 deviations. Proxy table remains 100% proxied for contract operations;
 Rust-front differential conformance remains the separate Phase 1 gate.
+
+## Phase 0/1 handoff — 2026-11-24
+
+Phase 0 and Phase 1 are complete. The Phase 1 gate passed: the full
+conformance suite, run through the Rust strangler front with every contract
+operation proxied to Node, shows zero differences from the committed Node
+baseline in two consecutive runs.
+
+### Completed scope
+
+- Phase 0a: `contract/` capture (OpenAPI 796 operations / 639 paths,
+  WebSocket messages 26 client-to-server / 24 server-to-client, 88 MCP tools,
+  `db-schema.sql`, fixtures), verified deterministic.
+- Phase 0b: `conformance/` harness (fake OpenAI-compatible, Anthropic and
+  Ollama provider with streaming, tool calls and embeddings; normalisation
+  rules in `src/normalize.ts`; per-table DB snapshots; coverage report) and
+  the committed Node baseline in `conformance/baseline/` (30 recordings).
+- Phase 1a: Rust workspace `rust/` with `octipus-core` (Node env names and
+  `.env` semantics, typed errors), tracing, Prometheus metrics, native
+  `/health` and `/metrics`.
+- Phase 1b: `octipus-db` sqlx pool and `octipus migrate`, continuing the
+  Drizzle journal written by Node.
+- Phase 1c: `octipus-api` strangler front behind `octipus serve`: HTTP and
+  WebSocket reverse proxy to `OCTIPUS_UPSTREAM_URL`, static web dist.
+- Phase 1 gate: `CONFORMANCE_TARGET=rust` now starts the front by default.
+  `conformance/src/run.ts` builds the release binary and runs
+  `conformance/scripts/start-rust-front.sh`, which starts Node on a free
+  loopback port and the front on the runner's `API_PORT`; when either
+  process exits, the script stops the other.
+
+### Proxy table
+
+| Route | Owner |
+|---|---|
+| `/health`, `/metrics` (top level, not contract routes) | Rust, native |
+| `GET`/`HEAD` outside the backend prefixes | Rust, static web dist with SPA fallback |
+| `/api`, `/v1`, `/a`, `/__artifacts__`, `/octipus-artifact-client.js`, `/gateway`, `/federation`, `/ws` (HTTP and WebSocket) | Node, proxied |
+
+All 639 contract paths and every WebSocket endpoint lie under the backend
+prefixes: 100 % of contract operations are proxied. No route is native in
+Rust yet.
+
+### Conformance result
+
+Commands run from `conformance/` (Rust gates from `rust/`):
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `CONFORMANCE_TARGET=rust npm run compare` (run 1) | 0 | 30/30 recordings match; "No differences from the baseline" |
+| `CONFORMANCE_TARGET=rust npm run compare` (run 2) | 0 | 30/30 recordings match; "No differences from the baseline" |
+| `npm test` | 0 | 82 tests, 82 pass |
+| `npm run lint` | 0 | |
+| `npm run typecheck` | 0 | |
+| `cargo fmt --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (pedantic) | 0 | |
+| `cargo test` | 0 | 103 passed, 0 failed |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+
+No proxy bug surfaced, so `octipus-api` and the normalisation rules are
+unchanged by the gate. The only front warnings in `runs/backend-rust.log`
+were five `Connection refused` upstream errors while Node was still booting.
+The runner's readiness probe answered them with 502 and retried. The baseline's
+failing suite assertions (`conformance/README.md`) are reproduced identically
+through the front.
+
+Coverage of the contract by the baseline (`conformance/coverage.json`,
+ratchet): HTTP 88 / 796 operations, WebSocket client-to-server 4 / 26,
+server-to-client 6 / 24, MCP tools 15 / 88. Raising coverage is later-phase
+work. Phase 2+ endpoints need scenarios before they move native.
+
+### Accepted and open deviations
+
+- **Trusted proxies:** operators must add the front's address (`127.0.0.1`)
+  to Node's `security.trustedProxies`. Otherwise every client shares one
+  rate-limit and lockout bucket. The front replaces incoming
+  `X-Forwarded-For`/`X-Real-IP` with the TCP peer, and appends to
+  `X-Forwarded-Proto`.
+- **Device pairing:** `src/api/routes/devices.ts:60-70` builds pairing URLs
+  from Node's internal `API_HOST`/port, which behind the front gives
+  loopback-only or wrong LAN URLs. `src/` is frozen. This resolves when
+  device routes move native.
+- **Unknown WebSocket paths:** Node destroys the socket without an HTTP
+  answer. Through the front, the client gets
+  `502 {"error":"upstream unavailable"}`. Both fail the handshake.
+- **Migration lock:** the Rust migrator adds `pg_advisory_xact_lock` on top
+  of Drizzle's algorithm. This is a documented improvement. Bounding lock
+  retention on aborted tasks is tracked separately (`380dd1c0`).
+- **Unportable scenarios:** the `mcp-server/test` files stub the backend and
+  cannot be backend scenarios (`conformance/README.md`). They move to work
+  package 2d against the Rust MCP binary.
+- **Upstream flakes:** the calendar rate-limit isolation (`7ad419d1`) and
+  notes archive ordering (`d0a7d185`) are tracked and not hidden.
+- **D6 (Rust plugin runtime):** still open and out of scope.
+
+Next: Phase 2 per section 5, with each endpoint moved native only after its
+scenario coverage exists and its compare is zero-diff.
