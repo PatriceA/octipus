@@ -65,4 +65,31 @@ describe('generated contract consistency', () => {
     expect(counts.validated + counts.unvalidated).toBe(counts.operations);
     expect(ops.filter((op) => op['x-admin-check'] === true)).toHaveLength(counts.adminHeuristic);
   });
+
+  it('marks a t.Optional route body as not required and a plain one as required', () => {
+    const api = JSON.parse(readFileSync(join(CONTRACT_DIR, 'openapi.json'), 'utf8'));
+    // src/api/routes/admin.ts: body: t.Optional(t.Object({ reason })); notes.ts: body: t.Object({ title, … }).
+    expect(api.paths['/api/admin/impersonate/{userId}'].post.requestBody.required).toBe(false);
+    expect(api.paths['/api/tasks/{id}/checkout'].post.requestBody.required).toBe(false);
+    expect(api.paths['/api/notes'].post.requestBody.required).toBe(true);
+  });
+});
+
+describe('pinned capture environment', () => {
+  it('drops ambient backend configuration and keeps only plumbing plus CONTRACT_ENV', () => {
+    const code = `
+      import { applyContractEnv, CONTRACT_ENV } from './contract/scripts/lib.ts';
+      applyContractEnv();
+      console.log(JSON.stringify({ env: process.env, pinned: CONTRACT_ENV }));
+    `;
+    const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 10_000,
+      env: { PATH: process.env.PATH, HOME: '/contract-home', GATEWAY_MAX_FRAME_BYTES: '10', MASTER_KEY: 'ambient', NODE_ENV: 'production', TZ: 'Pacific/Kiritimati' },
+    });
+    expect(run.status, run.stderr).toBe(0);
+    const { env, pinned } = JSON.parse(run.stdout);
+    expect(env).toEqual({ PATH: process.env.PATH, HOME: '/contract-home', ...pinned });
+  });
 });

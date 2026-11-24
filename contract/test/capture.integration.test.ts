@@ -33,6 +33,21 @@ it('captures the real Node interfaces and migrated database twice with identical
   }
 }, 250_000);
 
+it('ignores conflicting ambient configuration', () => {
+  const before = snapshot();
+  // Pre-fix, GATEWAY_MAX_FRAME_BYTES=10 failed config validation and aborted the capture.
+  const run = spawnSync('npm', ['run', 'contract:capture', '--', 'openapi', 'ws', 'mcp', 'fixtures'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    timeout: 120_000,
+    maxBuffer: 16 * 1024 * 1024,
+    env: { ...process.env, GATEWAY_MAX_FRAME_BYTES: '10', MASTER_KEY: 'ambient-master-key-not-the-fixture-one', FEDERATION_MODE: 'off', MAX_UPLOAD_SIZE: '1', TZ: 'Pacific/Kiritimati', NODE_ENV: 'production' },
+  });
+  expect(run.error, run.stderr).toBeUndefined();
+  expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+  expect(snapshot()).toEqual(before);
+}, 150_000);
+
 it('decrypts every vault fixture using Node vault code and rejects tampered ciphertext and wrong owner', () => {
   // A separate process isolates config and crypto globals from the test worker.
   const code = `

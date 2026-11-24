@@ -66,3 +66,22 @@ The floating Postgres image tag remains an existing reproducibility limitation;
 this run used PostgreSQL 16.13. Root backend tests and Rust gates were not run in
 this contract-only stage. No reference files under `src/`, `mcp-server/` or `web/`
 were modified.
+
+## Review fixes — 2026-11-24
+
+1. `http.ts`: a route declared with `body: t.Optional(…)` was emitted with
+   `requestBody.required: true`. The generator now reads TypeBox's `OptionalKind`;
+   11 operations changed to `required: false`, matching the 11 route-level
+   `body: t.Optional(` declarations in `src/api/routes`.
+2. `lib.ts`: `applyContractEnv` only overlaid five values, so ambient backend
+   configuration reached the generators (`GATEWAY_MAX_FRAME_BYTES=10` aborted the
+   capture with a config validation error). It now reduces `process.env` to a
+   plumbing allowlist (PATH, HOME, temp dirs, Docker, XDG_RUNTIME_DIR) plus
+   `CONTRACT_ENV` (now also `TZ=UTC`); `capture.ts` and `db.ts` apply it too.
+
+| Command | Exit | Evidence |
+| --- | --- | --- |
+| `npm run contract:check` | 0 | TS ok; 10 files linted. |
+| `npm run contract:test` | 0 | 21 passed in 2 files (two full byte-identical captures included). |
+| Same tests with the pre-fix scripts and `openapi.json` restored | 1 | Exactly the 3 new tests failed, 18 passed; files restored afterwards. |
+| `npm test` (root, 440 s) | 1 | 15091 passed, 13 failed, all under `src/`/`scripts/`, none importing `contract/`. 4 pass with `LC_ALL=C` and without the run's `TMPDIR`/`GIT_CONFIG_GLOBAL`; the other 9 depend on this clone's install state (codemode store patch absent from `node_modules`) and socket-path length. |

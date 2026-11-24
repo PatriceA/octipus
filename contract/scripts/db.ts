@@ -12,7 +12,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CONTRACT_ENV, REPO_ROOT, report, writeText } from './lib';
+import { applyContractEnv, REPO_ROOT, report, writeText } from './lib';
+
+applyContractEnv();
 
 const IMAGE = 'pgvector/pgvector:pg16';
 const NAME = `octipus-contract-pg-${process.pid}`;
@@ -43,7 +45,7 @@ try {
 
   const migrate = spawnSync('npx', ['tsx', '--import', './scripts/md-loader.mjs', 'scripts/migrate.ts'], {
     cwd: REPO_ROOT,
-    env: { ...process.env, ...CONTRACT_ENV, STORAGE_MODE: 'external', DATABASE_URL: `postgres://postgres:${PASSWORD}@127.0.0.1:${port}/${DB}` },
+    env: { ...process.env, STORAGE_MODE: 'external', DATABASE_URL: `postgres://postgres:${PASSWORD}@127.0.0.1:${port}/${DB}` },
     encoding: 'utf-8',
   });
   if (migrate.status !== 0) throw new Error(`scripts/migrate.ts failed (exit ${migrate.status}):\n${migrate.stdout}\n${migrate.stderr}`);

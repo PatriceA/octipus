@@ -16,7 +16,7 @@ import { applyContractEnv, report, writeStable } from './lib';
 
 applyContractEnv();
 
-const { Kind } = await import('@sinclair/typebox');
+const { Kind, OptionalKind } = await import('@sinclair/typebox');
 const { createServer } = await import('@/api/server');
 const { isPublicPath, isPublicRoute } = await import('@/api/middleware/auth-guard');
 const { moduleOfPath } = await import('@/core/modules/registry');
@@ -163,7 +163,9 @@ for (const route of app.routes) {
   };
   if (opts.body) {
     const mediaType = containsFile(opts.body) ? 'multipart/form-data' : opts.type === 'text' ? 'text/plain' : 'application/json';
-    op.requestBody = { required: true, content: { [mediaType]: { schema: toJsonSchema(opts.body) } } };
+    // `body: t.Optional(…)` lets Elysia accept a request without a body.
+    const required = (opts.body as Record<symbol, unknown>)[OptionalKind] !== 'Optional';
+    op.requestBody = { required, content: { [mediaType]: { schema: toJsonSchema(opts.body) } } };
   } else if (opts.type === 'text' || opts.parse) {
     op.requestBody = { required: false, content: { '*/*': { schema: {} } }, 'x-unvalidated': true };
   }

@@ -10,7 +10,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CONTRACT_DIR, REPO_ROOT, writeStable, writeText } from './lib';
+import { applyContractEnv, CONTRACT_DIR, REPO_ROOT, writeStable, writeText } from './lib';
 
 const STEPS: Record<string, string> = {
   openapi: 'http.ts',
@@ -23,6 +23,9 @@ const STEPS: Record<string, string> = {
 const wanted = process.argv.slice(2);
 for (const name of wanted) if (!Object.hasOwn(STEPS, name)) throw new Error(`Unknown step "${name}"; steps: ${Object.keys(STEPS).join(', ')}`);
 const steps = wanted.length ? wanted : Object.keys(STEPS);
+
+// Steps inherit the pinned environment; NODE_OPTIONS and the like never reach them.
+applyContractEnv();
 
 const counts: Record<string, unknown> = {};
 for (const step of steps) {

@@ -22,9 +22,19 @@ export const CONTRACT_ENV: Record<string, string> = {
   SESSION_SECRET: 'contract-session-secret-0123456789abcdef',
   LOG_LEVEL: 'fatal',
   NODE_ENV: 'test',
+  TZ: 'UTC',
 };
 
+/** Ambient variables the capture keeps: process plumbing only, no backend config. */
+const AMBIENT_KEEP = new Set(['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'DOCKER_HOST', 'DOCKER_CONFIG', 'DOCKER_CONTEXT', 'XDG_RUNTIME_DIR']);
+
+/**
+ * Make `process.env` exactly the plumbing allowlist plus CONTRACT_ENV. The
+ * backend reads hundreds of variables (config, modules, gateway limits), so
+ * an ambient one must not change or break the generated contract.
+ */
 export function applyContractEnv(): void {
+  for (const key of Object.keys(process.env)) if (!AMBIENT_KEEP.has(key)) delete process.env[key];
   Object.assign(process.env, CONTRACT_ENV);
 }
 
