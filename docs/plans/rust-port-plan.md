@@ -488,3 +488,39 @@ conformance remains unrun here. No Rust code changed. Node reference
 `src/`, `mcp-server/`, `web/` still match `eba1b5f1`; no containers created.
 Proceed to Phase 1c using the documented reference-suite command, preserve
 D1–D5 and leave D6 open. Follow up calendar and archive defects separately.
+
+## Phase 1c handoff — 2026-11-24
+
+New crate `rust/crates/octipus-api` owns the public port behind `octipus
+serve`: the native `/health` and `/metrics` (moved from `bin/octipus`), static
+serving of the web dist, and the strangler proxy to `OCTIPUS_UPSTREAM_URL`.
+The route table is one place (`BACKEND_PREFIXES` plus the router in
+`crates/octipus-api/src/lib.rs`). HTTP is proxied over the existing
+hyper-util client with streamed bodies, hop-by-hop stripping, a 5 s connect
+timeout and no total timeout; WebSocket upgrades become a byte tunnel after
+Node's `101`, so frames and close codes pass untouched. `WEB_DIST_DIR` must be
+a directory when set; unset uses `web/dist` if present.
+
+Proxy table: native `/health`, `/metrics` (not contract routes); static only
+for non-backend `GET`/`HEAD`; all 639 contract paths and every WebSocket
+endpoint lie under the backend prefixes, so 100 % of contract operations are
+proxied. Gates in `rust/`: `cargo fmt --check` 0, pedantic
+`cargo clippy --all-targets --all-features -- -D warnings` 0, `cargo test` 0
+(12 new front integration tests against an in-process fake upstream, 11 new
+unit tests, one new process test), `cargo deny check` 0. Rust-front
+conformance is not run in this item; it is the Phase 1 gate.
+
+Open deviations (`src/` frozen, recorded not fixed):
+
+- Operators must add the front's address (`127.0.0.1`) to
+  `security.trustedProxies`; otherwise all clients share one rate-limit and
+  lockout bucket. Forwarded addresses from proxies in front of the Rust front
+  are replaced by the TCP peer.
+- `X-Forwarded-Proto` gets `http` appended rather than replaced, so a TLS
+  terminator's `https` stays first for Secure session cookies while
+  federation's last-value check sees the plain-HTTP hop.
+- Device pairing (`src/api/routes/devices.ts:60-70`) sees Node's internal
+  `API_HOST`/port behind the front and reports loopback-only or wrong LAN URLs.
+- Node destroys the socket of an upgrade to an unknown WebSocket path without
+  an HTTP answer; through the front the client gets
+  `502 {"error":"upstream unavailable"}` instead. Both fail the handshake.

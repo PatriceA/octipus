@@ -1,9 +1,8 @@
 //! `octipus`: the Rust backend binary. During the port it runs as the
 //! strangler front in front of the Node backend (docs/plans/rust-port-plan.md).
 
-mod server;
-
 use std::io::IsTerminal;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,7 +21,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Serve HTTP on `API_HOST:API_PORT` (`/health`, `/metrics`).
+    /// Serve the public port `API_HOST:API_PORT`: `/health`, `/metrics`,
+    /// the web app, and everything else proxied to `OCTIPUS_UPSTREAM_URL`.
     Serve,
     /// Apply pending migrations to `DATABASE_URL`, continuing the Drizzle
     /// journal written by the Node backend. Honours `SKIP_MIGRATIONS=true`.
@@ -103,11 +103,10 @@ fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
 }
 
 async fn serve(config: Config) -> anyhow::Result<()> {
-    let metrics = server::Metrics::new().context("cannot register metrics")?;
     let upstream = config.require_upstream()?.clone();
-    let state = server::AppState::new(metrics, config.metrics_token, &upstream)
-        .context("invalid OCTIPUS_UPSTREAM_URL")?;
-    let app = server::router(Arc::new(state));
+    let web_dist = web_dist_dir(config.web_dist_dir)?;
+    let state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?;
+    let app = octipus_api::router(Arc::new(state));
 
     let addr = (config.api.host.as_str(), config.api.port);
     let listener = tokio::net::TcpListener::bind(addr)
@@ -116,14 +115,31 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     tracing::info!(
         addr = %listener.local_addr()?,
         upstream = %upstream,
+        web_dist = ?web_dist,
         "octipus front listening"
     );
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server failed")?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("server failed")?;
     tracing::info!("shut down");
     Ok(())
+}
+
+/// `WEB_DIST_DIR` must be a directory when set; unset means `web/dist` if it
+/// exists (relative to the working directory), else no static serving.
+fn web_dist_dir(configured: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+    match configured {
+        Some(dir) if dir.is_dir() => Ok(Some(dir)),
+        Some(dir) => anyhow::bail!("WEB_DIST_DIR {} is not a directory", dir.display()),
+        None => {
+            let default = PathBuf::from("web/dist");
+            Ok(default.is_dir().then_some(default))
+        }
+    }
 }
 
 /// Resolves on SIGINT or SIGTERM; in-flight requests then drain.

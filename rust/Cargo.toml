@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/octipus-core", "crates/octipus-db", "bin/octipus"]
+members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-api", "bin/octipus"]
 
 [workspace.package]
 edition = "2024"
@@ -11,9 +11,11 @@ publish = false
 [workspace.dependencies]
 octipus-core = { path = "crates/octipus-core" }
 octipus-db = { path = "crates/octipus-db" }
+octipus-api = { path = "crates/octipus-api" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio"] }
 clap = { version = "4", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 http = "1"
 http-body-util = "0.1"
 hyper = "1"
@@ -29,8 +31,10 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres", "run
 subtle = "2"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = "0.28"
 tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "json", "ansi"] }
 

@@ -1,0 +1,269 @@
+//! The HTTP front of the Rust backend (strangler gateway,
+//! docs/plans/rust-port-plan.md section 3).
+//!
+//! The front owns the public port. A request goes to exactly one place:
+//!
+//! | Route kind | Paths | Served by |
+//! | --- | --- | --- |
+//! | `native` | `GET /health`, `GET /metrics` ([`router`]) | Rust |
+//! | `static` | `GET`/`HEAD` outside [`BACKEND_PREFIXES`] with a file in `WEB_DIST_DIR` (or SPA route) | Rust, `web/dist` |
+//! | `proxied` | everything else, including every WebSocket upgrade | Node backend |
+//!
+//! Phase 1 serves no contract operation natively: all of `contract/openapi.json`
+//! lies under [`BACKEND_PREFIXES`] and is proxied. Later phases move route
+//! groups from `proxied` to `native` by adding them to [`router`].
+
+mod native;
+mod proxy;
+mod web;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::http::Uri;
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::get;
+use octipus_core::Secret;
+use prometheus::{HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder};
+
+/// Path prefixes that always belong to the Node backend, even when `web/dist`
+/// has a file of the same name. Matched on whole path segments (`/a` matches
+/// `/a` and `/a/x`, not `/assets`). Together they cover every path of
+/// `contract/openapi.json` and the WebSocket endpoints (`/gateway`,
+/// `/federation`, `/ws/*`).
+pub const BACKEND_PREFIXES: &[&str] = &[
+    "/api",
+    "/v1",
+    "/a",
+    "/__artifacts__",
+    "/octipus-artifact-client.js",
+    "/gateway",
+    "/federation",
+    "/ws",
+];
+
+/// Whether `path` lies under one of [`BACKEND_PREFIXES`].
+#[must_use]
+pub fn is_backend_path(path: &str) -> bool {
+    BACKEND_PREFIXES.iter().any(|prefix| {
+        path.strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+/// Who answered a request; the `route_kind` metric label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteKind {
+    Native,
+    Proxied,
+    Static,
+}
+
+impl RouteKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Proxied => "proxied",
+            Self::Static => "static",
+        }
+    }
+}
+
+/// Errors building the front.
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    #[error("cannot register metrics: {0}")]
+    Metrics(#[from] prometheus::Error),
+    #[error("invalid upstream origin {0}: scheme and authority required")]
+    UpstreamOrigin(Uri),
+}
+
+/// Prometheus metrics of the front.
+pub struct Metrics {
+    registry: Registry,
+    requests: IntCounterVec,
+    duration: HistogramVec,
+    upstream_errors: IntCounterVec,
+}
+
+impl Metrics {
+    /// # Errors
+    /// Only if a metric definition is invalid or registered twice.
+    pub fn new() -> Result<Self, prometheus::Error> {
+        let registry = Registry::new();
+        let requests = IntCounterVec::new(
+            Opts::new(
+                "http_requests_total",
+                "HTTP requests handled by the Rust front",
+            ),
+            &["route_kind", "status"],
+        )?;
+        let duration = HistogramVec::new(
+            HistogramOpts::new(
+                "http_request_duration_seconds",
+                "Time to produce the response head",
+            ),
+            &["route_kind"],
+        )?;
+        // `kind`: `health_probe`, `connect` (upstream unreachable), `request`
+        // (upstream failed mid-exchange) or `upgrade` (WebSocket tunnel setup).
+        let upstream_errors = IntCounterVec::new(
+            Opts::new("upstream_errors_total", "Failed calls to the Node backend"),
+            &["kind"],
+        )?;
+        registry.register(Box::new(requests.clone()))?;
+        registry.register(Box::new(duration.clone()))?;
+        registry.register(Box::new(upstream_errors.clone()))?;
+        Ok(Self {
+            registry,
+            requests,
+            duration,
+            upstream_errors,
+        })
+    }
+
+    fn render(&self) -> Result<String, prometheus::Error> {
+        TextEncoder::new().encode_to_string(&self.registry.gather())
+    }
+
+    fn upstream_error(&self, kind: &str) {
+        self.upstream_errors.with_label_values(&[kind]).inc();
+    }
+}
+
+/// Shared state of all handlers.
+pub struct AppState {
+    metrics: Metrics,
+    metrics_token: Option<Secret>,
+    upstream: proxy::Upstream,
+    web_dist: Option<PathBuf>,
+}
+
+impl AppState {
+    /// `upstream` is the Node origin (`OCTIPUS_UPSTREAM_URL`); `web_dist` the
+    /// built web app, served for non-backend `GET`/`HEAD` when set.
+    ///
+    /// # Errors
+    /// If metrics cannot be registered or the upstream origin is unusable.
+    pub fn new(
+        metrics_token: Option<Secret>,
+        upstream: &Uri,
+        web_dist: Option<PathBuf>,
+    ) -> Result<Self, ApiError> {
+        Ok(Self {
+            metrics: Metrics::new()?,
+            metrics_token,
+            upstream: proxy::Upstream::new(upstream)?,
+            web_dist,
+        })
+    }
+}
+
+/// The whole front. Serve it with
+/// `into_make_service_with_connect_info::<SocketAddr>()`: the proxy needs the
+/// TCP peer for `X-Forwarded-For`.
+pub fn router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/health", get(native::health))
+        .route("/metrics", get(native::metrics))
+        .fallback(fallback)
+        .layer(middleware::from_fn_with_state(state.clone(), track))
+        .with_state(state)
+}
+
+/// Not a native route: the built web app if it has the file, else Node.
+async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    if let Some(dir) = &state.web_dist
+        && web::eligible(&req)
+        && let Some(mut res) = web::serve(dir, &req).await
+    {
+        res.extensions_mut().insert(RouteKind::Static);
+        return res;
+    }
+    let mut res = proxy::forward(state, req).await;
+    res.extensions_mut().insert(RouteKind::Proxied);
+    res
+}
+
+/// Counts every response by route kind and status; handlers tag non-native
+/// responses with a [`RouteKind`] extension.
+async fn track(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
+    let started = Instant::now();
+    let res = next.run(req).await;
+    let kind = res
+        .extensions()
+        .get::<RouteKind>()
+        .copied()
+        .unwrap_or(RouteKind::Native)
+        .label();
+    let m = &state.metrics;
+    m.duration
+        .with_label_values(&[kind])
+        .observe(started.elapsed().as_secs_f64());
+    m.requests
+        .with_label_values(&[kind, res.status().as_str()])
+        .inc();
+    res
+}
+
+/// `err` and all its sources, `: `-separated (hyper alone says only "Connect").
+fn error_chain(err: &dyn std::error::Error) -> String {
+    let mut out = err.to_string();
+    let mut source = err.source();
+    while let Some(cause) = source {
+        out.push_str(": ");
+        out.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_prefixes_match_whole_segments() {
+        for path in [
+            "/api",
+            "/api/",
+            "/api/health",
+            "/v1/chat/completions",
+            "/a/slug",
+            "/__artifacts__/a/x",
+            "/octipus-artifact-client.js",
+            "/gateway",
+            "/federation",
+            "/ws/browser-bridge",
+        ] {
+            assert!(is_backend_path(path), "{path}");
+        }
+        for path in [
+            "/",
+            "/assets/app.js",
+            "/apix",
+            "/v10",
+            "/octipus-artifact-client.json",
+            "/gateways",
+            "/login",
+        ] {
+            assert!(!is_backend_path(path), "{path}");
+        }
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("outer")]
+    struct Outer(#[source] std::fmt::Error);
+
+    #[test]
+    fn error_chain_includes_sources() {
+        assert_eq!(
+            error_chain(&Outer(std::fmt::Error)),
+            "outer: an error occurred when formatting an argument"
+        );
+    }
+}

@@ -11,6 +11,7 @@ while `conformance/` proves parity against the recorded Node baseline.
 | --- | --- |
 | `crates/octipus-core` | Configuration (same env names and `.env` rules as Node) and shared error types |
 | `crates/octipus-db` | Postgres pool and the migration runner over `src/db/migrations` |
+| `crates/octipus-api` | The HTTP front: native routes, strangler proxy to Node (HTTP + WebSocket), `web/dist` |
 | `bin/octipus` | The `octipus` binary: `octipus serve`, `octipus migrate` |
 
 ## Running
@@ -62,7 +63,41 @@ Variables that exist only on the Rust side:
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `OCTIPUS_UPSTREAM_URL` | yes | `http://` origin of the Node backend (no path) |
-| `WEB_DIST_DIR` | no | Directory of the built web app (`web/dist`) |
+| `WEB_DIST_DIR` | no | Directory of the built web app; must exist when set. Unset: `web/dist` if it exists, else no static serving |
+
+### Strangler front
+
+`octipus serve` owns the public port (`API_HOST:API_PORT`). Run Node on an
+internal port and point `OCTIPUS_UPSTREAM_URL` at it. Routing lives in one
+table, `crates/octipus-api/src/lib.rs`:
+
+| Route kind | Requests | Answered by |
+| --- | --- | --- |
+| `native` | `GET /health`, `GET /metrics` | Rust |
+| `static` | `GET`/`HEAD` outside the backend prefixes, file present in the web dist (extensionless path: `index.html`) | Rust |
+| `proxied` | everything else, every WebSocket upgrade, and all of `/api`, `/v1`, `/a`, `/__artifacts__`, `/octipus-artifact-client.js`, `/gateway`, `/federation`, `/ws` | Node |
+
+Proxy behaviour:
+
+- Request and response bodies stream (SSE, uploads); only the TCP connect to
+  Node has a deadline (5 s). Node unreachable → `502 {"error":"upstream unavailable"}`
+  and `upstream_errors_total{kind="connect"}`.
+- Method, path and query bytes, status and all end-to-end headers (multiple
+  `Set-Cookie`, duplicates, `Host`) pass unchanged; hop-by-hop headers
+  (RFC 9110 §7.6.1 and those named in `Connection`) are dropped.
+- WebSocket upgrades are forwarded with their handshake headers; after Node's
+  `101` the connection becomes a byte tunnel, so frames, pings and close codes
+  pass untouched. A non-`101` answer is returned as is.
+- `X-Forwarded-For` and `X-Real-IP` are **replaced** by the TCP peer,
+  `X-Forwarded-Host` is set to the original `Host`, and `http` is appended to
+  `X-Forwarded-Proto`.
+
+**Operators must add the front's address (`127.0.0.1` when both run on one
+host) to Node's `security.trustedProxies`.** Node honours forwarded headers
+only from trusted peers (`src/security/client-ip.ts`); without the entry every
+client shares the front's address, i.e. one rate-limit and login-lockout
+bucket. The front is meant to be the edge: forwarded client addresses from a
+proxy in front of it are not kept.
 
 Endpoints served by Rust (top level, so they never shadow Node's `/api/*`):
 

@@ -157,6 +157,28 @@ fn serve_fails_loud_without_listening_when_port_is_taken() {
     assert!(stderr.contains("cannot listen on 127.0.0.1:"), "{stderr}");
 }
 
+#[test]
+fn serve_rejects_a_web_dist_dir_that_is_not_a_directory() {
+    let work = tempfile::tempdir().unwrap();
+    let file = work.path().join("index.html");
+    std::fs::write(&file, "x").unwrap();
+    for dir in [file, work.path().join("missing")] {
+        let result = command()
+            .arg("serve")
+            // Rejected before binding, so the default port is never touched.
+            .env("OCTIPUS_UPSTREAM_URL", "http://127.0.0.1:1")
+            .env("WEB_DIST_DIR", &dir)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            stderr.contains("WEB_DIST_DIR") && stderr.contains("is not a directory"),
+            "{stderr}"
+        );
+    }
+}
+
 /// Starts `octipus serve` on a free loopback port and returns once it has
 /// logged that it listens, together with a channel of its stdout lines.
 ///

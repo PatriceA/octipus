@@ -1,155 +1,30 @@
-//! HTTP endpoints owned by the Rust front.
+//! Endpoints served by Rust itself.
 //!
 //! `/health` and `/metrics` are top-level on purpose: they are not part of the
 //! Node contract (`/api/health`, `/api/metrics`), so they never shadow a route
 //! the strangler proxy has to forward.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
-use axum::extract::{RawQuery, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
-use axum::middleware::{self, Next};
+use axum::Json;
+use axum::extract::{RawQuery, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use axum::{Json, Router};
-use http_body_util::Empty;
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
-use octipus_core::Secret;
-use prometheus::{HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-/// How long `/health` waits for the Node backend before reporting it down.
-/// Same budget as Node's own `/api/metrics` probes.
-const UPSTREAM_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// Prometheus metrics of the front.
-pub struct Metrics {
-    registry: Registry,
-    requests: IntCounterVec,
-    duration: HistogramVec,
-    upstream_errors: IntCounterVec,
-}
-
-impl Metrics {
-    /// # Errors
-    /// Only if a metric definition is invalid or registered twice.
-    pub fn new() -> Result<Self, prometheus::Error> {
-        let registry = Registry::new();
-        // `route_kind` is `native` (served by Rust), `proxied` (forwarded to
-        // Node) or `static` (web/dist); proxied and static arrive in phase 1c.
-        let requests = IntCounterVec::new(
-            Opts::new(
-                "http_requests_total",
-                "HTTP requests handled by the Rust front",
-            ),
-            &["route_kind", "status"],
-        )?;
-        let duration = HistogramVec::new(
-            HistogramOpts::new(
-                "http_request_duration_seconds",
-                "Time to produce the response head",
-            ),
-            &["route_kind"],
-        )?;
-        let upstream_errors = IntCounterVec::new(
-            Opts::new("upstream_errors_total", "Failed calls to the Node backend"),
-            &["kind"],
-        )?;
-        registry.register(Box::new(requests.clone()))?;
-        registry.register(Box::new(duration.clone()))?;
-        registry.register(Box::new(upstream_errors.clone()))?;
-        Ok(Self {
-            registry,
-            requests,
-            duration,
-            upstream_errors,
-        })
-    }
-
-    fn render(&self) -> Result<String, prometheus::Error> {
-        TextEncoder::new().encode_to_string(&self.registry.gather())
-    }
-}
-
-/// Shared state of all handlers.
-pub struct AppState {
-    pub metrics: Metrics,
-    pub metrics_token: Option<Secret>,
-    /// `http://host:port/api/health/live` of the Node backend.
-    upstream_live: Uri,
-    client: Client<HttpConnector, Empty<Bytes>>,
-}
-
-impl AppState {
-    /// # Errors
-    /// If the upstream origin cannot be turned into a probe URL.
-    pub fn new(
-        metrics: Metrics,
-        metrics_token: Option<Secret>,
-        upstream: &Uri,
-    ) -> Result<Self, axum::http::Error> {
-        let mut parts = upstream.clone().into_parts();
-        parts.path_and_query = Some("/api/health/live".parse()?);
-        Ok(Self {
-            metrics,
-            metrics_token,
-            upstream_live: Uri::from_parts(parts)?,
-            client: Client::builder(TokioExecutor::new()).build_http(),
-        })
-    }
-
-    async fn upstream_is_up(&self) -> bool {
-        let probe = self.client.get(self.upstream_live.clone());
-        let failure = match tokio::time::timeout(UPSTREAM_PROBE_TIMEOUT, probe).await {
-            Ok(Ok(res)) if res.status().is_success() => return true,
-            Ok(Ok(res)) => format!("status {}", res.status()),
-            // `{:#}` includes the cause chain (hyper alone says only "Connect").
-            Ok(Err(err)) => format!("{:#}", anyhow::Error::new(err)),
-            Err(_) => "timed out".to_owned(),
-        };
-        self.metrics
-            .upstream_errors
-            .with_label_values(&["health_probe"])
-            .inc();
-        tracing::warn!(upstream = %self.upstream_live, %failure, "upstream health probe failed");
-        false
-    }
-}
-
-/// Routes served natively by Rust.
-pub fn router(state: Arc<AppState>) -> Router {
-    Router::new()
-        .route("/health", get(health))
-        .route("/metrics", get(metrics))
-        .route_layer(middleware::from_fn_with_state(state.clone(), track_native))
-        .with_state(state)
-}
-
-async fn track_native(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
-    let started = Instant::now();
-    let res = next.run(req).await;
-    let m = &state.metrics;
-    m.duration
-        .with_label_values(&["native"])
-        .observe(started.elapsed().as_secs_f64());
-    m.requests
-        .with_label_values(&["native", res.status().as_str()])
-        .inc();
-    res
-}
+use crate::AppState;
 
 /// Liveness of the front plus reachability of the Node backend. Always 200:
 /// the front itself is up if it answers.
-async fn health(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let upstream = if state.upstream_is_up().await {
-        "up"
-    } else {
-        "down"
+pub(crate) async fn health(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let upstream = match state.upstream.probe_live().await {
+        Ok(()) => "up",
+        Err(failure) => {
+            state.metrics.upstream_error("health_probe");
+            tracing::warn!(%failure, "upstream health probe failed");
+            "down"
+        }
     };
     Json(serde_json::json!({ "status": "ok", "upstream": upstream }))
 }
@@ -157,7 +32,7 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
 /// Prometheus exposition, gated exactly like Node's `/api/metrics`
 /// (src/api/routes/metrics.ts): 404 while `METRICS_TOKEN` is unset, otherwise
 /// the token is required as `Authorization: Bearer …` or `?token=…`.
-async fn metrics(
+pub(crate) async fn metrics(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
@@ -216,17 +91,20 @@ fn secure_compare(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
+    use crate::router;
+    use axum::Router;
     use axum::body::{Body, to_bytes};
+    use axum::extract::Request;
+    use axum::routing::get;
+    use octipus_core::Secret;
     use tower::ServiceExt;
 
     fn app(token: Option<&str>, upstream: &str) -> Router {
-        let state = AppState::new(
-            Metrics::new().unwrap(),
-            token.map(Secret::new),
-            &upstream.parse().unwrap(),
-        )
-        .unwrap();
+        let state =
+            AppState::new(token.map(Secret::new), &upstream.parse().unwrap(), None).unwrap();
         router(Arc::new(state))
     }
 
