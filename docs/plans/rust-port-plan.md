@@ -227,3 +227,17 @@ Phase 1 gate. Open deviation: database capture still uses floating image tag
 `pgvector/pgvector:pg16` (this run PostgreSQL 16.13). No capture containers remain;
 reference backend directories were unchanged. Continue with Phase 0b, reading
 `conformance/src/run.ts` and `normalize.ts` before executing that harness.
+
+## Root reference-suite environment QA handoff — 2026-11-24
+
+Completed only root-test environment item. Independent documented root command
+with delayed retry exited 0: 15115 passed, 236 skipped, 447.63 s; focused patch
+and egress checks passed 89 tests without retries. Typecheck, lint and catalog
+checks exited 0. Evidence and exact commands: `contract/QA.md`.
+
+Proxy table unchanged: no Rust routes implemented. Conformance baseline and
+Rust-front comparison not run in this item. Reference `src/`, `mcp-server/`
+and `web/` match `eba1b5f1`; no containers created. Calendar rate-bucket
+isolation remains an upstream defect tracked by pipeline item
+`7ad419d1-f3b2-48b9-897a-f7696cd78f7f`; retries are a workaround.
+Proceed to Phase 0b without reopening D1-D5 or starting D6.

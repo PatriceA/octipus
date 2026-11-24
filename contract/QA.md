@@ -146,3 +146,44 @@ and passed on the delayed retry. The fix belongs in the upstream test
 | documented command above | 0 | `Test Files 1232 passed \| 22 skipped (1254)`, `Tests 15104 passed \| 247 skipped (15351)`, 425 s. |
 
 `docker ps -a` after the run showed no new containers.
+
+## Independent root-suite QA — 2026-11-24
+
+Scope: plan item a2779104-2110-4ca7-b89c-0a218536d929 only.
+Verified implementation commit `9b35cf8c` on local `rust-port`.
+
+| Exact command (repository root) | Exit | Observed evidence |
+| --- | --- | --- |
+| `env -u GIT_CONFIG_GLOBAL -u GH_CONFIG_DIR LC_ALL=C TMPDIR=/tmp npm test -- --retry.count=1 --retry.delay=1000` | 0 | Test Files 1234 passed, 20 skipped (1254); Tests 15115 passed, 236 skipped (15351); 447.63 s. |
+| `env -u GIT_CONFIG_GLOBAL -u GH_CONFIG_DIR LC_ALL=C TMPDIR=/tmp npm test -- scripts/patch-codemode-store.test.ts src/tools/codemode.boundaries.test.ts src/plugins/packages/network.test.ts src/security/shell-egress.test.ts` | 0 | 4 files, 89 tests passed; 5.57 s; no retries configured. |
+| `node scripts/patch-botbuilder-zod4.mjs` | 0 | Silent successful rerun on existing install. |
+| `node scripts/patch-codemode-store.mjs` | 0 | Silent successful rerun on existing install. |
+| `npm run typecheck` | 0 | tsc --noEmit. |
+| `npm run lint` | 0 | Checked 1982 files; no fixes applied. |
+| `npm run catalog:check` | 0 | Catalog is current. |
+| `git diff --name-only 9b35cf8c^..HEAD -- src mcp-server web` | 0 | Empty output before documentation update. |
+| `git diff --exit-code eba1b5f1 -- src mcp-server web` | 0 | Empty output after full suite. |
+
+Both acceptance criteria met: root test command exited 0 in documented environment,
+and reference directories match base commit. Counts above are fresh observations;
+earlier run counts are retained as historical evidence, not copied as this result.
+
+Existing tests cover patch idempotence, upstream implementation drift, installed
+patch presence, codemode boundary/error cases, and egress policy/socket behaviour.
+No test source added: this item changes environment documentation only; existing
+regressions exercise its fixes directly. Full suite also passed existing terminal
+performance test: a 5,000-message transcript streams and scrolls under 16 ms per
+frame at 200x60. No new latency benchmark or instrumented coverage was run.
+
+Known calendar rate-bucket flake remains a reference-suite limitation; delayed
+retry command does not prove flake removal. Added separate pipeline follow-up
+`7ad419d1-f3b2-48b9-897a-f7696cd78f7f` for upstream isolation repair without
+changing frozen source here. npm again warned about unknown env config
+`store-dir`; tests also emitted Node's experimental localStorage warning.
+
+Initial background verification attempt was interrupted because that tool discards
+stdout (`/dev/null`); it provides no pass/fail evidence. Completed run captured
+stdout and shell exit status under ignored `.git/root-qa.log` and
+`.git/root-qa.exit`. An exploratory `.octipus` directory listing returned ENOENT;
+no deliverable depended on that path. No containers were created in this stage.
+Pre-existing untracked `conformance/` remains untouched.
