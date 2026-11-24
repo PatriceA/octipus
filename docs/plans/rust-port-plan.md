@@ -369,3 +369,19 @@ after a failed first run the `drizzle` schema is rolled back as well. Node
 takes no lock, so a Node migration running concurrently makes the Rust run fail
 and roll back rather than double-apply. `cargo deny` now allows ISC and Zlib
 (rustls, ring, hashbrown via sqlx). Proxy table unchanged. No containers remain.
+
+## Phase 1b independent QA handoff — 2026-11-24
+
+Added eight tests covering malformed journals and byte preservation, timestamp
+watermarks (including NULL and duplicate timestamps), empty statements,
+extension permission failure, pool timeout/recovery/closure and no-op migration
+timing. Baseline `cargo test`: 52 passed. Final: 60 passed, zero failed/ignored;
+all ten PostgreSQL integration tests ran. Fresh Rust and partial Node/Rust dumps
+equal the contract; a Node-migrated journal stays unchanged. Fmt, pedantic
+clippy, test and deny all exit 0. Evidence, initial test-timeout correction and
+coverage limits: `rust/QA-phase1b.md`. No product files changed.
+
+Proxy table unchanged; Rust-front conformance remains for Phase 1c and its
+gate. No labelled test containers remain. Concurrent Node/Rust locking remains
+uncoordinated; zero connection timeout currently maps to 24 hours. Continue
+with Phase 1c using `Config::require_upstream()`; do not migrate from `serve`.

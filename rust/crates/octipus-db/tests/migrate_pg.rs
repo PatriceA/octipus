@@ -362,3 +362,145 @@ async fn concurrent_rust_runners_apply_each_migration_once() {
     );
     assert_contract_dump(&pg);
 }
+
+#[tokio::test]
+async fn journal_watermark_uses_timestamp_not_id_or_hash() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    migrate(&mut conn, &[]).await.unwrap();
+    // Deliberately insert the lower timestamp last. Drizzle selects by
+    // created_at, not SERIAL id, and does not compare historical hashes.
+    sqlx::raw_sql(
+        "INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES
+         ('historical-hash', 20), ('newer-id', 10)",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let before = journal_rows(&mut conn).await;
+    let migrations = [
+        Migration::new("older", 10, "SELECT * FROM must_not_execute"),
+        Migration::new("equal", 20, "SELECT * FROM must_not_execute"),
+        Migration::new("pending", 21, "CREATE TABLE pending (id int)"),
+    ];
+    let report = migrate(&mut conn, &migrations).await.unwrap();
+    assert_eq!(report.previous, Some(20));
+    assert_eq!(report.applied, ["pending"]);
+    let after = journal_rows(&mut conn).await;
+    assert_eq!(&after[..before.len()], before);
+    assert_eq!(after.last().unwrap().1, migrations[2].hash);
+
+    // PostgreSQL DESC puts NULL first; Node Number(null) becomes zero.
+    sqlx::raw_sql("INSERT INTO drizzle.__drizzle_migrations (hash) VALUES ('null-time')")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let report = migrate(&mut conn, &[Migration::new("positive", 1, "SELECT 1")])
+        .await
+        .unwrap();
+    assert_eq!(report.previous, Some(0));
+    assert_eq!(report.applied, ["positive"]);
+}
+
+#[tokio::test]
+async fn empty_statements_and_duplicate_timestamps_follow_drizzle() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    let migrations = [
+        Migration::new("empty", 0, ""),
+        Migration::new(
+            "breakpoints",
+            0,
+            "--> statement-breakpoint\nSELECT 1;\n--> statement-breakpoint",
+        ),
+        Migration::new("negative", -1, "SELECT 2;"),
+    ];
+    // Selection compares every entry with the initial watermark, not the
+    // timestamp of the preceding migration within the same run.
+    let report = migrate(&mut conn, &migrations).await.unwrap();
+    assert_eq!(report.applied, ["empty", "breakpoints", "negative"]);
+    assert_eq!(
+        without_ids(journal_rows(&mut conn).await),
+        expected_rows(&migrations)
+    );
+    let report = migrate(&mut conn, &migrations).await.unwrap();
+    assert_eq!(report.previous, Some(0));
+    assert!(report.applied.is_empty());
+}
+
+#[tokio::test]
+async fn extension_permission_failure_does_not_abort_plain_migrations() {
+    let pg = Pg::start();
+    let mut admin = pg.conn().await;
+    sqlx::raw_sql(
+        "CREATE ROLE migration_test_role; GRANT CREATE ON DATABASE octipus TO migration_test_role;
+         GRANT CREATE ON SCHEMA public TO migration_test_role; SET ROLE migration_test_role",
+    )
+    .execute(&mut admin)
+    .await
+    .unwrap();
+    // No extensions preinstalled: vector requires superuser; uuid-ossp
+    // remains trusted on this image. A warning must leave the connection usable.
+    let denied = sqlx::raw_sql("CREATE EXTENSION vector")
+        .execute(&mut admin)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        denied.as_database_error().unwrap().code().as_deref(),
+        Some("42501")
+    );
+    let report = migrate(
+        &mut admin,
+        &[Migration::new("plain", 1, "CREATE TABLE plain (id int)")],
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.applied, ["plain"]);
+    assert_eq!(journal_rows(&mut admin).await.len(), 1);
+}
+
+#[tokio::test]
+async fn pool_enforces_capacity_recovers_after_timeout_and_closes() {
+    let pg = Pg::start();
+    let config = octipus_core::config::DatabaseConfig {
+        url: None,
+        data_dir: String::new(),
+        pool_size: 1,
+        idle_timeout: Duration::ZERO,
+        connection_timeout: Duration::from_secs(5),
+    };
+    let pool = octipus_db::connect(&octipus_core::Secret::new(&pg.url), &config)
+        .await
+        .unwrap();
+    let held = pool.acquire().await.unwrap();
+    assert!(matches!(
+        pool.acquire().await,
+        Err(sqlx::Error::PoolTimedOut)
+    ));
+    assert_eq!(pool.size(), 1);
+    drop(held);
+    let value: i32 = sqlx::query_scalar("SELECT 42")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(value, 42);
+    pool.close().await;
+    assert!(matches!(pool.acquire().await, Err(sqlx::Error::PoolClosed)));
+}
+
+#[tokio::test]
+async fn no_op_migration_benchmark() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    let migrations = [Migration::new("one", 1, "CREATE TABLE one (id int)")];
+    migrate(&mut conn, &migrations).await.unwrap();
+    let before = journal_rows(&mut conn).await;
+    let start = Instant::now();
+    for _ in 0..20 {
+        let report = migrate(&mut conn, &migrations).await.unwrap();
+        assert!(report.applied.is_empty());
+        assert_eq!(report.previous, Some(1));
+    }
+    eprintln!("20 no-op migration runs: {:?}", start.elapsed());
+    assert_eq!(journal_rows(&mut conn).await, before);
+}
