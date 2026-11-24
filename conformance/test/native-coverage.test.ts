@@ -6,7 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { spawnSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { computeCoverage, groupCoverage, nativeGateFailures } from '../src/coverage.ts';
+import { type Observed, computeCoverage, groupCoverage, nativeGateFailures } from '../src/coverage.ts';
 
 const openapi = { paths: {
   '/notes/{id}': { parameters: [], get: { tags: ['notes', 'shared'] }, delete: { tags: ['notes'] } },
@@ -14,7 +14,7 @@ const openapi = { paths: {
 } };
 const ws = { 'x-messages': { clientToServer: { auth: {}, ping: {} }, serverToClient: { auth: {}, pong: {} } } };
 const mcp = { tools: [{ name: 'read' }, { name: 'write' }], groups: { reader: ['read'], writer: ['write'] } };
-const observed = () => ({ http: [], wsOut: new Set<string>(), wsIn: new Set<string>(), covers: new Set<string>() });
+const observed = (): Observed => ({ http: [], wsOut: new Set<string>(), wsIn: new Set<string>(), covers: new Set<string>() });
 
 describe('native coverage boundaries', () => {
   it('counts each tag independently and ignores path-level metadata', () => {
@@ -92,6 +92,19 @@ describe('native coverage boundaries', () => {
       { method: 'GET', path: '/notes/{id}', group: 'health' },
     ]) assert.match(nativeGateFailures(openapi, mcp, cov, { groups: ['health'], routes: [route] })[0], /not an operation of this tag/);
     assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['health'], routes: [{ method: 'get', path: '/health', group: 'health' }] }), []);
+  });
+
+  it('does not count a HEAD recording as coverage of GET or DELETE on the same path', () => {
+    const api = { paths: { '/notes/{id}': {
+      get: { tags: ['notes'] }, head: { tags: ['notes'] }, delete: { tags: ['notes'] },
+    } } };
+    const obs = observed();
+    obs.http.push({ method: 'HEAD', path: '/api/notes/one' });
+    const cov = computeCoverage(api, ws, mcp, obs);
+    assert.deepEqual(cov.http.coveredItems, ['HEAD /notes/{id}']);
+    assert.deepEqual(nativeGateFailures(api, mcp, cov, { groups: ['notes'], routes: [] }), [
+      'notes: uncovered GET /notes/{id}', 'notes: uncovered DELETE /notes/{id}',
+    ]);
   });
 
   it('benchmarks gate at contract scale without a flaky timing threshold', (t) => {
@@ -190,6 +203,26 @@ describe('native coverage CLI', () => {
     const strict = f.run(['--strict']);
     assert.equal(strict.status, 1, strict.stderr);
     assert.match(strict.stderr, /--strict: \d+ contract item\(s\) uncovered/);
+  });
+
+  it('enforces WS and MCP native groups through the CLI, independently of HTTP coverage', (t) => {
+    const f = fixture(t);
+    for (const [group, missing] of [['ws', 'ws:auth'], ['mcp:*', 'mcp:write'], ['mcp:writer', 'mcp:write']]) {
+      f.json(f.registry, { groups: [group], routes: [] });
+      const result = f.run();
+      assert.equal(result.status, 1, result.stderr);
+      assert.ok(result.stderr.includes(`${group}: uncovered ${missing}`), result.stderr);
+    }
+    f.json(join(f.conf, 'baseline/02.json'), {
+      ws: [{ frames: [
+        { dir: 'out', data: { type: 'auth' } }, { dir: 'out', data: { type: 'ping' } },
+        { dir: 'in', data: { type: 'auth' } }, { dir: 'in', data: { type: 'pong' } },
+      ] }],
+      tests: [{ name: 'mcp:read' }, { name: 'mcp:write' }],
+    });
+    f.json(f.registry, { groups: ['ws', 'mcp:*', 'mcp:writer'], routes: [] });
+    const covered = f.run();
+    assert.equal(covered.status, 0, covered.stderr);
   });
 
   it('fails closed on empty contract sections, missing report or recording-free baseline', (t) => {

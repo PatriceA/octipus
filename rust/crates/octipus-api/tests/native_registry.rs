@@ -121,7 +121,9 @@ async fn undeclared_method_on_native_path_is_proxied() {
     let app = router(Arc::new(state));
     let table = native_route_table();
     for r in &table {
-        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+        for method in [
+            "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE",
+        ] {
             if table.iter().any(|d| d.path == r.path && d.method == method) {
                 continue;
             }

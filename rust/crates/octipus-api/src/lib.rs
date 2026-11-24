@@ -215,14 +215,27 @@ pub fn native_registry(routes: &[NativeRoute]) -> serde_json::Value {
 /// `into_make_service_with_connect_info::<SocketAddr>()`: the proxy needs the
 /// TCP peer for `X-Forwarded-For`.
 pub fn router(state: Arc<AppState>) -> Router {
-    native_routes()
+    let routes = native_routes();
+    let head_paths: Vec<_> = routes
+        .iter()
+        .filter(|(route, _)| route.method == "HEAD")
+        .map(|(route, _)| route.path)
+        .collect();
+    routes
         .into_iter()
         .fold(Router::new(), |r, (route, handler)| {
+            // Axum implicitly serves HEAD through GET handlers. Keep ownership
+            // explicit: undeclared HEAD belongs to Node like every other method.
+            let handler = if route.method == "GET" && !head_paths.contains(&route.path) {
+                handler.head(proxy_fallback)
+            } else {
+                handler
+            };
             r.route(route.path, handler)
         })
         .fallback(fallback)
         // A native path still proxies its undeclared methods: Node owns them.
-        .method_not_allowed_fallback(fallback)
+        .method_not_allowed_fallback(proxy_fallback)
         .layer(middleware::from_fn_with_state(state.clone(), track))
         .with_state(state)
 }
@@ -236,6 +249,12 @@ async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response 
         res.extensions_mut().insert(RouteKind::Static);
         return res;
     }
+    proxy_fallback(State(state), req).await
+}
+
+/// An undeclared method on a native path always belongs to Node, even when
+/// static web serving would otherwise accept the request (notably HEAD).
+async fn proxy_fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let mut res = proxy::forward(state, req).await;
     res.extensions_mut().insert(RouteKind::Proxied);
     res

@@ -1,0 +1,87 @@
+Native coverage gate QA
+Base: f35a2b2d, branch rust-port. Scope: cov only.
+
+Test changes
+- conformance/test/native-coverage.test.ts: HEAD recordings cannot cover GET
+  or DELETE; real coverage CLI rejects uncovered ws, mcp:* and mcp:writer
+  groups and accepts them after isolated recordings cover both WS directions
+  and both MCP tools. Existing synthetic HTTP uncovered-group CLI test passes.
+- rust/crates/octipus-api/tests/native_registry.rs: undeclared-method matrix
+  now includes HEAD, OPTIONS and TRACE.
+- rust/crates/octipus-api/tests/proxy_edges.rs: real TCP HEAD requests preserve
+  method, query, upstream status and headers, with empty bodies; test runs
+  without web dist and with both static-file and SPA collisions.
+
+Bug found and fixed
+Severity: major (registry/router ownership mismatch).
+Reproduce: include HEAD in the undeclared-method matrix and run its test.
+At base, HEAD /health answered natively (200 OK), although only GET is listed.
+Axum implicitly assigns GET handlers to HEAD. After overriding that handler,
+the TCP regression also exposed static serving stealing HEAD /health when
+web dist was configured (200 instead of the upstream's 202).
+Fix: undeclared HEAD explicitly proxies; all undeclared native-path methods
+use a proxy-only fallback, bypassing static serving. Explicit native HEAD
+registrations remain supported. Registry and contract coverage are unchanged.
+
+Commands and actual exit codes (chronological; no retries hidden)
+Root: /home/patrice/Github Rep/octipus-rust
+R = root/rust; C = root/conformance
+
+C | npm test | 0 | baseline: pass 101, fail 0
+R | cargo test | 0 | baseline: 111 passed, 0 failed
+R | cargo test -p octipus-api --test native_registry undeclared_method_on_native_path_is_proxied
+  | 101 | red: 0 passed, 1 failed; HEAD /health answered natively (200 OK)
+R | cargo test -p octipus-api --test native_registry
+  | 0 | intermediate fix: 6 passed, 0 failed
+R | cargo test -p octipus-api --test proxy_edges undeclared_head_on_native_path_reaches_upstream_even_with_static_web
+  | 101 | red: 0 passed, 1 failed; /health?qa=1 left: 200, right: 202
+R | cargo fmt | 0 | no output
+R | cargo test -p octipus-api --test native_registry --test proxy_edges
+  | 0 | green: 6 + 7 passed, 0 failed
+R | cargo fmt --check | 0 | no output
+R | cargo clippy --all-targets --all-features -- -D warnings
+  | 0 | Finished dev profile
+C | npm test | 0 | pass 102, fail 0
+C | npm run lint | 0 | Checked 14 files. No fixes applied.
+C | npm run typecheck | 0 | tsc -p tsconfig.json --noEmit
+C | npm run coverage | 0 | coverage numbers below; native groups: none
+R | cargo test | 0 | 112 passed, 0 failed, including 20 real-Postgres tests
+R | cargo deny check | 0 | no output
+C | npm test | 0 | after adding HEAD coverage unit test: pass 103, fail 0
+C | npm run lint | 0 | Checked 14 files. No fixes applied.
+C | npm run typecheck | 1 | test/native-coverage.test.ts(102,19): error TS2345:
+  Argument of type '{ method: string; path: string; }' is not assignable to
+  parameter of type 'never'. Fixed test helper return type to Observed.
+C | npm test | 0 | final: pass 103, fail 0, skipped 0
+C | npm run lint | 0 | final: Checked 14 files. No fixes applied.
+C | npm run typecheck | 0 | final: tsc -p tsconfig.json --noEmit
+C | npm run coverage | 0 | final: coverage numbers below; native groups: none
+
+Contract coverage (not source-line coverage)
+HTTP: 88/796 (11.1%); WS client-to-server: 4/26 (15.4%);
+WS server-to-client: 6/24 (25.0%); MCP: 15/88 (17.0%).
+coverage.json retains per-tag totals; command regenerated identical contents.
+No source-line/branch coverage measurement was run.
+
+Performance: existing observational benchmark passed in final npm test:
+coverage + native gate: 20 x 796 operations / 75 groups, 41.51 ms.
+normalize + diff: 1000 records, 9.26 ms.
+No timing threshold; fixtures and loopback upstreams isolated per test.
+
+Warnings/limits
+npm emitted: Unknown env config "store-dir". This will stop working in the
+next major version of npm. See `npm help npmrc` for supported config options.
+Cargo migration tests emitted PostgreSQL NOTICEs for absent constraints and
+triggers; all tests exited 0.
+No differential backend compare, root reference suite or full-stack web E2E
+run in this bounded cov stage. No contract route group moved native.
+Same-tag template/static shadowing still needs per-group zero-diff compares.
+Proxy table: GET /health and GET /metrics native; static web GET/HEAD outside
+backend prefixes; all contract traffic proxied to Node. Undeclared methods
+on native paths, including HEAD, proxy directly.
+No pushes, GitHub mutations, Node reference edits or plan edits.
+
+Cleanup check
+Root | docker ps -a --filter label=octipus-rust-test=1 --filter name=octipus-rust-db-test- --format {{.Names}}
+  | 0 | empty stdout: no matching test container remains.
+No octipus-arena-* container was touched.

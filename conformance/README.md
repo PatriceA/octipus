@@ -203,7 +203,10 @@ group or a non-tag group. Routes are matched to operations by shape, so
 renamed path parameters (`{x}`, axum `:x`) and a trailing slash do not escape
 the check, a literal path that a contract template matches (`GET /x/export`
 against `GET /x/{id}`) counts as that operation, and wildcard routes fail.
-On the Rust side, a native path proxies the methods it does not declare. The command also fails closed when a contract
+On the Rust side, a native path proxies the methods it does not declare,
+including `HEAD` (Axum's implicit `GET` → `HEAD` handler is overridden unless
+`HEAD` is registered). These requests bypass static web serving as well.
+The command also fails closed when a contract
 section is empty, the baseline has no recordings or `coverage.json` is missing
 (start a new ratchet with `{}`). Groups not in the
 registry stay under the ratchet only. The registry is generated from the Rust

@@ -70,6 +70,50 @@ async fn fetch(addr: SocketAddr, path: &str) -> (StatusCode, axum::http::HeaderM
 }
 
 #[tokio::test]
+async fn undeclared_head_on_native_path_reaches_upstream_even_with_static_web() {
+    let dist = tempfile::tempdir().unwrap();
+    std::fs::write(dist.path().join("index.html"), "SPA").unwrap();
+    std::fs::write(dist.path().join("health"), "STATIC COLLISION").unwrap();
+    let upstream = start(Router::new().fallback(|request: Request<Body>| async move {
+        (
+            StatusCode::ACCEPTED,
+            [
+                ("x-upstream-method", request.method().to_string()),
+                ("x-upstream-uri", request.uri().to_string()),
+            ],
+        )
+    }))
+    .await;
+    for web_dist in [None, Some(dist.path().to_owned())] {
+        let front = front(&upstream, web_dist).await;
+        let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
+        for path in ["/health?qa=1", "/metrics?qa=1"] {
+            let request = Request::builder()
+                .method("HEAD")
+                .uri(format!("http://{}{path}", front.addr))
+                .body(Body::empty())
+                .unwrap();
+            let response = tokio::time::timeout(Duration::from_secs(5), client.request(request))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::ACCEPTED, "{path}");
+            assert_eq!(response.headers()["x-upstream-method"], "HEAD");
+            assert_eq!(response.headers()["x-upstream-uri"], path);
+            assert!(
+                response
+                    .into_body()
+                    .collect()
+                    .await
+                    .unwrap()
+                    .to_bytes()
+                    .is_empty()
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn every_backend_prefix_wins_over_files_and_spa_but_near_matches_do_not() {
     // Explicit acceptance table: independent of the implementation's table.
     let prefixes = [
