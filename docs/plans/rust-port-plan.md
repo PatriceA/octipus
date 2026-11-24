@@ -1,0 +1,211 @@
+# Octipus backend port: Node/TypeScript → Rust
+
+Status: accepted (2026-11-24), decisions D1–D5 resolved; D6 open (section 8). Working clone: `/home/patrice/Github Rep/octipus-rust`, branch `rust-port`, cut from `origin/main` at `eba1b5f1`.
+
+## 1. Goal and definition of done
+
+The backend (everything under `src/` except the clients, `mcp-server/`, `scripts/`, `bin/`, `plugin-sdk/` host side) runs as Rust binaries. The web frontend (`web/`) is unchanged and keeps its own Node build toolchain. The port is done when all of the following hold:
+
+1. No `package.json`, `node_modules`, `tsx`, `node` or `.ts`/`.mjs` file is needed to build, start, migrate, back up or operate the backend or the MCP server. `cargo build --release` produces `octipus` (server, worker, migrate, setup, doctor, backup, launcher) and `octipus-mcp` (MCP server + agent bridge).
+2. The conformance suite (section 6) passes against the Rust backend with the same results it records against the Node baseline at `eba1b5f1`, minus an explicit, reviewed list of accepted deviations.
+3. The full-stack Playwright suite drives the unchanged web build against the Rust backend with no API stubs and passes.
+4. An existing production database (Postgres + pgvector, and an embedded-mode data directory) migrates forward and is served by the Rust backend without data loss; vault secrets encrypted by the Node backend decrypt in Rust.
+
+## 2. Measured scope
+
+| Area | Prod LOC (TS) | Notes |
+|---|---:|---|
+| `src/core` | ~199k incl. tests | agent loop, swarm, pipelines, gateway, memory, RAG, CLI agent bridges |
+| `src/api` | ~52k | ~390 HTTP routes (Hono) + WebSocket gateway |
+| `src/models` | ~34k | provider clients, registry, circuit breaker, cost tracking |
+| `src/db` | ~28k | Drizzle schema (88 files), 206 SQL migrations, repositories, seeds |
+| `src/plugins`, `src/extensions` | ~30k | plugin host (22.6k in `src/plugins/packages`); runtimes `package` (stdio MCP server in an OS sandbox) and `in-process` (bundled ES module loaded into the server) |
+| `src/security` | ~27k | JWT, passkeys, TOTP, SAML, vault (AES-256-GCM), permissions |
+| `src/tools` | ~26k | ~45 tool groups (fs, shell, git, browser, docs, mail, m365, …) |
+| `src/channels` | ~12k | Telegram, Slack, Teams, WhatsApp, WebChat |
+| `src/voice` | ~13k | speech engines, telephony |
+| other (`config`, `hooks`, `mcp`, `skills`, `shared`, `utils`, `services`, …) | ~60k | |
+| `mcp-server/src` | ~3.8k | 87 tools / 24 groups, compact toolset, agent bridge |
+| `scripts/` | ~21k | migrate, setup, backup, doctor, e2e, integration |
+| **Total prod** | **~320k** | plus ~190k LOC of white-box Vitest tests (1,291 files) |
+
+TUI clients (`src/tui-pi`, `src/tui-editor`, `src/tui-kit`, ~25k LOC) are clients, not backend; see decision D3.
+
+## 3. Strategy: strangler proxy + differential conformance
+
+A big-bang rewrite of 320k LOC is not verifiable. The port instead runs both backends side by side and moves traffic route group by route group.
+
+- **Strangler gateway.** From phase 1 on, the Rust binary owns the public port. Any route or WebSocket message type it does not yet implement is reverse-proxied to the Node backend running on an internal port. Each phase moves a route group from "proxied" to "native". The app is shippable after every phase; the port is finished when the proxy table is empty and the Node process is no longer started.
+- **Shared Postgres as the integration seam.** Cache, queue and pub/sub already live in Postgres (`kv_store`, `kv_queue`, `LISTEN`/`NOTIFY`). Both processes can therefore coexist on one database: a job enqueued by Rust can be consumed by Node and vice versa, and events fan out to both. Schema ownership stays with the existing SQL migrations until phase 7.
+- **Contract frozen first.** Before porting, the observable contract is extracted and committed: an OpenAPI document generated from the Zod route validators, a JSON-Schema catalog of WebSocket messages, the MCP tool list with input schemas, the DB schema dump, and the on-disk formats (vault ciphertext, session cookies, JWT claims, config files, plugin manifests). The Rust side is generated or checked against these artefacts, not against reading the TS source.
+- **Differential testing as the oracle.** Every black-box test runs against the Node baseline and the Rust build with the same seed data and a deterministic fake model provider. Responses are compared after normalising volatile fields (ids, timestamps), and the database state after each scenario is diffed table by table.
+- **Port by contract, not by file.** White-box Vitest tests are not translated one-to-one. Each module's Rust unit tests are written from the module's behaviour; the black-box suite carries the equivalence proof.
+
+## 4. Target architecture and dependency map
+
+One Cargo workspace in `rust/`:
+
+```
+rust/
+  crates/
+    octipus-core     domain types, errors (FailoverReason/RecoveryAction), config (serde + validation)
+    octipus-db       sqlx pool, migrations runner over the existing SQL files, repositories
+    octipus-security auth, vault, permissions
+    octipus-models   provider clients, registry, circuit breaker, cost
+    octipus-agent    agent loop, swarm, pipelines, memory, RAG, guards
+    octipus-tools    built-in tools
+    octipus-channels channel adapters
+    octipus-api      axum routes + WS gateway + strangler proxy
+    octipus-mcp      MCP server + agent bridge (replaces mcp-server/)
+    octipus-plugins  plugin host: wasmtime for `wasm`, sandboxed stdio children for `package`
+    octipus-plugin-sdk  SDK + testing kit for Rust plugins (section 5a)
+    octipus-voice    voice pipeline
+  bin/octipus        CLI: serve | worker | migrate | setup | doctor | backup | start | stop
+  conformance/       black-box differential runner (section 6)
+```
+
+Crates are split along existing directory boundaries so that porting arms can work in parallel without touching each other's files. Further splitting is not done up front.
+
+| TS dependency | Rust replacement |
+|---|---|
+| hono, @hono/node-server, ws | axum, tokio-tungstenite (axum ws), tower-http |
+| drizzle-orm, postgres | sqlx (Postgres, compile-time checked queries), pgvector |
+| zod | serde + `garde`/hand validation; OpenAPI via `utoipa` |
+| pino, pino-pretty | tracing, tracing-subscriber |
+| prom-client | prometheus |
+| openai, provider SDKs | reqwest + hand-written clients (the TS ones are already hand-written over HTTP) |
+| js-tiktoken | tiktoken-rs |
+| @simplewebauthn/server | webauthn-rs |
+| otplib | totp-rs |
+| samlify | samael |
+| node:crypto (vault, JWT) | aes-gcm, jsonwebtoken, argon2/scrypt (byte-compatible with existing formats) |
+| grammy, @slack/bolt, botbuilder | reqwest against Telegram Bot API, Slack Web/Events API, Bot Framework REST (teloxide optional) |
+| imapflow, mailparser, nodemailer | async-imap, mail-parser, lettre |
+| playwright (browser tool) | chromiumoxide (CDP) |
+| sharp | image, fast_image_resize |
+| pdfjs-dist | pdfium-render (or lopdf + pdf-extract) |
+| mammoth, word-extractor, node-pptx-parser, jszip | zip + quick-xml, cfb for legacy `.doc` |
+| xlsx | calamine (read), rust_xlsxwriter (write) |
+| htmlparser2, domhandler, domutils, @xmldom/xmldom | scraper/html5ever, roxmltree, quick-xml |
+| js-yaml, smol-toml | serde_yaml_ng, toml |
+| node-diff3 | diffy (3-way merge) |
+| yjs, y-protocols | yrs (wire-compatible Yjs port) |
+| tree-sitter-* (dev) | tree-sitter + grammar crates |
+| @earendil-works/pi-codemode | rquickjs (decision D2) |
+| @electric-sql/pglite | postgresql_embedded, bundled binaries (decision D1) |
+| node `child_process` plugin servers, in-process ES modules | wasmtime + wasmtime-wasi(-http) (section 5a) |
+| @sinclair/typebox, acorn | dropped (schema via serde/schemars; acorn only served codemode) |
+
+## 5. Phases
+
+Each phase ends at a gate: conformance suite green for every route group marked native, Node baseline still green for the rest, `cargo clippy -D warnings` and `cargo test` clean. Phases 2–5 have independent work packages that can run in parallel arms.
+
+### Phase 0 – Contract capture and harness (blocks everything)
+
+- Generate `contract/openapi.json` from the Zod validators in `src/api` (script run once on the Node side), `contract/ws-messages.schema.json`, `contract/mcp-tools.json`, `contract/db-schema.sql` (`pg_dump --schema-only` after all 206 migrations), and fixtures for vault ciphertext, session cookies, JWT, passkey/TOTP records.
+- Build the deterministic fake model provider: an HTTP server speaking the OpenAI-compatible, Anthropic and Ollama APIs (including streaming and tool calls) that replays scripted turns per scenario. Reuse `src/test-helpers/fake-embedding.ts` behaviour for embeddings.
+- Build the differential runner (section 6) and record the Node baseline.
+- Exit: baseline run recorded and reproducible twice in a row with zero diff.
+
+### Phase 1 – Skeleton and strangler
+
+- Workspace, config loading (same env names and files), tracing, metrics, `/health`.
+- sqlx pool, migration runner that executes the existing `src/db/migrations/*.sql` files and honours the existing migration journal so a live DB is not re-migrated.
+- axum server with the reverse-proxy fallback to Node (HTTP and WebSocket upgrade), static serving of `web/dist`.
+- Exit: full conformance suite passes through the Rust front with 100 % proxied traffic.
+
+### Phase 2 – Foundations (parallel)
+
+- 2a Security: session cookies, JWT, password hashing, passkeys, TOTP, SAML, vault decrypt/encrypt (byte-compatible), permissions, admin guard, module guard.
+- 2b DB repositories for all 88 schema files; seeds (`seed-roles`, `seed-skills`, `seed-presets`).
+- 2c Models: provider clients, registry, capability detection, circuit breaker, cost tracker, token counting.
+- 2d MCP server crate `octipus-mcp` (rmcp): all 87 tools, compact toolset, HTTP and stdio transports, auth, agent bridge client. Small and isolated, so it goes first and validates the toolchain. The existing `mcp-server/test` suite runs against the Rust binary.
+- Exit: CRUD route groups that only need 2a+2b go native (settings, profiles, notes, tasks, skills, knowledge read, audit, secrets).
+
+### Phase 3 – Agent runtime (critical path)
+
+- Agent loop (root `general` role, tool loop, compaction, guards, steering), swarm (`spawn_child`, budgets, cancel, error mapping), pipelines, scheduler/cron, hooks, memory, RAG (BM25 + pgvector hybrid), work plans, artifacts, CLI agent workers (Claude/Codex/agy bridges) and their MCP bridge.
+- Tool executor and the built-in tool groups in waves: (1) fs, shell, git, tasks, notes, knowledge, profiles, plan, task-state; (2) websearch, documents, data, artifacts, scheduling, monitor; (3) browser/browser-ext, mail, m365, google-workspace, github, docker, vision/visual, imagegen, voice tools; (4) codemode (per D2).
+- WebSocket gateway and chat routes go native at the end of this phase.
+- Exit: chat, sessions, agents, pipelines, tools scenarios green natively with the fake provider.
+
+### Phase 4 – Edges (parallel)
+
+- Channels: Telegram, Slack, Teams, WhatsApp, WebChat, delivery queue, linking, group handling.
+- External MCP client bridge and the plugin host per section 5a.
+- Voice pipeline and telephony; documents/RAG ingest (PDF, Office, spreadsheets); Yjs collaborative documents via yrs.
+- Exit: proxy table empty except for items explicitly deferred.
+
+### Phase 5 – Operations tooling
+
+- `octipus` subcommands replacing `bin/octi.mjs`, `scripts/migrate.ts`, `setup-wizard`, `backup`, `doctor`, key rotation, embedding backfills.
+- Dockerfile on a Rust builder + slim runtime image; `docker-compose.yml` without Node for the backend; web image still built with Node.
+- Exit: fresh install and upgrade-from-Node both scripted and passing in CI.
+
+### Phase 6 – Cutover
+
+- Run the Rust backend as the only backend on a staging copy of a real database for a soak period; compare logs, costs and error rates with the Node backend.
+- Remove the proxy, delete `src/` backend code, `mcp-server/`, backend `package.json` entries and Node-only scripts. `web/` and the tests that need Node (Playwright) remain.
+- Exit: section 1 definition of done.
+
+### Phase 7 – Schema ownership
+
+- Move migration authoring from Drizzle (`drizzle-kit generate`) to plain SQL files under `rust/crates/octipus-db/migrations/`, continuing the existing numbering. No schema change is made during phases 1–6 except through the Node side, so both backends stay in sync.
+
+### 5a. Plugins in Rust (work package P, runs with phase 4)
+
+Current state: a plugin package is a platform-neutral, content-hashed, signed tarball. Runtime `package` starts `server.command` (in practice `node server.mjs`) as a stdio MCP server inside an OS sandbox runner (bwrap/firejail, sandbox-exec, the Windows AppContainer helper); it reaches Octipus only through the host API via the egress proxy (`OCTIPUS_HOST_URL`). Runtime `in-process` imports one bundled ES module into the Node server process (`octi.*` hooks, tools, providers). Authoring uses `plugin-sdk/` (TS) and the JS templates in `src/plugins/templates/`. The marketplace is the separate repository `octipus-plugins` (plus `octipus-plugins-submissions`), whose CI runs the pinned Octipus CLI (`OCTIPUS_REF`).
+
+What changes (recommended shape, decision D6):
+
+- **New runtime `wasm`**: the plugin is a WebAssembly component (`wasm32-wasip2`) built from Rust with a new `octipus-plugin-sdk` crate. The host runs it in-process under `wasmtime`: stdio MCP over WASI streams, no filesystem except the package (read-only) and its data directory (preopens), outbound HTTP only through `wasi:http` routed to the host API and the declared `network` hosts, fuel and memory limits replacing the job-object/cgroup caps. One artifact for every OS/arch, so the store keeps a single content hash per version, and the sandbox no longer depends on bwrap/firejail/sandbox-exec/AppContainer being present.
+- **`in-process` becomes a wasm component too**: a WIT world exporting the hook points (`tool:before/after`, prompt sections, providers) instead of `octi.*` in JS. Trust stays as today (explicit in-process approval recorded with the hash); isolation becomes stronger than it is now.
+- **`package` runtime stays** for native or other-language stdio servers (self-contained binaries, OS sandbox as now). JS servers keep working there if the machine has Node; the backend itself does not need it.
+- **Ports**: `plugins/reader` and `plugins/research` (servers and their tests) to Rust wasm components; `plugin-sdk` → `octipus-plugin-sdk` crate with the testing kit; `src/plugins/templates/*` → `cargo generate` templates; `octi plugin new|validate|pack|test` in the Rust CLI.
+- **Manifest/contract**: `PLUGIN_RUNTIMES` gains `wasm`; `entry` for `wasm` names one `.wasm` file (the only code file, same rule as the bundled ES module today); validation, consent screen, `sandbox-policy` (wasm is always "sandboxed", needs no runner), listing text and `docs/PLUGIN-PACKAGES.md` updated. Contract change lands on the Node side first (it owns the schema until cutover) so both backends accept the same manifests.
+- **Store (`octipus-plugins`, `octipus-plugins-submissions`)**: `schema/marketplace.schema.json` accepts `runtime: wasm`; `plugins/_template` gets a Rust variant; `check.mjs`/`test-plugins.mjs`/`build.mjs` build with `cargo build --target wasm32-wasip2 --release` and verify the built `.wasm` is byte-identical to the one in the submitted package (reproducible build, otherwise the reviewed source does not prove what is signed); CI installs the Rust toolchain and target; `OCTIPUS_REF` moves to a commit whose CLI is the Rust `octipus plugin`. The store's own scripts and Astro site are store tooling and stay Node unless asked otherwise.
+- **Tests**: existing plugin isolation suites (`sandbox`, `consent`, `marketplace`, `signature`, `host-api`, `in-process`, `remote`) become conformance scenarios run against both backends; new wasm scenarios check escape attempts (fs outside preopens, undeclared hosts, fuel/memory exhaustion, host-API scope refusal). The store's `tests/` run the Rust reader fixture end to end: submit → check → sign → index → install from the marketplace → tool call.
+- **Existing installs**: JS `in-process` packages and `~/.octipus/extensions` cannot run on the Rust backend. The upgrade path lists them, disables them with a reason shown on the plugin card, and the docs give the conversion steps.
+
+## 6. Test suite: proving the Rust port is on par
+
+Four layers. The first two are the parity proof; the other two protect the Rust code itself.
+
+1. **Differential conformance suite (black-box, API + WebSocket + MCP).** Location `conformance/`. Language: TypeScript test tooling run with Node, see decision D4. It seeds a fresh database, starts the backend under test with the fake model provider, runs scenarios and records normalised request/response pairs, WS event streams and a per-table DB snapshot. It starts from the 27 existing black-box suites in `scripts/e2e/tests` and the `mcp-server/test` suite, and is extended until every OpenAPI operation, every WS message type and every MCP tool has at least one scenario. Coverage is enforced by a check that diffs the scenario index against `contract/*.json`; an uncovered operation fails the build. Multi-user isolation scenarios reuse the existing `*.isolation.test.ts` cases as specifications.
+2. **Full-stack web E2E.** A second Playwright project runs the existing `tests/web` specs with the `/api/**` stubs disabled against a real backend plus fake provider. The stub fixtures in `tests/web/fixtures/api-stubs.ts` become recorded contract examples and are checked against the Node baseline responses, which also catches stubs that have drifted from the real API. Specs that only make sense stubbed stay in the existing stubbed project.
+3. **Agent behaviour evals.** `eval/` YAML scenarios and `eval:decisions` (model-free, committed baseline) run against both backends; decision outputs must match the baseline. Live-model evals (`eval:routing`, `eval:quality`) run once per phase gate as a smoke signal, not as a hard gate.
+4. **Rust unit and integration tests.** Per crate, written from behaviour: crypto and format compatibility tests against the phase 0 fixtures, repository tests against a throwaway Postgres (testcontainers), property tests for parsers (documents, diff3, config), and snapshot tests (`insta`) for prompt composition so prompt drift is visible in review.
+
+Also covered explicitly: migration of a real Node-era database dump, vault decryption of Node-era secrets, embedded mode, concurrent Node+Rust operation on one DB during phases 1–5, and performance (latency and memory of the main routes compared with Node; Rust must not be slower).
+
+## 7. Execution model
+
+- Arms work per crate/work package on branches off `rust-port`, each with a bounded deliverable: "route group X native, its conformance scenarios green, crate tests green". Root integration runs the full conformance suite once per merge.
+- Order of work packages is driven by the strangler: always pick the route group with the most dependants already native.
+- Every phase leaves a handoff note in this file: completed scope, proxy table state, conformance result, open deviations.
+
+## 8. Decisions
+
+Resolved 2026-11-24:
+
+- **D1 Embedded database mode: `postgresql_embedded`.** Must ship inside the same server binary/distribution: the Postgres + pgvector binaries are bundled with the release instead of downloaded at first start. Existing PGlite data directories get a one-time dump/restore during upgrade.
+- **D2 Codemode: stays JavaScript**, executed by QuickJS embedded via `rquickjs`. The model-facing contract is unchanged; no Node or npm is involved.
+- **D3 TUIs (`tui-pi`, `tui-editor`, `tui-kit`): frontend**, unchanged, out of scope.
+- **D4 Conformance suite: TypeScript** in `conformance/` with its own `package.json`, reusing `scripts/e2e`, `mcp-server/test` and Playwright. It is test tooling and is not part of the backend.
+- **D5 Plugins: ported to Rust**, including the two example plugins, the SDK, the templates and the store's acceptance of Rust plugins (section 5a).
+
+Open:
+
+- **D6 Rust plugin runtime.** (a) WASM components under `wasmtime` (recommended, section 5a: one portable artifact per version, sandbox without OS runners, store keeps one hash); (b) native binaries per OS/arch inside the existing `package` runtime (no new runtime, but one package must carry several binaries or the store must index per-target artifacts, every target needs reproducible cross-builds, and the OS sandbox runners stay mandatory). Not blocking phases 0–3.
+
+## 9. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Hidden behaviour in 320k LOC not covered by tests | contract coverage check; differential DB snapshots; staging soak in phase 6 |
+| Format incompatibility (vault, cookies, JWT, Yjs updates) locks users out or corrupts docs | phase 0 fixtures, byte-level compatibility tests before any route goes native |
+| Two backends on one DB during migration (races, double consumers) | single consumer per queue topic owned by whichever side is native; ownership listed in the proxy table |
+| Provider streaming/tool-call edge cases differ | fake provider replays real recorded provider traffic, including errors and partial streams |
+| Prompt text drift changes agent behaviour | prompts loaded from the same template files; `insta` snapshots; eval:decisions baseline |
+| Wasm plugins cannot do something a Node plugin did (native modules, raw sockets, child processes) | host API covers the needs of the two bundled plugins and the store template; anything else stays on the `package` runtime |
+| Scope creep from Node-era features already slated for removal | before porting a module, check `ROADMAP.md`/plans; delete instead of port where removal is planned |
