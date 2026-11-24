@@ -7,10 +7,56 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::StatusCode;
-use octipus_api::{AppState, RouteKind, native_registry, native_route_table, router};
+use octipus_api::{AppState, NativeRoute, RouteKind, native_registry, native_route_table, router};
 use tower::ServiceExt;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/native-routes.json");
+
+#[test]
+fn registry_empty_table_has_no_groups_or_routes() {
+    assert_eq!(
+        native_registry(&[]),
+        serde_json::json!({"groups": [], "routes": []})
+    );
+}
+
+#[test]
+fn registry_groups_are_sorted_distinct_and_include_first_native_route() {
+    let routes = [
+        NativeRoute {
+            method: "GET",
+            path: "/z/{id}",
+            group: Some("z"),
+        },
+        NativeRoute {
+            method: "DELETE",
+            path: "/z/{id}",
+            group: Some("z"),
+        },
+        NativeRoute {
+            method: "GET",
+            path: "/health",
+            group: None,
+        },
+        NativeRoute {
+            method: "POST",
+            path: "/a",
+            group: Some("a"),
+        },
+    ];
+    assert_eq!(
+        native_registry(&routes),
+        serde_json::json!({
+            "groups": ["a", "z"],
+            "routes": [
+                {"method": "GET", "path": "/z/{id}", "group": "z"},
+                {"method": "DELETE", "path": "/z/{id}", "group": "z"},
+                {"method": "GET", "path": "/health", "group": null},
+                {"method": "POST", "path": "/a", "group": "a"}
+            ]
+        })
+    );
+}
 
 #[test]
 fn registry_file_matches_route_table() {

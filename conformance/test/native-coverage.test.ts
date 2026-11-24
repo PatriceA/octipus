@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { spawnSync } from 'node:child_process';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { computeCoverage, groupCoverage, nativeGateFailures } from '../src/coverage.ts';
+
+const openapi = { paths: {
+  '/notes/{id}': { parameters: [], get: { tags: ['notes', 'shared'] }, delete: { tags: ['notes'] } },
+  '/health': { get: { tags: ['health'] } },
+} };
+const ws = { 'x-messages': { clientToServer: { auth: {}, ping: {} }, serverToClient: { auth: {}, pong: {} } } };
+const mcp = { tools: [{ name: 'read' }, { name: 'write' }], groups: { reader: ['read'], writer: ['write'] } };
+const observed = () => ({ http: [], wsOut: new Set<string>(), wsIn: new Set<string>(), covers: new Set<string>() });
+
+describe('native coverage boundaries', () => {
+  it('counts each tag independently and ignores path-level metadata', () => {
+    const obs = observed();
+    obs.covers.add('GET /notes/{id}');
+    const cov = computeCoverage(openapi, ws, mcp, obs);
+    assert.deepEqual(groupCoverage(openapi, cov), {
+      health: { total: 1, covered: 0 }, notes: { total: 2, covered: 1 }, shared: { total: 1, covered: 1 },
+    });
+    assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['shared'], routes: [] }), []);
+    assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['notes'], routes: [] }), ['notes: uncovered DELETE /notes/{id}']);
+  });
+
+  it('requires both WS directions even when message names overlap', () => {
+    const obs = observed();
+    obs.wsOut.add('auth');
+    obs.wsOut.add('ping');
+    obs.wsIn.add('pong');
+    assert.deepEqual(nativeGateFailures(openapi, mcp, computeCoverage(openapi, ws, mcp, obs), { groups: ['ws'], routes: [] }), ['ws: uncovered ws:auth']);
+    obs.wsIn.add('auth');
+    assert.deepEqual(nativeGateFailures(openapi, mcp, computeCoverage(openapi, ws, mcp, obs), { groups: ['ws'], routes: [] }), []);
+  });
+
+  it('gates only selected MCP group, or every tool for mcp', () => {
+    const obs = observed();
+    obs.covers.add('mcp:read');
+    const cov = computeCoverage(openapi, ws, mcp, obs);
+    assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp:reader'], routes: [] }), []);
+    assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp:writer'], routes: [] }), ['mcp:writer: uncovered mcp:write']);
+    assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp'], routes: [] }), ['mcp: uncovered mcp:write']);
+    assert.match(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp:missing'], routes: [] })[0], /not an OpenAPI tag/);
+  });
+
+  it('rejects method, path and tag mismatches for otherwise fully covered groups', () => {
+    const obs = observed();
+    obs.covers.add('GET /health');
+    const cov = computeCoverage(openapi, ws, mcp, obs);
+    for (const route of [
+      { method: 'POST', path: '/health', group: 'health' },
+      { method: 'GET', path: '/health/extra', group: 'health' },
+      { method: 'GET', path: '/notes/{id}', group: 'health' },
+    ]) assert.match(nativeGateFailures(openapi, mcp, cov, { groups: ['health'], routes: [route] })[0], /not an operation of this tag/);
+    assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['health'], routes: [{ method: 'get', path: '/health', group: 'health' }] }), []);
+  });
+
+  it('benchmarks gate at contract scale without a flaky timing threshold', (t) => {
+    const paths = Object.fromEntries(Array.from({ length: 796 }, (_, i) => [`/items/${i}`, { get: { tags: [`group-${i % 75}`] } }]));
+    const api = { paths };
+    const obs = observed();
+    for (const path of Object.keys(paths)) obs.covers.add(`GET ${path}`);
+    const groups = Array.from({ length: 75 }, (_, i) => `group-${i}`);
+    const started = performance.now();
+    for (let i = 0; i < 20; i++) {
+      const cov = computeCoverage(api, ws, mcp, obs);
+      assert.equal(cov.http.covered, 796);
+      assert.equal(Object.keys(groupCoverage(api, cov)).length, 75);
+      assert.deepEqual(nativeGateFailures(api, mcp, cov, { groups, routes: [] }), []);
+    }
+    t.diagnostic(`coverage + native gate: 20 × 796 operations / 75 groups, ${(performance.now() - started).toFixed(2)} ms (observational)`);
+  });
+});
+
+// Exercise the real CLI with private contract/baseline/report files. No backend,
+// database, environment file or committed coverage report is used or changed.
+describe('native coverage CLI', () => {
+  function fixture(t: { after: (fn: () => void) => void }) {
+    const root = mkdtempSync(join(tmpdir(), 'native-coverage-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const conf = join(root, 'conformance');
+    for (const path of ['src', 'baseline']) mkdirSync(join(conf, path), { recursive: true });
+    mkdirSync(join(root, 'contract'));
+    mkdirSync(join(root, 'rust/crates/octipus-api'), { recursive: true });
+    writeFileSync(join(root, 'package.json'), '{"type":"module"}');
+    copyFileSync(resolve(import.meta.dirname, '../src/coverage.ts'), join(conf, 'src/coverage.ts'));
+    writeFileSync(join(conf, 'src/scenarios.ts'), 'export const SCENARIOS = [];');
+    const json = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value));
+    json(join(root, 'contract/openapi.json'), openapi);
+    json(join(root, 'contract/ws-messages.schema.json'), ws);
+    json(join(root, 'contract/mcp-tools.json'), mcp);
+    json(join(conf, 'baseline/index.json'), {});
+    json(join(conf, 'baseline/01.json'), { http: [{ method: 'GET', path: '/api/health' }] });
+    const registry = join(root, 'rust/crates/octipus-api/native-routes.json');
+    json(registry, { groups: [], routes: [] });
+    const run = (args: string[] = [], override?: string) => spawnSync(process.execPath, [fileURLToPath(import.meta.resolve('tsx/cli')), join(conf, 'src/coverage.ts'), ...args], {
+      cwd: conf, encoding: 'utf8', timeout: 15000,
+      env: { PATH: process.env.PATH, ...(override ? { CONFORMANCE_NATIVE_ROUTES: override } : {}) },
+    });
+    return { root, conf, registry, json, run };
+  }
+
+  it('exits 0 for no native groups and writes per-group totals', (t) => {
+    const f = fixture(t);
+    const result = f.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(join(f.conf, 'coverage.json'), 'utf8')).groups, {
+      health: { total: 1, covered: 1 }, notes: { total: 2, covered: 0 }, shared: { total: 1, covered: 0 },
+    });
+  });
+
+  it('exits 1 for synthetic native group with uncovered operations; accepts covered group', (t) => {
+    const f = fixture(t);
+    f.json(f.registry, { groups: ['notes'], routes: [{ method: 'GET', path: '/notes/{id}', group: 'notes' }] });
+    const result = f.run();
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /notes: uncovered GET \/notes\/\{id\}/);
+    assert.match(result.stderr, /notes: uncovered DELETE \/notes\/\{id\}/);
+    f.json(f.registry, { groups: ['health'], routes: [{ method: 'GET', path: '/health', group: 'health' }] });
+    const covered = f.run();
+    assert.equal(covered.status, 0, covered.stderr);
+  });
+
+  it('honors override and fails closed for unknown, missing or malformed registry', (t) => {
+    const f = fixture(t);
+    const override = join(f.root, 'override.json');
+    f.json(override, { groups: ['unknown'], routes: [] });
+    const unknown = f.run([], override);
+    assert.equal(unknown.status, 1, unknown.stderr);
+    assert.match(unknown.stderr, /unknown: not an OpenAPI tag/);
+    const missing = f.run([], join(f.root, 'missing.json'));
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.match(missing.stderr, /ENOENT/);
+    writeFileSync(override, '{broken');
+    const malformed = f.run([], override);
+    assert.equal(malformed.status, 1, malformed.stderr);
+    assert.match(malformed.stderr, /JSON|property name/i);
+  });
+
+  it('keeps ratchet report unchanged on loss and strict rejects non-native gaps', (t) => {
+    const f = fixture(t);
+    const report = join(f.conf, 'coverage.json');
+    f.json(report, { http: { coveredItems: ['GET /notes/{id}'] } });
+    const before = readFileSync(report, 'utf8');
+    const lost = f.run();
+    assert.equal(lost.status, 1, lost.stderr);
+    assert.match(lost.stderr, /Coverage dropped/);
+    assert.equal(readFileSync(report, 'utf8'), before);
+    f.json(report, {});
+    const strict = f.run(['--strict']);
+    assert.equal(strict.status, 1, strict.stderr);
+    assert.match(strict.stderr, /--strict: \d+ contract item\(s\) uncovered/);
+  });
+});
