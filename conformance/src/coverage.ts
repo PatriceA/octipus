@@ -18,8 +18,11 @@
  * (rust/crates/octipus-api/native-routes.json, generated from the Rust route
  * table; override with CONFORMANCE_NATIVE_ROUTES=<file>) must be fully
  * covered, otherwise the command exits 1. A group is an OpenAPI tag (its HTTP
- * operations), `ws` (every WS message type) or `mcp` / `mcp:<group>` (the MCP
- * tools of contract/mcp-tools.json, all or one group).
+ * operations), `ws` (every WS message type) or `mcp:*` / `mcp:<group>` (the MCP
+ * tools of contract/mcp-tools.json, all or one group). `mcp` alone is the
+ * OpenAPI tag of /api/mcp/*. Every native route that is a contract operation
+ * must carry one of its tags as group; routes outside the contract may carry
+ * no group or a non-tag group (`ws`, `mcp:*`).
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -139,25 +142,36 @@ export interface NativeRegistry { groups: string[]; routes: Array<{ method: stri
 /** Why the native registry fails the gate: unknown groups, routes outside their group, uncovered items of native groups. */
 export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, reg: NativeRegistry): string[] {
   const byTag = httpOpsByTag(openapi);
+  const opTags = new Map<string, string[]>();
+  for (const [tag, ops] of byTag) for (const op of ops) opTags.set(op, [...(opTags.get(op) ?? []), tag]);
   const mcpGroups = ((mcp as Json | null)?.groups ?? {}) as Record<string, string[]>;
   const uncovered = (section: Section, items: string[]) => items.filter((x) => section.uncovered.includes(x));
   const failures: string[] = [];
   for (const g of reg.groups) {
+    const special = g === 'ws' || g === 'mcp:*' || (g.startsWith('mcp:') && Object.hasOwn(mcpGroups, g.slice(4)));
+    if (special && byTag.has(g)) {
+      failures.push(`${g}: ambiguous, both an OpenAPI tag and a ws/mcp group`);
+      continue;
+    }
     let missing: string[];
     if (g === 'ws') missing = [...cov.wsClientToServer.uncovered, ...cov.wsServerToClient.uncovered].map((t) => `ws:${t}`);
-    else if (g === 'mcp') missing = cov.mcp.uncovered.map((t) => `mcp:${t}`);
-    else if (g.startsWith('mcp:') && mcpGroups[g.slice(4)]) missing = uncovered(cov.mcp, mcpGroups[g.slice(4)]).map((t) => `mcp:${t}`);
+    else if (g === 'mcp:*') missing = cov.mcp.uncovered.map((t) => `mcp:${t}`);
+    else if (special) missing = uncovered(cov.mcp, mcpGroups[g.slice(4)]).map((t) => `mcp:${t}`);
     else if (byTag.has(g)) missing = uncovered(cov.http, byTag.get(g) ?? []);
     else {
-      failures.push(`${g}: not an OpenAPI tag, ws, mcp or mcp:<group> of the contract`);
+      failures.push(`${g}: not an OpenAPI tag, ws, mcp:* or mcp:<group> of the contract`);
       continue;
     }
     failures.push(...missing.map((m) => `${g}: uncovered ${m}`));
   }
+  const listed = new Set(reg.groups);
   for (const r of reg.routes) {
-    if (r.group === null || !byTag.has(r.group)) continue;
     const op = `${r.method.toUpperCase()} ${r.path}`;
-    if (!byTag.get(r.group)?.includes(op)) failures.push(`${r.group}: native route ${op} is not an operation of this tag`);
+    const tags = opTags.get(op);
+    if (r.group !== null && !listed.has(r.group)) failures.push(`${r.group}: native route ${op} carries a group missing from the registry groups`);
+    if (tags && (r.group === null || !tags.includes(r.group))) {
+      failures.push(`${r.group ?? 'null'}: native route ${op} is not an operation of this tag (contract tags: ${tags.join(', ')})`);
+    } else if (!tags && r.group !== null && byTag.has(r.group)) failures.push(`${r.group}: native route ${op} is not an operation of this tag`);
   }
   return failures;
 }

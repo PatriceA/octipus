@@ -38,14 +38,37 @@ describe('native coverage boundaries', () => {
     assert.deepEqual(nativeGateFailures(openapi, mcp, computeCoverage(openapi, ws, mcp, obs), { groups: ['ws'], routes: [] }), []);
   });
 
-  it('gates only selected MCP group, or every tool for mcp', () => {
+  it('gates only selected MCP group, or every tool for mcp:*', () => {
     const obs = observed();
     obs.covers.add('mcp:read');
     const cov = computeCoverage(openapi, ws, mcp, obs);
     assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp:reader'], routes: [] }), []);
     assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp:writer'], routes: [] }), ['mcp:writer: uncovered mcp:write']);
-    assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp'], routes: [] }), ['mcp: uncovered mcp:write']);
+    assert.deepEqual(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp:*'], routes: [] }), ['mcp:*: uncovered mcp:write']);
     assert.match(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp:missing'], routes: [] })[0], /not an OpenAPI tag/);
+  });
+
+  it('treats plain mcp as the HTTP tag of /api/mcp, not the MCP tool set', () => {
+    const api = { paths: { ...openapi.paths, '/api/mcp/circuit': { get: { tags: ['mcp'] } } } };
+    const obs = observed();
+    obs.covers.add('mcp:read');
+    obs.covers.add('mcp:write');
+    const cov = computeCoverage(api, ws, mcp, obs);
+    assert.deepEqual(nativeGateFailures(api, mcp, cov, { groups: ['mcp'], routes: [] }), ['mcp: uncovered GET /api/mcp/circuit']);
+    assert.deepEqual(nativeGateFailures(api, mcp, cov, { groups: ['mcp:*'], routes: [] }), []);
+    const tagged = { paths: { ...api.paths, '/ws': { get: { tags: ['ws'] } } } };
+    assert.match(nativeGateFailures(tagged, mcp, computeCoverage(tagged, ws, mcp, obs), { groups: ['ws'], routes: [] })[0], /ambiguous/);
+  });
+
+  it('rejects contract operations served natively outside their tag group', () => {
+    const obs = observed();
+    obs.covers.add('GET /health');
+    const cov = computeCoverage(openapi, ws, mcp, obs);
+    const gate = (groups: string[], route: { method: string; path: string; group: string | null }) => nativeGateFailures(openapi, mcp, cov, { groups, routes: [route] });
+    assert.match(gate([], { method: 'GET', path: '/notes/{id}', group: null })[0], /^null: native route GET \/notes\/\{id\} is not an operation of this tag \(contract tags: notes, shared\)/);
+    assert.match(gate(['ws'], { method: 'GET', path: '/notes/{id}', group: 'ws' }).at(-1) ?? '', /^ws: native route GET \/notes\/\{id\} is not an operation/);
+    assert.match(gate([], { method: 'GET', path: '/health', group: 'health' })[0], /group missing from the registry groups/);
+    assert.deepEqual(gate([], { method: 'GET', path: '/metrics', group: null }), []);
   });
 
   it('rejects method, path and tag mismatches for otherwise fully covered groups', () => {

@@ -113,10 +113,11 @@ describe('coverage', () => {
     const cov = computeCoverage(tagged, ws, mcp, obs);
     type NativeRoutes = Array<{ method: string; path: string; group: string | null }>;
     const gate = (groups: string[], routes: NativeRoutes = []) => nativeGateFailures(tagged, mcp, cov, { groups, routes });
-    assert.deepEqual(gate([], [{ method: 'GET', path: '/health', group: null }]), [], 'no native group: ratchet only');
+    assert.deepEqual(gate([], [{ method: 'GET', path: '/metrics', group: null }]), [], 'no native group: ratchet only');
+    assert.deepEqual(gate([], [{ method: 'GET', path: '/health', group: null }]), ['null: native route GET /health is not an operation of this tag (contract tags: health)']);
     assert.deepEqual(gate(['health'], [{ method: 'GET', path: '/health', group: 'health' }]), []);
     assert.deepEqual(gate(['sessions']), ['sessions: uncovered DELETE /sessions/{id}']);
-    assert.deepEqual(gate(['nope']), ['nope: not an OpenAPI tag, ws, mcp or mcp:<group> of the contract']);
+    assert.deepEqual(gate(['nope']), ['nope: not an OpenAPI tag, ws, mcp:* or mcp:<group> of the contract']);
     assert.deepEqual(gate(['mcp:a']), ['mcp:a: uncovered mcp:octipus_list_x']);
     assert.deepEqual(gate(['ws']), ['ws: uncovered ws:chat.send', 'ws: uncovered ws:chat.delivery']);
     assert.deepEqual(gate(['health'], [{ method: 'POST', path: '/health', group: 'health' }]), ['health: native route POST /health is not an operation of this tag']);
