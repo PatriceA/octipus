@@ -10,7 +10,8 @@ while `conformance/` proves parity against the recorded Node baseline.
 | Path | Contents |
 | --- | --- |
 | `crates/octipus-core` | Configuration (same env names and `.env` rules as Node) and shared error types |
-| `bin/octipus` | The `octipus` binary: `octipus serve` |
+| `crates/octipus-db` | Postgres pool and the migration runner over `src/db/migrations` |
+| `bin/octipus` | The `octipus` binary: `octipus serve`, `octipus migrate` |
 
 ## Running
 
@@ -18,6 +19,22 @@ while `conformance/` proves parity against the recorded Node baseline.
 cd rust
 OCTIPUS_UPSTREAM_URL=http://127.0.0.1:3001 cargo run -- serve
 ```
+
+Migrations (run from the repository root, where `src/db/migrations` lives):
+
+```sh
+DATABASE_URL=postgres://… cargo run --manifest-path rust/Cargo.toml -- migrate
+# or: octipus migrate --migrations-dir /path/to/src/db/migrations
+```
+
+`octipus migrate` continues the Drizzle journal (`drizzle.__drizzle_migrations`)
+exactly like Node's `npm run db:migrate`: a database migrated by Node is not
+migrated again, and Node continues where Rust stopped. It honours
+`SKIP_MIGRATIONS=true` and uses the `DB_*` pool settings. All pending
+migrations run in one transaction under a Postgres advisory lock; see
+`crates/octipus-db/src/migrate.rs` for the exact differences from Node.
+`octipus serve` does not migrate: until phase 7 the Node backend migrates on
+its own start and owns the schema.
 
 Configuration is read from the environment and from `.env` exactly like
 `src/config/bootstrap-loader.ts` and `src/config/load-env-file.ts` do
@@ -58,6 +75,12 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test
 cargo deny check   # cargo install cargo-deny --locked
 ```
+
+`cargo test` needs Docker and the repository's `node_modules` (`npm ci`):
+`crates/octipus-db/tests/migrate_pg.rs` starts throwaway
+`pgvector/pgvector:pg16` containers (label `octipus-rust-test=1`, removed after
+each test) and compares Rust-, Node- and mixed-migrated databases with
+`contract/db-schema.sql`.
 
 Clippy's `pedantic` group is enabled for the whole workspace; `unwrap` and
 `expect` are denied outside tests (`clippy.toml`).

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 octipus-core.workspace = true
+octipus-db.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true

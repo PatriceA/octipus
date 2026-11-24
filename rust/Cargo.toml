@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/octipus-core", "bin/octipus"]
+members = ["crates/octipus-core", "crates/octipus-db", "bin/octipus"]
 
 [workspace.package]
 edition = "2024"
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 octipus-core = { path = "crates/octipus-core" }
+octipus-db = { path = "crates/octipus-db" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio"] }
 clap = { version = "4", features = ["derive"] }
@@ -18,9 +19,13 @@ http-body-util = "0.1"
 hyper = "1"
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 prometheus = { version = "0.14", default-features = false }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "0.7"
 sha2 = "0.10"
+# TLS through rustls with the platform trust store; `sslmode` in DATABASE_URL
+# behaves like libpq (default `prefer`).
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-native-roots"] }
 subtle = "2"
 tempfile = "3"
 thiserror = "2"

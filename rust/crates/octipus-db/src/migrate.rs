@@ -1,0 +1,414 @@
+//! Migration runner compatible with the Node backend's Drizzle migrations.
+//!
+//! Reproduces `runExternalMigrations` in `src/db/migrate.ts`, which calls
+//! drizzle-orm's `readMigrationFiles` (`drizzle-orm/migrator.js`) and
+//! `PgDialect.migrate` (`drizzle-orm/pg-core/dialect.js`):
+//!
+//! 1. `CREATE EXTENSION IF NOT EXISTS vector` and `"uuid-ossp"`; a failure is
+//!    only a warning.
+//! 2. Schema `drizzle` and table `drizzle.__drizzle_migrations
+//!    (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)`.
+//! 3. The row with the greatest `created_at` is the last applied migration.
+//!    Every journal entry whose `when` is greater is applied, in journal order,
+//!    all of them in one transaction: the file is split on
+//!    `--> statement-breakpoint`, each part executed, then
+//!    `(sha256 hex of the file, when)` is inserted.
+//!
+//! A database migrated by Node is therefore never re-migrated, and either
+//! backend can continue where the other stopped.
+//!
+//! Deliberate differences, none observable after a successful single run:
+//! - All journal files are read and checked before the database is touched
+//!   ([`read_migrations`]; Node creates the extensions first).
+//! - One transaction covers steps 2 and 3 and starts with
+//!   `pg_advisory_xact_lock`, so the last applied migration is read only after
+//!   the lock is held: concurrent Rust runners serialise and never apply a
+//!   migration twice or race on creating the bookkeeping table. Node takes no
+//!   lock; if Node applies a migration concurrently, the Rust transaction fails
+//!   on the duplicate objects and rolls back instead of double-applying.
+//!   Consequence: after a failed first run, the `drizzle` schema is rolled back
+//!   too, where Node leaves the empty bookkeeping table behind.
+
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use sqlx::{Connection, PgConnection};
+
+/// Drizzle's statement separator in generated migration files.
+pub const STATEMENT_BREAKPOINT: &str = "--> statement-breakpoint";
+
+/// Advisory lock key held while migrations run (ASCII "octi-mig").
+const LOCK_KEY: i64 = 0x6f63_7469_2d6d_6967;
+
+/// One journal entry with its SQL file.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Migration {
+    /// Journal `tag`, also the file name without `.sql`.
+    pub tag: String,
+    /// Journal `when` (milliseconds); stored as `created_at`.
+    pub when: i64,
+    /// File contents.
+    pub sql: String,
+    /// sha256 of the file contents, lowercase hex; stored as `hash`.
+    pub hash: String,
+}
+
+impl fmt::Debug for Migration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Migration")
+            .field("tag", &self.tag)
+            .field("when", &self.when)
+            .field("hash", &self.hash)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Migration {
+    /// Build a migration from its journal entry and file contents.
+    #[must_use]
+    pub fn new(tag: impl Into<String>, when: i64, sql: impl Into<String>) -> Self {
+        let sql = sql.into();
+        let hash = format!("{:x}", Sha256::digest(sql.as_bytes()));
+        Self {
+            tag: tag.into(),
+            when,
+            sql,
+            hash,
+        }
+    }
+
+    /// The statements Drizzle executes, in order: the file split on
+    /// [`STATEMENT_BREAKPOINT`], parts unchanged (whitespace included).
+    pub fn statements(&self) -> impl Iterator<Item = &str> {
+        self.sql.split(STATEMENT_BREAKPOINT)
+    }
+}
+
+/// Outcome of [`migrate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrateReport {
+    /// Tags applied by this run, in order. Empty when the database was current.
+    pub applied: Vec<String>,
+    /// `created_at` of the last migration applied before this run.
+    pub previous: Option<i64>,
+}
+
+/// Migrations could not be read or applied.
+#[derive(Debug, thiserror::Error)]
+pub enum MigrateError {
+    #[error("cannot read migration journal {}: {source}", path.display())]
+    JournalRead { path: PathBuf, source: io::Error },
+    #[error("invalid migration journal {}: {source}", path.display())]
+    JournalParse {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("invalid migration tag `{tag}` in the journal")]
+    InvalidTag { tag: String },
+    /// A journal entry has no readable SQL file (Drizzle: "No file … found").
+    #[error("cannot read migration file {} for journal entry `{tag}`: {source}", path.display())]
+    MissingFile {
+        tag: String,
+        path: PathBuf,
+        source: io::Error,
+    },
+    /// Setting up the migrations table, locking or committing failed.
+    #[error("migration bookkeeping failed: {0}")]
+    Database(#[from] sqlx::Error),
+    /// A migration statement failed; every migration of this run was rolled back.
+    #[error(
+        "migration `{tag}` failed at statement {statement} (all migrations of this run rolled back): {source}"
+    )]
+    Statement {
+        tag: String,
+        /// 1-based index of the breakpoint-separated statement.
+        statement: usize,
+        source: sqlx::Error,
+    },
+}
+
+#[derive(Deserialize)]
+struct Journal {
+    entries: Vec<JournalEntry>,
+}
+
+#[derive(Deserialize)]
+struct JournalEntry {
+    tag: String,
+    when: i64,
+}
+
+/// Read `<dir>/meta/_journal.json` and the SQL file of every entry, in
+/// journal order. Every file must exist, applied or not, as in Drizzle.
+///
+/// # Errors
+/// [`MigrateError`] for an unreadable or malformed journal, a tag that is not
+/// a plain file name, or a missing/unreadable file.
+pub fn read_migrations(dir: &Path) -> Result<Vec<Migration>, MigrateError> {
+    let path = dir.join("meta").join("_journal.json");
+    let text = std::fs::read_to_string(&path).map_err(|source| MigrateError::JournalRead {
+        path: path.clone(),
+        source,
+    })?;
+    let journal: Journal = serde_json::from_str(&text)
+        .map_err(|source| MigrateError::JournalParse { path, source })?;
+    journal
+        .entries
+        .into_iter()
+        .map(|entry| {
+            if entry.tag.is_empty() || entry.tag.contains(['/', '\\']) || entry.tag == ".." {
+                return Err(MigrateError::InvalidTag { tag: entry.tag });
+            }
+            let path = dir.join(format!("{}.sql", entry.tag));
+            match std::fs::read_to_string(&path) {
+                Ok(sql) => Ok(Migration::new(entry.tag, entry.when, sql)),
+                Err(source) => Err(MigrateError::MissingFile {
+                    tag: entry.tag,
+                    path,
+                    source,
+                }),
+            }
+        })
+        .collect()
+}
+
+/// Migrations to apply after `last`, Drizzle's rule: all when nothing was
+/// applied, else those with `when > last`, in journal order. A `NULL`
+/// `created_at` counts as 0 (`Number(null)` in Drizzle).
+pub fn pending(migrations: &[Migration], last: Option<i64>) -> impl Iterator<Item = &Migration> {
+    migrations
+        .iter()
+        .filter(move |m| last.is_none_or(|last| last < m.when))
+}
+
+/// Apply all pending `migrations` on `conn`. See the module documentation.
+///
+/// # Errors
+/// [`MigrateError::Statement`] when a migration fails, after rolling back
+/// every migration of this run; [`MigrateError::Database`] for bookkeeping
+/// failures.
+pub async fn migrate(
+    conn: &mut PgConnection,
+    migrations: &[Migration],
+) -> Result<MigrateReport, MigrateError> {
+    for (extension, sql, missing) in [
+        (
+            "vector",
+            "CREATE EXTENSION IF NOT EXISTS vector",
+            "pgvector extension not available — embeddings/vector search will be disabled",
+        ),
+        (
+            "uuid-ossp",
+            r#"CREATE EXTENSION IF NOT EXISTS "uuid-ossp""#,
+            "uuid-ossp extension not available — ensure it is installed by a superuser",
+        ),
+    ] {
+        match sqlx::raw_sql(sql).execute(&mut *conn).await {
+            Ok(_) => tracing::info!(extension, "extension enabled"),
+            Err(err) => tracing::warn!(%err, "{missing}"),
+        }
+    }
+
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::raw_sql(r#"CREATE SCHEMA IF NOT EXISTS "drizzle""#)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::raw_sql(
+        r#"CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_migrations" (
+            id SERIAL PRIMARY KEY,
+            hash text NOT NULL,
+            created_at bigint
+        )"#,
+    )
+    .execute(&mut *tx)
+    .await?;
+    let previous: Option<i64> = sqlx::query_scalar::<_, Option<i64>>(
+        r#"SELECT created_at FROM "drizzle"."__drizzle_migrations" ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .map(|created_at| created_at.unwrap_or(0));
+
+    let mut applied = Vec::new();
+    for migration in pending(migrations, previous) {
+        tracing::info!(tag = %migration.tag, "applying migration");
+        for (index, statement) in migration.statements().enumerate() {
+            // Simple-query protocol, no parameters: the text runs verbatim.
+            // The files are the repository's own migrations, not user input.
+            let sql = sqlx::AssertSqlSafe(statement);
+            if let Err(source) = sqlx::raw_sql(sql).execute(&mut *tx).await {
+                // The statement error is the one to report; if the explicit
+                // rollback fails too, the server aborts the transaction when
+                // the connection closes.
+                if let Err(err) = tx.rollback().await {
+                    tracing::warn!(%err, "rollback after a failed migration failed");
+                }
+                return Err(MigrateError::Statement {
+                    tag: migration.tag.clone(),
+                    statement: index + 1,
+                    source,
+                });
+            }
+        }
+        sqlx::query(
+            r#"INSERT INTO "drizzle"."__drizzle_migrations" ("hash", "created_at") VALUES ($1, $2)"#,
+        )
+        .bind(&migration.hash)
+        .bind(migration.when)
+        .execute(&mut *tx)
+        .await?;
+        applied.push(migration.tag.clone());
+    }
+    tx.commit().await?;
+    Ok(MigrateReport { applied, previous })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn m(tag: &str, when: i64) -> Migration {
+        Migration::new(tag, when, "")
+    }
+
+    fn tags<'a>(it: impl Iterator<Item = &'a Migration>) -> Vec<&'a str> {
+        it.map(|m| m.tag.as_str()).collect()
+    }
+
+    #[test]
+    fn statements_split_on_breakpoints_verbatim() {
+        let mig = Migration::new(
+            "t",
+            1,
+            "CREATE TABLE a (id int);\n--> statement-breakpoint\nCREATE INDEX i ON a (id);--> statement-breakpoint\n",
+        );
+        assert_eq!(
+            mig.statements().collect::<Vec<_>>(),
+            [
+                "CREATE TABLE a (id int);\n",
+                "\nCREATE INDEX i ON a (id);",
+                "\n"
+            ]
+        );
+        assert_eq!(Migration::new("t", 1, "SELECT 1;").statements().count(), 1);
+    }
+
+    #[test]
+    fn hash_is_sha256_hex_of_the_file_like_node_crypto() {
+        // Reference values from Node: createHash('sha256').update(s).digest('hex')
+        for (sql, node) in [
+            (
+                "SELECT 1;",
+                "17db4fd369edb9244b9f91d9aeed145c3d04ad8ba6e95d06247f07a63527d11a",
+            ),
+            (
+                "é",
+                "4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c",
+            ),
+        ] {
+            assert_eq!(Migration::new("t", 1, sql).hash, node, "{sql}");
+        }
+    }
+
+    #[test]
+    fn pending_follows_drizzle_comparison() {
+        let all = [m("a", 10), m("b", 20), m("c", 30)];
+        assert_eq!(tags(pending(&all, None)), ["a", "b", "c"]);
+        assert_eq!(tags(pending(&all, Some(0))), ["a", "b", "c"]);
+        assert_eq!(tags(pending(&all, Some(10))), ["b", "c"]);
+        assert_eq!(tags(pending(&all, Some(25))), ["c"]);
+        assert_eq!(tags(pending(&all, Some(30))), Vec::<&str>::new());
+        // Journal order is kept; an entry older than the last applied one is
+        // skipped even when it was never applied, exactly as Drizzle does.
+        let unordered = [m("x", 30), m("y", 5), m("z", 40)];
+        assert_eq!(tags(pending(&unordered, Some(10))), ["x", "z"]);
+    }
+
+    fn write_dir(journal: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("meta")).unwrap();
+        fs::write(dir.path().join("meta/_journal.json"), journal).unwrap();
+        for (name, sql) in files {
+            fs::write(dir.path().join(name), sql).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn reads_entries_in_journal_order() {
+        let dir = write_dir(
+            r#"{"version":"7","dialect":"postgresql","entries":[
+                {"idx":0,"version":"7","when":20,"tag":"0001_b","breakpoints":true},
+                {"idx":1,"version":"7","when":10,"tag":"0000_a","breakpoints":true}]}"#,
+            &[("0000_a.sql", "A"), ("0001_b.sql", "B")],
+        );
+        let migs = read_migrations(dir.path()).unwrap();
+        assert_eq!(
+            migs.iter()
+                .map(|m| (m.tag.as_str(), m.when, m.sql.as_str()))
+                .collect::<Vec<_>>(),
+            [("0001_b", 20, "B"), ("0000_a", 10, "A")]
+        );
+    }
+
+    #[test]
+    fn journal_and_file_mismatches_are_errors() {
+        let journal = r#"{"entries":[{"when":1,"tag":"0000_a"},{"when":2,"tag":"0001_missing"}]}"#;
+        let dir = write_dir(journal, &[("0000_a.sql", "A")]);
+        let err = read_migrations(dir.path()).unwrap_err();
+        assert!(
+            matches!(&err, MigrateError::MissingFile { tag, .. } if tag == "0001_missing"),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("0001_missing.sql"), "{err}");
+
+        let empty = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            read_migrations(empty.path()).unwrap_err(),
+            MigrateError::JournalRead { .. }
+        ));
+
+        let bad = write_dir(r#"{"entries":[{"tag":"0000_a"}]}"#, &[("0000_a.sql", "A")]);
+        assert!(matches!(
+            read_migrations(bad.path()).unwrap_err(),
+            MigrateError::JournalParse { .. }
+        ));
+
+        for tag in ["../escape", "a/b", "", ".."] {
+            let journal = format!(r#"{{"entries":[{{"when":1,"tag":"{tag}"}}]}}"#);
+            let dir = write_dir(&journal, &[]);
+            assert!(
+                matches!(
+                    read_migrations(dir.path()).unwrap_err(),
+                    MigrateError::InvalidTag { .. }
+                ),
+                "{tag}"
+            );
+        }
+    }
+
+    #[test]
+    fn debug_omits_sql_body() {
+        let dbg = format!("{:?}", Migration::new("t", 1, "SECRET-LOOKING SQL"));
+        assert!(
+            dbg.contains("tag: \"t\"") && !dbg.contains("SECRET-LOOKING"),
+            "{dbg}"
+        );
+    }
+
+    #[test]
+    fn repository_journal_matches_its_files() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/db/migrations");
+        let migs = read_migrations(&dir).unwrap();
+        assert!(migs.len() >= 213, "{}", migs.len());
+        assert!(migs.windows(2).all(|w| w[0].when < w[1].when));
+    }
+}

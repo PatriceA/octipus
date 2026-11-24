@@ -39,6 +39,40 @@ fn cli_reports_missing_upstream_and_all_invalid_fields() {
 }
 
 #[test]
+fn migrate_requires_database_url_but_not_upstream() {
+    let result = command().arg("migrate").output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(stderr.contains("DATABASE_URL"), "{stderr}");
+    assert!(!stderr.contains("OCTIPUS_UPSTREAM_URL"), "{stderr}");
+
+    // Journal problems are reported before any connection is attempted
+    // (port 1 would refuse it).
+    let result = command()
+        .args([
+            "migrate",
+            "--migrations-dir",
+            "/nonexistent-octipus-migrations",
+        ])
+        .env("DATABASE_URL", "postgres://u:test-only-pw@127.0.0.1:1/db")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(stderr.contains("_journal.json"), "{stderr}");
+    assert!(!stderr.contains("test-only-pw"), "{stderr}");
+
+    // SKIP_MIGRATIONS=true succeeds without touching the database, like Node.
+    let result = command()
+        .arg("migrate")
+        .env("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+        .env("SKIP_MIGRATIONS", "true")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(0));
+}
+
+#[test]
 fn serve_exposes_health_and_drains_on_sigterm_and_sigint() {
     for signal in ["-TERM", "-INT"] {
         let reservation = TcpListener::bind("127.0.0.1:0").unwrap();

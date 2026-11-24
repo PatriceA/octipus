@@ -4,12 +4,13 @@
 mod server;
 
 use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use octipus_core::Config;
-use octipus_core::config::{LogConfig, LogFormat, LogLevel, load_env_file, process_env};
+use octipus_core::config::{Env, LogConfig, LogFormat, LogLevel, load_env_file, process_env};
+use octipus_core::{Config, Requirement};
 use tracing_subscriber::filter::LevelFilter;
 
 #[derive(Parser)]
@@ -23,6 +24,13 @@ struct Cli {
 enum Command {
     /// Serve HTTP on `API_HOST:API_PORT` (`/health`, `/metrics`).
     Serve,
+    /// Apply pending migrations to `DATABASE_URL`, continuing the Drizzle
+    /// journal written by the Node backend. Honours `SKIP_MIGRATIONS=true`.
+    Migrate {
+        /// Directory holding the SQL files and `meta/_journal.json`.
+        #[arg(long, default_value = "src/db/migrations")]
+        migrations_dir: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -30,11 +38,44 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let env = load_env_file(process_env(), &cwd)?;
-    let config = Config::from_env(&env)?;
+    let required: &[Requirement] = match cli.command {
+        Command::Serve => &[Requirement::Upstream],
+        Command::Migrate { .. } => &[Requirement::DatabaseUrl],
+    };
+    let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
     match cli.command {
         Command::Serve => serve(config).await,
+        Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
     }
+}
+
+/// `scripts/migrate.ts` for an external database (`src/db/migrate.ts`).
+async fn migrate(config: &Config, env: &Env, dir: &Path) -> anyhow::Result<()> {
+    if env.get("SKIP_MIGRATIONS").map(String::as_str) == Some("true") {
+        tracing::info!("Skipping migrations (SKIP_MIGRATIONS=true)");
+        return Ok(());
+    }
+    let migrations = octipus_db::read_migrations(dir)?;
+    let url = config
+        .database
+        .url
+        .as_ref()
+        .context("DATABASE_URL is required")?;
+    let pool = octipus_db::connect(url, &config.database).await?;
+    let result = async {
+        let mut conn = pool.acquire().await?;
+        anyhow::Ok(octipus_db::migrate(&mut conn, &migrations).await?)
+    }
+    .await;
+    pool.close().await;
+    let report = result?;
+    tracing::info!(
+        applied = report.applied.len(),
+        journal = migrations.len(),
+        "migrations completed successfully"
+    );
+    Ok(())
 }
 
 fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
@@ -63,7 +104,8 @@ fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
 
 async fn serve(config: Config) -> anyhow::Result<()> {
     let metrics = server::Metrics::new().context("cannot register metrics")?;
-    let state = server::AppState::new(metrics, config.metrics_token, &config.upstream_url)
+    let upstream = config.require_upstream()?.clone();
+    let state = server::AppState::new(metrics, config.metrics_token, &upstream)
         .context("invalid OCTIPUS_UPSTREAM_URL")?;
     let app = server::router(Arc::new(state));
 
@@ -73,7 +115,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {}:{}", addr.0, addr.1))?;
     tracing::info!(
         addr = %listener.local_addr()?,
-        upstream = %config.upstream_url,
+        upstream = %upstream,
         "octipus front listening"
     );
     axum::serve(listener, app)

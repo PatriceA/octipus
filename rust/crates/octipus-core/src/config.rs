@@ -3,7 +3,8 @@
 //! `src/config/load-env-file.ts`).
 //!
 //! Two variables exist only on the Rust side:
-//! - `OCTIPUS_UPSTREAM_URL` (required): `http://` origin of the Node backend the
+//! - `OCTIPUS_UPSTREAM_URL` (required by `octipus serve`, see
+//!   [`Config::require_upstream`]): `http://` origin of the Node backend the
 //!   strangler front forwards to while the proxy exists.
 //! - `WEB_DIST_DIR` (optional): directory with the built web app (`web/dist`).
 //!
@@ -121,8 +122,9 @@ pub struct Config {
     pub log: LogConfig,
     /// `METRICS_TOKEN`; `/metrics` is disabled (404) when unset.
     pub metrics_token: Option<Secret>,
-    /// `OCTIPUS_UPSTREAM_URL`: origin of the Node backend.
-    pub upstream_url: Uri,
+    /// `OCTIPUS_UPSTREAM_URL`: origin of the Node backend. Validated when set;
+    /// only the server needs it ([`Config::require_upstream`]).
+    pub upstream_url: Option<Uri>,
     /// `WEB_DIST_DIR`.
     pub web_dist_dir: Option<PathBuf>,
 }
@@ -232,12 +234,30 @@ fn parse_env_file(text: &str) -> Result<Env, EnvFileError> {
     Ok(values)
 }
 
+/// A variable that is optional in general but required by the running command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Requirement {
+    /// `OCTIPUS_UPSTREAM_URL` (the strangler front).
+    Upstream,
+    /// `DATABASE_URL` (commands that talk to Postgres, e.g. `octipus migrate`).
+    DatabaseUrl,
+}
+
 impl Config {
-    /// Build and validate the configuration from `env`.
+    /// Build and validate the configuration for the server, which requires
+    /// `OCTIPUS_UPSTREAM_URL`.
     ///
     /// # Errors
     /// [`ConfigError::Invalid`] listing every invalid variable.
     pub fn from_env(env: &Env) -> Result<Self, ConfigError> {
+        Self::from_env_requiring(env, &[Requirement::Upstream])
+    }
+
+    /// Build and validate the configuration; `required` variables must be set.
+    ///
+    /// # Errors
+    /// [`ConfigError::Invalid`] listing every invalid or missing variable.
+    pub fn from_env_requiring(env: &Env, required: &[Requirement]) -> Result<Self, ConfigError> {
         let mut r = Reader {
             env,
             errors: Vec::new(),
@@ -314,6 +334,15 @@ impl Config {
 
         let metrics_token = r.secret("METRICS_TOKEN", 0);
         let upstream_url = r.upstream_url();
+        if required.contains(&Requirement::Upstream) && r.get(UPSTREAM_VAR).is_none() {
+            r.fail(
+                UPSTREAM_VAR,
+                "required: http:// origin of the Node backend, e.g. http://127.0.0.1:3001",
+            );
+        }
+        if required.contains(&Requirement::DatabaseUrl) && database.url.is_none() {
+            r.fail("DATABASE_URL", "required (STORAGE_MODE=external)");
+        }
         let web_dist_dir = r.get("WEB_DIST_DIR").map(PathBuf::from);
 
         if !r.errors.is_empty() {
@@ -325,12 +354,27 @@ impl Config {
             api,
             log: LogConfig { level, format },
             metrics_token,
-            // `upstream_url` is `Some` whenever no error was recorded.
-            upstream_url: upstream_url.unwrap_or_default(),
+            upstream_url,
             web_dist_dir,
         })
     }
+
+    /// The Node backend origin. Always `Ok` for a configuration built with
+    /// [`Requirement::Upstream`].
+    ///
+    /// # Errors
+    /// [`ConfigError::Invalid`] naming `OCTIPUS_UPSTREAM_URL` when it is unset.
+    pub fn require_upstream(&self) -> Result<&Uri, ConfigError> {
+        self.upstream_url.as_ref().ok_or_else(|| {
+            ConfigError::Invalid(vec![FieldError {
+                var: UPSTREAM_VAR,
+                message: "required".into(),
+            }])
+        })
+    }
 }
+
+const UPSTREAM_VAR: &str = "OCTIPUS_UPSTREAM_URL";
 
 struct Reader<'a> {
     env: &'a Env,
@@ -388,14 +432,8 @@ impl<'a> Reader<'a> {
     }
 
     fn upstream_url(&mut self) -> Option<Uri> {
-        const VAR: &str = "OCTIPUS_UPSTREAM_URL";
-        let Some(raw) = self.get(VAR) else {
-            self.fail(
-                VAR,
-                "required: http:// origin of the Node backend, e.g. http://127.0.0.1:3001",
-            );
-            return None;
-        };
+        const VAR: &str = UPSTREAM_VAR;
+        let raw = self.get(VAR)?;
         let uri = match raw.parse::<Uri>() {
             Ok(uri) => uri,
             Err(err) => {
@@ -468,7 +506,7 @@ mod tests {
             }
         );
         assert_eq!(c.metrics_token, None);
-        assert_eq!(c.upstream_url, "http://127.0.0.1:3001");
+        assert_eq!(c.require_upstream().unwrap(), "http://127.0.0.1:3001");
         assert_eq!(c.web_dist_dir, None);
     }
 
@@ -555,6 +593,26 @@ mod tests {
     }
 
     #[test]
+    fn upstream_and_database_url_are_required_only_on_demand() {
+        let c = Config::from_env_requiring(&Env::new(), &[]).unwrap();
+        assert_eq!(c.upstream_url, None);
+        assert_eq!(
+            invalid_vars(c.require_upstream().unwrap_err()),
+            ["OCTIPUS_UPSTREAM_URL"]
+        );
+        let err =
+            Config::from_env_requiring(&env(&[("DB_POOL_SIZE", "0")]), &[Requirement::DatabaseUrl])
+                .unwrap_err();
+        assert_eq!(invalid_vars(err), ["DB_POOL_SIZE", "DATABASE_URL"]);
+        let c = Config::from_env_requiring(
+            &env(&[("DATABASE_URL", "postgres://db/x")]),
+            &[Requirement::DatabaseUrl],
+        )
+        .unwrap();
+        assert_eq!(c.database.url.unwrap().expose(), "postgres://db/x");
+    }
+
+    #[test]
     fn embedded_storage_mode_names_decision_d1() {
         let err = Config::from_env(&env(&[UPSTREAM, ("STORAGE_MODE", "embedded")])).unwrap_err();
         let msg = err.to_string();
@@ -578,7 +636,8 @@ mod tests {
             assert_eq!(invalid_vars(err), ["OCTIPUS_UPSTREAM_URL"], "{bad}");
         }
         let c = Config::from_env(&env(&[("OCTIPUS_UPSTREAM_URL", "http://node:3001/")])).unwrap();
-        assert_eq!(c.upstream_url.authority().unwrap().as_str(), "node:3001");
+        let upstream = c.require_upstream().unwrap();
+        assert_eq!(upstream.authority().unwrap().as_str(), "node:3001");
     }
 
     #[test]

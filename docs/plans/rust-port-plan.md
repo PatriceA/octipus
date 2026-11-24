@@ -342,3 +342,30 @@ route is native or proxied yet. Node baseline unchanged; Rust-front conformance
 is not run until Phase 1c and the Phase 1 gate. No containers were created.
 Continue with Phase 1b, require DATABASE_URL for `migrate`, preserve the
 Drizzle journal, and use a throwaway Postgres. D6 remains out of scope.
+
+## Phase 1b handoff — 2026-11-24
+
+New crate `rust/crates/octipus-db`: a sqlx 0.9 Postgres pool configured from
+`DB_POOL_SIZE`, `DB_IDLE_TIMEOUT` and `DB_CONNECTION_TIMEOUT` like Node's
+postgres-js pool, and a migration runner that reproduces drizzle-orm's
+`readMigrationFiles` and `PgDialect.migrate` plus the extension setup of
+`runExternalMigrations`. It is exposed as `octipus migrate` (`--migrations-dir`,
+default `src/db/migrations`; honours `SKIP_MIGRATIONS=true`). `octipus serve`
+does not migrate. `OCTIPUS_UPSTREAM_URL` is now required only by `serve`, and
+`DATABASE_URL` only by `migrate` (`Config::from_env_requiring`).
+
+Integration tests against throwaway `pgvector/pgvector:pg16` containers show:
+a fresh database migrated by Rust dumps byte for byte as
+`contract/db-schema.sql`; a database migrated by Node's `scripts/migrate.ts`
+gets no migration from Rust and its journal rows are unchanged (Node's hashes
+equal Rust's); Node applying the first 120 journal entries and Rust the rest
+also equals the contract dump; a failing statement rolls back every migration
+of the run; two concurrent Rust runners apply each migration once.
+
+Deliberate deviations from Node, documented in `migrate.rs`: journal files are
+read before the database is touched; the bookkeeping setup and all pending
+migrations share one transaction that starts with `pg_advisory_xact_lock`, so
+after a failed first run the `drizzle` schema is rolled back as well. Node
+takes no lock, so a Node migration running concurrently makes the Rust run fail
+and roll back rather than double-apply. `cargo deny` now allows ISC and Zlib
+(rustls, ring, hashbrown via sqlx). Proxy table unchanged. No containers remain.

@@ -4,5 +4,5 @@
 pub mod config;
 pub mod error;
 
-pub use config::{Config, Secret};
+pub use config::{Config, Requirement, Secret};
 pub use error::{ConfigError, FieldError};
