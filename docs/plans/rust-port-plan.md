@@ -743,3 +743,29 @@ conformance baseline or normalization changed, and conformance was not rerun
 for this patch-only QA item. Re-record after an upstream merge only if a
 comparison exposes a tie-order difference. D1–D5 remain accepted; D6 remains
 open and out of scope.
+
+## Post-#590 re-verify handoff — 2026-11-24
+
+Re-verified `rust-port` at `9480b9ad`, which merges upstream #590 (`id DESC`
+tie-break for the notes archive list). All three runs exit 0, and the baseline
+was not re-recorded: neither compare showed a difference, so no tie-order
+diff from #590 reaches any recorded scenario.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `npm run test:reference` (root) | 0 | 1233 files passed, 22 skipped; 15110 tests passed, 247 skipped; 415.20 s |
+| `npm run compare` (`conformance/`, Node) | 0 | 30/30 recordings match; "No differences from the baseline" |
+| `CONFORMANCE_TARGET=rust npm run compare` (`conformance/`) | 0 | 30/30 recordings match; "No differences from the baseline" |
+
+The test counts differ from the item 16 QA run (15121 passed, 236 skipped)
+because the merge brings in upstream test changes; no test failed. Both
+compares reproduce the same 17 failing suite assertions already recorded in
+the baseline (for example the `/expert` parity checks), identically on Node
+and through the Rust front. The runners removed their disposable Postgres
+containers; no container created during this item remains, and
+`octipus-arena-*` was not touched.
+
+Proxy table unchanged: contract traffic is 100 % proxied to Node. The
+normalisation rules and coverage (`conformance/coverage.json`) are unchanged.
+The notes-ordering upstream flake (`d0a7d185`) is closed by #590. D1–D5
+remain accepted; D6 remains open and is raised as its own decision item.
