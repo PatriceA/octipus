@@ -269,3 +269,27 @@ must reproduce them.
 Proxy table unchanged: no Rust routes. Rust-front comparison belongs to the
 Phase 1 gate (`CONFORMANCE_TARGET=rust CONFORMANCE_START_CMD=… npm run compare`).
 No `octipus-conformance=1` containers remain.
+
+## Phase 0b independent QA handoff — 2026-11-24
+
+Added 12 regression/integration/inventory/benchmark tests in
+`conformance/test/qa.test.ts`. QA fixed missing-run-file comparison, own JSON
+`__proto__` key preservation, input mutation during concurrent DB row
+normalization, and unrecorded provider route/parse errors. Making those errors
+visible exposed unsupported LiteLLM model discovery and liveness probes;
+the fake now serves and records both. The regenerated baseline changes only
+`04-models.json`. No normalization rule was added or broadened.
+
+Final `npm test` exits 0 (76 passed, 0 failed); scoped lint and typecheck exit
+0. Baseline recording exits 0; two subsequent consecutive full comparisons
+exit 0 with zero differences across all 30 recording files. Coverage ratchet
+exits 0 and is unchanged: HTTP 88/796, WS 4/26 + 6/24, MCP 15/88. The baseline
+retains 17 reference assertion failures across nine scenarios, with no crashes
+or unmatched provider requests. Exact commands, earlier failures, severity,
+instrumented coverage limits and benchmark evidence: `conformance/QA.md`.
+
+Proxy table unchanged: no native Rust routes. Rust-front conformance remains
+the Phase 1 gate. Reference directories match `eba1b5f1`; final labelled
+container listing is empty, and the original leftover container is absent.
+Continue with Phase 1a; preserve D1–D5, leave D6 open, and do not run two
+recordings concurrently.

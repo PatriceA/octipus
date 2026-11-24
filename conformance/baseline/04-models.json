@@ -60,15 +60,15 @@
    "request": null,
    "response": {
     "circuitBreakers": [],
-    "overall": "degraded",
+    "overall": "healthy",
     "providers": [],
     "rateLimits": [],
     "services": [
      {
       "lastChecked": "<ts>",
-      "message": "HTTP 404",
+      "latency": "<num>",
       "service": "litellm",
-      "status": "unhealthy"
+      "status": "healthy"
      },
      {
       "lastChecked": "<ts>",
@@ -360,12 +360,31 @@
    "path": "/api/models/providers/litellm/models",
    "request": null,
    "response": {
-    "error": "LiteLLM unreachable (404)"
+    "models": [
+     {
+      "id": "fake-model",
+      "litellmModel": "openai/fake-model",
+      "provider": "openai"
+     }
+    ]
    },
    "status": 200
   }
  ],
- "provider": [],
+ "provider": [
+  {
+   "api": "health",
+   "model": "",
+   "path": "/v1/health/liveliness",
+   "rule": null
+  },
+  {
+   "api": "models",
+   "model": "",
+   "path": "/v1/model/info",
+   "rule": null
+  }
+ ],
  "scenario": "models",
  "tests": [
   {

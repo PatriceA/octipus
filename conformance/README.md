@@ -27,6 +27,12 @@ Run from `conformance/` after `npm install` here and in the repository root
 A full recording takes about two minutes. `runs/` (recordings, backend logs) is
 git-ignored; `baseline/` and `coverage.json` are committed.
 
+Independent Phase 0b QA commands, regression findings and coverage limits are
+recorded in [QA.md](QA.md). Comparison requires the complete baseline file set:
+an omitted scenario fails even when all remaining recordings match. Use
+`CONFORMANCE_ONLY` for diagnostic recordings; a subset cannot satisfy the full
+comparison gate.
+
 ### Environment
 
 | Variable | Meaning |
@@ -148,7 +154,11 @@ compared through the cost log in the DB snapshot.
 scripted text and tool calls. Embeddings are the backend's own deterministic
 `src/test-helpers/fake-embedding.ts`. A chat request no rule matches is answered
 500, logged to stderr and recorded under `unmatched`; the runner lists the
-scenario as failing.
+scenario as failing. Unknown routes (404) and malformed requests (400) are also
+recorded in `unmatched` and the provider log. LiteLLM discovery (`/model/info`)
+and liveness (`/health/liveliness`) are supported and recorded, including under
+the configured `/v1` prefix. QA regenerated the Node baseline after adding
+these endpoints: the previous fake returned unrecorded 404s for both probes.
 
 ## Coverage
 

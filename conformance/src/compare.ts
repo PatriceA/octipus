@@ -28,11 +28,18 @@ export function diff(expected: unknown, actual: unknown, path = '$', out: Differ
 /** Compare every recording file of `runDir` with `baselineDir`. Returns the number of differing files. */
 export function compareDirs(baselineDir: string, runDir: string, log = console.log, maxPerFile = 40): number {
   if (!existsSync(baselineDir)) throw new Error(`no baseline at ${baselineDir} — record one with \`npm run baseline\``);
-  const files = readdirSync(runDir).filter((f) => f.endsWith('.json') && f !== 'index.json').sort();
-  if (!files.length) throw new Error(`no recordings in ${runDir}`);
+  const recordings = (dir: string) => readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'index.json');
+  const runFiles = recordings(runDir);
+  if (!runFiles.length) throw new Error(`no recordings in ${runDir}`);
+  const files = [...new Set([...recordings(baselineDir), ...runFiles])].sort();
   let failed = 0;
   for (const f of files) {
     const base = join(baselineDir, f);
+    if (!existsSync(join(runDir, f))) {
+      log(`✗ ${f}: missing from run`);
+      failed++;
+      continue;
+    }
     if (!existsSync(base)) {
       log(`✗ ${f}: not in baseline`);
       failed++;

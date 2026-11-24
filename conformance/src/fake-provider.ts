@@ -76,7 +76,7 @@ export interface ChatView {
   lastCalls: string[];
 }
 
-export interface ProviderLogEntry { api: Api | 'embeddings' | 'models'; path: string; model: string; rule: number | null; lastUser?: string; afterTool?: boolean; tools?: number }
+export interface ProviderLogEntry { api: Api | 'embeddings' | 'models' | 'health' | 'invalid'; path: string; model: string; rule: number | null; lastUser?: string; afterTool?: boolean; tools?: number }
 
 type Json = Record<string, unknown>;
 
@@ -254,7 +254,7 @@ export interface FakeProvider {
   /** Replace the script (between scenarios). Resets rule use counts and logs. */
   load(script: ProviderScript): void;
   log: ProviderLogEntry[];
-  unmatched: Array<{ path: string; view: ChatView }>;
+  unmatched: Array<{ path: string; view: ChatView | { lastUser: string } }>;
   close(): Promise<void>;
 }
 
@@ -286,6 +286,12 @@ export async function startFakeProvider(initial: ProviderScript = { rules: [] },
   const state = { log: [] as ProviderLogEntry[], unmatched: [] as FakeProvider['unmatched'] };
   const reset = (s: ProviderScript) => { script = s; uses = s.rules.map(() => 0); state.log = []; state.unmatched = []; };
   reset(initial);
+
+  const recordInvalid = (path: string, reason: string) => {
+    state.unmatched.push({ path, view: { lastUser: reason } });
+    state.log.push({ api: 'invalid', path, model: '', rule: null, lastUser: reason });
+    process.stderr.write(`[fake-provider] UNMATCHED ${reason}\n`);
+  };
 
   const embedText = (texts: string[]) => {
     const embed = fakeEmbedder({ dimension: script.embedding?.dimension, aliases: script.embedding?.aliases });
@@ -320,6 +326,14 @@ export async function startFakeProvider(initial: ProviderScript = { rules: [] },
       const path = (req.url ?? '/').split('?')[0];
       const models = script.models ?? ['fake-model'];
       try {
+        if (req.method === 'GET' && path.endsWith('/health/liveliness')) {
+          state.log.push({ api: 'health', path, model: '', rule: null });
+          return send(res, 200, { status: 'ok' });
+        }
+        if (req.method === 'GET' && path.endsWith('/model/info')) {
+          state.log.push({ api: 'models', path, model: '', rule: null });
+          return send(res, 200, { data: models.map((id) => ({ model_name: id, litellm_params: { model: `openai/${id}` } })) });
+        }
         if (req.method === 'GET' && path.endsWith('/models')) {
           state.log.push({ api: 'models', path, model: '', rule: null });
           return send(res, 200, { object: 'list', data: models.map((id) => ({ id, object: 'model', created: 1, owned_by: 'conformance' })) });
@@ -327,7 +341,10 @@ export async function startFakeProvider(initial: ProviderScript = { rules: [] },
         if (req.method === 'GET' && path === '/api/tags') return send(res, 200, { models: models.map((name) => ({ name, model: name, modified_at: OLLAMA_TS, size: 1, digest: 'fake', details: { parameter_size: '8B', family: 'fake' } })) });
         if (req.method === 'GET' && path === '/api/version') return send(res, 200, { version: '0.0.0-conformance' });
         if (req.method === 'GET' && (path === '/' || path === '')) return send(res, 200, { status: 'fake provider ok' });
-        if (req.method !== 'POST') return send(res, 404, { error: `fake provider: unknown route ${req.method} ${path}` });
+        if (req.method !== 'POST') {
+          recordInvalid(path, `unknown route ${req.method} ${path}`);
+          return send(res, 404, { error: `fake provider: unknown route ${req.method} ${path}` });
+        }
 
         const body = await readJson(req);
         if (path.endsWith('/chat/completions')) return await chat('openai', path, body, res);
@@ -349,9 +366,10 @@ export async function startFakeProvider(initial: ProviderScript = { rules: [] },
           state.log.push({ api: 'embeddings', path, model: String(body.model ?? ''), rule: null });
           return send(res, 200, { embedding: embedText([String(body.prompt ?? '')])[0] });
         }
+        recordInvalid(path, `unknown route POST ${path}`);
         return send(res, 404, { error: `fake provider: unknown route POST ${path}` });
       } catch (err) {
-        process.stderr.write(`[fake-provider] ${(err as Error).message}\n`);
+        recordInvalid(path, (err as Error).message);
         if (!res.headersSent) send(res, 400, { error: (err as Error).message });
         else res.end();
       }

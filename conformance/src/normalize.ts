@@ -155,9 +155,8 @@ export function normalize(value: unknown, ctx: NormalizeContext, key = ''): unkn
   }
   if (Array.isArray(value)) return value.map((v) => normalize(v, ctx));
   if (typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(value as object).sort()) out[normString(k, ctx)] = normalize((value as Record<string, unknown>)[k], ctx, k);
-    return out;
+    return Object.fromEntries(Object.keys(value as object).sort().map((k) =>
+      [normString(k, ctx), normalize((value as Record<string, unknown>)[k], ctx, k)]));
   }
   return value;
 }
@@ -174,11 +173,9 @@ function deletePath(obj: Record<string, unknown>, [head, ...rest]: string[]): vo
 /** A DB row: excluded columns dropped, pgvector values reduced to their length (content is covered by the provider's deterministic embedder). */
 export function normalizeRow(table: string, row: Record<string, unknown>, ctx: NormalizeContext): unknown {
   const drop = new Set(RULES.excludeColumns[table] ?? []);
-  const kept: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(row)) {
-    if (drop.has(k)) continue;
-    kept[k] = typeof v === 'string' && RULES.vector.test(v) ? `<vector:${v.split(',').length}>` : v;
-  }
+  const kept: Record<string, unknown> = Object.fromEntries(Object.entries(structuredClone(row))
+    .filter(([k]) => !drop.has(k))
+    .map(([k, v]) => [k, typeof v === 'string' && RULES.vector.test(v) ? `<vector:${v.split(',').length}>` : v]));
   if (ctx.afterConcurrent) for (const path of RULES.racyPaths[table] ?? []) deletePath(kept, path.split('.'));
   return normalize(kept, { ...ctx, ids: undefined });
 }
