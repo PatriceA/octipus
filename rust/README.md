@@ -44,6 +44,12 @@ with postgres-js; `DB_CONNECTION_TIMEOUT` bounds opening the first connection.
 `octipus serve` does not migrate: until phase 7 the Node backend migrates on
 its own start and owns the schema.
 
+The migration guard also treats sessions with redacted activity (different
+login roles without activity visibility) or disabled `track_activities` as
+unsafe. Pending work waits and then fails without applying anything; close
+those sessions or restore activity visibility before retrying. An already
+current database still permits a no-op migration without waiting.
+
 Configuration is read from the environment and from `.env` exactly like
 `src/config/bootstrap-loader.ts` and `src/config/load-env-file.ts` do
 (`ENV_FILE`, else `./.env`; variables already set win; skipped when

@@ -423,3 +423,23 @@ only by the OS TCP timeout and a refusing server is retried instead of failing
 fast; this matters once Phase 2 repositories use the pool at runtime.
 
 Proxy table unchanged. Gates and evidence are in the stage report.
+
+## Phase 1b activity-guard QA handoff — 2026-11-24
+
+Added three PostgreSQL integration tests for cross-role activity redaction,
+disabled activity tracking and explicit server statement cancellation. The
+first two reproduced guard bypasses at `a2de88c0`; the guard now treats hidden
+or disabled activity as unsafe, waits/fails without applying pending work, and
+still permits no-op runs and retries after the competing session closes.
+Baseline: 65 tests passed. After the fix: 68 passed, including all 17 PostgreSQL
+integration tests. Fmt, pedantic clippy, test and deny exit zero. Evidence and
+coverage limits: `rust/QA-phase1b-activity-guard.md`. Test containers removed;
+protected Node reference directories unchanged.
+
+Proxy table unchanged; Rust-front conformance remains for Phase 1c and its
+gate. No plugin-runtime work. Runtime pool connect timeout remains open for
+Phase 2. Aborting a task during a running PostgreSQL statement can retain its
+journal lock beyond five seconds; follow-up item
+`380dd1c0-2f66-481a-9a1f-36dabf5b4f09` tracks this separate cancellation issue.
+Continue with root npm re-green item `1bb38dea` before Phase 1c; keep `serve`
+migration-free.

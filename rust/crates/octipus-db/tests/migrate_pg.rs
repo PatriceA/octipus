@@ -793,6 +793,174 @@ async fn sessions_that_may_be_migrating_hold_off_rust_until_the_wait_ends() {
 }
 
 #[tokio::test]
+async fn hidden_foreign_role_activity_cannot_bypass_migration_guard() {
+    let pg = Pg::start();
+    let mut admin = pg.conn().await;
+    let first = Migration::new("first", 1, "CREATE TABLE role_probe (id int)");
+    let second = Migration::new("second", 2, "INSERT INTO role_probe VALUES (1)");
+    migrate(&mut admin, std::slice::from_ref(&first))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE ROLE rust_qa LOGIN PASSWORD 'test-only';
+         GRANT CREATE ON DATABASE octipus TO rust_qa;
+         GRANT ALL ON SCHEMA public, drizzle TO rust_qa;
+         GRANT ALL ON ALL TABLES IN SCHEMA public, drizzle TO rust_qa;
+         GRANT ALL ON ALL SEQUENCES IN SCHEMA drizzle TO rust_qa",
+    )
+    .execute(&mut admin)
+    .await
+    .unwrap();
+    // Real distinct login: SET ROLE would retain the postgres session owner
+    // and would not exercise pg_stat_activity's cross-role redaction.
+    let options = pg
+        .url
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .unwrap()
+        .username("rust_qa");
+    let mut rust = PgConnection::connect_with(&options).await.unwrap();
+    let admin_pid = pid(&mut admin).await;
+    sqlx::raw_sql("BEGIN; INSERT INTO role_probe VALUES (1)")
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    let hidden: (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT state, xact_start::text FROM pg_stat_activity WHERE pid = $1")
+            .bind(admin_pid)
+            .fetch_one(&mut rust)
+            .await
+            .unwrap();
+    assert_eq!(
+        hidden,
+        (None, None),
+        "probe must exercise redacted activity"
+    );
+
+    let pending = [first, second];
+    let result = migrate_waiting(&mut rust, &pending, Duration::ZERO).await;
+    sqlx::raw_sql("ROLLBACK").execute(&mut admin).await.unwrap();
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM role_probe")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, Err(MigrateError::ConcurrentMigration { pid }) if pid == admin_pid),
+        "redacted activity must fail closed, got {result:?}; committed rows: {rows}"
+    );
+    assert_eq!(rows, 0);
+    assert_eq!(journal_rows(&mut admin).await.len(), 1);
+    let no_op = migrate_waiting(&mut rust, &pending[..1], Duration::ZERO)
+        .await
+        .unwrap();
+    assert!(no_op.applied.is_empty());
+    admin.close().await.unwrap();
+    let resumed = migrate_waiting(&mut rust, &pending, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(resumed.applied, ["second"]);
+    assert_eq!(journal_rows(&mut rust).await.len(), 2);
+}
+
+#[tokio::test]
+async fn disabled_activity_tracking_cannot_bypass_migration_guard() {
+    let pg = Pg::start();
+    let mut rust = pg.conn().await;
+    let first = Migration::new("first", 1, "CREATE TABLE tracking_probe (id int)");
+    let second = Migration::new("second", 2, "INSERT INTO tracking_probe VALUES (1)");
+    migrate(&mut rust, std::slice::from_ref(&first))
+        .await
+        .unwrap();
+    let mut other = pg.conn().await;
+    let other_pid = pid(&mut other).await;
+    sqlx::raw_sql("SET track_activities = off; BEGIN; INSERT INTO tracking_probe VALUES (1)")
+        .execute(&mut other)
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM pg_stat_activity WHERE pid = $1")
+        .bind(other_pid)
+        .fetch_one(&mut rust)
+        .await
+        .unwrap();
+    assert_eq!(state, "disabled");
+    let pending = [first, second];
+    let result = migrate_waiting(&mut rust, &pending, Duration::ZERO).await;
+    sqlx::raw_sql("ROLLBACK").execute(&mut other).await.unwrap();
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM tracking_probe")
+        .fetch_one(&mut rust)
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, Err(MigrateError::ConcurrentMigration { pid }) if pid == other_pid),
+        "disabled activity must fail closed, got {result:?}; committed rows: {rows}"
+    );
+    assert_eq!(rows, 0);
+    assert_eq!(journal_rows(&mut rust).await.len(), 1);
+    let no_op = migrate_waiting(&mut rust, &pending[..1], Duration::ZERO)
+        .await
+        .unwrap();
+    assert!(no_op.applied.is_empty());
+    other.close().await.unwrap();
+    let resumed = migrate_waiting(&mut rust, &pending, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(resumed.applied, ["second"]);
+    assert_eq!(journal_rows(&mut rust).await.len(), 2);
+}
+
+#[tokio::test]
+async fn cancelling_a_statement_rolls_back_and_releases_journal_lock() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    let first = Migration::new("first", 1, "CREATE TABLE cancel_base (id int)");
+    migrate(&mut conn, std::slice::from_ref(&first))
+        .await
+        .unwrap();
+    let before = journal_rows(&mut conn).await;
+    let rust_pid = pid(&mut conn).await;
+    let pending = [
+        first.clone(),
+        Migration::new(
+            "second",
+            2,
+            "CREATE TABLE cancel_pending (id int);\n--> statement-breakpoint\nSELECT pg_sleep(60)",
+        ),
+    ];
+    let task = tokio::spawn(async move { migrate(&mut conn, &pending).await });
+    let mut observer = pg.conn().await;
+    wait_for_statement(&mut observer, rust_pid, "\nSELECT pg_sleep(60)").await;
+    let cancelled: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1)")
+        .bind(rust_pid)
+        .fetch_one(&mut observer)
+        .await
+        .unwrap();
+    assert!(cancelled);
+    let err = task.await.unwrap().unwrap_err();
+    assert!(
+        matches!(err, MigrateError::Statement { ref tag, statement: 2, .. } if tag == "second"),
+        "{err:?}"
+    );
+    // Bounded database-side check: cancellation must release the journal's
+    // ACCESS EXCLUSIVE lock, not leave the next runner blocked indefinitely.
+    sqlx::raw_sql("SET statement_timeout = '5s'")
+        .execute(&mut observer)
+        .await
+        .unwrap();
+    assert_eq!(journal_rows(&mut observer).await, before);
+    let absent: bool = sqlx::query_scalar("SELECT to_regclass('public.cancel_pending') IS NULL")
+        .fetch_one(&mut observer)
+        .await
+        .unwrap();
+    assert!(absent, "uncommitted DDL survived cancellation");
+    let retry = [
+        first,
+        Migration::new("second", 2, "CREATE TABLE cancel_pending (id int)"),
+    ];
+    let report = migrate(&mut observer, &retry).await.unwrap();
+    assert_eq!(report.applied, ["second"]);
+    assert_each_migration_once(&mut observer, &retry).await;
+}
+
+#[tokio::test]
 async fn no_op_migration_benchmark() {
     let pg = Pg::start();
     let mut conn = pg.conn().await;

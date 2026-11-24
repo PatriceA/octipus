@@ -33,6 +33,8 @@
 //!   no other client session of this database may be a migrator that already
 //!   read the old watermark ([`UNSAFE_SESSION`]): a session inside a
 //!   transaction, or an idle one whose last statement touched the journal.
+//!   Disabled tracking or cross-role redaction also counts as unsafe because
+//!   the session's migration activity cannot be ruled out.
 //!   Node's migrator keeps its single connection (`max: 1`) from that read
 //!   until its commit, so it always matches. Sessions waiting for Rust's
 //!   advisory lock (other Rust runners) and sessions blocked on reading the
@@ -69,12 +71,16 @@ const RETRY_PAUSE: Duration = Duration::from_millis(100);
 
 /// A client session of this database, other than ours, that may have read the
 /// journal watermark before our lock and apply the same migrations later.
+/// Redacted or disabled activity is unsafe too: absence of visible activity
+/// cannot prove that a foreign session is outside a migration transaction.
 /// `$1`/`$2`: [`LOCK_KEY`] as `pg_locks` shows a bigint advisory key.
 const UNSAFE_SESSION: &str = r"
 SELECT a.pid FROM pg_stat_activity a
 WHERE a.datid = (SELECT oid FROM pg_database WHERE datname = current_database())
-  AND a.backend_type = 'client backend' AND a.pid <> pg_backend_pid()
-  AND (a.xact_start IS NOT NULL OR a.query ILIKE '%\_\_drizzle\_migrations%')
+  AND (a.backend_type = 'client backend' OR a.backend_type IS NULL)
+  AND a.pid <> pg_backend_pid()
+  AND (a.xact_start IS NOT NULL OR a.query ILIKE '%\_\_drizzle\_migrations%'
+       OR a.state IS NULL OR a.state = 'disabled')
   AND NOT EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid
         AND l.locktype = 'advisory' AND l.classid::bigint = $1 AND l.objid::bigint = $2
         AND l.objsubid = 1)
@@ -158,14 +164,14 @@ pub enum MigrateError {
     /// Setting up the migrations table, locking or committing failed.
     #[error("migration bookkeeping failed: {0}")]
     Database(#[from] sqlx::Error),
-    /// A migration statement failed; every migration of this run was rolled back.
-    /// Another client session stayed in a transaction (possibly a Node
-    /// migrator) for the whole wait. Nothing was applied.
+    /// Another session may be a Node migrator for the whole wait, including
+    /// when its activity is redacted or tracking is disabled. Nothing applied.
     #[error(
-        "another session (pid {pid}) may be migrating this database (open transaction or \
-         journal access); nothing was applied, retry when it has finished"
+        "another session (pid {pid}) may be migrating this database (open transaction, \
+         journal access or unobservable activity); nothing was applied, retry when it has finished"
     )]
     ConcurrentMigration { pid: i32 },
+    /// A migration statement failed; every migration of this run was rolled back.
     #[error(
         "migration `{tag}` failed at statement {statement} (all migrations of this run rolled back): {source}"
     )]
