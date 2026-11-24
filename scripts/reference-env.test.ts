@@ -55,7 +55,7 @@ describe.skipIf(process.platform === 'win32')('root reference-suite environment'
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       locale: 'C', temp: '/tmp', git: null, gh: null,
-      args: ['run', '--retry.count=1', '--retry.delay=1000', 'scenario with spaces', '--reporter=json'],
+      args: ['run', 'scenario with spaces', '--reporter=json'],
     });
   });
 

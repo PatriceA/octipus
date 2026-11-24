@@ -108,8 +108,7 @@ node scripts/patch-codemode-store.mjs
 ### Command
 
 ```sh
-env -u GIT_CONFIG_GLOBAL -u GH_CONFIG_DIR LC_ALL=C TMPDIR=/tmp \
-  npm test -- --retry.count=1 --retry.delay=1000
+env -u GIT_CONFIG_GLOBAL -u GH_CONFIG_DIR LC_ALL=C TMPDIR=/tmp npm test
 ```
 
 Each setting and the tests it affects:
@@ -119,9 +118,29 @@ Each setting and the tests it affects:
 | `LC_ALL=C`, `-u GIT_CONFIG_GLOBAL` | Host locale is `de_DE.utf8`; agent shells may inject a global git config. The Phase 0a run found these four pass with both settings; the per-setting split was not isolated. | `workspace-mounts`, `child-env`, `git-identity`, `space-github.isolation` (partly) |
 | `-u GH_CONFIG_DIR` | An agent shell exports the host's `gh` config dir; the test expects personal sessions to inherit none. | `src/core/spaces/space-github.isolation.test.ts` |
 | `TMPDIR=/tmp` | Egress proxy sockets must fit `sun_path` (`MAX_SOCKET_PATH = 100` in `src/security/egress-proxy.ts`). A long run-scoped `TMPDIR` makes `socketDirFor` skip the requested parent, which the tests assert against. | `src/plugins/packages/network.test.ts` (2), `src/security/shell-egress.test.ts` |
-| `--retry.count=1 --retry.delay=1000` | Known timing flake, see below. | `host-mail-calendar.isolation.test.ts` |
 
-### Known flake in the reference suite
+### Resolved flake in the reference suite
+
+Resolved by upstream PR #589 (`d021652f`), merged into `rust-port` as
+`ad9d3a19`. The reference command no longer carries retry flags. The account
+below is kept as history.
+
+Verification on 2026-11-24 at `ad9d3a19`, repository root unless noted:
+
+| Command | Exit | Evidence |
+| --- | --- | --- |
+| `env -u GIT_CONFIG_GLOBAL LC_ALL=C TMPDIR=/tmp npx vitest run --retry=0 src/plugins/packages/host-mail-calendar.isolation.test.ts` (5×, consecutive) | 0 each | `Tests 26 passed (26)` each run. |
+| `npm run test:reference` (no retry flags) | 0 | Test Files 1233 passed, 22 skipped (1255); Tests 15107 passed, 247 skipped (15354); 419 s. |
+| `conformance/: npm run compare` | 0 | "No differences from the baseline", scenarios through `29-swarm-flow`. |
+| `conformance/: CONFORMANCE_TARGET=rust npm run compare` | 0 | "No differences from the baseline". |
+
+The first run of `npm run test:reference` without the retry flags exited 1:
+`scripts/reference-env.test.ts` still expected the retry arguments in the
+shipped command. Its expectation was updated to the new command. No other test
+failed. The merge also brought upstream #579, which changes `web/`; the
+conformance recording does not serve `web/dist`, and both compares show no
+differences.
+
 
 `src/plugins/packages/host-mail-calendar.isolation.test.ts` › calendar ›
 "a bad event is refused before the provider; the user's rule on the provider
