@@ -1088,6 +1088,74 @@ async fn aborting_a_migration_task_releases_the_journal_lock_promptly() {
 }
 
 #[tokio::test]
+async fn migration_connection_check_is_local_on_commit_no_op_and_rollback() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    sqlx::raw_sql("SET client_connection_check_interval = '7s'")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let first = Migration::new(
+        "first",
+        1,
+        "CREATE TABLE check_interval AS SELECT \
+         current_setting('client_connection_check_interval')::interval = interval '1 second' AS bounded",
+    );
+    let report = migrate(&mut conn, std::slice::from_ref(&first))
+        .await
+        .unwrap();
+    assert_eq!(report.applied, ["first"]);
+    let bounded: bool = sqlx::query_scalar("SELECT bounded FROM check_interval")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert!(
+        bounded,
+        "migration did not override the caller's 7 s interval"
+    );
+    let before = journal_rows(&mut conn).await;
+
+    // Success and the no-op path must both restore the caller's setting.
+    for _ in 0..2 {
+        let interval: String = sqlx::query_scalar("SHOW client_connection_check_interval")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(interval, "7s");
+        assert!(
+            migrate(&mut conn, std::slice::from_ref(&first))
+                .await
+                .unwrap()
+                .applied
+                .is_empty()
+        );
+    }
+
+    let failing = [
+        first,
+        Migration::new(
+            "second",
+            2,
+            "CREATE TABLE check_interval_rollback (id int);\n--> statement-breakpoint\nSELECT 1 / 0",
+        ),
+    ];
+    let err = migrate(&mut conn, &failing).await.unwrap_err();
+    assert!(matches!(err, MigrateError::Statement { statement: 2, .. }));
+    let interval: String = sqlx::query_scalar("SHOW client_connection_check_interval")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(interval, "7s");
+    assert_eq!(journal_rows(&mut conn).await, before);
+    let absent: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.check_interval_rollback') IS NULL")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert!(absent, "failed migration DDL survived rollback");
+}
+
+#[tokio::test]
 async fn no_op_migration_benchmark() {
     let pg = Pg::start();
     let mut conn = pg.conn().await;

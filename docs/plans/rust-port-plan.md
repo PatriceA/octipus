@@ -663,3 +663,30 @@ No push was made. Both local remote-tracking lookup and live
 Item 14 acceptance checks pass; calendar retry workaround is retired. The
 separately tracked notes-ordering and migration-lock work remains pending;
 D1–D5 remain accepted, D6 remains open and out of scope.
+
+## Item 15 independent QA handoff — 2026-11-24
+
+Verified migration-abort fix `abdc514d`. Baseline `cargo test` exited 0,
+including all 19 throwaway-Postgres integration tests. Added
+`migration_connection_check_is_local_on_commit_no_op_and_rollback` in
+`rust/crates/octipus-db/tests/migrate_pg.rs`: a caller's nondefault 7-second
+connection-check interval becomes 1 second during migration and is restored
+after successful commit, no-op, and SQL-error rollback. Failed DDL and journal
+changes are rolled back. Its focused run exited 0 (1 passed).
+
+Final commands from `rust/` all exited 0: `cargo fmt --check`,
+`cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`
+(105 passed, 0 failed, 0 ignored; 20 Postgres integration tests), and
+`cargo deny check` (advisories, bans, licenses, sources ok). The existing abort
+regression passed in both full runs, checking journal access within 5 seconds,
+DDL rollback, and exactly-once retry after abort during `pg_sleep(60)`.
+`cargo test -p octipus-db --test migrate_pg no_op_migration_benchmark -- --nocapture`
+exited 0 (1 passed); 20 no-op migrations took 190.767148 ms. No instrumented
+coverage measurement was run.
+
+No new defect found. PostgreSQL <14 remains outside the bounded-disconnect
+guarantee: unsupported connection-check settings warn and migrations proceed.
+No labelled Rust test containers remained after the gates; final pgvector
+inventory contained only unrelated `octipus-arena-db`, left untouched.
+Proxy ownership and normalisation are unchanged; conformance was not rerun for
+this migration-only item. D1–D5 remain accepted; D6 remains out of scope.
