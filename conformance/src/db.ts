@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { type NormalizeContext, normalizeRow, RULES, sortRows } from './normalize.ts';
+import { type NormalizeContext, normalizeTables, RULES } from './normalize.ts';
 
 const IMAGE = process.env.CONFORMANCE_PG_IMAGE ?? 'pgvector/pgvector:pg16';
 const INIT_SQL = resolve(import.meta.dirname, '../../tests/integration/postgres-init.sql');
@@ -46,6 +46,8 @@ export async function startDatabase(name: string): Promise<Database> {
 
 export interface TableSnapshot { count: number; sha: string; rows?: unknown[] }
 export type DbSnapshot = Record<string, TableSnapshot>;
+/** A snapshot plus the id labels assigned so far in this recording (carried into the next snapshot, never written). */
+export interface DbState { tables: DbSnapshot; ids: Map<string, string> }
 
 function psqlJson(container: string, sql: string): unknown {
   const out = docker(['exec', container, 'psql', '-U', 'postgres', '-d', 'octipus_test', '-At', '-c', sql]);
@@ -56,20 +58,22 @@ function psqlJson(container: string, sql: string): unknown {
  * Snapshot every public table. Each table carries its row count and a digest
  * of its normalised, sorted rows; the rows themselves are kept only for tables
  * that changed since `previous` (or all of them when there is none), which
- * keeps the baseline readable without losing any comparison power.
+ * keeps the baseline readable without losing any comparison power. Ids are
+ * numbered across tables (see `normalizeTables`), continuing `previous`'s labels.
  */
-export function snapshot(db: Database, ctx: NormalizeContext, previous?: DbSnapshot): DbSnapshot {
+export function snapshot(db: Database, ctx: NormalizeContext, previous?: DbState): DbState {
   const tables = (psqlJson(db.container, `select coalesce(json_agg(tablename order by tablename), '[]') from pg_tables where schemaname = 'public'`) as string[])
     .filter((t) => !RULES.excludeTables.includes(t));
   const parts = tables.map((t) => `select '${t}' as t, coalesce((select json_agg(x) from public."${t.replace(/"/g, '""')}" x), '[]'::json) as j`);
   const raw = (tables.length ? psqlJson(db.container, `select json_object_agg(t, j) from (${parts.join(' union all ')}) s`) : {}) as Record<string, Array<Record<string, unknown>>>;
+  const norm = normalizeTables(Object.fromEntries(tables.map((t) => [t, raw[t] ?? []])), ctx, previous?.ids);
   const out: DbSnapshot = {};
   for (const t of tables) {
-    const rows = sortRows((raw[t] ?? []).map((r) => normalizeRow(t, r, ctx)));
+    const rows = norm.tables[t];
     const sha = createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16);
-    out[t] = { count: rows.length, sha, ...(previous?.[t]?.sha === sha ? {} : { rows }) };
+    out[t] = { count: rows.length, sha, ...(previous?.tables[t]?.sha === sha ? {} : { rows }) };
   }
-  return out;
+  return { tables: out, ids: norm.ids };
 }
 
 /** Remove containers a killed run left behind. */

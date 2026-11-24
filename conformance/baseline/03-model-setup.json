@@ -145,7 +145,7 @@
   },
   "audit_log": {
    "count": 6,
-   "sha": "a2f9dbc89044dcab",
+   "sha": "11aa437069e44ea4",
    "rows": [
     {
      "action": "api_request",
@@ -158,13 +158,13 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid>",
+     "id": "<uuid:136>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "models",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -176,9 +176,9 @@
       "name": "custom-openai_api_key",
       "scope": "system"
      },
-     "id": "<uuid>",
+     "id": "<uuid:1>",
      "ip_address": null,
-     "resource_id": "<uuid>",
+     "resource_id": "<uuid:2>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -192,13 +192,13 @@
      "details": {
       "username": "conformance_user"
      },
-     "id": "<uuid>",
+     "id": "<uuid:129>",
      "ip_address": "127.0.0.1",
-     "resource_id": "<uuid>",
+     "resource_id": "<uuid:130>",
      "resource_type": "user",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -209,13 +209,13 @@
       "reason": "bad_password",
       "username": "conformance_user"
      },
-     "id": "<uuid>",
+     "id": "<uuid:131>",
      "ip_address": "127.0.0.1",
-     "resource_id": "<uuid>",
+     "resource_id": "<uuid:130>",
      "resource_type": "user",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -226,7 +226,7 @@
       "reason": "unknown_user",
       "username": "conformance_user"
      },
-     "id": "<uuid>",
+     "id": "<uuid:132>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "user",
@@ -244,13 +244,13 @@
       "selfRegistered": true,
       "username": "conformance_user"
      },
-     "id": "<uuid>",
+     "id": "<uuid:133>",
      "ip_address": "127.0.0.1",
-     "resource_id": "<uuid>",
+     "resource_id": "<uuid:130>",
      "resource_type": "user",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     }
    ]
@@ -261,7 +261,7 @@
   },
   "capabilities": {
    "count": 42,
-   "sha": "e4fc4959bc871fc9"
+   "sha": "8fd2d9533402e326"
   },
   "case_links": {
    "count": 0,
@@ -285,7 +285,7 @@
   },
   "cleanup_audit_log": {
    "count": 1,
-   "sha": "17ffa16eedead0cf"
+   "sha": "93646c8144dbfe01"
   },
   "compaction_entries": {
    "count": 0,
@@ -449,7 +449,7 @@
   },
   "hooks": {
    "count": 1,
-   "sha": "d71ccb67c4954c9d"
+   "sha": "078fcf4a427df35f"
   },
   "impersonation_sessions": {
    "count": 0,
@@ -489,7 +489,7 @@
   },
   "model_config": {
    "count": 1,
-   "sha": "9ce3cfd855c050ec",
+   "sha": "742a4c42579995c2",
    "rows": [
     {
      "api_key_ref": "<redacted>",
@@ -501,7 +501,7 @@
      "default_temperature": 0.7,
      "default_top_p": 1,
      "endpoint": "<provider>/v1",
-     "id": "<uuid>",
+     "id": "<uuid:47>",
      "is_default": true,
      "is_enabled": true,
      "max_tokens": 16384,
@@ -595,7 +595,7 @@
   },
   "pipeline_templates": {
    "count": 3,
-   "sha": "f7a30db79cc3051c"
+   "sha": "52e05637235e10fa"
   },
   "pipelines": {
    "count": 0,
@@ -671,7 +671,7 @@
   },
   "roles": {
    "count": 16,
-   "sha": "0ca31626a4a718fe"
+   "sha": "933b63288b011b7d"
   },
   "room_feedback": {
    "count": 0,
@@ -707,7 +707,7 @@
   },
   "settings": {
    "count": 9,
-   "sha": "cd844b0ecdd7e017"
+   "sha": "c287e5e4ad9290b0"
   },
   "skill_permissions": {
    "count": 0,
@@ -727,7 +727,7 @@
   },
   "skill_topic_assignments": {
    "count": 53,
-   "sha": "57c7cbb9656abe9e"
+   "sha": "7091d24ddfb90d41"
   },
   "skills": {
    "count": 23,
@@ -795,11 +795,11 @@
   },
   "users": {
    "count": 1,
-   "sha": "34ef0498d94fa271"
+   "sha": "4b9151213d83e56a"
   },
   "vault": {
    "count": 1,
-   "sha": "241e2f0a52978907"
+   "sha": "d13f8459a14da504"
   },
   "verification_evidence": {
    "count": 0,
@@ -819,7 +819,7 @@
   },
   "workspaces": {
    "count": 1,
-   "sha": "ac1c9cdf2d71457a"
+   "sha": "8236262fc8486371"
   }
  }
 }

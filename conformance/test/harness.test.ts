@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { compareDirs, diff } from '../src/compare.ts';
 import { computeCoverage, mcpToolNames, observedFrom, regressions, uncoveredHttp, wsCatalogue } from '../src/coverage.ts';
-import { canonicalWsFrames, normalize, normalizeRow, RULES, runReplacements, sortRows } from '../src/normalize.ts';
+import { canonicalWsFrames, normalize, normalizeRow, normalizeTables, RULES, runReplacements, sortRows, sortUnorderedArrays } from '../src/normalize.ts';
 
 const A = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const B = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
@@ -36,9 +36,11 @@ describe('normalize', () => {
     assert.deepEqual(out, { path: '<work>/workspace/a', payload: { $json: { id: '<uuid:1>', url: '<backend>/api' } } });
   });
 
-  it('DB rows: vectors digested to their length, uuids unnumbered, rows order-independent', () => {
+  it('DB rows: vectors digested, uuids masked without an id map, rows order-independent', () => {
     const vec = `[${Array.from({ length: 512 }, (_, i) => (i % 7) / 10).join(',')}]`;
-    assert.deepEqual(normalizeRow('t', { id: A, embedding: vec }, { replace: [] }), { embedding: '<vector:512>', id: '<uuid>' });
+    const row = normalizeRow('t', { id: A, embedding: vec }, { replace: [] }) as { embedding: string; id: string };
+    assert.equal(row.id, '<uuid>');
+    assert.match(row.embedding, /^<vector:512:[0-9a-f]{12}>$/);
     assert.deepEqual(sortRows([{ a: 2 }, { a: 1 }]), sortRows([{ a: 1 }, { a: 2 }]));
   });
 });
@@ -185,9 +187,67 @@ describe('normalize: every rule, positive and negative', () => {
     assert.equal(n('short…'), 'short…');
   });
 
-  it('vector: pgvector literals reduced to their length; short arrays kept', () => {
-    assert.deepEqual(normalizeRow('t', { e: `[${Array(9).fill(0.5).join(',')}]`, s: '[1,2,3]' }, { replace: [] }), { e: '<vector:9>', s: { $json: [1, 2, 3] } });
-    assert.notDeepEqual(normalizeRow('t', { e: `[${Array(9).fill(0.5).join(',')}]` }, { replace: [] }), normalizeRow('t', { e: `[${Array(10).fill(0.5).join(',')}]` }, { replace: [] }));
+  it('vector: pgvector literals reduced to dimension + content digest; short arrays kept', () => {
+    const v = (x: number, len = 9) => normalizeRow('t', { e: `[${Array(len).fill(0.5).with(3, x).join(',')}]` }, { replace: [] }) as { e: string };
+    assert.match(v(0.5).e, /^<vector:9:[0-9a-f]{12}>$/);
+    assert.deepEqual(v(0.5), v(0.5), 'same content, same digest');
+    assert.notDeepEqual(v(0.5), v(0.25), 'a changed component still diffs');
+    assert.notDeepEqual(v(0.5), v(0.5, 10));
+    assert.deepEqual(normalizeRow('t', { s: '[1,2,3]' }, { replace: [] }), { s: { $json: [1, 2, 3] } });
+  });
+
+  describe('normalizeTables: DB ids numbered canonically across tables', () => {
+    const S1 = A;
+    const S2 = B;
+    const M1 = '11111111-1111-4111-8111-111111111111';
+    const M2 = '22222222-2222-4222-8222-222222222222';
+    const db = (s1: string, s2: string, m1: string, m2: string, owner2 = s2) => ({
+      sessions: [{ id: s1, title: 'alpha' }, { id: s2, title: 'beta' }],
+      messages: [{ id: m1, session_id: s1, text: 'hi' }, { id: m2, session_id: owner2, text: 'yo' }],
+    });
+    const norm = (raw: Record<string, Array<Record<string, unknown>>>, known?: Map<string, string>) => normalizeTables(raw, { replace: [] }, known);
+
+    it('labels are independent of id values and row order', () => {
+      const a = norm(db(S1, S2, M1, M2));
+      const b = norm({ sessions: db(M2, M1, S2, S1).sessions.reverse(), messages: db(M2, M1, S2, S1).messages.reverse() });
+      assert.deepEqual(a.tables, b.tables);
+      assert.ok(JSON.stringify(a.tables).includes('<uuid:'), 'ids are numbered, not masked');
+    });
+
+    it('a reference moved to another row still diffs (negative)', () => {
+      assert.notDeepEqual(norm(db(S1, S2, M1, M2)).tables, norm(db(S1, S2, M1, M2, S1)).tables);
+    });
+
+    it('a reference to an unknown id still diffs (negative)', () => {
+      assert.notDeepEqual(norm(db(S1, S2, M1, M2)).tables, norm(db(S1, S2, M1, M2, M1)).tables);
+    });
+
+    it('symmetric rows that differ only by id compare equal in either order', () => {
+      const raw = (x: string, y: string) => ({ t: [{ id: x, v: 1 }, { id: y, v: 1 }], r: [{ ref: x, n: 'a' }, { ref: y, n: 'b' }] });
+      assert.deepEqual(norm(raw(S1, S2)).tables, norm(raw(S2, S1)).tables);
+    });
+
+    it('labels of earlier snapshots are kept, new ids continue the numbering', () => {
+      const first = norm({ sessions: [{ id: S1, title: 'alpha' }], messages: [] });
+      const second = norm(db(S1, S2, M1, M2), first.ids);
+      assert.equal(second.ids.get(S1), first.ids.get(S1));
+      assert.deepEqual(second.tables.sessions.find((r) => (r as { title: string }).title === 'alpha'), first.tables.sessions[0]);
+      assert.equal(second.ids.size, 4);
+    });
+  });
+
+  it('unorderedArrays: only listed response arrays are sorted, nested and other arrays keep their order', () => {
+    const nodes = [{ n: 2, tags: ['b', 'a'] }, { n: 1, tags: [] }];
+    const [swarm, other] = sortUnorderedArrays([
+      { method: 'GET', path: '/api/swarm/nodes?rootSessionId=<uuid>', response: { nodes } },
+      { method: 'GET', path: '/api/topics', response: { nodes } },
+    ]);
+    assert.deepEqual(swarm.response, { nodes: [{ n: 1, tags: [] }, { n: 2, tags: ['b', 'a'] }] });
+    assert.deepEqual(other.response, { nodes }, 'unlisted path keeps its order (negative)');
+    const [post] = sortUnorderedArrays([{ method: 'POST', path: '/api/swarm/nodes?x', response: { nodes } }]);
+    assert.deepEqual(post.response, { nodes }, 'unlisted method keeps its order (negative)');
+    const [err] = sortUnorderedArrays([{ method: 'GET', path: '/api/swarm/nodes?x', response: { error: 'x' } }]);
+    assert.deepEqual(err.response, { error: 'x' });
   });
 
   it('excludeColumns: only the listed column of the listed table', () => {

@@ -293,3 +293,33 @@ the Phase 1 gate. Reference directories match `eba1b5f1`; final labelled
 container listing is empty, and the original leftover container is absent.
 Continue with Phase 1a; preserve D1–D5, leave D6 open, and do not run two
 recordings concurrently.
+
+## Phase 0b review fixes — 2026-11-24
+
+The code review reproduced three normalisation false negatives; all three are
+fixed in `conformance/src/normalize.ts` with negative regression tests in
+`conformance/test/harness.test.ts`.
+
+- DB snapshots masked every uuid to `<uuid>`, so a row pointing at the wrong
+  session, parent or owner compared equal. `normalizeTables` now numbers ids
+  across all tables of a snapshot in a canonical order (colour refinement over
+  the rows an id appears in, then table name and canonical row form), carrying
+  labels between the snapshots of one recording. Insertion and physical row
+  order still do not count; a moved or dangling reference does.
+- pgvector values were reduced to their dimension only. They now keep a
+  content digest (`<vector:<dim>:<sha12>>`). No recording currently contains a
+  vector column value, so this tightens the rule for later phases without
+  changing the baseline.
+- Concurrent scenarios sorted every HTTP array at any depth. Only the arrays
+  listed in `RULES.unorderedArrays` are now sorted: `GET /api/swarm/nodes` →
+  `nodes` (ordered by `created_at desc` in `src/core/swarm/node-repository.ts`,
+  concurrent siblings race). All other arrays, including nested ones, keep
+  their order.
+
+The Node baseline was re-recorded (all 30 files change because DB rows now
+carry numbered ids; size unchanged at 2.9 MB). `npm test` (82 passed),
+`npm run lint` and `npm run typecheck` exit 0; two consecutive
+`npm run compare` runs exit 0 with no differences across 30 files;
+`npm run coverage` exits 0 with the ratchet unchanged (HTTP 88/796, WS 4/26 +
+6/24, MCP 15/88). The nine scenarios with recorded Node assertion failures are
+unchanged. No `octipus-conformance=1` container remains. Proxy table unchanged.

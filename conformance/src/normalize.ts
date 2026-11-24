@@ -7,6 +7,7 @@
  * Add a rule here when a diff is provably volatile (an id, a clock, a secret);
  * never to hide a real behaviour difference. Each rule says why it exists.
  */
+import { createHash } from 'node:crypto';
 
 export const RULES = {
   /** Object keys whose value is a secret or derived from one: always replaced. */
@@ -65,6 +66,15 @@ export const RULES = {
    * is scheduling. Its numbers come from the cost log, which the DB snapshot compares.
    */
   dropGatewayEvents: ['session.stats'],
+  /**
+   * HTTP response arrays compared as multisets in concurrent scenarios — only these, every other array keeps its order.
+   * `at` is the key path of the array inside the response.
+   * - GET /api/swarm/nodes: findByRootSession orders by created_at desc (src/core/swarm/node-repository.ts:92); sibling
+   *   nodes spawned in one parallel group are created concurrently, so their relative order is scheduling.
+   */
+  unorderedArrays: [
+    { method: 'GET', path: /^\/api\/swarm\/nodes\?/, at: ['nodes'] },
+  ] as Array<{ method: string; path: RegExp; at: string[] }>,
   /** Tables whose content is runtime bookkeeping that differs run to run. */
   excludeTables: [
     '__drizzle_migrations', // migration bookkeeping (hashes, timestamps)
@@ -72,7 +82,10 @@ export const RULES = {
     'kv_store', // cache entries: TTLs and warmup timing
     'rate_limits', // window counters
   ],
-  /** A pgvector literal in a DB row: reduced to its dimension; the content is fixed by the fake provider's deterministic embedder. */
+  /**
+   * A pgvector literal in a DB row: replaced by its dimension and a digest of its text, so the baseline stays readable
+   * while any change of content still diffs (the fake provider's embedder is deterministic per input).
+   */
   vector: /^\[-?\d+(\.\d+)?(e-?\d+)?(,-?\d+(\.\d+)?(e-?\d+)?){7,}\]$/,
   /**
    * Row values (column or dotted path into a json column) dropped once a concurrent scenario has run, and in every
@@ -170,14 +183,71 @@ function deletePath(obj: Record<string, unknown>, [head, ...rest]: string[]): vo
   if (next && typeof next === 'object' && !Array.isArray(next)) deletePath(next as Record<string, unknown>, rest);
 }
 
-/** A DB row: excluded columns dropped, pgvector values reduced to their length (content is covered by the provider's deterministic embedder). */
+const digest = (s: string, n = 12) => createHash('sha256').update(s).digest('hex').slice(0, n);
+
+/**
+ * A DB row: excluded columns dropped, pgvector values reduced to dimension + digest, racy paths dropped after a
+ * concurrent scenario. Ids are numbered through `ctx.ids` when given, else masked to `<uuid>` / `<id>`.
+ */
 export function normalizeRow(table: string, row: Record<string, unknown>, ctx: NormalizeContext): unknown {
   const drop = new Set(RULES.excludeColumns[table] ?? []);
   const kept: Record<string, unknown> = Object.fromEntries(Object.entries(structuredClone(row))
     .filter(([k]) => !drop.has(k))
-    .map(([k, v]) => [k, typeof v === 'string' && RULES.vector.test(v) ? `<vector:${v.split(',').length}>` : v]));
+    .map(([k, v]) => [k, typeof v === 'string' && RULES.vector.test(v) ? `<vector:${v.split(',').length}:${digest(v)}>` : v]));
   if (ctx.afterConcurrent) for (const path of RULES.racyPaths[table] ?? []) deletePath(kept, path.split('.'));
-  return normalize(kept, { ...ctx, ids: undefined });
+  return normalize(kept, ctx);
+}
+
+const MARKER = /<(uuid|id):\d+>/g;
+
+/**
+ * Normalise every table of a DB snapshot with ids numbered canonically, so cross-table references (a message's
+ * session_id, a node's parent) stay comparable even though physical row order and insertion order are not.
+ *
+ * `known` holds the labels of earlier snapshots of the same recording; they are kept, so an unchanged table keeps
+ * its rows. New ids are numbered in a canonical order computed by colour refinement: an id's colour is refined from
+ * the (table, row) contexts it appears in, with other ids replaced by their colours, until the partition is stable;
+ * rows are then visited by table name and canonical form, and new ids numbered by first appearance.
+ * Ceiling: ids that refinement cannot tell apart (structurally symmetric) are numbered in row order; for truly
+ * symmetric ids that is invisible, for the rare non-symmetric ones colour refinement misses it can still flake.
+ */
+export function normalizeTables(raw: Record<string, Array<Record<string, unknown>>>, ctx: NormalizeContext, known: ReadonlyMap<string, string> = new Map()): { tables: Record<string, unknown[]>; ids: Map<string, string> } {
+  const marks = new Map<string, string>(); // id value → per-call marker `<kind:n>`
+  const tables = Object.keys(raw).sort();
+  const templates = tables.map((t) => (raw[t] ?? []).map((r) => JSON.stringify(normalizeRow(t, r, { ...ctx, ids: marks }))));
+  const valueOf = new Map([...marks].map(([v, m]) => [m, v]));
+  const kind = (m: string) => m.slice(1, m.indexOf(':'));
+  let colour = new Map([...valueOf].map(([m, v]) => [m, known.get(v) ?? `<${kind(m)}>`]));
+  const render = (tpl: string, self?: string) => tpl.replace(MARKER, (m) => (m === self ? '<self>' : (colour.get(m) as string)));
+  for (let round = 0; round < 16; round++) {
+    const seen = new Map<string, string[]>();
+    templates.forEach((rows, ti) => {
+      for (const tpl of rows) for (const m of new Set(tpl.match(MARKER))) {
+        if (!seen.has(m)) seen.set(m, []);
+        (seen.get(m) as string[]).push(`${tables[ti]}\t${render(tpl, m)}`);
+      }
+    });
+    const next = new Map([...colour].map(([m, c]) => [m, known.has(valueOf.get(m) as string) ? c : `<${kind(m)}#${digest(`${c}\n${(seen.get(m) ?? []).sort().join('\n')}`)}>`]));
+    const stable = new Set(next.values()).size === new Set(colour.values()).size;
+    colour = next;
+    if (stable) break;
+  }
+  const ids = new Map(known);
+  const final = new Map<string, string>();
+  templates.forEach((rows) => {
+    for (const tpl of rows.map((r) => [render(r), r] as const).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([, r]) => r)) {
+      for (const m of tpl.match(MARKER) ?? []) {
+        if (final.has(m)) continue;
+        const v = valueOf.get(m) as string;
+        if (!ids.has(v)) ids.set(v, `<${kind(m)}:${ids.size + 1}>`);
+        final.set(m, ids.get(v) as string);
+      }
+    }
+  });
+  return {
+    tables: Object.fromEntries(tables.map((t, ti) => [t, sortRows(templates[ti].map((tpl) => JSON.parse(tpl.replace(MARKER, (m) => final.get(m) as string))))])),
+    ids,
+  };
 }
 
 /** Stable order for rows whose physical order is not part of the contract. */
@@ -185,11 +255,18 @@ export function sortRows(rows: unknown[]): unknown[] {
   return rows.map((r) => [JSON.stringify(r), r] as const).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([, r]) => r);
 }
 
-/** Every array, at any depth, in stable order: for responses of concurrent scenarios whose list order follows completion order. */
-export function sortArraysDeep(value: unknown): unknown {
-  if (Array.isArray(value)) return sortRows(value.map(sortArraysDeep));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sortArraysDeep(v)]));
-  return value;
+/** `unorderedArrays` applied to normalised HTTP pairs: only the listed response arrays are sorted, nothing else. */
+export function sortUnorderedArrays<T extends { method: string; path: string; response: unknown }>(http: T[]): T[] {
+  return http.map((pair) => {
+    const rule = RULES.unorderedArrays.find((r) => r.method === pair.method && r.path.test(pair.path));
+    if (!rule) return pair;
+    const sortAt = (v: unknown, [head, ...rest]: string[]): unknown => {
+      if (head === undefined) return Array.isArray(v) ? sortRows(v) : v;
+      if (!v || typeof v !== 'object' || Array.isArray(v) || !(head in v)) return v;
+      return { ...(v as Record<string, unknown>), [head]: sortAt((v as Record<string, unknown>)[head], rest) };
+    };
+    return { ...pair, response: sortAt(pair.response, rule.at) };
+  });
 }
 
 const frameType = (f: { dir: string; data: unknown }) => `${f.dir}:${f.data && typeof f.data === 'object' ? String((f.data as { type?: unknown }).type) : ''}`;

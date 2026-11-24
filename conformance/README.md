@@ -74,8 +74,10 @@ recordings at the same time.
   `octipus_list_*` / `octipus_get_*` tool without required arguments; its
   backend traffic is recorded like any other. It runs before the agent flows,
   whose concurrently created agents have no defined list order.
-- `swarm-flow` is `concurrent`: its children run in parallel, so uuids are not
-  numbered and WS frames and HTTP arrays are compared as sorted multisets.
+- `swarm-flow` is `concurrent`: its children run in parallel, so uuids in its
+  HTTP/WS traffic are not numbered, WS frames are compared as sorted multisets,
+  and only the response arrays listed in `RULES.unorderedArrays` are sorted
+  (currently `GET /api/swarm/nodes` → `nodes`); every other array keeps its order.
 
 Provider scripts live in `scenarios/<name>.json` (`default.json` unless the
 scenario names another).
@@ -137,6 +139,15 @@ a secret, a run-specific path or port, or a race inside the backend whose
 outcome depends on scheduling (named with its source location). A rule is never
 added to make a Rust-side difference go away; such a difference is a bug or an
 accepted deviation recorded in the plan.
+
+DB snapshots keep identity: ids are numbered across all tables of a snapshot
+(`normalizeTables`), so a row that points at a different session, parent or
+owner is a difference. New ids are numbered in a canonical order (colour
+refinement over the rows they appear in, then table name and canonical row
+form), and labels carry over between the snapshots of one recording, so
+insertion order and physical row order do not matter. pgvector values are kept
+as dimension plus a content digest (`<vector:768:…>`): the fake embedder is
+deterministic, so a changed embedding is a difference.
 
 Races currently normalised, all only after a concurrent scenario has run:
 `vault.access_count` (unlocked read-modify-write) and

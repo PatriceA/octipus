@@ -15,9 +15,9 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { compareDirs } from './compare.ts';
-import { type Database, type DbSnapshot, removeStrayContainers, snapshot, startDatabase } from './db.ts';
+import { type Database, type DbState, removeStrayContainers, snapshot, startDatabase } from './db.ts';
 import { type FakeProvider, type ProviderScript, startFakeProvider } from './fake-provider.ts';
-import { canonicalWsFrames, type NormalizeContext, normalize, RULES, runReplacements, sortArraysDeep, sortRows } from './normalize.ts';
+import { canonicalWsFrames, type NormalizeContext, normalize, RULES, runReplacements, sortRows, sortUnorderedArrays } from './normalize.ts';
 import { beginRecording, endRecording, installRecorder } from './recorder.ts';
 import { SCENARIOS } from './scenarios.ts';
 
@@ -82,8 +82,8 @@ async function startBackend(env: Record<string, string>, logPath: string, port: 
  * After model activity the window must outlast the backend's slowest debounced writer (the skill usage
  * tracker flushes every 5 s), hence 6 s then and 1.5 s otherwise.
  */
-async function settle(db: Database, ctx: NormalizeContext, provider: FakeProvider, previous: DbSnapshot | undefined, quietMs: number): Promise<DbSnapshot> {
-  const sig = (s: DbSnapshot) => Object.entries(s).map(([t, v]) => `${t}:${v.sha}`).join(',');
+async function settle(db: Database, ctx: NormalizeContext, provider: FakeProvider, previous: DbState | undefined, quietMs: number): Promise<DbState> {
+  const sig = (s: DbState) => Object.entries(s.tables).map(([t, v]) => `${t}:${v.sha}`).join(',');
   let last = snapshot(db, ctx, previous);
   let calls = provider.log.length;
   let quietSince = Date.now();
@@ -162,7 +162,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
     const replace = runReplacements({ work, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
 
     let previous = await settle(db, { replace }, provider, undefined, 6000);
-    writeFileSync(join(outDir, '00-boot.json'), `${JSON.stringify({ scenario: 'boot', db: previous }, null, 1)}\n`);
+    writeFileSync(join(outDir, '00-boot.json'), `${JSON.stringify({ scenario: 'boot', db: previous.tables }, null, 1)}\n`);
 
     process.env.API_URL = `${backend.origin}/api`;
     process.env.E2E_USERNAME = 'conformance_user';
@@ -188,8 +188,9 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
         crash = (err as Error).message;
         process.stdout.write(`  scenario crashed: ${crash}\n`);
       }
-      // Concurrent scenarios: sibling agents interleave their events in any order, so ids are not numbered
-      // (numbering follows first appearance) and each WS stream is compared as a sorted multiset of frames.
+      // Concurrent scenarios: sibling agents interleave their events in any order, so HTTP/WS ids are not numbered
+      // (numbering follows first appearance), each WS stream is compared as a sorted multiset of frames and only the
+      // RULES.unorderedArrays response arrays are sorted. DB ids stay numbered: normalizeTables orders them canonically.
       afterConcurrent ||= Boolean(sc.concurrent);
       const ctx: NormalizeContext = { ids: sc.concurrent ? undefined : new Map(), replace, afterConcurrent };
       const dbSnap = await settle(db, ctx, provider, previous, provider.log.length ? 6000 : 1500);
@@ -206,12 +207,12 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
         unmatched: provider.unmatched.map((u) => ({ path: u.path, lastUser: u.view.lastUser.slice(0, 200) })),
       };
       const file = `${String(i + 1).padStart(2, '0')}-${sc.name}.json`;
-      const norm = normalize(result, ctx) as { ws: Array<{ frames: unknown[] }>; http: unknown[] };
+      const norm = normalize(result, ctx) as { ws: Array<{ frames: unknown[] }>; http: Array<{ method: string; path: string; response: unknown }> };
       if (sc.concurrent) {
         norm.ws = norm.ws.map((s) => ({ ...s, frames: sortRows(s.frames) }));
-        norm.http = sortArraysDeep(norm.http) as unknown[];
+        norm.http = sortUnorderedArrays(norm.http);
       }
-      writeFileSync(join(outDir, file), `${JSON.stringify({ ...norm, db: dbSnap }, null, 1)}\n`);
+      writeFileSync(join(outDir, file), `${JSON.stringify({ ...norm, db: dbSnap.tables }, null, 1)}\n`);
       const failed = result.tests.filter((t) => !t.passed).length;
       index.push({ name: sc.name, tests: result.tests.length, failed, unmatched: result.unmatched.length });
       if (failed || crash || result.unmatched.length) failedScenarios.push(sc.name);
