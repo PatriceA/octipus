@@ -96,6 +96,8 @@ plugins/          the example plugin package only (plugins/reader, plugins/READM
 eval/             YAML eval scenarios
 scripts/          migrate, setup, backup, doctor, e2e, integration, key rotation
 docs/             feature & architecture docs (see README Documentation table)
+rust/             Rust port of the backend (Cargo workspace; see rust/README.md, docs/plans/rust-port-plan.md)
+contract/ conformance/  Node contract capture + differential conformance suite for the Rust port
 AGENT.md          canonical contributor guidance for coding agents
 ```
 

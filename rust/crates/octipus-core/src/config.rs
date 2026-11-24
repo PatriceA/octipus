@@ -1,0 +1,578 @@
+//! Bootstrap configuration, read from the same environment variables and
+//! `.env` file as the Node backend (`src/config/bootstrap-loader.ts`,
+//! `src/config/load-env-file.ts`).
+//!
+//! Two variables exist only on the Rust side:
+//! - `OCTIPUS_UPSTREAM_URL` (required): `http://` origin of the Node backend the
+//!   strangler front forwards to while the proxy exists.
+//! - `WEB_DIST_DIR` (optional): directory with the built web app (`web/dist`).
+//!
+//! Empty values count as unset, matching Node's `process.env.X || default`.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::time::Duration;
+
+use http::Uri;
+
+use crate::error::{ConfigError, FieldError};
+
+/// A snapshot of environment variables.
+pub type Env = HashMap<String, String>;
+
+/// A configuration value that must never appear in logs. `Debug` prints a
+/// placeholder; the value is only reachable through [`Secret::expose`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
+/// Log levels accepted by `LOG_LEVEL` (pino's level names).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+    Fatal,
+    Silent,
+}
+
+impl FromStr for LogLevel {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "trace" => Self::Trace,
+            "debug" => Self::Debug,
+            "info" => Self::Info,
+            "warn" => Self::Warn,
+            "error" => Self::Error,
+            "fatal" => Self::Fatal,
+            "silent" => Self::Silent,
+            _ => return Err(()),
+        })
+    }
+}
+
+/// `LOG_FORMAT`: Node prints pretty output only for the literal `pretty`, JSON
+/// lines for any other value, and decides by TTY when the variable is unset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFormat {
+    Pretty,
+    Json,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseConfig {
+    /// `DATABASE_URL`; carries the password, hence secret.
+    pub url: Option<Secret>,
+    /// `DATA_DIR`, unexpanded, as in Node.
+    pub data_dir: String,
+    pub pool_size: u32,
+    pub idle_timeout: Duration,
+    pub connection_timeout: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecurityConfig {
+    pub master_key: Option<Secret>,
+    pub jwt_secret: Option<Secret>,
+    pub session_secret: Option<Secret>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiConfig {
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogConfig {
+    pub level: LogLevel,
+    /// `None`: choose by whether stdout is a terminal.
+    pub format: Option<LogFormat>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    pub database: DatabaseConfig,
+    pub security: SecurityConfig,
+    pub api: ApiConfig,
+    pub log: LogConfig,
+    /// `METRICS_TOKEN`; `/metrics` is disabled (404) when unset.
+    pub metrics_token: Option<Secret>,
+    /// `OCTIPUS_UPSTREAM_URL`: origin of the Node backend.
+    pub upstream_url: Uri,
+    /// `WEB_DIST_DIR`.
+    pub web_dist_dir: Option<PathBuf>,
+}
+
+/// Current process environment. Variables that are not valid UTF-8 are left
+/// out, so a config variable with such a value reads as unset.
+#[must_use]
+pub fn process_env() -> Env {
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
+
+/// Merge the `.env` file into `env` the way `src/config/load-env-file.ts` does:
+/// the file is `ENV_FILE` if set, else `<cwd>/.env`; a missing file is fine;
+/// variables already present win; nothing is read when `NODE_ENV=test` or
+/// `VITEST` is set. Unlike Node, an unreadable or malformed file is an error.
+///
+/// # Errors
+/// [`ConfigError::EnvFile`] when the file exists but cannot be parsed.
+pub fn load_env_file(mut env: Env, cwd: &Path) -> Result<Env, ConfigError> {
+    if env.get("NODE_ENV").is_some_and(|v| v == "test")
+        || env.get("VITEST").is_some_and(|v| !v.is_empty())
+    {
+        return Ok(env);
+    }
+    // Node uses `??` here: an empty ENV_FILE is a (non-existent) path.
+    let path = env
+        .get("ENV_FILE")
+        .map_or_else(|| cwd.join(".env"), PathBuf::from);
+    if !path.exists() {
+        return Ok(env);
+    }
+    let file_error = |source| ConfigError::EnvFile {
+        path: path.clone(),
+        source,
+    };
+    // ponytail: dotenvy expands `${VAR}` in values, Node's loadEnvFile does not;
+    // only matters for values containing `$`, write a literal parser if one does.
+    for item in dotenvy::from_path_iter(&path).map_err(file_error)? {
+        let (key, value) = item.map_err(file_error)?;
+        env.entry(key).or_insert(value);
+    }
+    Ok(env)
+}
+
+impl Config {
+    /// Build and validate the configuration from `env`.
+    ///
+    /// # Errors
+    /// [`ConfigError::Invalid`] listing every invalid variable.
+    pub fn from_env(env: &Env) -> Result<Self, ConfigError> {
+        let mut r = Reader {
+            env,
+            errors: Vec::new(),
+        };
+
+        match r.get("STORAGE_MODE") {
+            None | Some("external") => {}
+            Some("embedded") => r.fail(
+                "STORAGE_MODE",
+                "embedded mode is not supported by the Rust backend yet (decision D1, \
+                 postgresql_embedded); use STORAGE_MODE=external with DATABASE_URL",
+            ),
+            Some(other) => r.fail(
+                "STORAGE_MODE",
+                format!("must be `external` or `embedded`, got `{other}`"),
+            ),
+        }
+
+        // Ranges follow `databaseConfigSchema` in src/config/schema.ts.
+        let database = DatabaseConfig {
+            url: r.secret("DATABASE_URL", 0),
+            data_dir: r.get("DATA_DIR").unwrap_or("~/.octipus/data").to_owned(),
+            pool_size: r.int("DB_POOL_SIZE", 10, 1..=100),
+            idle_timeout: Duration::from_millis(r.int("DB_IDLE_TIMEOUT", 30_000, 0..=u64::MAX)),
+            connection_timeout: Duration::from_millis(r.int(
+                "DB_CONNECTION_TIMEOUT",
+                10_000,
+                0..=u64::MAX,
+            )),
+        };
+
+        // `securityConfigSchema` requires 32+ characters. Phase 1 does not use
+        // the secrets yet, so they stay optional, but a set value is checked.
+        let security = SecurityConfig {
+            master_key: r.secret("MASTER_KEY", 32),
+            jwt_secret: r.secret("JWT_SECRET", 32),
+            session_secret: r.secret("SESSION_SECRET", 32),
+        };
+
+        let host = r
+            .get("API_HOST")
+            .or_else(|| r.get("HOST"))
+            .unwrap_or("0.0.0.0")
+            .to_owned();
+        let port_var = if r.get("API_PORT").is_some() {
+            "API_PORT"
+        } else {
+            "PORT"
+        };
+        let api = ApiConfig {
+            host,
+            port: r.int(port_var, 3000, 1..=u16::MAX),
+        };
+
+        let level = match r.get("LOG_LEVEL") {
+            None => LogLevel::Info,
+            Some(v) => v.parse().unwrap_or_else(|()| {
+                r.fail(
+                    "LOG_LEVEL",
+                    format!(
+                        "must be one of trace, debug, info, warn, error, fatal, silent; got `{v}`"
+                    ),
+                );
+                LogLevel::Info
+            }),
+        };
+        let format = r.get("LOG_FORMAT").map(|v| {
+            if v == "pretty" {
+                LogFormat::Pretty
+            } else {
+                LogFormat::Json
+            }
+        });
+
+        let metrics_token = r.secret("METRICS_TOKEN", 0);
+        let upstream_url = r.upstream_url();
+        let web_dist_dir = r.get("WEB_DIST_DIR").map(PathBuf::from);
+
+        if !r.errors.is_empty() {
+            return Err(ConfigError::Invalid(r.errors));
+        }
+        Ok(Self {
+            database,
+            security,
+            api,
+            log: LogConfig { level, format },
+            metrics_token,
+            // `upstream_url` is `Some` whenever no error was recorded.
+            upstream_url: upstream_url.unwrap_or_default(),
+            web_dist_dir,
+        })
+    }
+}
+
+struct Reader<'a> {
+    env: &'a Env,
+    errors: Vec<FieldError>,
+}
+
+impl<'a> Reader<'a> {
+    fn get(&self, var: &str) -> Option<&'a str> {
+        self.env
+            .get(var)
+            .map(String::as_str)
+            .filter(|v| !v.is_empty())
+    }
+
+    fn fail(&mut self, var: &'static str, message: impl Into<String>) {
+        self.errors.push(FieldError {
+            var,
+            message: message.into(),
+        });
+    }
+
+    fn int<T>(&mut self, var: &'static str, default: T, range: std::ops::RangeInclusive<T>) -> T
+    where
+        T: FromStr + PartialOrd + fmt::Display + Copy,
+    {
+        let Some(raw) = self.get(var) else {
+            return default;
+        };
+        match raw.parse::<T>() {
+            Ok(v) if range.contains(&v) => v,
+            _ => {
+                self.fail(
+                    var,
+                    format!(
+                        "must be an integer from {} to {}, got `{raw}`",
+                        range.start(),
+                        range.end()
+                    ),
+                );
+                default
+            }
+        }
+    }
+
+    fn secret(&mut self, var: &'static str, min_len: usize) -> Option<Secret> {
+        let value = self.get(var)?;
+        if value.chars().count() < min_len {
+            // The value itself is never echoed.
+            self.fail(var, format!("must be at least {min_len} characters"));
+        }
+        Some(Secret::new(value))
+    }
+
+    fn upstream_url(&mut self) -> Option<Uri> {
+        const VAR: &str = "OCTIPUS_UPSTREAM_URL";
+        let Some(raw) = self.get(VAR) else {
+            self.fail(
+                VAR,
+                "required: http:// origin of the Node backend, e.g. http://127.0.0.1:3001",
+            );
+            return None;
+        };
+        let uri = match raw.parse::<Uri>() {
+            Ok(uri) => uri,
+            Err(err) => {
+                self.fail(VAR, format!("not a valid URL ({err})"));
+                return None;
+            }
+        };
+        // ponytail: plain http only, the Node backend sits on loopback or the
+        // internal network; add a TLS connector if it ever has to be remote.
+        let problem = if uri.scheme_str() != Some("http") {
+            Some("must use the http:// scheme")
+        } else if uri.authority().is_none() {
+            Some("must include a host")
+        } else if !matches!(uri.path(), "" | "/") || uri.query().is_some() {
+            Some("must be an origin without path or query")
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            self.fail(VAR, format!("{problem}, got `{raw}`"));
+            return None;
+        }
+        Some(uri)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const UPSTREAM: (&str, &str) = ("OCTIPUS_UPSTREAM_URL", "http://127.0.0.1:3001");
+
+    fn env(pairs: &[(&str, &str)]) -> Env {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    fn invalid_vars(err: ConfigError) -> Vec<&'static str> {
+        match err {
+            ConfigError::Invalid(errors) => errors.into_iter().map(|e| e.var).collect(),
+            ConfigError::EnvFile { .. } => panic!("expected Invalid, got {err}"),
+        }
+    }
+
+    #[test]
+    fn defaults_match_node_bootstrap_loader() {
+        let c = Config::from_env(&env(&[UPSTREAM])).unwrap();
+        assert_eq!(c.database.url, None);
+        assert_eq!(c.database.data_dir, "~/.octipus/data");
+        assert_eq!(c.database.pool_size, 10);
+        assert_eq!(c.database.idle_timeout, Duration::from_secs(30));
+        assert_eq!(c.database.connection_timeout, Duration::from_secs(10));
+        assert_eq!(
+            c.api,
+            ApiConfig {
+                host: "0.0.0.0".into(),
+                port: 3000
+            }
+        );
+        assert_eq!(
+            c.log,
+            LogConfig {
+                level: LogLevel::Info,
+                format: None
+            }
+        );
+        assert_eq!(c.metrics_token, None);
+        assert_eq!(c.upstream_url, "http://127.0.0.1:3001");
+        assert_eq!(c.web_dist_dir, None);
+    }
+
+    #[test]
+    fn api_host_and_port_take_precedence_over_host_and_port() {
+        let both = env(&[
+            UPSTREAM,
+            ("API_HOST", "127.0.0.1"),
+            ("HOST", "::"),
+            ("API_PORT", "4000"),
+            ("PORT", "5000"),
+        ]);
+        let c = Config::from_env(&both).unwrap();
+        assert_eq!(
+            c.api,
+            ApiConfig {
+                host: "127.0.0.1".into(),
+                port: 4000
+            }
+        );
+
+        // Empty counts as unset, like Node's `||`.
+        let fallback = env(&[
+            UPSTREAM,
+            ("API_HOST", ""),
+            ("HOST", "::"),
+            ("API_PORT", ""),
+            ("PORT", "5000"),
+        ]);
+        let c = Config::from_env(&fallback).unwrap();
+        assert_eq!(
+            c.api,
+            ApiConfig {
+                host: "::".into(),
+                port: 5000
+            }
+        );
+    }
+
+    #[test]
+    fn every_invalid_field_is_reported() {
+        let bad = env(&[
+            ("DB_POOL_SIZE", "0"),
+            ("DB_IDLE_TIMEOUT", "-1"),
+            ("PORT", "70000"),
+            ("LOG_LEVEL", "verbose"),
+            ("JWT_SECRET", "short"),
+        ]);
+        assert_eq!(
+            invalid_vars(Config::from_env(&bad).unwrap_err()),
+            [
+                "DB_POOL_SIZE",
+                "DB_IDLE_TIMEOUT",
+                "JWT_SECRET",
+                "PORT",
+                "LOG_LEVEL",
+                "OCTIPUS_UPSTREAM_URL"
+            ]
+        );
+    }
+
+    #[test]
+    fn embedded_storage_mode_names_decision_d1() {
+        let err = Config::from_env(&env(&[UPSTREAM, ("STORAGE_MODE", "embedded")])).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("STORAGE_MODE") && msg.contains("D1"), "{msg}");
+        assert_eq!(
+            invalid_vars(Config::from_env(&env(&[UPSTREAM, ("STORAGE_MODE", "x")])).unwrap_err()),
+            ["STORAGE_MODE"]
+        );
+    }
+
+    #[test]
+    fn upstream_url_must_be_an_http_origin() {
+        for bad in [
+            "https://node:3001",
+            "node:3001",
+            "http://node:3001/api",
+            "http://node:3001/?a=1",
+            "not a url",
+        ] {
+            let err = Config::from_env(&env(&[("OCTIPUS_UPSTREAM_URL", bad)])).unwrap_err();
+            assert_eq!(invalid_vars(err), ["OCTIPUS_UPSTREAM_URL"], "{bad}");
+        }
+        let c = Config::from_env(&env(&[("OCTIPUS_UPSTREAM_URL", "http://node:3001/")])).unwrap();
+        assert_eq!(c.upstream_url.authority().unwrap().as_str(), "node:3001");
+    }
+
+    #[test]
+    fn log_settings_follow_pino_names() {
+        let c = Config::from_env(&env(&[
+            UPSTREAM,
+            ("LOG_LEVEL", "silent"),
+            ("LOG_FORMAT", "pretty"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            c.log,
+            LogConfig {
+                level: LogLevel::Silent,
+                format: Some(LogFormat::Pretty)
+            }
+        );
+        let c = Config::from_env(&env(&[UPSTREAM, ("LOG_FORMAT", "anything")])).unwrap();
+        assert_eq!(c.log.format, Some(LogFormat::Json));
+    }
+
+    #[test]
+    fn secrets_never_appear_in_debug_or_errors() {
+        let pw = "hunter2-database-password";
+        let key = "k".repeat(40);
+        let e = env(&[
+            UPSTREAM,
+            ("DATABASE_URL", &format!("postgres://u:{pw}@db/x")),
+            ("MASTER_KEY", &key),
+            ("METRICS_TOKEN", "metrics-token-value"),
+        ]);
+        let c = Config::from_env(&e).unwrap();
+        let dbg = format!("{c:?}");
+        assert!(
+            !dbg.contains(pw) && !dbg.contains(&key) && !dbg.contains("metrics-token-value"),
+            "{dbg}"
+        );
+        assert_eq!(c.metrics_token.unwrap().expose(), "metrics-token-value");
+
+        let err = Config::from_env(&env(&[UPSTREAM, ("SESSION_SECRET", "too-short-secret")]))
+            .unwrap_err();
+        assert!(!err.to_string().contains("too-short-secret"));
+    }
+
+    #[test]
+    fn env_file_fills_gaps_but_existing_vars_win() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(".env"),
+            "PORT=4000\nAPI_HOST=file-host\n# comment\n",
+        )
+        .unwrap();
+        let merged = load_env_file(env(&[("API_HOST", "process-host")]), dir.path()).unwrap();
+        assert_eq!(merged["PORT"], "4000");
+        assert_eq!(merged["API_HOST"], "process-host");
+    }
+
+    #[test]
+    fn env_file_variable_selects_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".env"), "PORT=1\n").unwrap();
+        let other = dir.path().join("custom.env");
+        fs::write(&other, "PORT=2\n").unwrap();
+        let merged =
+            load_env_file(env(&[("ENV_FILE", other.to_str().unwrap())]), dir.path()).unwrap();
+        assert_eq!(merged["PORT"], "2");
+    }
+
+    #[test]
+    fn env_file_is_skipped_under_test_and_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".env"), "PORT=4000\n").unwrap();
+        for skip in [("NODE_ENV", "test"), ("VITEST", "true")] {
+            let merged = load_env_file(env(&[skip]), dir.path()).unwrap();
+            assert!(!merged.contains_key("PORT"), "{skip:?}");
+        }
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(load_env_file(env(&[]), empty.path()).unwrap(), env(&[]));
+    }
+
+    #[test]
+    fn malformed_env_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".env"), "GOOD=1\nthis line is broken\n").unwrap();
+        let err = load_env_file(env(&[]), dir.path()).unwrap_err();
+        assert!(matches!(err, ConfigError::EnvFile { .. }), "{err}");
+        assert!(err.to_string().contains(".env"));
+    }
+}

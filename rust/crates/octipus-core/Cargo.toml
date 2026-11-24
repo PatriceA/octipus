@@ -1,0 +1,19 @@
+[package]
+name = "octipus-core"
+version = "0.1.0"
+description = "Shared configuration and error types for the Octipus Rust backend"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dotenvy.workspace = true
+http.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -120,3 +120,6 @@ logs.zip
 
 # Vitest blob reports (`--reporter=blob`, the CI shards).
 /.vitest/
+
+# Rust workspace build output
+/rust/target/
