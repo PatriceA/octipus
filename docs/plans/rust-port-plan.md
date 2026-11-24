@@ -524,3 +524,23 @@ Open deviations (`src/` frozen, recorded not fixed):
 - Node destroys the socket of an upgrade to an unknown WebSocket path without
   an HTTP answer; through the front the client gets
   `502 {"error":"upstream unavailable"}` instead. Both fail the handshake.
+
+### Phase 1c QA — 2026-11-24
+
+Added `rust/crates/octipus-api/tests/proxy_edges.rs`: all eight backend
+prefixes beat static files and SPA fallback (including segment boundaries),
+11 redirect/error statuses retain headers and bodies without redirect following,
+and an informational 100-request keep-alive benchmark checks complete responses
+without a timing threshold (59.27 ms in the targeted run). Fixtures use ephemeral
+ports and private temporary directories; server tasks abort on fixture drop.
+
+Baseline `cargo test`: exit 0, 95 passed. With the new tests: exit 0,
+98 passed, 0 failed, 0 ignored, including 18 throwaway-Postgres integration
+tests and 15 front integration tests. `cargo fmt --check`,
+`cargo clippy --all-targets --all-features -- -D warnings`, and
+`cargo deny check` each exit 0. The targeted command
+`cargo test -p octipus-api --test proxy_edges -- --nocapture` exits 0
+(3 passed). PostgreSQL migration NOTICE messages did not fail the suite.
+No line/branch coverage measurement was run. No product changes or new
+deviations. Proxy table remains 100% proxied for contract operations;
+Rust-front differential conformance remains the separate Phase 1 gate.
