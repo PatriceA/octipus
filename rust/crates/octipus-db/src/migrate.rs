@@ -48,6 +48,10 @@
 //!   On a database without the bookkeeping table, Node and Rust racing to
 //!   create it make one of them fail on the duplicate `CREATE TABLE`; nothing
 //!   is applied twice.
+//! - If the client disappears mid-run (aborted task, killed process), the
+//!   server rolls the transaction back and releases its locks within about
+//!   [`CONNECTION_CHECK_MS`] instead of when the running statement ends
+//!   ([`bound_lock_retention`], Postgres 14+).
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -68,6 +72,11 @@ pub const CONCURRENT_WAIT: Duration = Duration::from_mins(1);
 
 /// Pause between attempts while another session may be migrating.
 const RETRY_PAUSE: Duration = Duration::from_millis(100);
+
+/// How often the server checks that the migrating client is still connected
+/// (milliseconds, `client_connection_check_interval`); bounds how long an
+/// abandoned migration keeps its locks.
+const CONNECTION_CHECK_MS: &str = "1000";
 
 /// A client session of this database, other than ours, that may have read the
 /// journal watermark before our lock and apply the same migrations later.
@@ -252,9 +261,40 @@ pub async fn migrate(
     migrate_waiting(conn, migrations, CONCURRENT_WAIT).await
 }
 
+/// Make the server abort this transaction soon after our client vanishes.
+///
+/// Postgres only notices a closed client socket when it next talks to the
+/// client, so a dropped connection (aborted task, killed process) would keep
+/// a running statement, and every lock of the transaction, alive until that
+/// statement ends. `client_connection_check_interval` (Postgres 14+) makes
+/// the backend poll the socket while a statement runs or waits for a lock.
+/// `SET LOCAL` scopes it to this transaction, so the caller's session is
+/// unchanged. Servers without it (older versions, unsupported platforms)
+/// reject the setting; that is only a warning, in a savepoint so the
+/// transaction stays usable.
+async fn bound_lock_retention(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let mut savepoint = tx.begin().await?;
+    match sqlx::query("SELECT set_config('client_connection_check_interval', $1, true)")
+        .bind(CONNECTION_CHECK_MS)
+        .execute(&mut *savepoint)
+        .await
+    {
+        Ok(_) => savepoint.commit().await,
+        Err(err) => {
+            tracing::warn!(
+                %err,
+                "client_connection_check_interval unsupported; an abandoned migration keeps \
+                 its locks until its running statement ends"
+            );
+            savepoint.rollback().await
+        }
+    }
+}
+
 /// Take the advisory lock, create the bookkeeping table if needed, lock it
 /// `ACCESS EXCLUSIVE` and return the watermark (`NULL` `created_at` as 0).
 async fn lock_journal(tx: &mut PgConnection) -> Result<Option<i64>, sqlx::Error> {
+    bound_lock_retention(tx).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(LOCK_KEY)
         .execute(&mut *tx)

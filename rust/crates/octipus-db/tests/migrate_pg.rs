@@ -1030,6 +1030,64 @@ async fn cancelling_a_statement_rolls_back_and_releases_journal_lock() {
 }
 
 #[tokio::test]
+async fn aborting_a_migration_task_releases_the_journal_lock_promptly() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    let first = Migration::new("first", 1, "CREATE TABLE abort_base (id int)");
+    migrate(&mut conn, std::slice::from_ref(&first))
+        .await
+        .unwrap();
+    let before = journal_rows(&mut conn).await;
+    let rust_pid = pid(&mut conn).await;
+    let pending = [
+        first.clone(),
+        Migration::new(
+            "second",
+            2,
+            "CREATE TABLE abort_pending (id int);\n--> statement-breakpoint\nSELECT pg_sleep(60)",
+        ),
+    ];
+    // The task owns the connection: aborting it drops the socket while the
+    // server is still inside pg_sleep, without any server-side cancel.
+    let task = tokio::spawn(async move { migrate(&mut conn, &pending).await });
+    let mut observer = pg.conn().await;
+    wait_for_statement(&mut observer, rust_pid, "\nSELECT pg_sleep(60)").await;
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    let aborted = Instant::now();
+    // The backend must notice the closed socket and roll back well before
+    // pg_sleep(60) ends; a leaked lock makes this read hit the 5 s timeout.
+    sqlx::raw_sql("SET statement_timeout = '5s'")
+        .execute(&mut observer)
+        .await
+        .unwrap();
+    assert_eq!(journal_rows(&mut observer).await, before);
+    assert!(
+        aborted.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        aborted.elapsed()
+    );
+    let absent: bool = sqlx::query_scalar("SELECT to_regclass('public.abort_pending') IS NULL")
+        .fetch_one(&mut observer)
+        .await
+        .unwrap();
+    assert!(absent, "uncommitted DDL survived the aborted task");
+    let retry = [
+        first,
+        Migration::new("second", 2, "CREATE TABLE abort_pending (id int)"),
+    ];
+    let report = migrate(&mut observer, &retry).await.unwrap();
+    assert_eq!(report.applied, ["second"]);
+    assert_each_migration_once(&mut observer, &retry).await;
+    // The check interval is SET LOCAL: the caller's session keeps its value.
+    let interval: String = sqlx::query_scalar("SHOW client_connection_check_interval")
+        .fetch_one(&mut observer)
+        .await
+        .unwrap();
+    assert_eq!(interval, "0");
+}
+
+#[tokio::test]
 async fn no_op_migration_benchmark() {
     let pg = Pg::start();
     let mut conn = pg.conn().await;
