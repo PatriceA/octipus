@@ -6,5 +6,7 @@
 pub mod migrate;
 pub mod pool;
 
-pub use migrate::{MigrateError, MigrateReport, Migration, migrate, read_migrations};
+pub use migrate::{
+    MigrateError, MigrateReport, Migration, migrate, migrate_waiting, read_migrations,
+};
 pub use pool::{PoolError, connect};

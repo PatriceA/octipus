@@ -395,15 +395,23 @@ transaction and takes no lock, so the Rust advisory lock did not stop a Node
 migrator from applying the same migrations again. The Rust transaction now
 also takes `ACCESS EXCLUSIVE` on `drizzle.__drizzle_migrations` before reading
 it, which makes a Node migrator that starts meanwhile wait and then apply
-nothing. When a Node migration is already in progress (another client session
-holds an `AccessExclusiveLock` in the database), Rust refuses with
-`MigrateError::ConcurrentMigration` and applies nothing. Remaining gap, not
-closable without changing Node: a Node run whose pending migrations are pure
-DML and that has not reached its first journal insert holds no lock Rust can
-see. Operational rule until phase 7: Node migrates on its own start, and
-`octipus migrate` runs only when no Node instance is starting against the same
-database. Regression tests start Node during a Rust run and Rust during a Node
-run; both fail with the old code.
+nothing. Node can still have read the old watermark before that lock and be
+in (or about to start) its transaction; a pure-DML migration then holds no lock
+Rust can see until its journal insert. So when migrations are pending, Rust
+also checks `pg_stat_activity`: any other client session of the database that
+is inside a transaction, or idle with a last statement touching the journal,
+may be such a migrator (Node's migrator keeps its single `max: 1` connection
+from the watermark read to its commit). Sessions waiting for the Rust advisory
+lock and sessions blocked reading the journal without a transaction id are
+safe. Otherwise Rust rolls back, waits 100 ms and retries, for at most
+`CONCURRENT_WAIT` (1 min), then fails with `MigrateError::ConcurrentMigration`
+having applied nothing. With nothing pending there is no check and no wait.
+Cost of the rule: a long transaction of an unrelated session (e.g. a serving
+Node app) delays a Rust run with pending migrations. Regression tests start
+Node during a Rust run, Rust during a Node DDL run, and Rust during a Node
+pure-DML run paused before its journal insert (fails with the session check
+disabled: the row is inserted twice); a further test covers the timeout and
+that idle unrelated sessions do not delay Rust.
 
 Pool timeouts: `DB_CONNECTION_TIMEOUT` was mapped to sqlx's acquire timeout,
 so a caller queued behind a busy pool failed after 10 s where postgres-js

@@ -26,26 +26,30 @@
 //!   run, the `drizzle` schema is rolled back too, where Node leaves the empty
 //!   bookkeeping table behind.
 //! - Node cannot see that advisory lock: Drizzle reads the last applied row
-//!   *before* its own transaction, without any lock. So the Rust transaction
-//!   also locks `drizzle.__drizzle_migrations` in `ACCESS EXCLUSIVE` mode
-//!   before reading it. A Node migrator starting while Rust migrates blocks on
-//!   that read until Rust commits, then finds nothing to apply. The reverse
-//!   order is covered too: once Node has inserted a row, Rust waits for Node's
-//!   commit; before that, Node's transaction holds `AccessExclusiveLock`s on
-//!   the relations its DDL touched, and Rust refuses with
-//!   [`MigrateError::ConcurrentMigration`] instead of applying the same
-//!   migrations a second time.
-//!   Remaining gap (Node is not ours to change before phase 7): a Node run
-//!   whose pending migrations are pure DML and that has not reached its first
-//!   bookkeeping insert holds no lock Rust can see. Operational rule for
-//!   phases 1–6: Node migrates on its own start; run `octipus migrate` only
-//!   when no Node instance is starting against the same database.
+//!   *before* its own transaction, without any lock, and holds no lock Rust
+//!   could see until its DML or its first bookkeeping insert. So the Rust
+//!   transaction locks `drizzle.__drizzle_migrations` in `ACCESS EXCLUSIVE`
+//!   mode, reads the watermark and, only if something is pending, checks that
+//!   no other client session of this database may be a migrator that already
+//!   read the old watermark ([`UNSAFE_SESSION`]): a session inside a
+//!   transaction, or an idle one whose last statement touched the journal.
+//!   Node's migrator keeps its single connection (`max: 1`) from that read
+//!   until its commit, so it always matches. Sessions waiting for Rust's
+//!   advisory lock (other Rust runners) and sessions blocked on reading the
+//!   journal without a transaction id (a migrator that will read Rust's
+//!   result) are safe. If an unsafe session exists, Rust rolls back, waits
+//!   and retries; once Node has committed it finds nothing pending. After
+//!   [`CONCURRENT_WAIT`] it gives up with [`MigrateError::ConcurrentMigration`].
+//!   Consequence: pending migrations are not applied while another session
+//!   holds a long transaction on the same database (a running Node app may
+//!   delay Rust; nothing is ever applied twice).
 //!   On a database without the bookkeeping table, Node and Rust racing to
 //!   create it make one of them fail on the duplicate `CREATE TABLE`; nothing
 //!   is applied twice.
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -56,6 +60,28 @@ pub const STATEMENT_BREAKPOINT: &str = "--> statement-breakpoint";
 
 /// Advisory lock key held while migrations run (ASCII "octi-mig").
 const LOCK_KEY: i64 = 0x6f63_7469_2d6d_6967;
+
+/// How long [`migrate`] waits for other sessions that may be migrating.
+pub const CONCURRENT_WAIT: Duration = Duration::from_mins(1);
+
+/// Pause between attempts while another session may be migrating.
+const RETRY_PAUSE: Duration = Duration::from_millis(100);
+
+/// A client session of this database, other than ours, that may have read the
+/// journal watermark before our lock and apply the same migrations later.
+/// `$1`/`$2`: [`LOCK_KEY`] as `pg_locks` shows a bigint advisory key.
+const UNSAFE_SESSION: &str = r"
+SELECT a.pid FROM pg_stat_activity a
+WHERE a.datid = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND a.backend_type = 'client backend' AND a.pid <> pg_backend_pid()
+  AND (a.xact_start IS NOT NULL OR a.query ILIKE '%\_\_drizzle\_migrations%')
+  AND NOT EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid
+        AND l.locktype = 'advisory' AND l.classid::bigint = $1 AND l.objid::bigint = $2
+        AND l.objsubid = 1)
+  AND NOT (a.backend_xid IS NULL AND EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid
+        AND NOT l.granted AND l.mode = 'AccessShareLock'
+        AND l.relation = 'drizzle.__drizzle_migrations'::regclass))
+LIMIT 1";
 
 /// One journal entry with its SQL file.
 #[derive(Clone, PartialEq, Eq)]
@@ -133,11 +159,11 @@ pub enum MigrateError {
     #[error("migration bookkeeping failed: {0}")]
     Database(#[from] sqlx::Error),
     /// A migration statement failed; every migration of this run was rolled back.
-    /// Another client session holds DDL locks on this database, most likely a
-    /// Node migrator in the middle of its transaction. Nothing was applied.
+    /// Another client session stayed in a transaction (possibly a Node
+    /// migrator) for the whole wait. Nothing was applied.
     #[error(
-        "another session (pid {pid}) holds an ACCESS EXCLUSIVE lock in this database, \
-         most likely a Node migration in progress; nothing was applied, retry when it has finished"
+        "another session (pid {pid}) may be migrating this database (open transaction or \
+         journal access); nothing was applied, retry when it has finished"
     )]
     ConcurrentMigration { pid: i32 },
     #[error(
@@ -205,35 +231,24 @@ pub fn pending(migrations: &[Migration], last: Option<i64>) -> impl Iterator<Ite
         .filter(move |m| last.is_none_or(|last| last < m.when))
 }
 
-/// Apply all pending `migrations` on `conn`. See the module documentation.
+/// Apply all pending `migrations` on `conn`, waiting up to
+/// [`CONCURRENT_WAIT`] for other sessions that may be migrating. See the
+/// module documentation.
 ///
 /// # Errors
 /// [`MigrateError::Statement`] when a migration fails, after rolling back
-/// every migration of this run; [`MigrateError::Database`] for bookkeeping
-/// failures.
+/// every migration of this run; [`MigrateError::ConcurrentMigration`] when
+/// the wait ran out; [`MigrateError::Database`] for bookkeeping failures.
 pub async fn migrate(
     conn: &mut PgConnection,
     migrations: &[Migration],
 ) -> Result<MigrateReport, MigrateError> {
-    for (extension, sql, missing) in [
-        (
-            "vector",
-            "CREATE EXTENSION IF NOT EXISTS vector",
-            "pgvector extension not available — embeddings/vector search will be disabled",
-        ),
-        (
-            "uuid-ossp",
-            r#"CREATE EXTENSION IF NOT EXISTS "uuid-ossp""#,
-            "uuid-ossp extension not available — ensure it is installed by a superuser",
-        ),
-    ] {
-        match sqlx::raw_sql(sql).execute(&mut *conn).await {
-            Ok(_) => tracing::info!(extension, "extension enabled"),
-            Err(err) => tracing::warn!(%err, "{missing}"),
-        }
-    }
+    migrate_waiting(conn, migrations, CONCURRENT_WAIT).await
+}
 
-    let mut tx = conn.begin().await?;
+/// Take the advisory lock, create the bookkeeping table if needed, lock it
+/// `ACCESS EXCLUSIVE` and return the watermark (`NULL` `created_at` as 0).
+async fn lock_journal(tx: &mut PgConnection) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(LOCK_KEY)
         .execute(&mut *tx)
@@ -253,27 +268,63 @@ pub async fn migrate(
     sqlx::raw_sql(r#"LOCK TABLE "drizzle"."__drizzle_migrations" IN ACCESS EXCLUSIVE MODE"#)
         .execute(&mut *tx)
         .await?;
-    // Autovacuum may briefly take the same lock mode when truncating; only
-    // client sessions count.
-    let foreign_ddl: Option<i32> = sqlx::query_scalar(
-        "SELECT l.pid FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-         WHERE l.locktype = 'relation' AND l.mode = 'AccessExclusiveLock' AND l.granted
-           AND l.pid <> pg_backend_pid() AND a.backend_type = 'client backend'
-           AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-         LIMIT 1",
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some(pid) = foreign_ddl {
-        tx.rollback().await?;
-        return Err(MigrateError::ConcurrentMigration { pid });
-    }
-    let previous: Option<i64> = sqlx::query_scalar::<_, Option<i64>>(
+    Ok(sqlx::query_scalar::<_, Option<i64>>(
         r#"SELECT created_at FROM "drizzle"."__drizzle_migrations" ORDER BY created_at DESC LIMIT 1"#,
     )
     .fetch_optional(&mut *tx)
     .await?
-    .map(|created_at| created_at.unwrap_or(0));
+    .map(|created_at| created_at.unwrap_or(0)))
+}
+
+/// [`migrate`] with an explicit wait for concurrent migrators.
+///
+/// # Errors
+/// As [`migrate`].
+pub async fn migrate_waiting(
+    conn: &mut PgConnection,
+    migrations: &[Migration],
+    max_wait: Duration,
+) -> Result<MigrateReport, MigrateError> {
+    for (extension, sql, missing) in [
+        (
+            "vector",
+            "CREATE EXTENSION IF NOT EXISTS vector",
+            "pgvector extension not available — embeddings/vector search will be disabled",
+        ),
+        (
+            "uuid-ossp",
+            r#"CREATE EXTENSION IF NOT EXISTS "uuid-ossp""#,
+            "uuid-ossp extension not available — ensure it is installed by a superuser",
+        ),
+    ] {
+        match sqlx::raw_sql(sql).execute(&mut *conn).await {
+            Ok(_) => tracing::info!(extension, "extension enabled"),
+            Err(err) => tracing::warn!(%err, "{missing}"),
+        }
+    }
+
+    let deadline = Instant::now() + max_wait;
+    let (mut tx, previous) = loop {
+        let mut tx = conn.begin().await?;
+        let previous = lock_journal(&mut tx).await?;
+        if pending(migrations, previous).next().is_none() {
+            break (tx, previous);
+        }
+        let unsafe_pid: Option<i32> = sqlx::query_scalar(UNSAFE_SESSION)
+            .bind(LOCK_KEY >> 32)
+            .bind(LOCK_KEY & 0xffff_ffff)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some(pid) = unsafe_pid else {
+            break (tx, previous);
+        };
+        tx.rollback().await?;
+        if Instant::now() >= deadline {
+            return Err(MigrateError::ConcurrentMigration { pid });
+        }
+        tracing::info!(pid, "another session may be migrating; waiting");
+        tokio::time::sleep(RETRY_PAUSE).await;
+    };
 
     let mut applied = Vec::new();
     for migration in pending(migrations, previous) {

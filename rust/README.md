@@ -33,9 +33,12 @@ migrated again, and Node continues where Rust stopped. It honours
 `SKIP_MIGRATIONS=true` and uses the `DB_*` pool settings. All pending
 migrations run in one transaction under a Postgres advisory lock that also
 locks the journal table, so a Node migrator starting meanwhile waits and then
-applies nothing; if a Node migration is already in progress, `octipus migrate`
-refuses and applies nothing. Run it only when no Node instance is starting
-against the same database. See `crates/octipus-db/src/migrate.rs` for the exact
+applies nothing. When migrations are pending and another session of the
+database may be a migrator (it is inside a transaction, or its last statement
+touched the journal), `octipus migrate` rolls back, waits and retries for up to
+a minute, then fails without applying anything; a Node migration in progress
+is therefore waited out, and nothing is ever applied twice. A long-running
+transaction of a serving Node app can delay it the same way. See `crates/octipus-db/src/migrate.rs` for the exact
 differences from Node. A caller waits for a pooled connection without limit, as
 with postgres-js; `DB_CONNECTION_TIMEOUT` bounds opening the first connection.
 `octipus serve` does not migrate: until phase 7 the Node backend migrates on

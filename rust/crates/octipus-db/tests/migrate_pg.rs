@@ -14,7 +14,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use octipus_db::{MigrateError, Migration, migrate, read_migrations};
+use octipus_db::{MigrateError, Migration, migrate, migrate_waiting, read_migrations};
 use sqlx::{Connection, PgConnection};
 
 const IMAGE: &str = "pgvector/pgvector:pg16";
@@ -194,17 +194,51 @@ async fn assert_each_migration_once(conn: &mut PgConnection, migrations: &[Migra
     assert_eq!(created, expected);
 }
 
-/// Whether `drizzle.__drizzle_migrations` is ACCESS EXCLUSIVE locked by `pid`.
-async fn holds_journal_lock(conn: &mut PgConnection, pid: i32) -> bool {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1 AND granted
-           AND mode = 'AccessExclusiveLock'
-           AND relation = 'drizzle.__drizzle_migrations'::regclass)",
+/// Wait until session `pid` runs a statement starting with `prefix`.
+/// The query must not name the journal table: an idle session whose last
+/// statement did counts as a possible migrator for the Rust runner.
+async fn wait_for_statement(conn: &mut PgConnection, pid: i32, prefix: &str) {
+    let deadline = Instant::now() + Duration::from_mins(1);
+    while !sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+           WHERE pid = $1 AND state = 'active' AND starts_with(query, $2))",
     )
     .bind(pid)
-    .fetch_one(conn)
+    .bind(prefix)
+    .fetch_one(&mut *conn)
     .await
     .unwrap()
+    {
+        assert!(Instant::now() < deadline, "pid {pid} never ran `{prefix}`");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A migrations folder (`<tmp>/src/db/migrations`, as Node reads it from its
+/// cwd) holding exactly `entries` (tag, when, SQL).
+fn custom_migrations(entries: &[(&str, i64, &str)]) -> tempfile::TempDir {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path().join("src/db/migrations");
+    fs::create_dir_all(dir.join("meta")).unwrap();
+    let journal = serde_json::json!({
+        "version": "7",
+        "dialect": "postgresql",
+        "entries": entries.iter().enumerate().map(|(idx, (tag, when, _))| serde_json::json!({
+            "idx": idx, "version": "7", "when": when, "tag": tag, "breakpoints": true
+        })).collect::<Vec<_>>(),
+    });
+    fs::write(dir.join("meta/_journal.json"), journal.to_string()).unwrap();
+    for (tag, _, sql) in entries {
+        fs::write(dir.join(format!("{tag}.sql")), sql).unwrap();
+    }
+    work
+}
+
+async fn pid(conn: &mut PgConnection) -> i32 {
+    sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(conn)
+        .await
+        .unwrap()
 }
 
 /// Wait until some client session other than `except` holds a granted
@@ -600,11 +634,8 @@ async fn node_starting_during_a_rust_migration_waits_and_applies_nothing() {
     let rust_run = tokio::spawn(async move { migrate(&mut rust, &migrations).await });
 
     let mut observer = pg.conn().await;
-    let deadline = Instant::now() + Duration::from_mins(1);
-    while !holds_journal_lock(&mut observer, rust_pid).await {
-        assert!(Instant::now() < deadline, "Rust never locked the journal");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    // Rust runs its first pending statement only with the journal locked.
+    wait_for_statement(&mut observer, rust_pid, "SELECT pg_sleep(3)").await;
     // Node with the full journal, started while Rust holds the lock.
     // Off the runtime thread: the Rust task must keep running meanwhile.
     let mut node_cmd = pg.node_migrate_command(&repo_root());
@@ -627,7 +658,7 @@ async fn node_starting_during_a_rust_migration_waits_and_applies_nothing() {
 }
 
 #[tokio::test]
-async fn rust_refuses_while_a_node_migration_is_in_progress() {
+async fn rust_waits_for_a_node_migration_in_progress_and_applies_nothing() {
     let pg = Pg::start();
     // Node's first migration keeps its transaction, and the DDL locks of its
     // new tables, open for a few seconds before Node inserts any journal row.
@@ -663,17 +694,102 @@ async fn rust_refuses_while_a_node_migration_is_in_progress() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     wait_for_foreign_ddl_lock(&mut conn, &[own_pid]).await;
-    let err = migrate(&mut conn, &migrations).await.unwrap_err();
-    assert!(
-        matches!(err, MigrateError::ConcurrentMigration { .. }),
-        "{err:?}"
-    );
-
-    assert!(node.wait().unwrap().success(), "Node migrate failed");
     let report = migrate(&mut conn, &migrations).await.unwrap();
     assert!(report.applied.is_empty(), "{:?}", report.applied);
+    assert!(node.wait().unwrap().success(), "Node migrate failed");
     assert_each_migration_once(&mut conn, &migrations).await;
     assert_contract_dump(&pg);
+}
+
+#[tokio::test]
+async fn rust_waits_for_a_pure_dml_node_migration_before_its_journal_insert() {
+    let pg = Pg::start();
+    let create = ("0000_table", 1, "CREATE TABLE dml_probe (id int)");
+    let insert = (
+        "0001_rows",
+        2,
+        "INSERT INTO dml_probe VALUES (1);\n--> statement-breakpoint\nSELECT pg_sleep(3);",
+    );
+    pg.node_migrate(custom_migrations(&[create]).path());
+
+    // Node inserts the row, then sleeps before its journal insert: the window
+    // in which it holds no lock on the journal or any DDL lock.
+    let both = custom_migrations(&[create, insert]);
+    let mut node = pg.node_migrate_command(both.path()).spawn().unwrap();
+    let mut conn = pg.conn().await;
+    let own_pid = pid(&mut conn).await;
+    let deadline = Instant::now() + Duration::from_mins(1);
+    while !sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid <> $1
+           AND backend_xid IS NOT NULL AND query LIKE '%pg_sleep(3)%')",
+    )
+    .bind(own_pid)
+    .fetch_one(&mut conn)
+    .await
+    .unwrap()
+    {
+        assert!(Instant::now() < deadline, "Node never reached its sleep");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let migrations = read_migrations(&both.path().join("src/db/migrations")).unwrap();
+    let report = migrate(&mut conn, &migrations).await.unwrap();
+    assert!(report.applied.is_empty(), "{:?}", report.applied);
+    assert!(node.wait().unwrap().success(), "Node migrate failed");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM dml_probe")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+    assert_each_migration_once(&mut conn, &migrations).await;
+}
+
+#[tokio::test]
+async fn sessions_that_may_be_migrating_hold_off_rust_until_the_wait_ends() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    let first = Migration::new("first", 1, "CREATE TABLE first (id int)");
+    let second = Migration::new("second", 2, "CREATE TABLE second (id int)");
+    migrate(&mut conn, std::slice::from_ref(&first))
+        .await
+        .unwrap();
+    let pending = [first, second];
+    let wait = Duration::from_millis(300);
+
+    // An open transaction, and an idle session whose last statement read the
+    // journal (a migrator between its watermark read and its transaction).
+    let mut other = pg.conn().await;
+    let other_pid = pid(&mut other).await;
+    for setup in [
+        "BEGIN; SELECT 1",
+        "COMMIT; SELECT count(*) FROM drizzle.__drizzle_migrations",
+    ] {
+        sqlx::raw_sql(setup).execute(&mut other).await.unwrap();
+        let start = Instant::now();
+        let err = migrate_waiting(&mut conn, &pending, wait)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, MigrateError::ConcurrentMigration { pid } if pid == other_pid),
+            "{setup}: {err:?}"
+        );
+        assert!(start.elapsed() >= wait, "{setup}: gave up early");
+        assert_eq!(journal_rows(&mut conn).await.len(), 1, "{setup}");
+    }
+
+    // Nothing pending: no wait, whatever other sessions do.
+    let report = migrate_waiting(&mut conn, &pending[..1], Duration::ZERO)
+        .await
+        .unwrap();
+    assert!(report.applied.is_empty());
+
+    // An idle connection that did something else, like a serving Node app's
+    // pool, does not hold Rust off.
+    sqlx::raw_sql("SELECT 1").execute(&mut other).await.unwrap();
+    let report = migrate_waiting(&mut conn, &pending, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(report.applied, ["second"]);
 }
 
 #[tokio::test]
