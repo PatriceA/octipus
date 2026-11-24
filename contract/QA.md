@@ -329,3 +329,53 @@ continued and wrote default exit `1`. Later runs used the background runner and
 explicit exit markers. Two exploratory `rg` probes used nonexistent paths;
 recovered by locating and reading `src/db/repositories/note-repository.ts`.
 The npm warning `Unknown env config "store-dir"` did not change recorded exits.
+
+## Item 14 independent QA — 2026-11-24
+
+Verified implementation commit `75f79757` on local `rust-port`, which includes
+the upstream calendar bucket reset from `ad9d3a19`. No GitHub API calls or
+pushes were made. `git ls-remote origin refs/heads/rust-port` exited 0 with
+empty stdout; `git branch -r --list origin/rust-port` also returned no ref.
+
+Commands below ran at the repository root unless marked `conformance/`.
+
+| Exact command | Exit | Actual evidence |
+| --- | --- | --- |
+| `env -u GIT_CONFIG_GLOBAL LC_ALL=C TMPDIR=/tmp npx vitest run --retry=0 src/plugins/packages/host-mail-calendar.isolation.test.ts` (five consecutive runs) | 0, 0, 0, 0, 0 | `Tests 26 passed (26)` in each run; durations 5.07, 4.50, 4.47, 5.62, 4.64 seconds. |
+| `npm run test:reference` (before QA test changes) | 0 | `Test Files 1235 passed \| 20 skipped (1255)`; `Tests 15118 passed \| 236 skipped (15354)`; 427.19 seconds. |
+| `npm run test:reference` (after QA test changes) | 0 | `Test Files 1235 passed \| 20 skipped (1255)`; `Tests 15120 passed \| 236 skipped (15356)`; 409.22 seconds. |
+| `npm run test:reference -- scripts/reference-env.test.ts` | 0 | `Tests 5 passed (5)`; test body 131 ms. |
+| `npm run lint` | 0 | `Checked 1996 files in 275ms. No fixes applied.` |
+| `npm run typecheck` | 0 | `tsc --noEmit`, no diagnostics. |
+| `npm run compare` (`conformance/`) | 0 | All 30 recordings match; `No differences from the baseline`. |
+| `CONFORMANCE_TARGET=rust npm run compare` (`conformance/`) | 0 | All 30 recordings match; `No differences from the baseline`. |
+
+Extended `scripts/reference-env.test.ts` to exercise failing exit codes 1,
+23 and 255. Each case now requires exactly one runner invocation and the
+argument list `['run']`, detecting shell-level retries as well as retry flags.
+Existing cases cover absent optional settings, injected host configuration,
+locale and temporary-directory overrides, and arguments containing spaces.
+Each case uses its own disposable runner and removes its files afterwards.
+The calendar integration suite covers successful events, invalid events,
+cross-user access, protection-level boundaries and the 20-message send limit.
+No new integration suite duplicates those existing checks.
+
+Corrected the stale "delayed retry" description in `AGENT.md`. The shipped
+`test:reference` command and the current command in this document have no retry
+flags; `vitest.config.ts` contains no retry setting. Historical retry records
+above remain historical evidence.
+
+Coverage was not instrumented; no line/branch percentage is claimed. The
+existing 5,000-message TUI benchmark passed in the baseline reference run:
+stream p95 0.49 ms and scroll p95 2.64 ms against a 16 ms frame limit.
+The final reference run also passed: stream p95 0.54 ms, scroll p95 2.14 ms.
+Conformance parity includes existing failing reference assertions; zero diff
+does not mean every assertion in its underlying legacy suites passes.
+
+Non-fatal runner warnings: npm `Unknown env config "store-dir"` and Node
+`ExperimentalWarning: localStorage is not available because --localstorage-file
+was not provided.` Both compare runners cleaned up their disposable Postgres
+containers; `docker ps -a --filter name=octipus-conformance --format
+"{{.Names}}"` exited 0 with empty stdout. No unrelated container was changed.
+Logs and exit markers are local, ignored `.git/qa-item14-*.log` and
+`.git/qa-item14-*.exit` files. Generated `conformance/runs/` remains ignored.

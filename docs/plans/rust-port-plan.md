@@ -640,3 +640,26 @@ work. Phase 2+ endpoints need scenarios before they move native.
 
 Next: Phase 2 per section 5, with each endpoint moved native only after its
 scenario coverage exists and its compare is zero-diff.
+
+## Item 14 independent QA handoff — 2026-11-24
+
+Verified `75f79757` on `rust-port`: five consecutive calendar isolation runs
+with `--retry=0` exited 0 (26 tests each). The reference suite without retries
+exited 0 before QA changes (15118 passed, 236 skipped). Extended
+`scripts/reference-env.test.ts` with failure exit boundaries 1/23/255 and
+single-invocation assertions, and corrected the stale retry description in
+`AGENT.md`. Focused tests exit 0 (5 passed); lint and typecheck exit 0. The full
+reference suite after these changes exits 0: 15120 passed, 236 skipped,
+409.22 seconds. Exact commands and warning details are in `contract/QA.md`.
+
+Fresh Node and Rust-front compares each exit 0: all 30 recordings match the
+committed baseline. Proxy ownership and normalization are unchanged; contract
+traffic remains 100% proxied to Node. Existing failing assertions in the
+conformance baseline remain visible and identical. Both disposable Postgres
+containers were removed by the runner, with no unrelated container changes.
+
+No push was made. Both local remote-tracking lookup and live
+`git ls-remote origin refs/heads/rust-port` returned no `rust-port` ref.
+Item 14 acceptance checks pass; calendar retry workaround is retired. The
+separately tracked notes-ordering and migration-lock work remains pending;
+D1–D5 remain accepted, D6 remains open and out of scope.

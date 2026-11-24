@@ -59,9 +59,14 @@ describe.skipIf(process.platform === 'win32')('root reference-suite environment'
     });
   });
 
-  it('propagates a failing runner exit status', () => {
-    const result = runReference({ REFERENCE_TEST_EXIT: '23' });
+  it.each([1, 23, 255])('propagates runner exit %i without retrying', (exitCode) => {
+    const result = runReference({ REFERENCE_TEST_EXIT: String(exitCode) });
     expect(result.error).toBeUndefined();
-    expect(result.status).toBe(23);
+    expect(result.status).toBe(exitCode);
+    // Each executable invocation emits one JSON line, including on failure.
+    // A shell-level retry would preserve the exit code but emit extra lines.
+    const executions = result.stdout.trim().split('\n');
+    expect(executions).toHaveLength(1);
+    expect(JSON.parse(executions[0])).toMatchObject({ args: ['run'] });
   });
 });

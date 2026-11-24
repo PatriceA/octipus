@@ -112,7 +112,7 @@ AGENT.md          canonical contributor guidance for coding agents
 | Type check       | `npm run typecheck`              |
 | Lint             | `npm run lint` (fix: `npm run lint:fix`) |
 | Unit tests       | `npm run test` (Vitest; `-- --coverage` for the ratchet) |
-| Unit tests, pinned env | `npm run test:reference` (POSIX; locale, git/gh config, short TMPDIR, delayed retry; see `contract/QA.md`) |
+| Unit tests, pinned env | `npm run test:reference` (POSIX; locale, git/gh config, short TMPDIR, no retries; see `contract/QA.md`) |
 | TUI tests        | `npm run test:tui`               |
 | Integration      | `npm run test:integration` (Docker Postgres) |
 | E2E (API/WS)     | `npm run test:e2e`               |
