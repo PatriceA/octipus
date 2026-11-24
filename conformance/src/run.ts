@@ -106,33 +106,43 @@ async function settle(db: Database, ctx: NormalizeContext, provider: FakeProvide
   return last;
 }
 
-export async function record(outDir: string): Promise<{ failedScenarios: string[] }> {
-  const work = join(tmpdir(), `octipus-conformance-${target}`);
+export interface Stack {
+  work: string;
+  provider: FakeProvider;
+  db: Database;
+  backend: Backend;
+  port: number;
+  /** Stop the backend, the provider and the database; remove the work dir unless CONFORMANCE_KEEP is set. */
+  cleanup(): Promise<void>;
+}
+
+/**
+ * Start the backend under test (`target`) against a throwaway Postgres and the fake provider, with the fixed,
+ * workstation-independent environment every recording uses. Shared by `record` and the full-stack web E2E
+ * runner (`fullstack.ts`). `extraEnv` is merged last.
+ */
+export async function startStack(label: string, extraEnv: Record<string, string> = {}): Promise<Stack> {
+  const work = join(tmpdir(), `octipus-${label}-${target}`);
   rmSync(work, { recursive: true, force: true });
   for (const d of ['home', 'workspace', 'data', 'documents', 'bin']) mkdirSync(join(work, d), { recursive: true });
   // PATH holds node and the system dirs only: agent CLIs installed for the user (claude, codex, …) would
   // otherwise be detected by the backend and make the recording depend on the workstation.
   symlinkSync(process.execPath, join(work, 'bin', 'node'));
   writeFileSync(join(work, 'empty.env'), '');
-  rmSync(outDir, { recursive: true, force: true });
-  mkdirSync(outDir, { recursive: true });
 
   // A run killed before its cleanup (SIGKILL, crash in startup) leaves its labelled database behind.
   removeStrayContainers();
   const provider = await startFakeProvider(loadScript('default'));
-  const db = await startDatabase(`octipus-conformance-${target}-${process.pid}`);
+  let db: Database | undefined;
   let backend: Backend | undefined;
   const cleanup = async () => {
     await backend?.stop();
     await provider.close();
-    db.stop();
+    db?.stop();
     if (!process.env.CONFORMANCE_KEEP) rmSync(work, { recursive: true, force: true });
   };
-  const onSignal = () => { void cleanup().finally(() => process.exit(130)); };
-  process.once('SIGINT', onSignal);
-  process.once('SIGTERM', onSignal);
-
   try {
+    db = await startDatabase(`octipus-${label}-${target}-${process.pid}`);
     const port = await freePort();
     const env: Record<string, string> = {
       PATH: `${join(work, 'bin')}:/usr/local/bin:/usr/bin:/bin`,
@@ -162,9 +172,29 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
       OLLAMA_URL: provider.url,
       LITELLM_URL: `${provider.url}/v1`,
       LITELLM_PROXY_URL: `${provider.url}/v1`,
+      ...extraEnv,
     };
     mkdirSync(join(HERE, 'runs'), { recursive: true });
-    backend = await startBackend(env, join(HERE, 'runs', `backend-${target}.log`), port);
+    backend = await startBackend(env, join(HERE, 'runs', `backend-${label === 'conformance' ? '' : `${label}-`}${target}.log`), port);
+    return { work, provider, db, backend, port, cleanup };
+  } catch (err) {
+    await cleanup();
+    throw err;
+  }
+}
+
+export async function record(outDir: string): Promise<{ failedScenarios: string[] }> {
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+
+  let stack: Stack | undefined;
+  const onSignal = () => { void stack?.cleanup().finally(() => process.exit(130)); };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  try {
+    stack = await startStack('conformance');
+    const { work, provider, db, backend, port } = stack;
     const replace = runReplacements({ work, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
 
     let previous = await settle(db, { replace }, provider, undefined, 6000);
@@ -228,7 +258,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
-    await cleanup();
+    await stack?.cleanup();
   }
 }
 

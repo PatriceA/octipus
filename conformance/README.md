@@ -23,6 +23,7 @@ Run from `conformance/` after `npm install` here and in the repository root
 | `npm run record [-- dir]` | Record the target into `runs/<target>/` (or `dir`). |
 | `npm run compare [-- dir]` | Record the target into `runs/<target>/` (or use an existing `dir`) and diff it against `baseline/`. Exit 1 on any difference. |
 | `npm run coverage` | Coverage of `contract/*.json` by the baseline; writes `coverage.json`. |
+| `npm run fullstack [-- args]` | Full-stack web E2E: the `tests/web` specs without API stubs against a real backend (`BACKEND=node\|rust`); `-- --drift` writes `stub-drift.md`. See below. |
 
 A full recording takes about two minutes. `runs/` (recordings, backend logs) is
 git-ignored; `baseline/` and `coverage.json` are committed.
@@ -220,3 +221,182 @@ fails when it is stale and when the router does not serve a registered route
 natively. Regenerate with
 `UPDATE_NATIVE_ROUTES=1 cargo test -p octipus-api --test native_registry`.
 `CONFORMANCE_NATIVE_ROUTES=<file>` points the gate at another registry.
+
+## Full-stack web E2E (plan §6 layer 2)
+
+`npm run fullstack` (from `conformance/`, `BACKEND=node` default or
+`BACKEND=rust`) runs the existing `tests/web` Playwright specs with no API
+stubs against a real backend:
+
+1. `startStack` (`src/run.ts`, shared with `record`) starts a throwaway
+   Postgres, the fake provider and the backend with the recording
+   environment. `BACKEND=rust` builds the release front and runs
+   `scripts/start-rust-front.sh` (front + Node), exactly as
+   `CONFORMANCE_TARGET=rust`.
+2. `src/fullstack.ts` registers a real user (`fullstack_user`, the first
+   account on the fresh database) and starts `playwright test` from the
+   repository root with `E2E_FULLSTACK_API_PORT`, `E2E_FULLSTACK_TOKEN` and
+   `E2E_FULLSTACK_USER`. Extra arguments are passed to Playwright
+   (`npm run fullstack -- --workers=12 --reporter=dot`).
+3. With `E2E_FULLSTACK_API_PORT` set, `playwright.config.ts` defines only the
+   `fullstack` project. Its web server builds the unchanged `web/` into
+   `web/dist-test-fullstack` with `NEXT_PUBLIC_API_PORT` set to the backend
+   port (the bundle opens its WebSockets there) and serves it with
+   `web/serve.mjs` on `127.0.0.1:3018` (`E2E_FULLSTACK_WEB_PORT`), proxying
+   `/api`, `/a` and `/__artifacts__` to the backend. Both backends use the
+   same topology.
+4. `tests/web/fixtures/auth.ts` seeds the real token and user, skips the
+   default stubs and makes every `page.route`/`context.route`/
+   `routeWebSocket` call on a backend URL (`/api/`, `/gateway`, `/a/`,
+   `__artifacts__`) a no-op, for the `authenticatedPage`,
+   `unauthenticatedPage`, `contextWithStorage` and `page` fixtures. Stubs of
+   other origins keep working. Without the variables the stubbed `chromium`
+   project is unchanged.
+5. The stack, Playwright and its web server are stopped on exit and on
+   SIGINT/SIGTERM; the database container carries the usual
+   `octipus-conformance=1` label.
+
+Exit code = Playwright's. The run takes about a minute plus the web build.
+
+### Excluded specs and tests
+
+`fullstack-excluded.json` lists what the `fullstack` project does not run:
+`specs` (whole files, `testIgnore`) and `tests` (single tests of otherwise
+passing files, `grepInvert` on `<file> <describe…> <title>`). The list was
+derived from a Node run of every spec without stubs (663 tests: 123 passed,
+11 skipped, 529 failed); every failure was a UI assertion on data, statuses
+or socket events the spec's own stubs serve, or a timeout waiting for them,
+none a backend error. Five more tests that passed in that run but failed in
+the next one depend on test order (reason E below). Those
+specs stay in the stubbed project, which runs them all.
+
+Reasons:
+
+- **A**: asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it.
+- **B**: asserts the default fixture data of tests/web/fixtures/api-stubs.ts (sessions, models, experts, …) that a fresh seeded database does not hold.
+- **C**: drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit.
+- **D**: never reaches the backend: renders a src/ helper on routed external origins with the base Playwright test; no full-stack signal.
+- **E**: order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state.
+- **F**: simulates auth server answers (TOTP, passkey, setup) through /api stubs; the fresh stack has no such account state.
+
+| Spec | Excluded | Reason |
+|---|---|---|
+| `accessibility.spec.ts` | 1 test | A |
+| `accounts.spec.ts` | whole spec | A |
+| `administration.spec.ts` | 1 test | A |
+| `agent-pulse.spec.ts` | 2 tests | A |
+| `agent-timeline.spec.ts` | 1 test | A |
+| `artifact-entry.spec.ts` | whole spec | D |
+| `auth-totp.spec.ts` | 1 test | A |
+| `business.spec.ts` | 4 tests | A |
+| `button-contrast.spec.ts` | whole spec | A |
+| `calendar.spec.ts` | whole spec | A |
+| `chat-delivery.spec.ts` | whole spec | C |
+| `chat-file-links.spec.ts` | whole spec | A |
+| `chat-scroll.spec.ts` | whole spec | C |
+| `chat-selection.spec.ts` | whole spec | A |
+| `chat-streaming.spec.ts` | whole spec | C |
+| `chat-turn-media.spec.ts` | 2 tests | C |
+| `chat.spec.ts` | whole spec | C |
+| `cocoindex.spec.ts` | 5 tests | A |
+| `companion-appearance.spec.ts` | whole spec | C |
+| `companion-chat.spec.ts` | whole spec | C |
+| `companion-presence.spec.ts` | 4 tests | C |
+| `companion-supervision.spec.ts` | whole spec | A |
+| `companion.spec.ts` | whole spec | C |
+| `consolidation.spec.ts` | 3 tests | A |
+| `context-inspector.spec.ts` | whole spec | A |
+| `dashboard-digest.spec.ts` | whole spec | A |
+| `distill-nudge.spec.ts` | whole spec | C |
+| `email-compose.spec.ts` | whole spec | A |
+| `email-imap.spec.ts` | whole spec | A |
+| `email.spec.ts` | whole spec | A |
+| `errors.spec.ts` | 1 test | A |
+| `execution-environments.spec.ts` | whole spec | A |
+| `gateway.spec.ts` | whole spec | C |
+| `group-channels.spec.ts` | whole spec | A |
+| `guests.spec.ts` | 3 tests | A |
+| `heartbeat-settings.spec.ts` | whole spec | A |
+| `hook-project.spec.ts` | whole spec | A |
+| `identity.spec.ts` | whole spec | C |
+| `inline-ui-focus-guard.spec.ts` | whole spec | C |
+| `inline-ui-frames.spec.ts` | whole spec | D |
+| `inline-ui-saved.spec.ts` | whole spec | D |
+| `inline-ui-view.spec.ts` | whole spec | C |
+| `inline-ui.spec.ts` | whole spec | C |
+| `knowledge.spec.ts` | 1 test | B |
+| `learning.spec.ts` | whole spec | A |
+| `llama-monitor-failures.spec.ts` | whole spec | A |
+| `llama-monitor.spec.ts` | whole spec | A |
+| `login-contrast.spec.ts` | whole spec | F |
+| `mail-calendar.spec.ts` | whole spec | A |
+| `mcp-edit.spec.ts` | whole spec | A |
+| `mcp-exposure.spec.ts` | whole spec | A |
+| `mcp-permissions.spec.ts` | whole spec | A |
+| `mcp.spec.ts` | 2 tests | B |
+| `media-lanes.spec.ts` | whole spec | A |
+| `mission-control.spec.ts` | whole spec | A |
+| `models.spec.ts` | 8 tests | A |
+| `my-models.spec.ts` | 1 test | A |
+| `note-todos.spec.ts` | whole spec | C |
+| `notes-crud.spec.ts` | whole spec | A |
+| `notes-daily.spec.ts` | whole spec | A |
+| `notes-images.spec.ts` | whole spec | B |
+| `notes-live-preview.spec.ts` | 2 tests | A |
+| `notes-notepad.spec.ts` | 10 tests | A, E |
+| `notification-settings.spec.ts` | whole spec | A |
+| `notifications.spec.ts` | 4 tests | A |
+| `onboarding.spec.ts` | whole spec | A |
+| `permission-sync.spec.ts` | whole spec | C |
+| `pipeline-loops.spec.ts` | whole spec | A |
+| `pipeline-permissions.spec.ts` | whole spec | A |
+| `pipeline-status.spec.ts` | whole spec | C |
+| `plugin-data-access.spec.ts` | whole spec | A |
+| `plugin-guided-setup.spec.ts` | whole spec | A |
+| `plugin-marketplace.spec.ts` | whole spec | A |
+| `plugin-packages.spec.ts` | whole spec | A |
+| `plugin-pages.spec.ts` | whole spec | A |
+| `project-desk.spec.ts` | 7 tests | C, E |
+| `qa-september.spec.ts` | 4 tests | A |
+| `reader-plugin.spec.ts` | whole spec | A |
+| `recall.spec.ts` | whole spec | A |
+| `release-reconcile.spec.ts` | whole spec | A |
+| `research-plugin.spec.ts` | whole spec | A |
+| `roster.spec.ts` | 2 tests | A |
+| `run-detail.spec.ts` | whole spec | A |
+| `secrets.spec.ts` | 8 tests | A |
+| `session-model-controls.spec.ts` | whole spec | A |
+| `session-usage.spec.ts` | whole spec | C |
+| `settings.spec.ts` | 5 tests | A |
+| `skill-exchange.spec.ts` | whole spec | A |
+| `skill-proposals.spec.ts` | whole spec | A |
+| `skill-usage.spec.ts` | whole spec | A |
+| `skills-management.spec.ts` | whole spec | A |
+| `skills.spec.ts` | 1 test | A |
+| `slash-commands.spec.ts` | whole spec | A |
+| `smoke.spec.ts` | 1 test | B |
+| `space-bridge.spec.ts` | whole spec | A |
+| `space-funding.spec.ts` | 3 tests | A |
+| `spaces.spec.ts` | 9 tests | C |
+| `spend-budgets.spec.ts` | 10 tests | C |
+| `swarm-tree.spec.ts` | 4 tests | C |
+| `tasks-board.spec.ts` | 18 tests | A, E |
+| `tasks-crud.spec.ts` | whole spec | A |
+| `today.spec.ts` | 11 tests | C, E |
+| `todos.spec.ts` | 16 tests | C |
+| `triggers.spec.ts` | whole spec | A |
+| `voice-conversation.spec.ts` | whole spec | C |
+| `voice-page.spec.ts` | whole spec | A |
+| `work-flow.spec.ts` | whole spec | C |
+| `work-plan.spec.ts` | whole spec | A |
+
+Totals: 75 whole specs and 155 tests in 33 further specs excluded; the `fullstack` project runs 102 tests in 42 spec files.
+
+### Stub drift
+
+`BACKEND=node npm run fullstack -- --drift` replaces the Playwright run with
+`src/stub-drift.ts`: every GET stub of `tests/web/fixtures/api-stubs.ts` is
+compared with the backend's real answer on the fresh stack (status, then JSON
+shape) and checked against `contract/openapi.json`. The result is committed in
+[stub-drift.md](stub-drift.md). It is a report: `web/` and the stubs are not
+changed by this harness.

@@ -769,3 +769,56 @@ Proxy table unchanged: contract traffic is 100 % proxied to Node. The
 normalisation rules and coverage (`conformance/coverage.json`) are unchanged.
 The notes-ordering upstream flake (`d0a7d185`) is closed by #590. D1–D5
 remain accepted; D6 remains open and is raised as its own decision item.
+
+## Full-stack web E2E handoff (plan §6 layer 2) — 2026-11-25
+
+The `fullstack` Playwright project exists and passes against Node and through
+the Rust front. `npm run fullstack` in `conformance/` (`BACKEND=node|rust`)
+starts the recording stack (`startStack`, factored out of `record` in
+`conformance/src/run.ts`: throwaway Postgres, fake provider, fixed
+environment; `rust` = front + Node), registers a real user, and runs
+`playwright test` with the fullstack variables. `playwright.config.ts` then
+defines only the `fullstack` project, built from the unchanged `web/` and
+served by `web/serve.mjs`. `tests/web/fixtures/auth.ts` disables every stub
+on a backend URL (`/api/`, `/gateway`, `/a/`, `__artifacts__`); the stubbed
+`chromium` project is unchanged when the variables are absent.
+
+Exclusions are in `conformance/fullstack-excluded.json` with reasons in
+`conformance/README.md` (75 whole specs, 155 tests in 33 further specs). They
+were derived from a Node run of all 663 tests without stubs: 123 passed,
+11 skipped, 529 failed. All failures were assertions on stub-served data or
+socket events, or waits for them, not backend errors. Five more tests
+depend on test order and are excluded for that reason. The project runs
+102 tests in 42 spec files.
+
+Stub drift (`npm run fullstack -- --drift`, report in
+`conformance/stub-drift.md`, Node): 59 GET stub routes, 28 match, 14 drift,
+17 not checkable. Drifted: five stubs serve routes the contract lacks
+(`/api/experts`, `/api/evaluations`, `/api/eval`, `/api/profiles`,
+`/api/permissions`), others send fields the API does not
+(`settings.theme/topicMap`, `models[].topic`, `modules[].caseEntities/docs`,
+`templates[].stageCount`, pipelines `runs`, vault `entries`, knowledge
+readiness `checks`) or answer 200 where the fresh API answers 409
+(`/api/knowledge/stats`) or 422 (`/api/swarm/nodes` without its query). The
+drift is reported only; `web/` and the stubs are unchanged.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `BACKEND=node npm run fullstack -- --reporter=dot --workers=12` (3 runs after the exclusions) | 0 | 102 passed each |
+| `BACKEND=rust npm run fullstack -- --reporter=dot --workers=12` (3 runs) | 0 | 102 passed each; front log has only boot-time `Connection refused` warnings |
+| `BACKEND=node npm run fullstack -- --drift` | 0 | `stub-drift.md: 14 drifted of 59` |
+| `LANG=C.UTF-8 LC_ALL=C.UTF-8 npx playwright test` (stubbed project, root) | 0 | 652 passed, 11 skipped |
+| `npm run compare` / `CONFORMANCE_TARGET=rust npm run compare` (after the `startStack` refactor) | 0 / 0 | "No differences from the baseline" |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (`conformance/`) | 0 | 109 tests pass; coverage unchanged, native groups: none |
+| `cargo fmt --check` / `clippy -D warnings` / `cargo test` / `cargo deny check` (`rust/`) | 0 | 112 passed, 0 failed |
+
+Deviation (pre-existing, not from this item): the stubbed
+`calendar.spec.ts:508` fails under the host's German locale. The test builds
+the weekday button name with Node's locale, while the browser renders
+English. It passes under `C.UTF-8`, and also fails on the unchanged tree.
+Tracked as a separate plan item.
+
+Proxy table unchanged (contract traffic 100 % proxied); no baseline,
+normalisation or coverage change. Every container created was removed;
+`octipus-arena-*` untouched. `web/` needed `npm ci` in this clone (no tracked
+file changed). D1–D7 unchanged.

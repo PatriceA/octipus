@@ -1,0 +1,303 @@
+{
+ "_comment": "Full-stack web E2E exclusions (plan §6 layer 2), derived from Node full-stack runs; reasons summarised in conformance/README.md. specs: whole spec file -> reason; tests: spec file -> {test title path (describe titles + title) -> reason}.",
+ "specs": {
+  "accounts.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "artifact-entry.spec.ts": "never reaches the backend: renders a src/ helper on routed external origins with the base Playwright test; no full-stack signal",
+  "button-contrast.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "calendar.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "chat-delivery.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "chat-file-links.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "chat-scroll.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "chat-selection.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "chat-streaming.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "chat.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "companion-appearance.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "companion-chat.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "companion-supervision.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "companion.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "context-inspector.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "dashboard-digest.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "distill-nudge.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "email-compose.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "email-imap.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "email.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "execution-environments.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "gateway.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "group-channels.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "heartbeat-settings.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "hook-project.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "identity.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "inline-ui-focus-guard.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "inline-ui-frames.spec.ts": "never reaches the backend: renders a src/ helper on routed external origins with the base Playwright test; no full-stack signal",
+  "inline-ui-saved.spec.ts": "never reaches the backend: renders a src/ helper on routed external origins with the base Playwright test; no full-stack signal",
+  "inline-ui-view.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "inline-ui.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "learning.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "llama-monitor-failures.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "llama-monitor.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "login-contrast.spec.ts": "simulates auth server answers (TOTP, passkey, setup) through /api stubs; the fresh stack has no such account state",
+  "mail-calendar.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "mcp-edit.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "mcp-exposure.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "mcp-permissions.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "media-lanes.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "mission-control.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "note-todos.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "notes-crud.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "notes-daily.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "notes-images.spec.ts": "asserts the default fixture data of tests/web/fixtures/api-stubs.ts (sessions, models, experts, …) that a fresh seeded database does not hold",
+  "notification-settings.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "onboarding.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "permission-sync.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "pipeline-loops.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "pipeline-permissions.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "pipeline-status.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "plugin-data-access.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "plugin-guided-setup.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "plugin-marketplace.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "plugin-packages.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "plugin-pages.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "reader-plugin.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "recall.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "release-reconcile.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "research-plugin.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "run-detail.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "session-model-controls.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "session-usage.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "skill-exchange.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "skill-proposals.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "skill-usage.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "skills-management.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "slash-commands.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "space-bridge.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "tasks-crud.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "triggers.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "voice-conversation.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "voice-page.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "work-flow.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "work-plan.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+ },
+ "tests": {
+  "accessibility.spec.ts": {
+   "accessibility to-dos list and detail panel have no serious or critical axe violations": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "administration.spec.ts": {
+   "non-admins have no Administration entry and cannot open its workspace": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "agent-pulse.spec.ts": {
+   "session header omits the repetitive spawned-agent strip": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "the sidebar shows runs working now and approvals waiting on Mission control": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "agent-timeline.spec.ts": {
+   "agent timeline agent detail loads every durable event page and distinguishes turns from tool calls": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "auth-totp.spec.ts": {
+   "TOTP sign-in a foreign returnTo is not sent, and sign-in lands on /": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "business.spec.ts": {
+   "cases, contacts and records a case shows what is linked to it and adds a follow-up": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "cases, contacts and records a refused record lists every problem": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "cases, contacts and records switching rows shows the clicked record, never the previous draft": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "public form renders without sign-in and sends the answers": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "chat-turn-media.spec.ts": {
+   "a live answer's media plays, and matches its persisted copy": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "an answer's stored media shows under it after a reload": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit"
+  },
+  "cocoindex.spec.ts": {
+   "Windows guide leads to a manual stdio config with intact Windows paths": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a malformed status answer shows an error on the card, not a crashed Knowledge page": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "non-admin sees the optional code index without installation controls or status requests": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "setup failure is actionable and never shown as connected": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "the optional code index on the Knowledge page installs, reports progress, and removes": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "companion-presence.spec.ts": {
+   "presence settings ask for permission, send a test, and remember choices": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "settings keep a static status thumbnail without recurring icon updates": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "the conversation on screen does not notify; another one does": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "while away: notifies, updates the tab icon, counts unseen moments, and a click opens the conversation": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit"
+  },
+  "consolidation.spec.ts": {
+   "failed refresh keeps the snapshot but marks its live state unconfirmed": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "project discovery keeps partial results and exposes a retry": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "unavailable workspace status is not displayed as zero or idle; retry recovers": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "errors.spec.ts": {
+   "error handling 503 on KB shows readiness banner": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "guests.spec.ts": {
+   "guest invites and access an owner invites a guest to chosen rooms and folders, and edits a guest's access": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "registration modes closed: no register tab, even from the register link": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "registration modes invite_only without an invite: \"invite required\", no form": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "knowledge.spec.ts": {
+   "knowledge page readiness banner appears when /ready returns 503": "asserts the default fixture data of tests/web/fixtures/api-stubs.ts (sessions, models, experts, …) that a fresh seeded database does not hold"
+  },
+  "mcp.spec.ts": {
+   "mcp page circuit open state shows a warning badge": "asserts the default fixture data of tests/web/fixtures/api-stubs.ts (sessions, models, experts, …) that a fresh seeded database does not hold",
+   "mcp page server list renders": "asserts the default fixture data of tests/web/fixtures/api-stubs.ts (sessions, models, experts, …) that a fresh seeded database does not hold"
+  },
+  "models.spec.ts": {
+   "CLI status custom models save on blur instead of on every keystroke": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "models page Antigravity uses the CLI account catalog and accepts max effort without native permission controls": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "models page CLI settings save shared permissions and API-key inheritance without dropping hidden metadata": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "models page Claude Code (Moonshot Kimi) uses its CLI catalog instead of an unrelated provider catalog": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "models page Claude Code (z.ai GLM) uses its CLI catalog instead of an unrelated provider catalog": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "models page Grok Build offers only the CLI account catalog and saves the selected vendor model": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "models page a topics response with no topics array does not take down the page": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "models page models page renders the model list": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "my-models.spec.ts": {
+   "my models add a model, bind lanes, replace its key and delete it": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "notes-live-preview.spec.ts": {
+   "a link typed across a line break with the keyboard stays the text typed": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a note of 5,000 lines opens and keeps up with typing": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "notes-notepad.spec.ts": {
+   "Today opens the day’s note by the user’s own date, T does too, and a captured line goes into it": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a click on a [[link]] opens the note, and a link to a moved note’s old slug still finds it; back and forward follow": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a commenter in a space sees a note’s tasks as boxes they cannot tick": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a first line with a slash names the note, never a folder; Enter ends the wait for the first line": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a held key or one pressed with a menu or dialog open is not a shortcut": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a note moves by \"Move to…\" or by dragging it onto a folder, keeping its name": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a note opens straight into its editor, and its tasks tick the text from the editor and the reading view": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a space note’s boxes cannot be ticked in the reading view before its live text has arrived": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "the list is Recent first with a line of each note; A–Z sorts by title; daily notes come newest day first": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "N starts a new note with the caret in the text, / searches, and Escape lets go of the text": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state"
+  },
+  "notifications.spec.ts": {
+   "notifications inbox \"all\" reveals read rows; marking one read removes it from unread": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "notifications inbox a 200 that says success:false is surfaced, not swallowed": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "notifications inbox mark all read empties the unread view": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "notifications inbox shows unread by default, with links to what happened": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "project-desk.spec.ts": {
+   "Companion message uses its saved session and shared gateway": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "dark desk keeps session states and plan information readable": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "desk shows state, evidence and plan changes without percentages; drafts survive selection/filtering": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "idea save failure preserves draft and reports the error": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "long evolving plans keep the inspector compact and retain the full-plan link": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "mobile session inspector traps focus and closes back to the selected session": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "workspace banner follows the saved companion appearance after a change": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state"
+  },
+  "qa-september.spec.ts": {
+   "Secrets hides unused setup while keeping configured providers accessible": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "Tools links to the sole MCP permission editor": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "mounted skills expose role assignment without editing source files": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "mounted skills reload only on click and retain the list on reload failure": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "roster.spec.ts": {
+   "an enabled personal heartbeat reports the server pause clearly": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "the roster reports heartbeat status and directs configuration to Settings": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "secrets.spec.ts": {
+   "Appwrite setup uses key authentication, public project context and validates before saving": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "Login API form configures JSON sign-in, CSRF and automatic token refresh without credential fields": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "Login stores a username/password for a domain, edits without revealing credentials and configures Basic API use": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a stored API token can be connected without re-entering or exposing its value": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "ordinary owners can inspect and save Proxmox certificate trust on an existing approved API entry": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "saving a new token offers the API setup step immediately": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "trusting a device certificate requires inspection and consent, and changing origin clears it": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "two-entry authentication header configuration saves named references rather than secret values": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "settings.spec.ts": {
+   "CLI tools can be discovered, approved, reloaded, removed and added by path": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "CLI tools offer existing kubeconfig selection and removal without exposing credentials": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "automatic recovery is a persistent personal setting": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "root and child swarm budgets have distinct labels and root tokens save to the correct key": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "settings page boolean toggle saves the flipped value": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "skills.spec.ts": {
+   "skills pages a patch proposal shows its old → new passage": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "smoke.spec.ts": {
+   "smoke — page load + nav nav link: knowledge": "asserts the default fixture data of tests/web/fixtures/api-stubs.ts (sessions, models, experts, …) that a fresh seeded database does not hold"
+  },
+  "space-funding.spec.ts": {
+   "My work lists my open tasks grouped by space": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a member sees funding and their share of the budget read-only": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "an owner sponsors the space, picks a sponsor model and sets a budget": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+  },
+  "spaces.spec.ts": {
+   "a removed member is switched back to the default workspace and told why": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "picker lists my workspaces and shared spaces with role badges, and creates a space": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "role-aware pages a commenter comments on tasks but does not edit them": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "role-aware pages a viewer reads notes without an editor and sees the board without create, drag or comments": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "role-aware pages an archived space shows the banner and is read-only, even for its owner": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "space settings a member who is not an owner sees no owner controls": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "space settings an owner creates an invite link, copies and revokes it, and manages members": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "with a space selected (§5.4) a space chat sends in the space and reads its running agent by session": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "with a space selected (§5.4) personal-only pages still work, and every call carries the space": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit"
+  },
+  "spend-budgets.spec.ts": {
+   "admin: spend budgets another user with no budgets reads as uncapped": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "admin: spend budgets pick a user, add, edit, resume and delete a budget": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "chat: a turn refused by a spend budget names the budget, limit, spend and reset time": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "chat: a turn refused by a spend budget the refusal card survives a reload (persisted metadata.limit)": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "user: banner and budgets card a role pause names the role and can be dismissed for the session": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "user: banner and budgets card a user-scope pause: \"Agents are paused\", not dismissible": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "user: banner and budgets card a warned budget shows a softer banner, dismissible for the session": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "user: banner and budgets card a workspace pause: dismissible for another workspace, not for the current one": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "user: banner and budgets card budget notifications render with a label, the spend line and a link to the card": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "user: banner and budgets card the dashboard budgets card lists spend vs limit, state and reset": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit"
+  },
+  "swarm-tree.spec.ts": {
+   "a live failed completion shows error without reload": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "a live tool_error completion shows error without reload": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "root tree displays the recorded configured pool instead of a fixed 200000": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "swarm tree cancel button hits the cancel endpoint": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit"
+  },
+  "tasks-board.spec.ts": {
+   "tasks — structure, list and board a to-do blocked by another says so on its row": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — structure, list and board the board has a column per status with category lanes, and moves cards between columns": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — structure, list and board the list folds sub-tasks into their phase as steps; lists in the rail count open to-dos": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) a live claim shows who is working it; a stale one says it lapsed; release frees it after a confirm": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) a member can revoke a saved role heartbeat while server checks are paused": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) a notes save that overlaps an add's re-read still ends with the new task on the page": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) a poll that lands while an edit is in flight does not undo it": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) a role agent can be set to work each task through a pipeline": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) a role filter whose last task moves away stays visible, marked \"(no tasks)\"": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) comments load when opened, say older ones are hidden, and post as you": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) heartbeat Settings toggles a role agent and flags the missing board permission": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) leases are judged on the server clock, not the browser clock": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) rows show an agent assignee quietly; the board's filter narrows by assignee": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) the assignee editor follows outside changes, and focuses the name field for a person": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) the board counts sub-task progress over every task, not just the filtered ones": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) the detail panel sets, changes and clears the assignee": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) the panel says it spans workspaces, and says so when the server heartbeat is off": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "tasks — work board (assignees, claims, comments, role agents) the task board reports role heartbeats and links to Settings without configuration controls": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state"
+  },
+  "today.spec.ts": {
+   "Today a line jotted below the note goes into it; a to-do made from a line of it is one for today": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today a row opens the detail panel in place": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today after midnight the page writes into the new day's note, never yesterday's": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today an archived note for today stays archived until the user restores it or starts a fresh one": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today archiving today's note then typing does not bring the archived one back": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today capture adds to My Day; ticking one off moves it to Done today; yesterday's picks are offered again": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today is in the sidebar near the top, and shows overdue, due today and My Day once each": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today today's events from the connected calendars, and what shows without one": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today today's note is not made by opening the page; the first keystroke makes it, with what was typed": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today without a connected calendar it says so and links to connecting one": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state",
+   "Today at phone width the page is one column: to-dos, then the calendar, then the note; nothing scrolls sideways": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state"
+  },
+  "todos.spec.ts": {
+   "to-dos Alt+Up and Alt+Down move a to-do from the keyboard; its row reads its due date and state": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos Escape while typing does not close the detail panel; the next Escape does": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos My Day suggests to-dos and adds one with +": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos Q adds a to-do from any page, and so does the Ctrl+K menu": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos a list is made empty, renamed and deleted with an undo, all on the server": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos at phone width the lists are a drawer and the detail panel is the whole screen": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos capture shows what it understood and adds it to the list it was typed in": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos deleted to-dos are in Archived and can be restored": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos drag reorders within a list and moves onto a list in the rail": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos due to-dos show on the calendar and can be ticked off there": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos keyboard: arrows move, Space completes with an undo, Enter opens, Escape closes, N captures": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos search finds to-dos across lists by title and notes": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos the browser reports its zone, and Settings sets one that devices then leave alone": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos the detail panel sets My Day, due date and time, reminder, repeat, steps and priority": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos the list refetches when the gateway says a to-do changed": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "to-dos the rail counts open to-dos per list, and its views hold what they say": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit"
+  }
+ }
+}

@@ -32,6 +32,33 @@ export const STUB_USER = {
 
 const MASTER_KEY = process.env.MASTER_KEY || null;
 
+/**
+ * Full-stack mode (Playwright project `fullstack`, started by
+ * `conformance/src/fullstack.ts`): a real backend with the conformance fake
+ * provider answers every call. The token and user come from a real
+ * registration; no `/api/**` route or `/gateway` socket is stubbed — the
+ * fixture defaults are skipped and spec-level stubs on those URLs become no-ops.
+ */
+export const FULLSTACK = process.env.E2E_FULLSTACK_TOKEN
+  ? { token: process.env.E2E_FULLSTACK_TOKEN, user: JSON.parse(process.env.E2E_FULLSTACK_USER ?? '{}') as typeof STUB_USER }
+  : null;
+
+const BACKEND_URL = /\/api(\/|$)|\/gateway|\/a\/|__artifacts__/;
+const isBackendUrl = (url: unknown) =>
+  typeof url === 'function' || (url instanceof RegExp ? BACKEND_URL.test(url.source.replace(/\\/g, '')) : BACKEND_URL.test(String(url)));
+
+/** Make backend route stubs no-ops on `target`, so specs keep running against the real backend. */
+export function disableBackendStubs(target: Page | BrowserContext): void {
+  const route = target.route.bind(target) as Page['route'];
+  const routeWebSocket = target.routeWebSocket.bind(target) as Page['routeWebSocket'];
+  // Same shape as a real registration: a disposable whose disposal does nothing.
+  const none = () => Promise.resolve({ [Symbol.asyncDispose]: async () => {} }) as ReturnType<Page['route']>;
+  const noop: Page['route'] = (...args) => (isBackendUrl(args[0]) ? none() : route(...args));
+  const noopWs: Page['routeWebSocket'] = (...args) => (isBackendUrl(args[0]) ? Promise.resolve() : routeWebSocket(...args));
+  target.route = noop;
+  target.routeWebSocket = noopWs;
+}
+
 type AuthFixtures = {
   authenticatedPage: Page;
   unauthenticatedPage: Page;
@@ -40,6 +67,14 @@ type AuthFixtures = {
 };
 
 export const test = base.extend<AuthFixtures>({
+  page: async ({ page }, use) => {
+    if (FULLSTACK) {
+      disableBackendStubs(page.context());
+      disableBackendStubs(page);
+    }
+    await use(page);
+  },
+
   consoleErrors: async ({}, use) => {
     const errors: string[] = [];
     await use(errors);
@@ -47,6 +82,7 @@ export const test = base.extend<AuthFixtures>({
 
   contextWithStorage: async ({ browser }, use) => {
     const ctx = await browser.newContext();
+    if (FULLSTACK) disableBackendStubs(ctx);
     await use(ctx);
     await ctx.close();
   },
@@ -55,7 +91,7 @@ export const test = base.extend<AuthFixtures>({
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
 
-    const token = MASTER_KEY || STUB_TOKEN;
+    const token = FULLSTACK?.token || MASTER_KEY || STUB_TOKEN;
 
     // Seed localStorage before any script runs.
     await ctx.addInitScript(
@@ -67,8 +103,17 @@ export const test = base.extend<AuthFixtures>({
           /* SSR / no storage — ignore */
         }
       },
-      { token, user: STUB_USER },
+      { token, user: FULLSTACK?.user ?? STUB_USER },
     );
+
+    if (FULLSTACK) {
+      disableBackendStubs(ctx);
+      disableBackendStubs(page);
+      installConsoleWatchdog(page, consoleErrors);
+      await use(page);
+      await ctx.close();
+      return;
+    }
 
     // ORDER MATTERS: Playwright matches routes in reverse registration order
     // (last registered wins). We want the catch-all to be the fallback, so it
@@ -98,6 +143,10 @@ export const test = base.extend<AuthFixtures>({
   unauthenticatedPage: async ({ browser, consoleErrors }, use) => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
+    if (FULLSTACK) {
+      disableBackendStubs(ctx);
+      disableBackendStubs(page);
+    }
 
     // Catch-all 401 registered FIRST so specific routes can override.
     await page.route('**/api/**', (route) =>
