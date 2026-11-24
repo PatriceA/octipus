@@ -423,3 +423,86 @@ The logged `No model mapped to topic "embedding"` errors appear in passing
 runs and come from the test's missing embedding model, not from this change.
 No upstream issue or pull request has been opened; this needs the owner's
 approval, as the calendar fix (#589) did.
+
+### Item 16 independent QA — 2026-11-24
+
+Started from clean `rust-port` commit `72257353`, using a detached worktree
+inside the clone. The unchanged notes API suite passed first (24 tests), then
+the supplied upstream patch passed (25 tests). QA found a weakness in the
+regression fixture: three randomly generated UUIDs can already be in descending
+insertion order, so the unfixed query can satisfy the expected order by chance.
+This is medium severity for regression reliability, not a new production bug.
+
+Strengthened the test in `docs/plans/upstream/notes-archive-order-tiebreak.patch`.
+Three fixed ascending UUIDs are inserted in an isolated workspace fixture,
+archived through the API under a pinned Date clock, and removed in `finally`.
+The test proves both `archivedAt` and `updatedAt` equal the exact pinned
+millisecond before asserting descending UUID order. It checks limits 0/1/2/3/4,
+empty active listing, other-workspace and cross-tenant exclusion, invalid
+`archived` input (422), and 20 repeated capped requests. The fixed IDs make
+the expected order oppose the observed unfixed storage order. No new `any`
+types or sleeps are added.
+
+Commands below ran from `.qa-item16-worktree/`, except where indicated.
+
+| Exact command | Exit | Evidence |
+| --- | --- | --- |
+| `npx vitest run src/api/routes/notes.isolation.test.ts` before applying the patch | 0 | `Tests 24 passed (24)` |
+| `npx vitest run src/api/routes/notes.isolation.test.ts` with the original patch | 0 | `Tests 25 passed (25)` |
+| `npx vitest run src/api/routes/notes.isolation.test.ts` with the strengthened regression and fix | 0 | `Tests 25 passed (25)` |
+| `npx vitest run src/api/routes/notes.isolation.test.ts` after `git restore --source=HEAD -- src/db/repositories/note-repository.ts` | 1 | `Tests 1 failed \| 24 passed (25)`; only the equal-timestamp regression fails. Expected UUID suffixes `163,162,161`; received `161,162,163`. Exact error: `AssertionError: expected [ …(3) ] to deeply equal [ …(3) ]`. |
+| `npx vitest run src/core/knowledge/notes.test.ts src/api/routes/live-notes.isolation.test.ts src/api/routes/task-note-links.isolation.test.ts src/api/routes/notes.isolation.test.ts` after restoring the fix | 0 | `Test Files 4 passed (4)`; `Tests 78 passed (78)`; 10.54 s. |
+| `npm run typecheck` | 0 | `tsc --noEmit`; no diagnostics. |
+| `npm run lint` | 0 | `Checked 1996 files in 292ms. No fixes applied.` |
+| `npm run catalog:check` | 0 | `Catalog is current.` |
+| `git diff --check` | 0 | Empty stdout. |
+| `git apply --check docs/plans/upstream/notes-archive-order-tiebreak.patch` (rust-port) | 0 | Empty stdout; strengthened patch applies cleanly. |
+| `git diff --quiet origin/main HEAD -- src mcp-server web` (rust-port) | 0 | Empty stdout; Node reference remains unchanged. |
+
+The related-suite run printed `archive tie benchmark: 3 rows, 20 API lists,
+19.64 ms`. This is a diagnostic for a tiny embedded fixture, not a capacity
+claim or latency budget. No instrumented coverage percentage was measured.
+Natural timestamps from the original failing locale-C run remain unavailable;
+the deterministic tie reproduction does not prove that historical trigger.
+
+Warnings observed in focused runs: npm `Unknown env config "store-dir"`, Node
+`ExperimentalWarning: localStorage is not available because --localstorage-file
+was not provided.`, and the existing `No model mapped to topic "embedding"`
+errors. Initial scratch runs also warned `mcp-server/dist is missing and
+mcp-server has no node_modules: the CLI suites will fail.` Before the full
+suite, the existing local MCP build was copied and its installed dependencies
+linked into the disposable worktree; no dependency installation or container
+was required for the notes tests.
+
+Full default `npm test` exited 1: `Test Files 3 failed | 1232 passed | 20
+skipped (1255)`; `Tests 4 failed | 15117 passed | 236 skipped (15357)`;
+422.95 s, start 21:36:11. The notes regression passed. All four failures are
+the previously documented host-environment assertions above: network tests
+at lines 245 and 343, shell egress at line 170, and German shell diagnostics
+in workspace mounts at line 100. The first three report exactly
+`AssertionError: expected false to be true // Object.is equality`. The last
+reports `AssertionError: expected 'mkdir: das Verzeichnis „/home/octipus…'
+to match /read-only|permission denied/i`; the actual diagnostic says
+`Das Dateisystem ist nur lesbar`.
+
+`npm run test:reference -- src/plugins/packages/network.test.ts
+src/security/shell-egress.test.ts src/tools/shell/workspace-mounts.test.ts`
+exited 0: `Test Files 3 passed (3)`; `Tests 34 passed (34)`; 3.93 s. This is
+the repository's existing short-temp-root / C-locale command, not a source
+change or retry workaround. These failures rediscover the already documented
+environment boundary; no new out-of-scope defect or plan item was created.
+
+Final full `npm run test:reference` exited 0 without retries: `Test Files
+1235 passed | 20 skipped (1255)`; `Tests 15121 passed | 236 skipped (15357)`;
+413.93 s, start 21:43:18. The strengthened notes regression passed within this
+full C-locale run. Its diagnostic benchmark printed 38.92 ms for three rows
+and 20 requests; the separate focused-suite measurement above remains
+19.64 ms. The existing 5,000-message TUI benchmark passed with stream p95
+0.57 ms and scroll p95 2.43 ms against its 16 ms budget.
+
+Both full-run logs are retained locally as ignored
+`.git/qa-item16-default-test.log` and `.git/qa-item16-reference-test.log`, with
+matching `.exit` files. The disposable worktree was removed after verification.
+Only the upstream patch, this QA record and the plan handoff are committed;
+no push, upstream PR, Node reference change, conformance normalization change
+or baseline re-recording was performed.

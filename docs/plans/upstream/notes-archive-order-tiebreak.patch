@@ -1,5 +1,5 @@
 diff --git a/src/api/routes/notes.isolation.test.ts b/src/api/routes/notes.isolation.test.ts
-index 8459a0b7..a9aa1540 100644
+index 8459a0b7..eb69035b 100644
 --- a/src/api/routes/notes.isolation.test.ts
 +++ b/src/api/routes/notes.isolation.test.ts
 @@ -1,5 +1,5 @@
@@ -28,32 +28,69 @@ index 8459a0b7..a9aa1540 100644
  
      const archive = await get(aliceApp, '/api/notes?archived=only');
      const ids = archive.body.notes.map((n: any) => n.id);
-@@ -364,6 +372,30 @@ describe('Note search and the archive', () => {
+@@ -364,6 +372,67 @@ describe('Note search and the archive', () => {
      const found = await get(aliceApp, '/api/notes?q=first');
      expect(found.body.notes.map((n: any) => n.id)).toContain(a.body.note.id);
    });
 +  test('notes archived in the same millisecond list in one stable order, whatever the limit', async () => {
-+    const ids: string[] = [];
-+    for (const title of ['Tie alpha', 'Tie beta', 'Tie gamma']) {
-+      ids.push((await post(aliceApp, '/api/notes', { title, body: 'tie' })).body.note.id);
-+    }
-+    vi.useFakeTimers({ toFake: ['Date'] });
++    const { queryRaw } = await import('@/db/postgres');
++    // Fixed ascending ids make storage order oppose the required descending order.
++    // Random ids could let the unfixed query pass by chance (one run in six).
++    const ids = [
++      '00000000-0000-4000-8000-000000000161',
++      '00000000-0000-4000-8000-000000000162',
++      '00000000-0000-4000-8000-000000000163',
++    ];
++    const stamp = '2030-01-02T00:00:00.000Z';
++    const search = 'qa-archive-tie-16';
 +    try {
-+      vi.setSystemTime(new Date('2030-01-02T00:00:00.000Z'));
-+      for (const id of ids) await del(aliceApp, `/api/notes/${id}`);
++      for (const [i, id] of ids.entries()) {
++        await queryRaw(
++          `INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256)
++           VALUES ($1, $2, $3, $4, $4, '', $5)`,
++          [id, aliceId, aliceSideWs, `${search}-${i}`, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'],
++        );
++      }
++      vi.useFakeTimers({ toFake: ['Date'] });
++      try {
++        vi.setSystemTime(new Date(stamp));
++        for (const id of ids) {
++          expect((await del(aliceSideApp, `/api/notes/${id}`)).status).toBe(200);
++        }
++      } finally {
++        vi.useRealTimers();
++      }
++
++      const all = await get(aliceSideApp, `/api/notes?archived=only&q=${search}`);
++      expect(all.status).toBe(200);
++      expect(all.body.notes).toHaveLength(ids.length);
++      const rows = all.body.notes as { id: string; archivedAt: string; updatedAt: string }[];
++      expect(new Set(rows.map((n) => n.archivedAt))).toEqual(new Set([stamp]));
++      expect(new Set(rows.map((n) => n.updatedAt))).toEqual(new Set([stamp]));
++      const order = [...ids].reverse();
++      expect(rows.map((n) => n.id)).toEqual(order);
++      // Bounds include one row, exact size, oversized and a clamped zero.
++      for (const limit of [0, 1, 2, 3, 4]) {
++        const head = await get(aliceSideApp, `/api/notes?archived=only&q=${search}&limit=${limit}`);
++        expect(head.status).toBe(200);
++        expect(head.body.notes.map((n: { id: string }) => n.id)).toEqual(order.slice(0, Math.max(1, limit)));
++      }
++      expect((await get(aliceSideApp, `/api/notes?q=${search}`)).body.notes).toEqual([]);
++      expect((await get(aliceApp, `/api/notes?archived=only&q=${search}`)).body.notes).toEqual([]);
++      expect((await get(bobApp, `/api/notes?archived=only&q=${search}`)).body.notes).toEqual([]);
++      expect((await get(aliceSideApp, `/api/notes?archived=invalid&q=${search}`)).status).toBe(422);
++
++      // Diagnostic benchmark only; three rows do not establish production capacity.
++      const started = performance.now();
++      for (let i = 0; i < 20; i++) {
++        const repeated = await get(aliceSideApp, `/api/notes?archived=only&q=${search}&limit=2`);
++        expect(repeated.status).toBe(200);
++        expect(repeated.body.notes.map((n: { id: string }) => n.id)).toEqual(order.slice(0, 2));
++      }
++      console.log(`archive tie benchmark: 3 rows, 20 API lists, ${(performance.now() - started).toFixed(2)} ms`);
 +    } finally {
 +      vi.useRealTimers();
-+    }
-+
-+    const all = await get(aliceApp, '/api/notes?archived=only&q=tie');
-+    const order = all.body.notes.map((n: any) => n.id);
-+    expect(new Set(all.body.notes.map((n: any) => n.archivedAt))).toEqual(new Set(['2030-01-02T00:00:00.000Z']));
-+    // Equal on every timestamp, so the id decides: no dependence on row storage order.
-+    expect(order).toEqual([...ids].sort().reverse());
-+    // A shorter limit cuts the same order, never another one.
-+    for (const limit of [1, 2]) {
-+      const head = await get(aliceApp, `/api/notes?archived=only&q=tie&limit=${limit}`);
-+      expect(head.body.notes.map((n: any) => n.id)).toEqual(order.slice(0, limit));
++      for (const id of ids) await queryRaw('DELETE FROM notes WHERE id = $1 AND user_id = $2', [id, aliceId]);
 +    }
 +  });
  });

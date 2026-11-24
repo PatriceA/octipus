@@ -712,3 +712,34 @@ changes order between rows that are equal on every existing sort key.
 Conformance baselines are therefore unaffected unless a scenario creates such
 ties. Re-record the baseline after the merge if a compare shows a diff. Proxy
 table unchanged; D1–D5 accepted, D6 open and out of scope.
+
+## Item 16 independent QA handoff — 2026-11-24
+
+QA strengthened the upstream patch's equal-timestamp regression. Random UUIDs
+could accidentally match insertion order and let the missing tie-break pass.
+The fixture now inserts fixed ascending UUIDs, archives through the API with a
+pinned clock, verifies both archive and update timestamps, and requires
+descending UUIDs. It checks limits 0–4, active/archive separation, workspace
+and tenant isolation, invalid archive input, and repeated capped requests.
+Fixture rows are cleaned in `finally`; Node reference files remain frozen.
+
+Baseline notes suite: 24 passed. Original patch: 25 passed. Strengthened
+patch: 25 passed. Reverting only the scratch worktree's repository fix makes
+the equal-timestamp regression fail (24 passed, 1 failed); restoring it passes
+all 78 tests across the four related note suites. Typecheck, lint, catalog
+check and patch applicability check exit 0. Exact commands, full-suite results,
+warnings and diagnostic benchmark evidence are in `contract/QA.md`.
+
+Full default `npm test` exited 1 with four already documented host-environment
+assertions (15,117 passed, 236 skipped). The existing `npm run test:reference`
+command then passed the full suite without retries: 15,121 passed, 236 skipped,
+exit 0 in 413.93 seconds. The scratch worktree was removed; only the patch and
+QA/handoff documentation are retained on `rust-port`.
+
+The deterministic tie is confirmed; the original locale-C run's natural
+trigger remains unproven. The patch stays upstream-only pending owner approval
+for a PR. Proxy ownership is unchanged (contract traffic 100% proxied); no
+conformance baseline or normalization changed, and conformance was not rerun
+for this patch-only QA item. Re-record after an upstream merge only if a
+comparison exposes a tie-order difference. D1–D5 remain accepted; D6 remains
+open and out of scope.
