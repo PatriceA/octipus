@@ -1,0 +1,85 @@
+diff --git a/src/api/routes/notes.isolation.test.ts b/src/api/routes/notes.isolation.test.ts
+index 8459a0b7..a9aa1540 100644
+--- a/src/api/routes/notes.isolation.test.ts
++++ b/src/api/routes/notes.isolation.test.ts
+@@ -1,5 +1,5 @@
+ import { personalNoteScope } from '@/db/repositories/note-repository';
+-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
++import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+ import { randomUUID } from 'node:crypto';
+ import { mkdtempSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+@@ -338,8 +338,16 @@ describe('Note search and the archive', () => {
+   test('?archived=only lists the archived notes alone; restore brings one back; cross-tenant restore is 404', async () => {
+     const a = await post(aliceApp, '/api/notes', { title: 'Old idea one', body: 'first' });
+     const b = await post(aliceApp, '/api/notes', { title: 'Old idea two', body: 'second' });
+-    await del(aliceApp, `/api/notes/${a.body.note.id}`);
+-    await del(aliceApp, `/api/notes/${b.body.note.id}`);
++    // Pin the clock: two archives in a row can land in the same millisecond.
++    vi.useFakeTimers({ toFake: ['Date'] });
++    try {
++      vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'));
++      await del(aliceApp, `/api/notes/${a.body.note.id}`);
++      vi.setSystemTime(new Date('2030-01-01T00:00:00.001Z'));
++      await del(aliceApp, `/api/notes/${b.body.note.id}`);
++    } finally {
++      vi.useRealTimers();
++    }
+ 
+     const archive = await get(aliceApp, '/api/notes?archived=only');
+     const ids = archive.body.notes.map((n: any) => n.id);
+@@ -364,6 +372,30 @@ describe('Note search and the archive', () => {
+     const found = await get(aliceApp, '/api/notes?q=first');
+     expect(found.body.notes.map((n: any) => n.id)).toContain(a.body.note.id);
+   });
++  test('notes archived in the same millisecond list in one stable order, whatever the limit', async () => {
++    const ids: string[] = [];
++    for (const title of ['Tie alpha', 'Tie beta', 'Tie gamma']) {
++      ids.push((await post(aliceApp, '/api/notes', { title, body: 'tie' })).body.note.id);
++    }
++    vi.useFakeTimers({ toFake: ['Date'] });
++    try {
++      vi.setSystemTime(new Date('2030-01-02T00:00:00.000Z'));
++      for (const id of ids) await del(aliceApp, `/api/notes/${id}`);
++    } finally {
++      vi.useRealTimers();
++    }
++
++    const all = await get(aliceApp, '/api/notes?archived=only&q=tie');
++    const order = all.body.notes.map((n: any) => n.id);
++    expect(new Set(all.body.notes.map((n: any) => n.archivedAt))).toEqual(new Set(['2030-01-02T00:00:00.000Z']));
++    // Equal on every timestamp, so the id decides: no dependence on row storage order.
++    expect(order).toEqual([...ids].sort().reverse());
++    // A shorter limit cuts the same order, never another one.
++    for (const limit of [1, 2]) {
++      const head = await get(aliceApp, `/api/notes?archived=only&q=tie&limit=${limit}`);
++      expect(head.body.notes.map((n: any) => n.id)).toEqual(order.slice(0, limit));
++    }
++  });
+ });
+ 
+ describe('POST /notes createOnly', () => {
+diff --git a/src/db/repositories/note-repository.ts b/src/db/repositories/note-repository.ts
+index 0a735d91..0dc1ad11 100644
+--- a/src/db/repositories/note-repository.ts
++++ b/src/db/repositories/note-repository.ts
+@@ -289,7 +289,9 @@ export class NoteRepository {
+    * slug, tags or body (case-insensitive, anywhere in the text), with title
+    * matches first. `archived: 'only'` lists the archived notes alone, most
+    * recently archived first (the archive view); `includeArchived` adds them
+-   * to the active ones.
++   * to the active ones. Notes equal on every sort key (two archived or saved
++   * in the same millisecond) fall back to id order, so the order and the
++   * limit/offset pages are stable.
+    */
+   async list(scope: NoteScope | string, opts: NoteListOptions & { workspaceId?: string } = {}): Promise<Note[]> {
+     const conditions = [...owner(scope), inWorkspace(scope, opts.workspaceId)];
+@@ -310,7 +312,7 @@ export class NoteRepository {
+       .where(and(...conditions))
+       // Lessons (written by a learning review) after the user's own notes: by
+       // kind, or by the tag on a note written before lessons had a kind.
+-      .orderBy(...order, desc(notes.pinned), sql`(${notes.noteKind} = 'lesson' OR 'session-learning' = ANY(${notes.tags})) ASC`, desc(notes.updatedAt))
++      .orderBy(...order, desc(notes.pinned), sql`(${notes.noteKind} = 'lesson' OR 'session-learning' = ANY(${notes.tags})) ASC`, desc(notes.updatedAt), desc(notes.id))
+       .limit(opts.limit ?? 50)
+       .offset(opts.offset ?? 0);
+   }

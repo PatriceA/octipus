@@ -690,3 +690,25 @@ No labelled Rust test containers remained after the gates; final pgvector
 inventory contained only unrelated `octipus-arena-db`, left untouched.
 Proxy ownership and normalisation are unchanged; conformance was not rerun for
 this migration-only item. D1–D5 remain accepted; D6 remains out of scope.
+
+## Item 16 handoff: notes archive ordering, 2026-11-24
+
+The `?archived=only` ordering failure is reproduced deterministically. When
+two notes are archived in the same millisecond, `NoteRepository.list` has no
+unique final sort key. It returns them in storage order, which fails the
+test's newest-first assertion with the exact QA error. In 41 natural
+instrumented runs the timestamps were 4–16 ms apart and no tie occurred, so
+the trigger of the original locale-C failure is not proven.
+
+The upstream fix and its regression are in
+`docs/plans/upstream/notes-archive-order-tiebreak.patch`: an `id DESC`
+tie-break, a pinned-clock existing test, and an isolated equal-timestamp test
+across limits. The regression fails without the repository change and passes
+with it. Evidence is in `contract/QA.md`, item 16.
+
+`src/`, `mcp-server/` and `web/` are unchanged on `rust-port`; the fix lands
+by merging upstream once the owner approves an upstream PR. The tie-break only
+changes order between rows that are equal on every existing sort key.
+Conformance baselines are therefore unaffected unless a scenario creates such
+ties. Re-record the baseline after the merge if a compare shows a diff. Proxy
+table unchanged; D1–D5 accepted, D6 open and out of scope.

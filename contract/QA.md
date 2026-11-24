@@ -379,3 +379,47 @@ containers; `docker ps -a --filter name=octipus-conformance --format
 "{{.Names}}"` exited 0 with empty stdout. No unrelated container was changed.
 Logs and exit markers are local, ignored `.git/qa-item14-*.log` and
 `.git/qa-item14-*.exit` files. Generated `conformance/runs/` remains ignored.
+
+## Item 16: notes archive ordering (`d0a7d185`)
+
+Investigated in a detached scratch worktree of `db3c311a` (removed afterwards);
+`src/`, `mcp-server/` and `web/` in `rust-port` are unchanged. Both touched
+files are identical on `origin/main`, so the finding applies upstream.
+
+**Deterministic reproduction.** A probe test archived two notes with the
+`Date` clock pinned (`vi.useFakeTimers({ toFake: ['Date'] })`) so both got
+`archivedAt = updatedAt = 2026-11-24T12:00:00.000Z`. `?archived=only` returned
+`[a, b]` and the strict newest-first assertion failed with exactly the QA
+error, `AssertionError: expected 1 to be less than 0`, in 3 of 3 runs. With
+every sort key equal, `NoteRepository.list` has no unique final key, so the
+order is the storage order and the first-archived note comes first.
+
+**Natural timestamps.** The unmodified test, instrumented to log the two
+notes' timestamps, passed 41 of 41 runs (5 sequential, 36 as 12 parallel
+`LC_ALL=C` runs). The gap between the two archive timestamps was 4–16 ms; no
+natural tie was captured. The failing order requires `a.archivedAt >=
+b.archivedAt`. A same-millisecond tie reproduces it exactly; a wall-clock step
+back would also produce it. The original failing run's timestamps were not
+recorded, so its trigger stays unproven; the missing tie-break is confirmed.
+
+**Upstream fix.** `docs/plans/upstream/notes-archive-order-tiebreak.patch`:
+`NoteRepository.list` orders by `id DESC` last, so equal rows keep one order
+and a shorter `limit` cuts the same order. The existing test pins the two
+archive times 1 ms apart instead of relying on the wall clock. A new test
+archives three isolated notes (`Tie alpha/beta/gamma`, filtered by `q=tie`) in
+one pinned millisecond and asserts id order at limits 3, 2 and 1.
+
+| Command (scratch worktree) | Exit | Evidence |
+| --- | --- | --- |
+| `npx vitest run src/api/routes/notes.isolation.test.ts` with the patch | 0 | `Tests 25 passed (25)` |
+| Same, repository change reverted and test change kept | 1 | `× notes archived in the same millisecond list in one stable order, whatever the limit`; `AssertionError: expected [ …(3) ] to deeply equal [ …(3) ]` |
+| `LC_ALL=C npx vitest run src/api/routes/notes.isolation.test.ts`, 3 runs | 0, 0, 0 | `Tests 25 passed (25)` each |
+| `npx vitest run src/db/repositories src/core/knowledge` | 0 | `Test Files 30 passed \| 3 skipped (33)`; `Tests 346 passed \| 27 skipped (373)` |
+| `npx biome lint` on both files | 0 | `Checked 1 file … No fixes applied.` |
+| `npm run typecheck` | 0 | `tsc --noEmit` clean |
+| `git apply --check docs/plans/upstream/notes-archive-order-tiebreak.patch` (rust-port) | 0 | Applies cleanly; `--3way` check also clean |
+
+The logged `No model mapped to topic "embedding"` errors appear in passing
+runs and come from the test's missing embedding model, not from this change.
+No upstream issue or pull request has been opened; this needs the owner's
+approval, as the calendar fix (#589) did.
