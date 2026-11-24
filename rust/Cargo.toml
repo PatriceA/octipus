@@ -13,7 +13,6 @@ octipus-core = { path = "crates/octipus-core" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio"] }
 clap = { version = "4", features = ["derive"] }
-dotenvy = "0.15"
 http = "1"
 http-body-util = "0.1"
 hyper = "1"

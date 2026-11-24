@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use http::Uri;
 
-use crate::error::{ConfigError, FieldError};
+use crate::error::{ConfigError, EnvFileError, FieldError};
 
 /// A snapshot of environment variables.
 pub type Env = HashMap<String, String>;
@@ -152,7 +152,10 @@ pub fn load_env_file(mut env: Env, cwd: &Path) -> Result<Env, ConfigError> {
     // Node uses `??` here: an empty ENV_FILE is a (non-existent) path.
     let path = env
         .get("ENV_FILE")
-        .map_or_else(|| cwd.join(".env"), PathBuf::from);
+        .map_or_else(|| cwd.join(".env"), |path| cwd.join(path));
+    if env.get("ENV_FILE").is_some_and(String::is_empty) {
+        return Ok(env);
+    }
     if !path.exists() {
         return Ok(env);
     }
@@ -160,13 +163,73 @@ pub fn load_env_file(mut env: Env, cwd: &Path) -> Result<Env, ConfigError> {
         path: path.clone(),
         source,
     };
-    // ponytail: dotenvy expands `${VAR}` in values, Node's loadEnvFile does not;
-    // only matters for values containing `$`, write a literal parser if one does.
-    for item in dotenvy::from_path_iter(&path).map_err(file_error)? {
-        let (key, value) = item.map_err(file_error)?;
+    let text = std::fs::read_to_string(&path).map_err(|err| file_error(EnvFileError::Io(err)))?;
+    for (key, value) in parse_env_file(&text).map_err(file_error)? {
         env.entry(key).or_insert(value);
     }
     Ok(env)
+}
+
+/// Node keeps dollar expressions and backslashes literal, except `\n` in
+/// double-quoted values. Parse without consulting or mutating process state.
+fn parse_env_file(text: &str) -> Result<Env, EnvFileError> {
+    let normalized = text.replace("\r\n", "\n");
+    let mut lines = normalized.lines().enumerate();
+    let mut values = Env::new();
+    while let Some((index, line)) = lines.next() {
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let invalid = || EnvFileError::Parse { line: index + 1 };
+        let line = line
+            .strip_prefix("export")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .unwrap_or(line)
+            .trim_start();
+        let (key, raw) = line.split_once('=').ok_or_else(invalid)?;
+        let key = key.trim();
+        if key.is_empty()
+            || !key
+                .chars()
+                .enumerate()
+                .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()))
+        {
+            return Err(invalid());
+        }
+        let raw = raw.trim_start();
+        let value = if let Some(quote @ ('\'' | '"' | '`')) = raw.chars().next() {
+            let mut rest = raw[1..].to_owned();
+            let end = loop {
+                if let Some(end) = rest.find(quote) {
+                    break end;
+                }
+                let (_, next) = lines.next().ok_or_else(invalid)?;
+                rest.push('\n');
+                rest.push_str(next);
+            };
+            let suffix = rest[end + 1..].trim_start();
+            if !suffix.is_empty() && !suffix.starts_with('#') {
+                return Err(invalid());
+            }
+            let value = &rest[..end];
+            if quote == '"' {
+                value.replace("\\n", "\n")
+            } else {
+                value.to_owned()
+            }
+        } else {
+            raw.split('#')
+                .next()
+                .unwrap_or_default()
+                .trim_end()
+                .to_owned()
+        };
+        // Node parses a file first (last duplicate wins), then overlays the
+        // existing process environment (even an existing empty value wins).
+        values.insert(key.to_owned(), value);
+    }
+    Ok(values)
 }
 
 impl Config {
@@ -314,7 +377,8 @@ impl<'a> Reader<'a> {
 
     fn secret(&mut self, var: &'static str, min_len: usize) -> Option<Secret> {
         let value = self.get(var)?;
-        if value.chars().count() < min_len {
+        // JavaScript/Zod string length counts UTF-16 code units.
+        if value.encode_utf16().count() < min_len {
             // The value itself is never echoed.
             self.fail(var, format!("must be at least {min_len} characters"));
         }
@@ -343,13 +407,15 @@ impl<'a> Reader<'a> {
             Some("must use the http:// scheme")
         } else if uri.authority().is_none() {
             Some("must include a host")
+        } else if uri.authority().is_some_and(|a| a.as_str().contains('@')) {
+            Some("must not contain credentials")
         } else if !matches!(uri.path(), "" | "/") || uri.query().is_some() {
             Some("must be an origin without path or query")
         } else {
             None
         };
         if let Some(problem) = problem {
-            self.fail(VAR, format!("{problem}, got `{raw}`"));
+            self.fail(VAR, problem);
             return None;
         }
         Some(uri)

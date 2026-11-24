@@ -28,11 +28,20 @@ pub enum ConfigError {
     EnvFile {
         path: PathBuf,
         #[source]
-        source: dotenvy::Error,
+        source: EnvFileError,
     },
     /// One or more variables are invalid. Every bad field is listed.
     #[error("invalid configuration: {}", join(.0))]
     Invalid(Vec<FieldError>),
+}
+
+/// File errors deliberately exclude input contents, which can contain secrets.
+#[derive(Debug, thiserror::Error)]
+pub enum EnvFileError {
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid assignment or unterminated quote at line {line}")]
+    Parse { line: usize },
 }
 
 fn join(errors: &[FieldError]) -> String {

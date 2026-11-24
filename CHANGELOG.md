@@ -7,6 +7,12 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+- **Rust front configuration (Phase 1a):** Preserve literal dollar expressions
+  and Node-style quoted values in env files, resolve relative `ENV_FILE` paths
+  against the working directory, and redact malformed file contents from errors.
+  Secret length checks use JavaScript UTF-16 semantics; upstream origins reject
+  embedded credentials without echoing them.
+
 - **Today, and to-dos linked to notes** ([guide](docs/guides/todos-notes-today.md),
   [API](docs/API.md#note--to-do-links)). A **Today** page (first in the
   sidebar, and a tab beside To-dos) shows the day: overdue, due today and My
