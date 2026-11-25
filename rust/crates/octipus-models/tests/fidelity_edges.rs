@@ -1,0 +1,282 @@
+//! Independent boundary regressions for request/response fidelity (2c-1b).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::time::{Duration, Instant};
+
+use octipus_models::{
+    ChunkStream, Dialect, FailoverReason, Message, Provider, Request, StreamChunk, ToolCallDelta,
+    collect,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+fn request(model: &str) -> Request {
+    Request {
+        model: model.into(),
+        messages: vec![Message::user("hello")],
+        ..Request::default()
+    }
+}
+
+#[tokio::test]
+async fn empty_deltas_do_not_erase_reasoning_or_completion_metadata() {
+    let mut stream = ChunkStream::replay(
+        "ollama",
+        vec![
+            StreamChunk {
+                reasoning_content: Some("思考".into()),
+                model: Some("actual-model".into()),
+                request_id: Some("request-1".into()),
+                finish_reason: Some("length".into()),
+                provider_raw: Some(
+                    json!({"signature":"old", "keep":1})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+                ..StreamChunk::default()
+            },
+            StreamChunk {
+                reasoning_content: Some(String::new()),
+                model: Some(String::new()),
+                request_id: Some(String::new()),
+                finish_reason: Some(String::new()),
+                ..StreamChunk::default()
+            },
+            StreamChunk {
+                reasoning_content: Some("✓".into()),
+                content: Some("answer".into()),
+                provider_raw: Some(json!({"signature":null}).as_object().unwrap().clone()),
+                ..StreamChunk::default()
+            },
+        ],
+    );
+    let mut deltas = Vec::new();
+    let result = collect(&mut stream, &request("fallback"), |s| {
+        deltas.push(s.to_owned());
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.reasoning_content.as_deref(), Some("思考✓"));
+    assert_eq!(result.model, "actual-model");
+    assert_eq!(result.request_id.as_deref(), Some("request-1"));
+    assert_eq!(result.finish_reason, "length");
+    assert_eq!(
+        result.provider_raw.unwrap(),
+        json!({"signature":null,"keep":1})
+            .as_object()
+            .unwrap()
+            .clone()
+    );
+    assert_eq!(deltas, ["answer"]);
+}
+
+#[tokio::test]
+async fn explicit_calls_take_precedence_over_template_like_text() {
+    let text = "<｜｜DSML｜｜tool_calls>malformed";
+    let mut stream = ChunkStream::replay(
+        "deepseek",
+        vec![
+            StreamChunk {
+                content: Some(text.into()),
+                ..StreamChunk::default()
+            },
+            StreamChunk {
+                tool_call_delta: Some(ToolCallDelta {
+                    id: "real".into(),
+                    name: Some("lookup".into()),
+                    arguments: Some("{}".into()),
+                }),
+                ..StreamChunk::default()
+            },
+        ],
+    );
+    let result = collect(&mut stream, &request("m"), |_| {}).await.unwrap();
+    assert_eq!(result.content, text);
+    assert_eq!(result.tool_calls.len(), 1);
+    assert_eq!(result.tool_calls[0].id, "real");
+    assert_eq!(result.tool_calls[0].arguments, json!({}));
+}
+
+#[tokio::test]
+async fn malformed_template_without_structured_calls_is_retryable() {
+    let mut stream = ChunkStream::replay(
+        "deepseek",
+        vec![StreamChunk {
+            content: Some("<｜｜DSML｜｜tool_calls>malformed".into()),
+            ..StreamChunk::default()
+        }],
+    );
+    let error = collect(&mut stream, &request("m"), |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, FailoverReason::ToolCallInvalid);
+    assert_eq!(error.provider_hint.as_deref(), Some("deepseek"));
+}
+
+#[tokio::test]
+async fn json_object_exemption_does_not_extend_to_json_schema() {
+    let text = r#"{"thinking":"private"} visible"#;
+    for (format, expected) in [
+        (json!({"type":"json_object"}), text),
+        (json!({"type":"json_schema"}), "visible"),
+    ] {
+        let mut req = request("m");
+        req.response_format = Some(format);
+        let mut stream = ChunkStream::replay(
+            "openai",
+            vec![StreamChunk {
+                content: Some(text.into()),
+                ..StreamChunk::default()
+            }],
+        );
+        assert_eq!(
+            collect(&mut stream, &req, |_| {}).await.unwrap().content,
+            expected
+        );
+    }
+}
+
+/// Finite scripted HTTP peer; joining propagates server assertions to the test.
+async fn scripted_peer(
+    replies: Vec<(u16, &'static str)>,
+) -> (String, tokio::task::JoinHandle<Vec<Value>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        let mut bodies = Vec::new();
+        for (status, reply) in replies {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            loop {
+                let mut buf = [0_u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0, "request ended before its body");
+                bytes.extend_from_slice(&buf[..n]);
+                let Some(end) = bytes.windows(4).position(|b| b == b"\r\n\r\n") else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&bytes[..end]);
+                let len: usize = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|s| s.trim().parse().unwrap())
+                    })
+                    .unwrap();
+                if bytes.len() >= end + 4 + len {
+                    bodies.push(serde_json::from_slice(&bytes[end + 4..end + 4 + len]).unwrap());
+                    break;
+                }
+            }
+            let head = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                reply.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(reply.as_bytes()).await.unwrap();
+        }
+        bodies
+    });
+    (url, task)
+}
+
+#[tokio::test]
+async fn streaming_retention_retry_removes_both_fields_and_remembers_model() {
+    const OK: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
+    let (url, task) = scripted_peer(vec![
+        (
+            400,
+            r#"{"error":{"message":"Unsupported prompt_cache_options"}}"#,
+        ),
+        (200, OK),
+        (200, OK),
+        (200, OK),
+    ])
+    .await;
+    let provider = Provider::new("openai", Dialect::OpenAi, &url, None).unwrap();
+    let mut req = request("qa-stream-retention-model");
+    req.extra_body
+        .insert("prompt_cache_retention".into(), json!("24h"));
+    req.extra_body
+        .insert("prompt_cache_options".into(), json!({"ttl":86400}));
+    for model in [
+        "qa-stream-retention-model",
+        "qa-stream-retention-model",
+        "qa-other-retention-model",
+    ] {
+        req.model = model.into();
+        let mut stream = provider.stream(&req).await.unwrap();
+        assert_eq!(
+            collect(&mut stream, &req, |_| {}).await.unwrap().content,
+            "ok"
+        );
+    }
+    let bodies = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(bodies.len(), 4);
+    for field in ["prompt_cache_retention", "prompt_cache_options"] {
+        assert!(bodies[0].get(field).is_some());
+        assert!(bodies[1].get(field).is_none());
+        assert!(bodies[2].get(field).is_none());
+        assert!(
+            bodies[3].get(field).is_some(),
+            "fallback must remain model-scoped"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unrelated_400_and_retention_500_do_not_trigger_retry() {
+    for (status, message) in [
+        (400, "invalid messages"),
+        (500, "prompt_cache_retention unavailable"),
+    ] {
+        let reply = if status == 400 {
+            r#"{"error":{"message":"invalid messages"}}"#
+        } else {
+            r#"{"error":{"message":"prompt_cache_retention unavailable"}}"#
+        };
+        let (url, task) = scripted_peer(vec![(status, reply)]).await;
+        let provider = Provider::new("openai", Dialect::OpenAi, &url, None).unwrap();
+        let mut req = request("qa-retention-error-model");
+        req.extra_body
+            .insert("prompt_cache_retention".into(), json!("24h"));
+        let error = provider
+            .stream(&req)
+            .await
+            .err()
+            .expect("must preserve provider failure");
+        assert_eq!(error.status, Some(status));
+        assert!(error.message.contains(message));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "informational reasoning collection benchmark"]
+async fn benchmark_fragmented_reasoning() {
+    let start = Instant::now();
+    let chunks = vec![
+        StreamChunk {
+            reasoning_content: Some("思考".into()),
+            ..StreamChunk::default()
+        };
+        10_000
+    ];
+    let mut stream = ChunkStream::replay("ollama", chunks);
+    let result = collect(&mut stream, &request("m"), |_| {}).await.unwrap();
+    assert_eq!(result.reasoning_content.unwrap(), "思考".repeat(10_000));
+    eprintln!("collect 10000 reasoning fragments: {:?}", start.elapsed());
+}

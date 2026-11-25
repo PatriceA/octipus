@@ -2341,3 +2341,80 @@ Open deviations, recorded but not fixed:
   - Log-only paths: `detectTruncation` and `reportInputTransformations`.
   - `stripSignedReasoning`, which belongs to the agent loop.
   - 429 retry and SDK `maxRetries`, which belong to 2c-2.
+
+## Item 2c-1b independent QA handoff — 2026-11-25
+
+Tested implementation `3ce2bac3` on `rust-port`. Added
+`rust/crates/octipus-models/tests/fidelity_edges.rs`: six deterministic tests
+and one explicitly invoked informational benchmark. Scope is this item only.
+
+Coverage added:
+
+- Happy path: streaming retention fallback removes both lifetime fields,
+  retries once, remembers that model and leaves another model unaffected.
+- Error cases: unrelated HTTP 400 and retention-naming HTTP 500 preserve the
+  provider failure without retry; malformed DSML without structured calls is
+  `ToolCallInvalid` with the provider identity.
+- Boundaries: empty metadata does not erase a previous value; Unicode
+  reasoning fragments concatenate; opaque provider fields shallow-merge,
+  including explicit null; structured calls take precedence over DSML-like
+  text; only `json_object` exempts thinking-prefix stripping, not `json_schema`.
+- Isolation: finite HTTP peers bind ephemeral loopback ports and are joined;
+  retention models have test-specific names. No external provider calls.
+- Performance: collect 10,000 Unicode reasoning fragments with exact-output
+  assertion and no timing threshold. Explicit run measured 11.891787 ms in
+  debug mode; this is observational, not a Node comparison.
+
+Acceptance evidence:
+
+1. Existing `node_parity` passed before changes and again inside the final
+   workspace run. Its shared fixture has 29 request cases (whole and stream),
+   21 response cases and 16 collect cases. Requests compare URLs, headers and
+   key-order-insensitive JSON; embedded argument strings compare exactly.
+2. Existing response fixtures exercise Ollama, DeepSeek and Anthropic whole
+   and streamed reasoning/provider payloads. Native Ollama whole-response
+   thinking remains absent, matching Node; the fixture explicitly pins that
+   behavior. The Ollama `/v1` whole response does expose reasoning.
+3. Node leak vectors pass. Known issues 13/14 remain the three explicitly
+   declared fixture deviations, with assertions that Node still differs.
+   Added precedence/error/response-format regressions also pass.
+4. All four Rust gates pass. Conformance gates also pass.
+
+Commands and actual results (cwd relative to repository):
+
+| cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust/ | `cargo test -p octipus-models --test node_parity` | 0 | 2 passed, 0 failed |
+| rust/ | `cargo test -p octipus-models` (baseline) | 0 | 58 passed, 0 failed, 1 ignored across binaries |
+| rust/ | `cargo fmt --check` (baseline and final) | 0 | empty output |
+| rust/ | `cargo clippy --all-targets --all-features -- -D warnings` (baseline and corrected final) | 0 | Finished dev profile |
+| rust/ | `cargo test` (baseline and final) | 0 | Final: 341 passed, 0 failed, 4 ignored across binaries |
+| rust/ | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| conformance/ | `npm test` | 0 | tests 160; pass 160; fail 0 |
+| conformance/ | `npm run lint` | 0 | Checked 39 files; no fixes applied |
+| conformance/ | `npm run typecheck` | 0 | tsc --noEmit, no diagnostics |
+| conformance/ | `npm run coverage` | 0 | HTTP 112/796; WS client 4/26; WS server 6/24; MCP 88/88 |
+| rust/ | `cargo fmt` | 0 | formatted new tests |
+| rust/ | `cargo test -p octipus-models --test fidelity_edges` (initial) | 101 | 5 passed, 1 failed, 1 ignored: test incorrectly expected stripping of mixed business JSON |
+| rust/ | `cargo test -p octipus-models --test fidelity_edges` (corrected) | 0 | 6 passed, 0 failed, 1 ignored |
+| rust/ | `cargo test -p octipus-models --test fidelity_edges -- --ignored --nocapture` | 0 | 1 passed; 10,000 fragments in 11.891787 ms |
+| rust/ | `cargo clippy --all-targets --all-features -- -D warnings` (first new-test run) | 101 | semicolon_if_nothing_returned in test callback; corrected |
+
+No implementation defect found. Initial failures were in new test code:
+changed the JSON vector to a pure thinking prefix followed by visible text,
+and added the required callback semicolon. npm emits the existing warning
+`Unknown env config "store-dir"`; all npm commands above exit 0.
+No Rust line/branch coverage percentage collected; the coverage figures above
+measure contract operations, not Rust execution.
+
+Proxy state unchanged: registry marks `notifications` native (three HTTP
+operations), alongside `/health` and `/metrics`; other route groups remain
+proxied. No live Node/Rust conformance compare or full-stack web E2E rerun in
+this QA item. Existing error-wording/custom-provider deviations stay assigned
+to 2c-1c; registry-side settings remain in 2c-2.
+
+Cleanup verified through host shell (no dedicated container-list tool exposed):
+`docker ps -a --filter label=octipus-rust-test=1 --format "{{.ID}} {{.Names}}"`
+and `docker ps -a --filter name=octipus-rust-db-test- --format "{{.ID}} {{.Names}}"`
+both exit 0 with empty stdout. No arena containers touched. No push or GitHub
+action; Node reference directories unchanged.
