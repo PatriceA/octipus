@@ -124,6 +124,11 @@ export async function testSettingsNative(runner: TestRunner, client: APIClient):
   await step('PUT /settings/batch: empty', 'PUT', '/settings/batch', { settings: {} });
   await step('PUT /settings/batch: schema refused', 'PUT', '/settings/batch', { settings: 'nope' });
   await step('PUT /settings/batch: Node-checked key', 'PUT', '/settings/batch', { settings: { 'n8n.url': 'http://127.0.0.1:5678', 'logging.level': 'info' } });
+  // PostgreSQL refuses NUL in text: storage failures before and after a write stay per entry.
+  await step('PUT /settings/batch: storage failures', 'PUT', '/settings/batch', {
+    settings: { 'teams.appId': 'a\u0000b', 'sessions.retentionDays': 9, 'voice.language': '\u0000' },
+  });
+  await step('GET /settings/sessions.retentionDays after storage failures', 'GET', '/settings/sessions.retentionDays');
 
   // ── reset ──
   for (const key of ['sessions.retentionDays', 'artifacts.tokenSecret', 'voice.profiles', 'modules.enabled', 'voice.sttProvider', 'no.such.key']) {

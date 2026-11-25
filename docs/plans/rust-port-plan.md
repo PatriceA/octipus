@@ -3000,3 +3000,29 @@ the existing handovers; twelve host-bound operations remain proxied. All six
 implementation deviations listed above remain open and unchanged. No baseline
 re-recording, production-code changes, pushes or GitHub actions. Reference
 `src/`, `mcp-server/` and `web/` unchanged.
+
+## Item #32 settings native — review fix handoff (2026-11-25)
+
+Review finding: `PUT /api/settings/batch` aborted on a storage failure (`?` on
+`SettingsService.set`) and skipped later valid entries, where Node catches each
+entry and records `errors[key] = error.message`. Fix in
+`rust/crates/octipus-api/src/routes/settings.rs`: the batch loop records any
+`set` failure per entry and continues; a database error from the settings row
+write becomes Drizzle's `DrizzleQueryError` text (`Failed query: <insert|update
+statement>\nparams: …`, insert or update chosen like Node's select-first). The
+unused `biome-ignore` in `contract/scripts/settings.ts` is removed.
+
+Differential coverage: scenario step `PUT /settings/batch: storage failures`
+(NUL bytes, refused by PostgreSQL, before and after a valid write) plus a read
+back of the written key. Baseline re-recorded additively with `npm run
+baseline` (only `32-settings-native.json` and `index.json` changed: two
+exchanges and their audit rows). Old handler against the new baseline: Rust
+compare exit 1; fixed handler: Rust compare exit 0 twice, Node compare exit 0
+twice, zero diff; native 200 responses 102 (was 100). Rust gates exit 0 (398
+passed, 0 failed, 5 ignored); conformance `npm test`, lint, typecheck, coverage
+exit 0, settings 21/21.
+
+New deviation: the update-path message carries Rust's clock for `updated_at`
+(Node's own `new Date()`), not reachable by a deterministic scenario. Storage
+failures of the old-value read, cache key or NOTIFY keep sqlx's message text
+(Node: driver/Drizzle text); infrastructure-only. Proxy delta: none.

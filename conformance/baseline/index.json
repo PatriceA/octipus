@@ -189,7 +189,7 @@
   },
   {
    "name": "settings-native",
-   "tests": 74,
+   "tests": 76,
    "failed": 0,
    "unmatched": 0
   }

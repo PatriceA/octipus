@@ -373,25 +373,52 @@ impl Ctx<'_> {
             Value::String(s) => s.clone(),
             v => js::stringify(v),
         };
+        let value_type = def.map_or("string", |d| d.value_type.as_str());
+        let category = def.map_or("general", |d| d.category.as_str());
+        let description = def.map(|d| d.description.as_str());
+        let default = def.map(|d| match d.default_value(env(self)) {
+            Value::String(s) => s,
+            v => js::stringify(&v),
+        });
+        let is_secret = def.is_some_and(|d| d.is_secret);
         // Node selects, then updates or inserts; the upsert writes the same row.
-        sqlx::query(
+        let written = sqlx::query(
             "INSERT INTO settings (key, value, value_type, category, description, default_value, is_secret, updated_by)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
         )
         .bind(key)
         .bind(&text)
-        .bind(def.map_or("string", |d| d.value_type.as_str()))
-        .bind(def.map_or("general", |d| d.category.as_str()))
-        .bind(def.map(|d| d.description.as_str()))
-        .bind(def.map(|d| match d.default_value(env(self)) {
-            Value::String(s) => s,
-            v => js::stringify(&v),
-        }))
-        .bind(def.is_some_and(|d| d.is_secret))
+        .bind(value_type)
+        .bind(category)
+        .bind(description)
+        .bind(default.as_deref())
+        .bind(is_secret)
         .bind(user_id)
         .execute(self.db)
-        .await?;
+        .await;
+        if let Err(sqlx::Error::Database(_)) = &written {
+            // Drizzle's DrizzleQueryError text for the statement Node ran.
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM settings WHERE key = $1)")
+                    .bind(key)
+                    .fetch_one(self.db)
+                    .await?;
+            let message = if exists {
+                let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ");
+                format!(
+                    "Failed query: update \"settings\" set \"value\" = $1, \"updated_by\" = $2, \"updated_at\" = $3 where \"settings\".\"key\" = $4\nparams: {text},{user_id},{at},{key}"
+                )
+            } else {
+                format!(
+                    "Failed query: insert into \"settings\" (\"id\", \"key\", \"value\", \"value_type\", \"category\", \"description\", \"default_value\", \"is_secret\", \"updated_by\", \"created_at\", \"updated_at\") values (default, $1, $2, $3, $4, $5, $6, $7, $8, default, default)\nparams: {key},{text},{value_type},{category},{},{},{is_secret},{user_id}",
+                    description.unwrap_or_default(),
+                    default.as_deref().unwrap_or_default(),
+                )
+            };
+            return Err(Failure::Internal(message));
+        }
+        written?;
         kv::set(self.db, &format!("settings:{key}"), &text, CACHE_TTL_SECS).await?;
         let event = json!({ "key": key, "value": value, "oldValue": old, "updatedBy": user_id });
         pubsub::publish(self.db, "settings:changed", &event).await?;
@@ -500,10 +527,14 @@ pub(crate) async fn batch(
             errors.insert(key, err.into());
             continue;
         }
-        match c.set(&key, value, user).await? {
-            Ok(()) => updated.push(key),
-            Err(err) => {
+        // Node catches each entry's throw, storage failures included, and goes on.
+        match c.set(&key, value, user).await {
+            Ok(Ok(())) => updated.push(key),
+            Ok(Err(err)) => {
                 errors.insert(key, err.into());
+            }
+            Err(failure) => {
+                errors.insert(key, failure.to_string().into());
             }
         }
     }

@@ -34,7 +34,6 @@ const { SettingsService } = await import('../../src/config/settings-service');
 
 type Json = unknown;
 // Zod 4 keeps its graph untyped; same walk as schema-introspect.ts.
-// biome-ignore lint/suspicious/noExplicitAny: Zod internals
 type Node = any;
 
 const WRAPPERS = new Set(['default', 'prefault', 'optional', 'nullable', 'catch', 'readonly']);
