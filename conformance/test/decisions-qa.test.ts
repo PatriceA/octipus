@@ -26,7 +26,6 @@ test('baseline comparison detects fingerprint, summary, outcome and formatting d
     writeFileSync(path, baseline.trimEnd());
     assert.deepEqual(diffBaselines([report], dir), [report.set]);
     assert.equal(JSON.stringify(report), before);
-    assert.deepEqual(diffBaselines([], dir), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -57,12 +56,13 @@ function cli(stdout: string, status = 0, backend = 'node') {
   }
 }
 
-test('decision CLI accepts exact report, rejects changed/missing baselines and empty reports', () => {
+test('decision CLI accepts exact report, rejects changed, missing, duplicate and empty reports', () => {
   for (const fixture of [
     { reports: [report], status: 0, output: /equals baseline/ },
     { reports: [{ ...report, fingerprint: 'changed' }], status: 1, output: /DIFFERS from baseline/ },
     { reports: [{ ...report, set: 'missing-qa-baseline' }], status: 1, output: /DIFFERS from baseline/ },
-    { reports: [], status: 1, output: /^$/ },
+    { reports: [], status: 1, output: /MISSING report for committed baseline/ },
+    { reports: [report, report], status: 1, output: /DIFFERS from baseline/ },
   ]) {
     const result = cli(JSON.stringify(fixture.reports));
     assert.ifError(result.error);
@@ -96,8 +96,23 @@ test('decision CLI rejects malformed output and unsupported backend before succe
   assert.match(result.stderr, /BACKEND must be node or rust, not invalid/);
 });
 
+test('baseline comparison rejects missing, duplicate and unexpected sets', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-qa-'));
+  try {
+    writeFileSync(join(dir, `${report.set}.baseline.json`), baseline);
+    writeFileSync(join(dir, 'other.baseline.json'), `${JSON.stringify({ ...report, set: 'other' }, null, 2)}\n`);
+    assert.deepEqual(diffBaselines([report, { ...report, set: 'other' }], dir), []);
+    assert.deepEqual(diffBaselines([report], dir), ['other']);
+    assert.deepEqual(diffBaselines([], dir), [report.set, 'other'].sort());
+    assert.deepEqual(diffBaselines([report, report, { ...report, set: 'other' }], dir), [report.set]);
+    assert.deepEqual(diffBaselines([report, { ...report, set: 'other' }, { ...report, set: 'extra' }], dir), ['extra']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('baseline comparison benchmark checks 1000 reports without timing thresholds', (t) => {
   const started = performance.now();
-  assert.deepEqual(diffBaselines(Array.from({ length: 1000 }, () => report)), []);
+  for (let i = 0; i < 1000; i++) assert.deepEqual(diffBaselines([report]), []);
   t.diagnostic(`1000 decision baseline comparisons: ${(performance.now() - started).toFixed(2)} ms (observational)`);
 });

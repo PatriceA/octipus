@@ -32,12 +32,22 @@ const backend = process.env.BACKEND ?? 'node';
 
 const render = (report: DecisionReport) => `${JSON.stringify(report, null, 2)}\n`;
 
-/** Names of reports that differ from (or have no) committed baseline. */
+/**
+ * Sets that break the committed inventory: a baseline with no report, a report
+ * with no baseline, a set reported twice, or a report that differs from its
+ * baseline. Empty means every baseline was reproduced exactly once.
+ */
 export function diffBaselines(reports: DecisionReport[], dir = BASELINES): string[] {
-  return reports.filter((r) => {
-    const path = join(dir, `${r.set}.baseline.json`);
-    return !existsSync(path) || readFileSync(path, 'utf8') !== render(r);
-  }).map((r) => r.set);
+  const suffix = '.baseline.json';
+  const bad = new Set(readdirSync(dir).filter((f) => f.endsWith(suffix)).map((f) => f.slice(0, -suffix.length))
+    .filter((set) => !reports.some((r) => r.set === set)));
+  const seen = new Set<string>();
+  for (const r of reports) {
+    const path = join(dir, `${r.set}${suffix}`);
+    if (seen.has(r.set) || !existsSync(path) || readFileSync(path, 'utf8') !== render(r)) bad.add(r.set);
+    seen.add(r.set);
+  }
+  return [...bad].sort();
 }
 
 function runNode(): DecisionReport[] {
@@ -87,6 +97,7 @@ async function main(): Promise<number> {
   const reports = backend === 'node' ? runNode() : await runRust();
   const diff = diffBaselines(reports);
   for (const r of reports) console.log(`${backend}: ${r.set} ${r.summary.correct}/${r.summary.cases} correct, ${diff.includes(r.set) ? 'DIFFERS from baseline' : 'equals baseline'}`);
+  for (const set of diff) if (!reports.some((r) => r.set === set)) console.log(`${backend}: ${set} MISSING report for committed baseline`);
   return diff.length || !reports.length ? 1 : 0;
 }
 

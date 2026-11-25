@@ -11,5 +11,5 @@ it('decision reports must equal their committed baseline byte for byte', () => {
   writeFileSync(join(dir, 'a.baseline.json'), `${JSON.stringify(report, null, 2)}\n`);
   assert.deepEqual(diffBaselines([report], dir), []);
   assert.deepEqual(diffBaselines([{ ...report, outcomes: [{ ...report.outcomes[0], actual: 'refuse', correct: false }] }], dir), ['a']);
-  assert.deepEqual(diffBaselines([{ ...report, set: 'missing' }], dir), ['missing']);
+  assert.deepEqual(diffBaselines([{ ...report, set: 'missing' }], dir), ['a', 'missing']);
 });
