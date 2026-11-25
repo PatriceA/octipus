@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHmac } from 'node:crypto';
+import { createHmac, hkdfSync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { before, describe, it } from 'node:test';
 import { applyContractEnv, CONTRACT_ENV } from '../../contract/scripts/lib.ts';
@@ -30,6 +30,8 @@ interface Artifacts {
   artifactTokens: { aid: string; jwtSecretPath: string; jwtSecretPathNoSlid: string; settingsSecretPath: string; expired: string };
   session: Record<'token' | 'cacheKey' | 'setCookieHttp' | 'setCookieHttps' | 'setCookieNoMaxAge' | 'clearCookieHttp' | 'clearCookieHttps', string>;
   apiToken: { plaintext: string; sha256: string };
+  apiShapes: Array<{ value: string; valid: boolean }>;
+  protocols: Array<{ value: string; https: boolean }>;
 }
 
 // The child keeps the ambient environment (cargo, rustup); this process
@@ -46,7 +48,7 @@ applyContractEnv();
 const crypto = await import('../../src/utils/crypto.ts');
 const vault = await import('../../src/security/vault.ts');
 const { verifyArtifactToken, _resetArtifactTokenKey } = await import('../../src/core/artifacts/token.ts');
-const { sessionCookie, clearSessionCookie } = await import('../../src/api/session-cookie.ts');
+const { sessionCookie, clearSessionCookie, requestIsHttps } = await import('../../src/api/session-cookie.ts');
 const { hashToken, looksLikeApiToken } = await import('../../src/security/api-tokens.ts');
 
 describe('Rust security artifacts verify in Node', () => {
@@ -55,10 +57,26 @@ describe('Rust security artifacts verify in Node', () => {
   });
 
   it('decrypts every Rust vault row with decryptRow at key version 2', () => {
-    assert.equal(rust.vault.length, 5);
+    assert.equal(rust.vault.length, 7);
     for (const c of rust.vault) {
       assert.equal(c.columns.keyVersion, 2);
       assert.deepEqual(vault.decryptRow({ ...c.row, ...c.columns }), { plaintext: c.plaintext.trim(), needsReencrypt: false });
+    }
+  });
+
+  it('recovers Rust vault rows with mislabelled versions and preserves space identity', () => {
+    for (const c of rust.vault) {
+      for (const keyVersion of [-1, 0, 1, 2, 3, 2147483647]) {
+        assert.deepEqual(vault.decryptRow({ ...c.row, ...c.columns, keyVersion }), {
+          plaintext: c.plaintext.trim(), needsReencrypt: keyVersion !== 2,
+        });
+      }
+      if (c.row.scope === 'space') {
+        assert.deepEqual(vault.decryptRow({ ...c.row, ...c.columns, userId: 'another-owner' }), {
+          plaintext: c.plaintext.trim(), needsReencrypt: false,
+        });
+        assert.throws(() => vault.decryptRow({ ...c.row, ...c.columns, workspaceId: null }));
+      }
     }
   });
 
@@ -108,6 +126,30 @@ describe('Rust security artifacts verify in Node', () => {
     assert.equal(createHmac('sha256', Buffer.from(ARTIFACT_TOKEN_SECRET, 'utf8')).update(`${h}.${p}`).digest('base64url'), s);
   });
 
+  it('confirms Node header and claim edge semantics used by the Rust boundary tests', () => {
+    _resetArtifactTokenKey();
+    const key = Buffer.from(hkdfSync('sha256', Buffer.from(CONTRACT_ENV.JWT_SECRET), 'octipus-artifact-token-v1', 'artifact', 32));
+    const { aid } = rust.artifactTokens;
+    const body = { aid, aud: `artifact:${aid}`, scope: 'view', iat: 4102444800, exp: 4102444800, wid: { unknown: true }, extension: [1, 'two'] };
+    const sign = (header: string, payload: unknown) => {
+      const data = `${Buffer.from(header).toString('base64url')}.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
+      return `${data}.${createHmac('sha256', key).update(data).digest('base64url')}`;
+    };
+    for (const header of ['{"alg":"none"}', 'not JSON', '']) {
+      const token = sign(header, body);
+      assert.deepEqual(verifyArtifactToken(token, { aid }), body);
+      assert.equal(verifyArtifactToken(`${token.slice(0, token.lastIndexOf('.'))}.`, { aid }), null);
+    }
+    for (const [field, value] of [['aid', 'other'], ['aud', 'artifact:other'], ['scope', 'edit'], ['iat', '1'], ['exp', '4102444800']] as const) {
+      assert.equal(verifyArtifactToken(sign('header', { ...body, [field]: value }), { aid }), null);
+    }
+    for (const field of ['aid', 'aud', 'scope', 'iat', 'exp']) {
+      const missing: Record<string, unknown> = { ...body };
+      delete missing[field];
+      assert.equal(verifyArtifactToken(sign('header', missing), { aid }), null);
+    }
+  });
+
   it('produces the cookies and kv keys Node produces for the same token', () => {
     const { token } = rust.session;
     assert.match(token, /^[0-9a-f]{64}$/);
@@ -125,5 +167,18 @@ describe('Rust security artifacts verify in Node', () => {
     assert.equal(rust.apiToken.plaintext.length, 48);
     assert.equal(looksLikeApiToken(rust.apiToken.plaintext), true);
     assert.equal(rust.apiToken.sha256, hashToken(rust.apiToken.plaintext));
+  });
+
+  it('matches Node API-token recognition at trailing line-terminator boundaries', () => {
+    for (const { value, valid } of rust.apiShapes) {
+      assert.equal(valid, looksLikeApiToken(value), JSON.stringify(value));
+    }
+  });
+
+  it('matches Node forwarded-proto trimming for Latin-1 whitespace', () => {
+    for (const { value, https } of rust.protocols) {
+      const request = new Request('http://localhost/', { headers: { 'x-forwarded-proto': value } });
+      assert.equal(https, requestIsHttps(request), JSON.stringify(value));
+    }
   });
 });

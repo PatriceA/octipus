@@ -11,6 +11,29 @@ use serde_json::{Value, json};
 const USER: &str = "00000000-0000-4000-8000-000000000001";
 const SPACE: &str = "00000000-0000-4000-8000-000000000002";
 
+fn token_boundaries() -> (Vec<Value>, Vec<Value>) {
+    let api_shapes = [
+        "", "\n", "\r", "\r\n", "\u{2028}", "\u{2029}", "\n\n", "=", "ä",
+    ]
+    .into_iter()
+    .map(|suffix| {
+        let value = format!("octi_{}{suffix}", "a".repeat(32));
+        json!({ "valid": tokens::looks_like_api_token(&value), "value": value })
+    })
+    .collect();
+    let protocols = [
+        "https",
+        " HTTPS , http",
+        "\u{0085}https\u{0085}",
+        "http,https",
+        ",https",
+    ]
+    .into_iter()
+    .map(|value| json!({ "value": value, "https": tokens::request_is_https(Some(value), false) }))
+    .collect();
+    (api_shapes, protocols)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let env = |k: &str| std::env::var(k).map_err(|_| format!("{k} is not set"));
     let (master, jwt, token_secret) = (
@@ -26,6 +49,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("workspace", SPACE, Some(SPACE), "{\"json\":\"value\"}"),
         ("space", USER, Some(SPACE), "pässwörd ✓ 🔐 from rust"),
         ("user", USER, None, " \u{FEFF}trimmed by both\n"),
+        ("user", USER, None, ""),
+        ("space", USER, Some(SPACE), "\u{0085}nul\0🔐\u{0085}"),
     ];
     let mut vault = Vec::new();
     for (scope, user_id, workspace_id, plaintext) in rows {
@@ -49,14 +74,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }));
     }
 
-    let hashes: Vec<Value> = ["correct horse battery staple", "Pässwört-🔐-123"]
-        .into_iter()
-        .map(|pw| {
-            Ok::<_, octipus_security::SecurityError>(
-                json!({ "password": pw, "hash": password::hash_password(pw)? }),
-            )
-        })
-        .collect::<Result<_, _>>()?;
+    let hashes: Vec<Value> = [
+        "correct horse battery staple",
+        "Pässwört-🔐-123",
+        "",
+        "nul\0password",
+    ]
+    .into_iter()
+    .map(|pw| {
+        Ok::<_, octipus_security::SecurityError>(
+            json!({ "password": pw, "hash": password::hash_password(pw)? }),
+        )
+    })
+    .collect::<Result<_, _>>()?;
 
     let claims = |slid: Option<&str>| ArtifactClaims {
         aid: "00000000-0000-4000-8000-0000000000a1".into(),
@@ -74,6 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let session = tokens::generate_session_token()?;
     let api = tokens::generate_api_token()?;
+    let (api_shapes, protocols) = token_boundaries();
     let out = json!({
         "vault": vault,
         "passwordHashes": hashes,
@@ -99,6 +130,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "clearCookieHttps": tokens::clear_session_cookie(true),
         },
         "apiToken": { "plaintext": api, "sha256": tokens::hash_api_token(&api) },
+        "apiShapes": api_shapes,
+        "protocols": protocols,
     });
     println!("{out}");
     Ok(())

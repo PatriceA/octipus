@@ -3,7 +3,7 @@
 //! (`src/security/api-tokens.ts`).
 
 use crate::Result;
-use crate::crypto::{base64url, generate_token, random_bytes, sha256_hex};
+use crate::crypto::{base64url, generate_token, js_trim, random_bytes, sha256_hex};
 
 /// `SessionManager.create`: 32 random bytes as hex.
 ///
@@ -30,12 +30,7 @@ pub fn user_sessions_key(user_id: &str) -> String {
 #[must_use]
 pub fn request_is_https(forwarded_proto: Option<&str>, url_is_https: bool) -> bool {
     match forwarded_proto.filter(|v| !v.is_empty()) {
-        Some(v) => v
-            .split(',')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .eq_ignore_ascii_case("https"),
+        Some(v) => js_trim(v.split(',').next().unwrap_or("")).eq_ignore_ascii_case("https"),
         None => url_is_https,
     }
 }

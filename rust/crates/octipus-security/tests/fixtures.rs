@@ -209,6 +209,81 @@ fn vault_writes_current_version_and_trims_like_node() {
 }
 
 #[test]
+fn vault_fallback_matrix_handles_every_mislabelled_version() {
+    let (master, cases) = vault_cases();
+    let keys = VaultKeys::new(&master).expect("keys");
+    for c in &cases {
+        for version in [-1, 0, 1, 2, 3, i32::MAX] {
+            let ct = VaultCiphertext {
+                key_version: version,
+                ..c.ct.clone()
+            };
+            let d = keys.decrypt_row(c.row(), &ct).expect("fallback decrypt");
+            assert_eq!(d.plaintext, c.plaintext, "{} labelled {version}", c.name);
+            assert_eq!(
+                d.needs_reencrypt,
+                c.ct.key_version != 2 || version != 2,
+                "{} labelled {version}",
+                c.name
+            );
+        }
+    }
+}
+
+#[test]
+fn space_key_follows_workspace_not_owner_and_rejects_missing_workspace() {
+    let (master, cases) = vault_cases();
+    let keys = VaultKeys::new(&master).expect("keys");
+    let c = cases
+        .iter()
+        .find(|c| c.scope == "space")
+        .expect("space fixture");
+    let changed_owner = VaultKeyRow {
+        user_id: "another-owner",
+        ..c.row()
+    };
+    assert_eq!(
+        keys.decrypt_row(changed_owner, &c.ct)
+            .expect("space identity")
+            .plaintext,
+        c.plaintext
+    );
+    for workspace_id in [None, Some("")] {
+        let row = VaultKeyRow {
+            workspace_id,
+            ..c.row()
+        };
+        assert!(matches!(
+            keys.decrypt_row(row, &c.ct),
+            Err(SecurityError::Invalid(_))
+        ));
+        assert!(matches!(
+            keys.encrypt_for_row(row, "x"),
+            Err(SecurityError::Invalid(_))
+        ));
+    }
+}
+
+#[test]
+fn vault_empty_and_ecmascript_whitespace_round_trip() {
+    let (master, cases) = vault_cases();
+    let keys = VaultKeys::new(&master).expect("keys");
+    for c in &cases {
+        for (plain, expected) in [
+            ("", ""),
+            (" \u{feff}\t\n", ""),
+            ("\u{0085}x\u{0085}", "\u{0085}x\u{0085}"),
+            ("\0päss🔐\0", "\0päss🔐\0"),
+        ] {
+            let ct = keys.encrypt_for_row(c.row(), plain).expect("encrypt");
+            let d = keys.decrypt_row(c.row(), &ct).expect("decrypt");
+            assert_eq!(d.plaintext, expected);
+            assert!(!d.needs_reencrypt);
+        }
+    }
+}
+
+#[test]
 fn password_encryption_fixture() {
     let f = fixture("password-encryption");
     let data: EncryptedData = serde_json::from_value(f["outputs"].clone()).expect("data");

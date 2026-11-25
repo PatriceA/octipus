@@ -1495,3 +1495,68 @@ Deviations (open, none reachable with data Node writes):
 Not in this item: TOTP, passkeys and SAML (2a-2), permissions/guards and
 audit shadow (2a-3), vault owner re-encryption for workspace transfer and
 master-key rotation (with their route group / Phase 5 key rotation).
+
+## Item 2a-1 independent QA handoff — 2026-11-25
+
+Scope: security crate at `2cc978b3`; no route group moved native. Added ten
+Rust functional tests, one opt-in CPU benchmark, and four Node interoperability
+checks. Existing fixtures and Node reference source remain unchanged.
+
+- `rust/crates/octipus-security/tests/boundaries.rs`: signed invalid/missing
+  claims, exact and fractional expiry, malformed JSON, authenticated header
+  semantics, UTF-16 settings-key threshold and precedence, empty/Unicode/NUL
+  AES input, stored Argon2 costs/output sizes, password normalization refusal,
+  malformed/overflow costs, token alphabet/length and forwarded-proto edges.
+  Keys and data are isolated test constants; no timing assertion or random
+  uniqueness assertion can make these tests flaky.
+- `tests/fixtures.rs`: all seven vault fixtures under six version labels;
+  space identity follows workspace rather than owner; missing/empty workspace
+  is refused; empty, whitespace-only, Unicode and NUL vault values round-trip.
+- `examples/security_artifacts.rs` and `conformance/test/security.test.ts`:
+  empty/NUL passwords, empty and Unicode vault rows, fallback version matrix,
+  space identity, signed token claim/header edges, API-token line terminators,
+  and Latin-1 forwarded-proto whitespace checked with Node production functions.
+
+Bug found and fixed (low severity, format parity): `request_is_https` used
+Rust `str::trim`, which removes U+0085 unlike ECMAScript trim. Reproduce with
+`X-Forwarded-Proto` equal to `\u0085https\u0085` on an HTTP request: Rust
+previously returned true and attached Secure; Node returned false. The Node
+interop regression failed with `true !== false` (exit 1); using existing
+`crypto::js_trim` fixes it. A Rust test also covers U+FEFF trim semantics.
+
+Verification history (cwd relative to repository; every listed run executed):
+
+| cwd | Command | Exit / evidence |
+|---|---|---|
+| rust | `cargo test -p octipus-security` | baseline 0: 21 passed; expanded 0: 31 passed, 1 benchmark ignored |
+| conformance | `npx tsx --tsconfig ../tsconfig.json --test test/security.test.ts` | baseline 0: 8 inner tests; expanded 0: 9; regression 1: 11 passed, 1 failed (U+0085) |
+| rust | `cargo fmt --check` | 0 on all three runs |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | first 0; intermediate 101: `this function has too many lines (114/100)` in example main; helper extracted; final 0 |
+| rust | `cargo test` | 0, full workspace before cookie fix |
+| rust | `cargo test --quiet` | final 0: 174 passed, 0 failed, 1 ignored; includes 20 PostgreSQL integration tests |
+| rust | `cargo deny check` | 0 on both runs: `advisories ok, bans ok, licenses ok, sources ok` |
+| conformance | `npm test` | 0 on all three runs: 157 top-level tests; security child tests progressed 9 → 10 → 12 (all passed) |
+| conformance | `npm run lint` | 0 on both runs; 36 files checked |
+| conformance | `npm run typecheck` | 0 on both runs |
+| conformance | `npm run coverage` | 0 on both runs; ratchet report unchanged |
+| rust | `cargo test -p octipus-security --test boundaries -- --ignored --nocapture` | 0: 1 benchmark passed |
+
+Benchmark (debug build, observational, not a release comparison): hash
+1.250145972 s; three password verifications 3.781351892 s; 1000 AES
+encrypt/decrypt round-trips 21.833673 ms. No performance threshold imposed.
+
+Contract coverage: HTTP 111/796 (13.9%), client WS 4/26 (15.4%), server WS
+6/24 (25.0%), MCP 88/88 (100%). These are scenario inventory figures, not
+Rust line/branch coverage; line/branch coverage was not measured.
+
+Cleanup verified twice after full workspace tests with
+`docker ps -a --filter label=octipus-rust-test=1 --filter name=octipus-rust-db-test- --format "{{.Names}}"`:
+exit 0, empty stdout. No arena containers touched. No push or GitHub action.
+
+Proxy table unchanged: no native contract route groups; security library has
+no route callers yet. Existing four deviations in the implementation handoff
+remain open (non-12-byte IV, malformed Argon2 throw-vs-false/number syntax,
+signed null payload, settings-secret integration branch). Node authenticates
+header bytes without parsing alg/typ; Rust preserves this, and alg=none still
+requires a valid HS256 MAC. This QA stage changes no decisions D1–D5 and does
+not act on any outward-action authorization recorded elsewhere in this file.
