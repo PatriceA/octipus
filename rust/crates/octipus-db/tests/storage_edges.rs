@@ -277,6 +277,37 @@ async fn pubsub_skips_missing_or_expired_spills_and_honors_unsubscribe() {
 }
 
 #[tokio::test]
+async fn live_subscriber_leaves_a_one_connection_query_pool_usable() {
+    let (pg, migrated_db) = migrated().await;
+    migrated_db.close().await;
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&pg.url)
+        .await
+        .unwrap();
+    let mut sub = pubsub::Subscriber::connect(&db).await.unwrap();
+    sub.subscribe("starve").await.unwrap();
+
+    let one: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&db).await.unwrap();
+    assert_eq!(one, 1);
+
+    // Spill delivery reads kv_store through the same one-connection pool.
+    let big = json!("x".repeat(8000));
+    pubsub::publish(&db, "starve", &big).await.unwrap();
+    assert_eq!(
+        receive(&mut sub).await,
+        (pubsub::channel_identifier("starve"), big)
+    );
+
+    // Closing the query pool must not wait for the live subscriber.
+    tokio::time::timeout(Duration::from_secs(5), db.close())
+        .await
+        .expect("query pool close waited for the subscriber");
+    drop(sub);
+}
+
+#[tokio::test]
 #[ignore = "manual storage latency benchmark; no wall-clock assertion"]
 async fn benchmark_storage_round_trips() {
     let (_pg, db) = migrated().await;

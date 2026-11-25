@@ -101,7 +101,7 @@ Static serving is unchanged.
 
 Existing deviations remain: runtime pool connect timeout, no Rust background
 kv sweeper until lifecycle cutover, Node spill message ordering versus Rust,
-Subscriber pool lifetime, seed hash exponent formatting, and normalized seed
+seed hash exponent formatting, and normalized seed
 timestamps. Node subscriber read deadlines are now addressed.
 
 Container cleanup and clean-commit verification are recorded in the plan

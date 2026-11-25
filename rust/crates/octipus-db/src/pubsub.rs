@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 use sqlx::PgPool;
-use sqlx::postgres::PgListener;
+use sqlx::postgres::{PgListener, PgPoolOptions};
 
 use crate::{kv, queue};
 
@@ -95,9 +95,10 @@ pub async fn publish(db: &PgPool, channel: &str, message: &Value) -> Result<(), 
         .map(drop)
 }
 
-/// A dedicated `LISTEN` connection (Node's separate client). It holds one
-/// pool connection while alive: drop it before `PgPool::close`, which waits
-/// for every connection to return.
+/// A dedicated `LISTEN` connection (Node's separate client). It lives in its
+/// own one-connection pool built from the query pool's connect options, so a
+/// live subscriber never takes query-pool capacity and `PgPool::close` on the
+/// query pool does not wait for it.
 pub struct Subscriber {
     listener: PgListener,
     db: PgPool,
@@ -107,8 +108,12 @@ impl Subscriber {
     /// # Errors
     /// The database error.
     pub async fn connect(db: &PgPool) -> Result<Self, sqlx::Error> {
+        // PgListener reacquires from this pool after a lost connection.
+        let own = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with((*db.connect_options()).clone());
         Ok(Self {
-            listener: PgListener::connect_with(db).await?,
+            listener: PgListener::connect_with(&own).await?,
             db: db.clone(),
         })
     }

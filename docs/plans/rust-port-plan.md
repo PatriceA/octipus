@@ -1966,8 +1966,8 @@ Leftover containers: none (`label=octipus-rust-test=1`,
   side a later small message can overtake a spilled one; Rust's
   `Subscriber::recv` delivers in notification order. The interop test
   compares Node-side receipt as a multiset.
-- `Subscriber` holds one pool connection; `PgPool::close` waits until it
-  is dropped.
+- (Resolved in review fix) `Subscriber` no longer holds a query-pool
+  connection; see the review-fix note below.
 - Canonical hashing prints integral doubles as integers and otherwise uses
   serde's float form; JavaScript differs only for exponents (>= 1e21,
   < 1e-6), which no shipped step contains.
@@ -2010,3 +2010,31 @@ label=octipus-rust-test=1, label=octipus-conformance=1,
 name=octipus-rust-db-test-, and name=octipus-contract all returned empty
 stdout with exit 0. git diff --exit-code 427cd297 -- src mcp-server web
 also returned empty stdout, exit 0.
+
+### Item 2b review fix: subscriber pool isolation (2026-11-25)
+
+Review found that `pubsub::Subscriber::connect` took its `LISTEN`
+connection from the shared query pool (`PgListener::connect_with` acquires
+and keeps a pool connection). With a small pool a live subscriber starved
+queries, including the `kv_store` read that delivers spilled messages, and
+`PgPool::close` blocked until the subscriber was dropped.
+
+`Subscriber` now opens its listener in a private one-connection pool built
+lazily from the query pool's connect options; `PgListener` reconnects from
+that private pool. Regression
+`live_subscriber_leaves_a_one_connection_query_pool_usable`
+(octipus-db/tests/storage_edges.rs) uses a query pool of size 1 with a live
+subscriber and checks a query, spill publish/delivery, and that closing the
+query pool does not wait for the subscriber. On the previous code it fails
+with `PoolTimedOut`; with the fix it passes.
+
+Verified: rust/ cargo fmt --check, cargo clippy --all-targets --all-features
+-- -D warnings, cargo test (273 passed, 0 failed, 2 ignored), cargo deny
+check: all exit 0. conformance/ npm test (160 passed plus 14 security child
+tests), npm run lint, npm run typecheck, npm run coverage, npm run seeds:
+all exit 0; seed fresh/second boot/drift/cross each zero diff. The
+"Subscriber pool lifetime" deviation is closed; the runtime connect-timeout,
+background sweep, spill ordering, and seed normalisation deviations remain
+open. src/, mcp-server/, web/ unchanged. No push or GitHub action; container
+filters label=octipus-rust-test=1, label=octipus-conformance=1,
+name=octipus-rust-db-test-, name=octipus-contract all empty afterwards.
