@@ -2549,3 +2549,75 @@ group became native. No push or GitHub action performed; Node reference files
 unchanged. Both `docker ps -a --filter label=octipus-rust-test=1 --format
 "{{.Names}}"` and the corresponding `name=octipus-rust-db-test-` check exited 0
 with empty stdout after the final suite.
+
+## Item 2c-2 handoff: octipus-models token counting, circuit breaker, cost, capabilities — 2026-11-25
+
+Scope: the pure, DB-free parts of `src/models` and `src/utils/token-count.ts`
+in `rust/crates/octipus-models`. No route group moved native; the proxy table
+is unchanged (native: `notifications`, `/health`, `/metrics`).
+
+- `tokens.rs` ports `estimateTokens`, `truncateToTokens` and
+  `truncateLinesToTokens` on tiktoken-rs `o200k_base` (js-tiktoken 1.0.21 in
+  Node). Node's semantics are kept in UTF-16: the 256-unit split of long
+  non-whitespace runs (JavaScript `\s`, including U+FEFF and excluding
+  U+0085), lone surrogate halves at a split encoded as U+FFFD, the special-token
+  fallback to chars/4 (UTF-16 units), `TextDecoder` replacement and `trimEnd`.
+  Node's LRU memo cache is not ported; it does not change counts.
+- `breaker.rs` ports `CircuitBreakerRegistry` with an injectable millisecond
+  clock: closed/open/half-open, consecutive-failure and error-rate (10 results,
+  exclusive window cutoff) opening, half-open probe allowance,
+  `CircuitOpenError` wording and `retry in Ns`, status JSON (`|| null`
+  semantics, `openedAt` kept after closing, successes counted as of the last
+  record), creation-order listing, reset of unknown providers as a no-op.
+- `cost.rs` ports `estimateCost`, `billableTokens`, the row choice of
+  `CostTracker.pricingModel` (`pick_pricing_model`, applied to the rows its
+  query returns) and the row `logUsageWithCost` inserts (`cost_entry`:
+  cost source, reported-cost validation, pricing source and snapshot, cache
+  savings, `usageAvailable`, funding, metadata merge).
+- `capabilities.rs` ports `inferInputsFromFamily` (Gemini's negative lookahead
+  as a post-match suffix check; ASCII regex semantics), `detectOllamaInputs`,
+  `detectInputs` and `upgradeFlags`.
+
+Tests:
+- `tests/models_parity.rs` + `tests/models-peer.ts` + fixture
+  `tests/fixtures/models-parity.json`: 378 comparisons against Node, all equal.
+  28 token corpus texts (ASCII, German, CJK, emoji ZWJ/modifiers, CRLF code,
+  Unicode whitespace, combining marks, RTL/Indic, runs of 256/257/1000
+  letters, `=` lines, emoji runs split mid-pair and aligned, CJK run, base64,
+  special tokens whole, split across run pieces and inside a piece) with
+  counts and `truncateToTokens` at budgets 1/3/5/10/100; 5
+  `truncateLinesToTokens` cases; 8 breaker scripts with a pinned clock (one
+  output per event); 21 `logUsageWithCost` rows with Node's database replaced
+  by one returning the case's `model_config` rows; 55 model ids through the
+  family table.
+- Mutation checks (each applied alone, then restored): `MAX_RUN` 255 → 10
+  diffs; inclusive window cutoff → 1 diff (case `window boundary is
+  exclusive`); keeping a stale `reportedCost` metadata key → 1 diff.
+- Unit tests in each new module, including the breaker state machine
+  (open, half-open probe, half-open failure, error rate, window expiry,
+  reset/listing).
+
+| cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust/ | `cargo fmt --check` | 0 | empty output |
+| rust/ | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | no diagnostics |
+| rust/ | `cargo test` | 0 | 361 passed, 0 failed, 4 ignored |
+| rust/ | `cargo test -p octipus-models --test models_parity -- --nocapture` | 0 | 378 of 378 match (15 issue-16 deviations) |
+| rust/ | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| conformance/ | `npm test` | 0 | 160 + 14 passed, 0 failed |
+| conformance/ | `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | HTTP 112/796; native groups: notifications |
+
+New dependency: `tiktoken-rs` 0.12 (MIT; brings `fancy-regex`, `bstr`,
+`rustc-hash`), accepted by `cargo deny`.
+
+Deviation (declared in the fixture, asserted against Node): known issue 16,
+`truncateToTokens` throws on special tokens in Node; Rust takes the chars/4
+path.
+
+Not ported in this item, moved to new item `2c-3` (`c9fd0c4b`): the DB-backed
+`ModelRegistry` (lookup/resolution, env and vault keys, `applyProviderSettings`,
+429 retry and breaker-driven failover, extension-model pricing fallback, the
+capability boot pass) and the `CostTracker` SQL (pricing-model query,
+`cost_log` insert, usage aggregates). The cost-log warn-once log line for
+missing cache rates is log-only and not ported. No containers were created.
+src/, mcp-server/ and web/ are unchanged.

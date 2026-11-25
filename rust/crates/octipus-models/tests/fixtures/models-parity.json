@@ -1,0 +1,1462 @@
+{
+ "budgets": [
+  1,
+  3,
+  5,
+  10,
+  100
+ ],
+ "tokens": [
+  {
+   "name": "empty",
+   "parts": [
+    ""
+   ]
+  },
+  {
+   "name": "ascii sentence",
+   "parts": [
+    "The quick brown fox jumps over the lazy dog. "
+   ]
+  },
+  {
+   "name": "german",
+   "parts": [
+    "Größenänderung über die Straße — Übermäßig ärgerlich, oder? ß ẞ"
+   ]
+  },
+  {
+   "name": "cjk",
+   "parts": [
+    "日本語のテキストを数える。中文测试，句子很长。한국어 문장입니다."
+   ]
+  },
+  {
+   "name": "emoji zwj and modifiers",
+   "parts": [
+    "👩‍👩‍👧 family 🏳️‍🌈 flags 👍🏽 ok 🇩🇪"
+   ]
+  },
+  {
+   "name": "code crlf tabs",
+   "parts": [
+    "function add(a, b) {\r\n\treturn a + b;\r\n}\r\n\n\n    const x = add(1, 2); // three\n"
+   ]
+  },
+  {
+   "name": "numbers",
+   "parts": [
+    "1234567890 3.14159 1e10 0xFF -42 1,000,000 2026-11-25T13:49:00Z"
+   ]
+  },
+  {
+   "name": "contractions",
+   "parts": [
+    "I'm sure don't we'll THEY'RE you've It'S o'clock"
+   ]
+  },
+  {
+   "name": "unicode whitespace",
+   "parts": [
+    "a b c d﻿ef　g h\u000bi\fj  \t  k"
+   ]
+  },
+  {
+   "name": "combining marks",
+   "parts": [
+    "é ä ñ Zalgo: ź̶a̷l̸g̵o"
+   ]
+  },
+  {
+   "name": "rtl and indic",
+   "parts": [
+    "مرحبا بالعالم שלום עולם नमस्ते दुनिया"
+   ]
+  },
+  {
+   "name": "markdown json",
+   "parts": [
+    "# Title\n\n- item **bold** _it_\n\n```json\n{\"key\": [1, 2.5, null, true], \"n\": {\"x\": \"y\"}}\n```\n"
+   ]
+  },
+  {
+   "name": "run 256",
+   "parts": [
+    [
+     "a",
+     256
+    ]
+   ]
+  },
+  {
+   "name": "run 257",
+   "parts": [
+    [
+     "a",
+     257
+    ]
+   ]
+  },
+  {
+   "name": "letter run 1000",
+   "parts": [
+    "start ",
+    [
+     "a",
+     1000
+    ],
+    " end"
+   ]
+  },
+  {
+   "name": "equals line",
+   "parts": [
+    "header\n",
+    [
+     "=",
+     600
+    ],
+    "\nbody"
+   ]
+  },
+  {
+   "name": "emoji run split mid pair",
+   "parts": [
+    "x",
+    [
+     "😀",
+     300
+    ],
+    " tail"
+   ]
+  },
+  {
+   "name": "emoji run aligned",
+   "parts": [
+    [
+     "😀",
+     300
+    ]
+   ]
+  },
+  {
+   "name": "cjk run",
+   "parts": [
+    [
+     "語",
+     700
+    ]
+   ]
+  },
+  {
+   "name": "base64 blob",
+   "parts": [
+    "data:",
+    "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",
+    " done"
+   ]
+  },
+  {
+   "name": "mixed long runs",
+   "parts": [
+    [
+     "ab",
+     200
+    ],
+    " ",
+    [
+     "x1",
+     300
+    ],
+    "\n",
+    [
+     "-_",
+     129
+    ]
+   ]
+  },
+  {
+   "name": "special endoftext",
+   "parts": [
+    "say <|endoftext|> now"
+   ]
+  },
+  {
+   "name": "special endofprompt",
+   "parts": [
+    "<|endofprompt|>"
+   ]
+  },
+  {
+   "name": "special split across run pieces",
+   "parts": [
+    [
+     "a",
+     250
+    ],
+    "<|endoftext|>",
+    [
+     "b",
+     100
+    ]
+   ]
+  },
+  {
+   "name": "special inside run piece",
+   "parts": [
+    [
+     "a",
+     10
+    ],
+    "<|endoftext|>",
+    [
+     "b",
+     300
+    ]
+   ]
+  },
+  {
+   "name": "partial special",
+   "parts": [
+    "<|endoftext <|endof prompt|>"
+   ]
+  },
+  {
+   "name": "whitespace runs",
+   "parts": [
+    "a",
+    [
+     "  ",
+     300
+    ],
+    "b",
+    [
+     "\n",
+     50
+    ],
+    "c",
+    [
+     "\t",
+     20
+    ]
+   ]
+  },
+  {
+   "name": "long prose",
+   "parts": [
+    [
+     "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ",
+     40
+    ]
+   ]
+  }
+ ],
+ "lines": [
+  {
+   "name": "all fit",
+   "lines": [
+    [
+     "alpha beta"
+    ],
+    [
+     "gamma"
+    ],
+    [
+     "delta epsilon zeta"
+    ]
+   ],
+   "budget": 100
+  },
+  {
+   "name": "cut after second",
+   "lines": [
+    [
+     "one two three four"
+    ],
+    [
+     "five six"
+    ],
+    [
+     "seven eight nine ten eleven"
+    ]
+   ],
+   "budget": 8
+  },
+  {
+   "name": "first over budget kept",
+   "lines": [
+    [
+     [
+      "word ",
+      50
+     ]
+    ],
+    [
+     "next"
+    ]
+   ],
+   "budget": 3
+  },
+  {
+   "name": "empty lines charge newline",
+   "lines": [
+    [
+     ""
+    ],
+    [
+     ""
+    ],
+    [
+     ""
+    ],
+    [
+     "x"
+    ]
+   ],
+   "budget": 2
+  },
+  {
+   "name": "no lines",
+   "lines": [],
+   "budget": 5
+  }
+ ],
+ "breaker": [
+  {
+   "name": "consecutive failures open, half-open probe closes",
+   "events": [
+    {
+     "t": 1700000000000,
+     "op": "check"
+    },
+    {
+     "t": 1700000000000,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000001,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000002,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000003,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000004,
+     "op": "status"
+    },
+    {
+     "t": 1700000000005,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000005,
+     "op": "status"
+    },
+    {
+     "t": 1700000000006,
+     "op": "check"
+    },
+    {
+     "t": 1700000029000,
+     "op": "check"
+    },
+    {
+     "t": 1700000030004,
+     "op": "check"
+    },
+    {
+     "t": 1700000030005,
+     "op": "status"
+    },
+    {
+     "t": 1700000030006,
+     "op": "check"
+    },
+    {
+     "t": 1700000030010,
+     "op": "success"
+    },
+    {
+     "t": 1700000030011,
+     "op": "status"
+    },
+    {
+     "t": 1700000030012,
+     "op": "check"
+    },
+    {
+     "t": 1700000030013,
+     "op": "all"
+    }
+   ]
+  },
+  {
+   "name": "half-open failure reopens",
+   "events": [
+    {
+     "t": 1700000000000,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000001,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000002,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000003,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000004,
+     "op": "failure"
+    },
+    {
+     "t": 1700000040000,
+     "op": "status"
+    },
+    {
+     "t": 1700000040001,
+     "op": "check"
+    },
+    {
+     "t": 1700000040002,
+     "op": "failure"
+    },
+    {
+     "t": 1700000040003,
+     "op": "status"
+    },
+    {
+     "t": 1700000040004,
+     "op": "check"
+    },
+    {
+     "t": 1700000070002,
+     "op": "status"
+    },
+    {
+     "t": 1700000070003,
+     "op": "check"
+    },
+    {
+     "t": 1700000070004,
+     "op": "success"
+    },
+    {
+     "t": 1700000070005,
+     "op": "status"
+    }
+   ]
+  },
+  {
+   "name": "error rate over ten results",
+   "events": [
+    {
+     "t": 1700000000000,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000001,
+     "op": "success"
+    },
+    {
+     "t": 1700000000002,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000003,
+     "op": "success"
+    },
+    {
+     "t": 1700000000004,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000005,
+     "op": "success"
+    },
+    {
+     "t": 1700000000006,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000007,
+     "op": "success"
+    },
+    {
+     "t": 1700000000008,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000009,
+     "op": "status"
+    },
+    {
+     "t": 1700000000010,
+     "op": "success"
+    },
+    {
+     "t": 1700000000011,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000011,
+     "op": "status"
+    },
+    {
+     "t": 1700000000012,
+     "op": "check"
+    }
+   ]
+  },
+  {
+   "name": "error rate below threshold",
+   "events": [
+    {
+     "t": 1700000000000,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000001,
+     "op": "success"
+    },
+    {
+     "t": 1700000000002,
+     "op": "success"
+    },
+    {
+     "t": 1700000000003,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000004,
+     "op": "success"
+    },
+    {
+     "t": 1700000000005,
+     "op": "success"
+    },
+    {
+     "t": 1700000000006,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000007,
+     "op": "success"
+    },
+    {
+     "t": 1700000000008,
+     "op": "success"
+    },
+    {
+     "t": 1700000000009,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000010,
+     "op": "success"
+    },
+    {
+     "t": 1700000000011,
+     "op": "success"
+    },
+    {
+     "t": 1700000000012,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000013,
+     "op": "success"
+    },
+    {
+     "t": 1700000000014,
+     "op": "success"
+    },
+    {
+     "t": 1700000000015,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000016,
+     "op": "success"
+    },
+    {
+     "t": 1700000000017,
+     "op": "success"
+    },
+    {
+     "t": 1700000000018,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000019,
+     "op": "success"
+    },
+    {
+     "t": 1700000000020,
+     "op": "success"
+    },
+    {
+     "t": 1700000000021,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000022,
+     "op": "success"
+    },
+    {
+     "t": 1700000000023,
+     "op": "success"
+    },
+    {
+     "t": 1700000000024,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000025,
+     "op": "success"
+    },
+    {
+     "t": 1700000000026,
+     "op": "success"
+    },
+    {
+     "t": 1700000000027,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000028,
+     "op": "success"
+    },
+    {
+     "t": 1700000000029,
+     "op": "success"
+    },
+    {
+     "t": 1700000000030,
+     "op": "status"
+    }
+   ]
+  },
+  {
+   "name": "window expiry drops results and stale successes linger",
+   "events": [
+    {
+     "t": 1700000000000,
+     "op": "success"
+    },
+    {
+     "t": 1700000000001,
+     "op": "success"
+    },
+    {
+     "t": 1700000000002,
+     "op": "success"
+    },
+    {
+     "t": 1700000000003,
+     "op": "success"
+    },
+    {
+     "t": 1700000000004,
+     "op": "success"
+    },
+    {
+     "t": 1700000000005,
+     "op": "success"
+    },
+    {
+     "t": 1700000000006,
+     "op": "success"
+    },
+    {
+     "t": 1700000000007,
+     "op": "success"
+    },
+    {
+     "t": 1700000000008,
+     "op": "success"
+    },
+    {
+     "t": 1700000059000,
+     "op": "status"
+    },
+    {
+     "t": 1700000060005,
+     "op": "status"
+    },
+    {
+     "t": 1700000060009,
+     "op": "failure"
+    },
+    {
+     "t": 1700000060010,
+     "op": "status"
+    },
+    {
+     "t": 1700000060011,
+     "op": "failure"
+    },
+    {
+     "t": 1700000060012,
+     "op": "failure"
+    },
+    {
+     "t": 1700000060013,
+     "op": "failure"
+    },
+    {
+     "t": 1700000060014,
+     "op": "failure"
+    },
+    {
+     "t": 1700000060015,
+     "op": "status"
+    }
+   ]
+  },
+  {
+   "name": "reset and listing order",
+   "events": [
+    {
+     "t": 1700000000000,
+     "op": "reset",
+     "provider": "ghost"
+    },
+    {
+     "t": 1700000000000,
+     "op": "all"
+    },
+    {
+     "t": 1700000000001,
+     "op": "failure",
+     "provider": "b"
+    },
+    {
+     "t": 1700000000002,
+     "op": "success",
+     "provider": "a"
+    },
+    {
+     "t": 1700000000003,
+     "op": "status",
+     "provider": "c"
+    },
+    {
+     "t": 1700000000004,
+     "op": "all"
+    },
+    {
+     "t": 1700000000005,
+     "op": "failure",
+     "provider": "b"
+    },
+    {
+     "t": 1700000000006,
+     "op": "failure",
+     "provider": "b"
+    },
+    {
+     "t": 1700000000007,
+     "op": "failure",
+     "provider": "b"
+    },
+    {
+     "t": 1700000000008,
+     "op": "failure",
+     "provider": "b"
+    },
+    {
+     "t": 1700000000009,
+     "op": "failure",
+     "provider": "b"
+    },
+    {
+     "t": 1700000000011,
+     "op": "check",
+     "provider": "b"
+    },
+    {
+     "t": 1700000000012,
+     "op": "reset",
+     "provider": "b"
+    },
+    {
+     "t": 1700000000013,
+     "op": "status",
+     "provider": "b"
+    },
+    {
+     "t": 1700000000014,
+     "op": "failure",
+     "provider": "a"
+    },
+    {
+     "t": 1700000000015,
+     "op": "failure",
+     "provider": "a"
+    },
+    {
+     "t": 1700000000016,
+     "op": "failure",
+     "provider": "a"
+    },
+    {
+     "t": 1700000000017,
+     "op": "failure",
+     "provider": "a"
+    },
+    {
+     "t": 1700000000018,
+     "op": "failure",
+     "provider": "a"
+    },
+    {
+     "t": 1700000000019,
+     "op": "resetAll"
+    },
+    {
+     "t": 1700000000020,
+     "op": "all"
+    }
+   ]
+  },
+  {
+   "name": "open failures do not move openedAt",
+   "events": [
+    {
+     "t": 1700000000000,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000001,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000002,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000003,
+     "op": "failure"
+    },
+    {
+     "t": 1700000000004,
+     "op": "failure"
+    },
+    {
+     "t": 1700000001000,
+     "op": "failure"
+    },
+    {
+     "t": 1700000001001,
+     "op": "status"
+    },
+    {
+     "t": 1700000029999,
+     "op": "check"
+    },
+    {
+     "t": 1700000030004,
+     "op": "status"
+    }
+   ]
+  },
+  {
+   "name": "window boundary is exclusive",
+   "events": [
+    {
+     "t": 1700000000000,
+     "op": "success"
+    },
+    {
+     "t": 1700000060000,
+     "op": "failure"
+    },
+    {
+     "t": 1700000060000,
+     "op": "status"
+    },
+    {
+     "t": 1700000060001,
+     "op": "success"
+    },
+    {
+     "t": 1700000060001,
+     "op": "status"
+    }
+   ]
+  }
+ ],
+ "cost": [
+  {
+   "name": "cache read and write priced",
+   "rows": [
+    {
+     "name": "claude",
+     "provider": "openai",
+     "modelId": "claude",
+     "costPerInputToken": 3,
+     "costPerOutputToken": 15,
+     "metadata": {
+      "pricing": {
+       "cacheRead": 0.3,
+       "cacheWrite": 3.75,
+       "source": "anthropic list"
+      }
+     }
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "claude",
+    "inputTokens": 12000,
+    "outputTokens": 800,
+    "options": {
+     "cachedInputTokens": 9000,
+     "cacheCreationTokens": 2000,
+     "sessionId": "00000000-0000-4000-8000-000000000002",
+     "agentId": "agent-1",
+     "requestType": "chat"
+    }
+   }
+  },
+  {
+   "name": "no rows: unknown",
+   "rows": [],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "ghost",
+    "inputTokens": 100,
+    "outputTokens": 10
+   }
+  },
+  {
+   "name": "ambiguous model id: unknown",
+   "rows": [
+    {
+     "name": "a",
+     "provider": "openai",
+     "modelId": "gpt",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {}
+    },
+    {
+     "name": "b",
+     "provider": "openai",
+     "modelId": "gpt",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 3,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "gpt",
+    "inputTokens": 100,
+    "outputTokens": 10
+   }
+  },
+  {
+   "name": "exact name among rows",
+   "rows": [
+    {
+     "name": "gpt",
+     "provider": "openai",
+     "modelId": "gpt",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {}
+    },
+    {
+     "name": "alias",
+     "provider": "openai",
+     "modelId": "gpt",
+     "costPerInputToken": 5,
+     "costPerOutputToken": 5,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "gpt",
+    "inputTokens": 1000,
+    "outputTokens": 100
+   }
+  },
+  {
+   "name": "lookup by model id ignores name",
+   "rows": [
+    {
+     "name": "gpt",
+     "provider": "openai",
+     "modelId": "x",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {}
+    },
+    {
+     "name": "y",
+     "provider": "openai",
+     "modelId": "gpt",
+     "costPerInputToken": 5,
+     "costPerOutputToken": 5,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "gpt",
+    "inputTokens": 1000,
+    "outputTokens": 100,
+    "options": {
+     "lookupByModelId": true
+    }
+   }
+  },
+  {
+   "name": "lookup by model id single row",
+   "rows": [
+    {
+     "name": "named",
+     "provider": "openai",
+     "modelId": "named",
+     "costPerInputToken": 0.15,
+     "costPerOutputToken": 0.6,
+     "metadata": {
+      "pricing": {
+       "cacheRead": 0.075
+      }
+     }
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "gpt-4o-mini",
+    "inputTokens": 12345,
+    "outputTokens": 678,
+    "options": {
+     "lookupByModelId": true,
+     "cachedInputTokens": 9000
+    }
+   }
+  },
+  {
+   "name": "free model, usage unavailable",
+   "rows": [
+    {
+     "name": "local",
+     "provider": "openai",
+     "modelId": "local",
+     "costPerInputToken": 0,
+     "costPerOutputToken": 0,
+     "metadata": {
+      "pricing": {
+       "free": true
+      }
+     }
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "local",
+    "inputTokens": 50,
+    "outputTokens": 5,
+    "options": {
+     "usageAvailable": false
+    }
+   }
+  },
+  {
+   "name": "usage unavailable, priced",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 50,
+    "outputTokens": 5,
+    "options": {
+     "usageAvailable": false
+    }
+   }
+  },
+  {
+   "name": "reported cost wins",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 1000,
+    "outputTokens": 100,
+    "options": {
+     "reportedCost": 0.0042
+    }
+   }
+  },
+  {
+   "name": "negative reported cost ignored",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 1000,
+    "outputTokens": 100,
+    "options": {
+     "reportedCost": -1
+    }
+   }
+  },
+  {
+   "name": "string reported cost ignored",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 1000,
+    "outputTokens": 100,
+    "options": {
+     "reportedCost": "0.5"
+    }
+   }
+  },
+  {
+   "name": "metadata merged and reportedCost dropped",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 10,
+    "outputTokens": 1,
+    "options": {
+     "metadata": {
+      "prompt": "hi",
+      "reportedCost": 9,
+      "latencyMs": 120,
+      "costSource": "x"
+     }
+    }
+   }
+  },
+  {
+   "name": "missing cache rate: unknown",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 1000,
+    "outputTokens": 100,
+    "options": {
+     "cachedInputTokens": 500
+    }
+   }
+  },
+  {
+   "name": "zero rates are unknown",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 0,
+     "costPerOutputToken": 0,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 1000,
+    "outputTokens": 100
+   }
+  },
+  {
+   "name": "zero tokens on zero rates",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 0,
+     "costPerOutputToken": 0,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 0,
+    "outputTokens": 0
+   }
+  },
+  {
+   "name": "sponsor funding and workspace",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 2.5,
+     "costPerOutputToken": 10,
+     "metadata": {}
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 3333,
+    "outputTokens": 777,
+    "options": {
+     "funding": "sponsor",
+     "workspaceId": "00000000-0000-4000-8000-000000000003"
+    }
+   }
+  },
+  {
+   "name": "pricing input key overrides snapshot",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {
+      "pricing": {
+       "input": 99,
+       "source": null,
+       "cacheRead": 0.1
+      }
+     }
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 100,
+    "outputTokens": 10,
+    "options": {
+     "cachedInputTokens": 50
+    }
+   }
+  },
+  {
+   "name": "metadata null",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": null
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 100,
+    "outputTokens": 10
+   }
+  },
+  {
+   "name": "subset larger than input",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {
+      "pricing": {
+       "cacheRead": 0.1
+      }
+     }
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 100,
+    "outputTokens": 10,
+    "options": {
+     "cachedInputTokens": 200
+    }
+   }
+  },
+  {
+   "name": "free truthy number",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 1,
+     "costPerOutputToken": 2,
+     "metadata": {
+      "pricing": {
+       "free": 1
+      }
+     }
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 100,
+    "outputTokens": 10
+   }
+  },
+  {
+   "name": "fractional rates",
+   "rows": [
+    {
+     "name": "m",
+     "provider": "openai",
+     "modelId": "m",
+     "costPerInputToken": 0.27,
+     "costPerOutputToken": 1.1,
+     "metadata": {
+      "pricing": {
+       "cacheRead": 0.07,
+       "cacheWrite": 0.33
+      }
+     }
+    }
+   ],
+   "args": {
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "modelName": "m",
+    "inputTokens": 98765,
+    "outputTokens": 4321,
+    "options": {
+     "cachedInputTokens": 50000,
+     "cacheCreationTokens": 7777
+    }
+   }
+  }
+ ],
+ "families": [
+  "gpt-4o",
+  "openai/GPT-4o-mini",
+  "gpt-4o-mini-audio-preview",
+  "gpt-audio",
+  "gpt-4o-mini-tts",
+  "gpt-4o-realtime-preview",
+  "gpt-4.1-nano",
+  "gpt-5",
+  "gpt-5.1-mini",
+  "gpt-5-chat-latest",
+  "o1",
+  "o1-mini",
+  "o3-pro",
+  "o4-mini-2025-04-16",
+  "gpt-image-1",
+  "text-embedding-3-small",
+  "whisper-1",
+  "claude-sonnet-4-5",
+  "claude-3-5-haiku",
+  "claude-fable-5-2",
+  "claude-2.1",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite-preview-tts",
+  "gemini-3.5-pro",
+  "gemini-2.0-flash-live",
+  "gemini-1.5-pro-002",
+  "gemma3:4b",
+  "gemma3:1b",
+  "gemma3n:e4b",
+  "gemma4:2b",
+  "qwen2.5-vl:7b",
+  "qwen3.5:9b",
+  "qwen2.5-omni",
+  "qwen3:8b",
+  "llava:13b",
+  "llama3.2-vision",
+  "llama4:scout",
+  "llama3.1:8b",
+  "voxtral-mini-latest",
+  "voxtral-mini-transcribe",
+  "pixtral-12b",
+  "mistral-medium-2508",
+  "mistral-small-2501",
+  "mistral-small-3.2",
+  "magistral-small-1.2",
+  "glm-4.5v",
+  "kimi-vl-a3b",
+  "grok-4",
+  "grok-3",
+  "deepseek-ocr",
+  "dots.ocr",
+  "internvl:vl-8b",
+  "minicpm-v",
+  "imagen-4",
+  "Meta-Llama/Llama-4-Maverick"
+ ],
+ "rustDeviations": {
+  "16": "truncateToTokens throws on special tokens in Node; Rust takes the chars/4 path"
+ }
+}

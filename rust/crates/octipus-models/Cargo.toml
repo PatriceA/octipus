@@ -12,12 +12,17 @@ octipus-core.workspace = true
 regex = "1"
 # Shortest digits with round-half-even ties, as ECMAScript Number::toString.
 ryu = "1"
+# o200k_base BPE, the vocabulary js-tiktoken uses in src/utils/token-count.ts.
+tiktoken-rs = { version = "0.12", default-features = false }
 reqwest = { workspace = true, features = ["json"] }
+serde.workspace = true
 # Node keeps object keys in insertion order; tool-call `arguments` strings and
 # cached prompt prefixes must serialise byte-for-byte the same.
 serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
 sha2.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["process"] }

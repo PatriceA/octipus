@@ -13,18 +13,33 @@
 
 mod args;
 mod body;
+mod breaker;
+mod capabilities;
 mod client;
+mod cost;
 mod js;
 mod leak;
 mod prompt_cache;
 mod thinking;
+mod tokens;
 mod transform;
 mod usage;
 mod wire;
 
 pub use args::{parse_tool_call_arguments, repair_truncated_json};
 pub use body::OllamaOptions;
+pub use breaker::{
+    BreakerConfig, BreakerRegistry, BreakerStatus, CircuitOpenError, CircuitState, Clock,
+};
+pub use capabilities::{
+    DetectedInputs, Detection, detect_inputs, detect_ollama_inputs, infer_inputs_from_family,
+    upgrade_flags,
+};
 pub use client::{ChunkStream, Dialect, PreparedRequest, Provider, collect};
+pub use cost::{
+    CostEntry, Funding, PricingModel, UsageOptions, billable_tokens, cost_entry, estimate_cost,
+    pick_pricing_model,
+};
 pub use leak::{
     coerce_deepseek_tool_choice, is_deepseek_reasoning_model, is_deepseek_template_leak,
     parse_dsml_tool_calls, strip_json_thinking_leak,
@@ -37,6 +52,7 @@ pub use prompt_cache::{
 pub use thinking::{
     ThinkingBudget, ThinkingLevel, adjust_max_tokens_for_thinking, supports_thinking,
 };
+pub use tokens::{estimate_tokens, truncate_lines_to_tokens, truncate_to_tokens};
 pub use transform::{
     normalize_tool_call_id, sanitize_tool_messages, transform_messages_for_provider,
 };

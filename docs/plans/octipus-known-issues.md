@@ -142,3 +142,10 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
   - A downstream stage that reports "nothing to test" sends the item back to Implementation instead of retrying itself.
 
   Test: a stage executor that returns immediately with an object and zero tokens leaves the item in `pending`/re-dispatch, the stored output is valid JSON, and the run never enters `failed`.
+
+## 16. Truncating text that contains a special token throws
+
+- **Symptom:** `truncateToTokens(text, budget)` throws `Error: The text contains a special token that is not allowed: <|endoftext|>` when `text` contains `<|endoftext|>` or `<|endofprompt|>` (in one encoded piece). Its callers bound context injections (AGENTS.md guides, indexes, maps), so a guide or tool output that quotes such a token fails the prompt build instead of being truncated. `estimateTokens` on the same text does not throw; it catches the error and counts chars/4.
+- **Evidence:** the token cases `special endoftext`, `special endofprompt` and `special inside run piece` in `rust/crates/octipus-models/tests/fixtures/models-parity.json`, run through `src/utils/token-count.ts` by `rust/crates/octipus-models/tests/models-peer.ts` on 2026-11-25: every budget returns that error (15 results).
+- **Root cause:** `src/utils/token-count.ts`, `truncateToTokens`: `encodeIds(enc, text)` calls js-tiktoken `encode` with its defaults (`disallowedSpecial = "all"`), which throws on any special token, and unlike `estimateTokens` there is no `try`/`catch`.
+- **Required in Rust:** truncation never fails on text content. When the text holds a special token, `truncate_to_tokens` takes the chars/4 path Node uses when the encoder is unavailable. Implemented in `octipus-models` (`tokens.rs`). Test: `tests/models_parity.rs` declares those cases as the issue-16 deviation, asserts Node still throws and that the Rust result is the chars/4 truncation.
