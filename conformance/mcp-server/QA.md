@@ -1,5 +1,71 @@
 # MCP core QA — 2026-11-25
 
+## Independent QA: initial tools/list gating — 2026-11-25
+
+Base: `53401716`, local `rust-port`, item 21 only. Existing HTTP baseline:
+`node --test mcp-server/http.test.mjs` in `conformance/`, both without and
+with `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp`, exit 0, 4 passed each.
+Before new tests, the full MCP black-box suites, Node reference suite and all
+four Rust gates also exited 0. No existing assertion was weakened or retried.
+
+Added tests:
+
+- `rust/crates/octipus-mcp/src/server.rs`: start the initial read without a
+  connected peer, hold it with `Notify`, assert gated tools hidden before its
+  response and visible after; identical responses return no change; HTTP 503
+  and invalid JSON preserve the last state; removing a capability changes it.
+  Uses isolated loopback backend and explicit task shutdown, no sleeps.
+- `conformance/mcp-server/http.test.mjs`: hold two sessions' initial reads;
+  fail one with a fixture HTTP 503 and succeed the other. Check session state
+  isolation, enabled modules, absent capabilities, refusal of disabled calls
+  without backend dispatch, surviving core tool and no immediate refresh.
+  Runs unchanged on Node and Rust, each with its own process/backend/ports.
+
+Test-authoring failures (fixtures, not product defects):
+
+| Directory | Command | Exit | Evidence / correction |
+|---|---|---:|---|
+| rust | `cargo test -p octipus-mcp initial_sync_starts_without_a_peer_and_preserves_state_on_failed_reads` | 101 | `0 passed; 1 failed`, `capability removal changes the list`; capability fixture must be an array of `{id,on}` entries, not an object |
+| conformance | `node --test mcp-server/http.test.mjs` | 1 | `pass 4`, `fail 1`, `missing capability stays off`; same fixture correction |
+| conformance | `node --test mcp-server/http.test.mjs` | 1 | `pass 4`, `fail 1`, `core tools survive a failed initial read`; expected path corrected from `/api/health` to `/api/health/detailed` |
+
+Final verification (commands in their listed directories):
+
+| Directory | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust | `cargo fmt --check` | 0 | no diagnostics; `cargo fmt` exited 0 before the focused run |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | dev profile finished |
+| rust | `cargo build -p octipus-mcp` | 0 | fresh debug binary for black-box tests |
+| rust | `cargo test -p octipus-mcp initial_sync_starts_without_a_peer_and_preserves_state_on_failed_reads` | 0 | `1 passed; 0 failed` |
+| rust | `cargo test` | 0 | 138 passed, 0 failed; includes 20 PostgreSQL integration tests and 26 MCP tests |
+| rust | `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| conformance | `node --test mcp-server/http.test.mjs` | 0 | `tests 5`, `pass 5`, `fail 0` |
+| conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp node --test mcp-server/http.test.mjs` | 0 | `tests 5`, `pass 5`, `fail 0` |
+| conformance | `npm run test:mcp-server` | 0 | `tests 60`, `pass 60`, `fail 0` |
+| conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | `tests 60`, `pass 60`, `fail 0` |
+| mcp-server | `npm test` | 0 | builds Node reference; `tests 35`, `pass 35`, `fail 0` |
+| conformance | `npm test` | 0 | `tests 153`, `pass 153`, `fail 0` |
+| conformance | `npm run lint` | 0 | 32 files checked, no fixes |
+| conformance | `npm run typecheck` | 0 | no TS diagnostics |
+| conformance | `npm run coverage` | 0 | HTTP 88/796, WS 4/26 and 6/24, MCP 15/88; native groups none |
+| root | `git diff --check` | 0 | no whitespace errors |
+| root | `docker ps -a --filter label=octipus-rust-test=1 --format "{{.Names}}"` | 0 | empty stdout |
+| root | `docker ps -a --filter name=octipus-rust-db-test- --format "{{.Names}}"` | 0 | empty stdout |
+
+Existing 32-call health benchmark: Node 34.07 ms, Rust 36.10 ms (diagnostic
+only, no timing threshold or latency-parity claim). Instrumented line/branch
+coverage not collected. Contract coverage and proxy ownership unchanged:
+top-level `/health` and `/metrics` native; contract traffic still proxied.
+No full-backend compare or web E2E rerun in this bounded MCP item.
+
+No product defects found in these runs. npm still warns
+`Unknown env config "store-dir"`. Earlier import-order note concerns
+`biome check`, not the passing `biome lint` gate; no import edits made here.
+No reference source changes, plan edits, pushes or GitHub actions.
+No dedicated Docker tool was exposed in tool discovery; cleanup checked with
+registered host shell. PostgreSQL containers created by tests removed
+themselves; no arena containers touched.
+
 Scope: pipeline item 2d-1, implementation `750c2ce6`, local `rust-port`.
 This stage does not port the remaining handlers or the agent bridge CLI.
 

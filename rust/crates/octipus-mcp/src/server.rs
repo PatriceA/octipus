@@ -333,6 +333,103 @@ impl ServerHandler for OctipusServer {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn initial_sync_starts_without_a_peer_and_preserves_state_on_failed_reads() {
+        use std::collections::VecDeque;
+
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use tokio::sync::Notify;
+
+        let ready = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let replies = Arc::new(Mutex::new(VecDeque::from([
+            (
+                StatusCode::OK,
+                r#"{"enabled":[],"capabilities":[{"id":"embedding","on":true}]}"#,
+            ),
+            (
+                StatusCode::OK,
+                r#"{"enabled":[],"capabilities":[{"id":"embedding","on":true}]}"#,
+            ),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                r#"{"error":"fixture unavailable"}"#,
+            ),
+            (StatusCode::OK, "not-json"),
+            (StatusCode::OK, r#"{"enabled":[],"capabilities":[]}"#),
+        ])));
+        let app = axum::Router::new().route(
+            "/api/modules",
+            get({
+                let (ready, release, replies) = (ready.clone(), release.clone(), replies.clone());
+                move || {
+                    let (ready, release, replies) =
+                        (ready.clone(), release.clone(), replies.clone());
+                    async move {
+                        let (first, reply) = {
+                            let mut replies = replies.lock().expect("fixture replies");
+                            (
+                                replies.len() == 5,
+                                replies.pop_front().expect("one reply per read"),
+                            )
+                        };
+                        if first {
+                            ready.notify_one();
+                            release.notified().await;
+                        }
+                        reply
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("address"));
+        let backend = tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+        let server = OctipusServer::new(
+            Arc::new(crate::catalog::load().expect("catalog")),
+            Arc::new(OctiClient::new(&url, crate::auth::AuthConfig::default())),
+            Toolset::Full,
+        );
+        let entry = server
+            .catalog
+            .full_entry("octipus_search_knowledge")
+            .expect("gated tool");
+        let first = server.start_sync();
+        tokio::time::timeout(Duration::from_secs(2), ready.notified())
+            .await
+            .expect("read before handshake");
+        assert!(!first.is_finished());
+        assert!(!server.visible(entry));
+        release.notify_one();
+        assert!(first.await.expect("initial read"));
+        assert!(server.visible(entry));
+        assert!(
+            !server.sync_modules().await,
+            "identical state needs no notification"
+        );
+        assert!(
+            !server.sync_modules().await,
+            "HTTP failure keeps the last state"
+        );
+        assert!(server.visible(entry));
+        assert!(
+            !server.sync_modules().await,
+            "invalid JSON keeps the last state"
+        );
+        assert!(server.visible(entry));
+        assert!(
+            server.sync_modules().await,
+            "capability removal changes the list"
+        );
+        assert!(!server.visible(entry));
+        assert!(replies.lock().expect("fixture replies").is_empty());
+        backend.abort();
+        assert!(backend.await.expect_err("backend stopped").is_cancelled());
+    }
+
     #[test]
     fn parse_toolset_rejects_unknown_names() {
         assert_eq!(parse_toolset(None), Ok(Toolset::Full));

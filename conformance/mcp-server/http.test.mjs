@@ -205,6 +205,67 @@ test('real SDK sessions dispatch tools independently and enforce HTTP boundaries
   assert.equal(await bridge.stop(), 0);
 });
 
+test('a failed initial module read stays isolated from a successful concurrent session', { timeout: 15000 }, async t => {
+  const held = [];
+  const dispatched = [];
+  const backendUrl = await listen(t, (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/modules') held.push(res);
+    else {
+      dispatched.push(req.url);
+      res.end(JSON.stringify({ ok: true }));
+    }
+  });
+  const bridge = await startBridge(t, {
+    OCTIPUS_URL: backendUrl, OCTIPUS_API_KEY: 'backend-test-token', MCP_API_KEY: 'transport-test-token',
+  });
+  const clients = [];
+  t.after(async () => { await Promise.all(clients.map(client => client.close())); });
+  async function connect() {
+    const client = new Client({ name: 'isolated-module-failure', version: '1' });
+    clients.push(client);
+    let changed;
+    const listChanged = new Promise(resolve => { changed = resolve; });
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => changed());
+    await client.connect(new SSEClientTransport(new URL(`${bridge.baseUrl}/sse`), {
+      fetch: (url, options) => {
+        const headers = new Headers(options?.headers);
+        headers.set('Authorization', 'Bearer transport-test-token');
+        return fetch(url, { ...options, headers });
+      },
+    }));
+    return { client, listChanged };
+  }
+  // Connect in order so each held response has a known session owner.
+  const failed = await connect();
+  await eventually(() => held.length === 1);
+  const healthy = await connect();
+  await eventually(() => held.length === 2);
+  const names = async client => (await client.listTools()).tools.map(tool => tool.name);
+  const initial = await names(failed.client);
+  assert.deepEqual(await names(healthy.client), initial);
+  assert.ok(!initial.includes('octipus_search_knowledge'));
+
+  held[0].writeHead(503);
+  held[0].end(JSON.stringify({ error: 'fixture unavailable' }));
+  held[1].end(JSON.stringify({ enabled: ['people'], capabilities: [{ id: 'embedding', on: true }] }));
+  await healthy.listChanged;
+  const ready = await names(healthy.client);
+  assert.ok(ready.includes('octipus_search_knowledge'));
+  assert.ok(ready.includes('octipus_list_profiles'));
+  assert.ok(!ready.includes('octipus_generate_image'), 'missing capability stays off');
+  assert.deepEqual(await names(failed.client), initial, 'one session cannot inherit another session state');
+  for (const name of ['octipus_search_knowledge', 'octipus_list_profiles']) {
+    const result = await failed.client.callTool({ name, arguments: {} });
+    assert.equal(result.isError, true, `${name} remains refused after the failed read`);
+  }
+  assert.deepEqual(dispatched, [], 'disabled calls never reach the backend');
+  assert.notEqual((await failed.client.callTool({ name: 'octipus_health', arguments: {} })).isError, true);
+  assert.deepEqual(dispatched, ['/api/health/detailed'], 'core tools survive a failed initial read');
+  assert.equal(held.length, 2, 'no immediate refresh or retry after initial reads');
+  assert.equal(await bridge.stop(), 0);
+});
+
 // Initial gating semantics (Node `createServer`): the first /api/modules read
 // starts when the session opens, before initialize; until it answers every
 // gated tool is hidden; its answer is announced with tools/list_changed. The
