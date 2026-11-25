@@ -3393,3 +3393,54 @@ Verification (all exit 0): conformance `npm test` (172 pass, 0 fail),
 the baseline" over 35 recordings. No Rust source changed since 6f1deecc.
 Proxy table and open deviations unchanged. No conformance container remains;
 no push or GitHub action.
+
+## Item #34 notes native — normalization edge QA (2026-11-25)
+
+Verified the review fixes at `6f486318` and added eight tests in
+`conformance/test/notes-normalize.test.ts`. Both order spellings use a frozen
+clock to check the inclusive one-day window and the first millisecond outside
+each edge. Explicit orders include positive and negative 1e12/2e12, fractions,
+zero and safe-integer extremes; null, boolean, array and object values remain
+visible. Normalization-to-diff integration tests reject order drift in HTTP
+response shapes and DB snapshots. Anchor tests preserve links across renamed
+anchors and reversed DB rows, and reject swapped, duplicate and unknown targets.
+
+Baseline `npm test`: exit 0, 172 passed. An authoring run of `npm test` returned
+exit 1 (179 passed, 1 failed), `AssertionError [ERR_ASSERTION]` in the new body
+anchor case: the test omitted the harness's `ids: new Map()` context. Corrected
+the fixture; no implementation change was needed. The earlier parallel test
+invocation rejected too; its rejection details were not retained in that batch.
+Final commands and evidence:
+
+| cwd | Command | Exit | Evidence |
+|---|---|---|---|
+| conformance/ | `npm test` | 0 | `tests 180`, `pass 180`, `fail 0`, no skipped tests |
+| conformance/ | `npm run lint` | 0 | 44 files checked, no fixes |
+| conformance/ | `npm run typecheck` | 0 | tsc completed |
+| conformance/ | `npm run coverage` | 0 | notes 22/22; native-group gate passed |
+| conformance/ | `npm run compare` (two fresh runs) | 0, 0 | 35 recordings each; `No differences from the baseline` |
+| conformance/ | `CONFORMANCE_TARGET=rust npm run compare` (two fresh runs) | 0, 0 | 35 recordings each; `No differences from the baseline` |
+| rust/ | `cargo fmt --check` | 0 | no output |
+| rust/ | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | dev profile finished |
+| rust/ | `cargo test` | 0 | Cargo suite completed, including pipeline_pg; aggregate count not captured |
+| rust/ | `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+
+Global contract coverage: HTTP 156/796, WS client-to-server 4/26,
+server-to-client 6/24, MCP 88/88. Coverage report, baseline and native registry
+are unchanged (`git diff` exit 0, empty). Existing normalization-plus-diff
+benchmark in the final run: 1,000 nested records in 15.59 ms, observational with
+no timing threshold. This is not a backend performance-parity measurement.
+Nonblocking npm warning: `Unknown env config "store-dir"`.
+
+Proxy table delta: none. Nine personal-scope notes operations remain native;
+shared scope and the previously deferred personal operations remain with Node.
+Existing ICU, UTF-16 preview, pin clock and fractional-limit deviations remain.
+The documented sort-order ambiguity inside the negative-clock window remains;
+large-order probes here exercise normalization and DB snapshots, not a new live
+API mutation scenario. Rust line/branch coverage and Node/Rust performance parity
+remain unmeasured. No new implementation failure was reproduced.
+
+Cleanup checks through registered shell (no dedicated Docker listing tool was
+exposed): `docker ps -a --filter label=octipus-conformance=1 --format
+"{{.Names}}"` and `docker ps -a --filter name=octipus-rust --format
+"{{.Names}}"`, both exit 0 with empty output. No push or GitHub action.
