@@ -341,6 +341,12 @@ export async function startFakeProvider(initial: ProviderScript = { rules: [] },
         if (req.method === 'GET' && path === '/api/tags') return send(res, 200, { models: models.map((name) => ({ name, model: name, modified_at: OLLAMA_TS, size: 1, digest: 'fake', details: { parameter_size: '8B', family: 'fake' } })) });
         if (req.method === 'GET' && path === '/api/version') return send(res, 200, { version: '0.0.0-conformance' });
         if (req.method === 'GET' && (path === '/' || path === '')) return send(res, 200, { status: 'fake provider ok' });
+        // The detailed health check probes each custom endpoint with HEAD; any answer means reachable.
+        if (req.method === 'HEAD') return send(res, 200, {});
+        // SEARXNG_URL points here (run.ts): one fixed result, so web search never reaches the live web.
+        if (req.method === 'GET' && path === '/searxng/search') {
+          return send(res, 200, { results: [{ title: 'Conformance result', url: 'https://example.invalid/', content: 'Fixed search snippet.', engine: 'conformance' }] });
+        }
         if (req.method !== 'POST') {
           recordInvalid(path, `unknown route ${req.method} ${path}`);
           return send(res, 404, { error: `fake provider: unknown route ${req.method} ${path}` });

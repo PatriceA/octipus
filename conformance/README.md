@@ -22,7 +22,7 @@ Run from `conformance/` after `npm install` here and in the repository root
 | `npm run baseline` | Record the Node backend into `baseline/` (committed). |
 | `npm run record [-- dir]` | Record the target into `runs/<target>/` (or `dir`). |
 | `npm run compare [-- dir]` | Record the target into `runs/<target>/` (or use an existing `dir`) and diff it against `baseline/`. Exit 1 on any difference. |
-| `npm run test:mcp-server` | Black-box copy of `mcp-server/test` (stdio, HTTP+SSE, compact, media, gating, auth, retry key) plus `tools/list` = `contract/mcp-tools.json`. Runs the Node build (`mcp-server/dist`, build it first) or, with `MCP_SERVER_BIN=<path>`, that binary (`rust/target/debug/octipus-mcp`). |
+| `npm run test:mcp-server` | Black-box copy of `mcp-server/test` (stdio, HTTP+SSE, compact, media, gating, auth, retry key), `tools/list` = `contract/mcp-tools.json`, every tool's requests and results against a stub backend = `mcp-server/handlers.golden.json` (recorded from Node with `UPDATE_GOLDEN=1 node --test mcp-server/handlers.test.mjs`; covers the skills and inline-UI unit tests) and the agent bridge's shell fallback (`agent-bridge-client`). Runs the Node build (`mcp-server/dist`, build it first) or, with `MCP_SERVER_BIN=<path>`, that binary (`rust/target/debug/octipus-mcp`). |
 | `npm run coverage` | Coverage of `contract/*.json` by the baseline; writes `coverage.json`. |
 | `npm run fullstack [-- args]` | Full-stack web E2E: the `tests/web` specs without API stubs against a real backend (`BACKEND=node\|rust`); `-- --drift` writes `stub-drift.md`. See below. |
 | `npm run decisions` | Plan §6 layer 3: the model-free `eval/decisions/` sets against `BACKEND=node` (root `npm run eval:decisions -- --json`, must exit 0) or `BACKEND=rust` (throwaway Postgres migrated by `octipus migrate`); exit 1 unless every report equals `eval/results/decisions/<set>.baseline.json` byte for byte. See below. |
@@ -50,7 +50,8 @@ The backend runs with a fixed environment: `TZ=UTC`, `NODE_ENV=production`,
 fixed `MASTER_KEY`/`JWT_SECRET`/`SESSION_SECRET`, rate limits lifted, an empty
 `ENV_FILE`, and a `PATH` holding only `node` and the system directories, so
 agent CLIs installed on the workstation are not detected. Every provider URL
-points at the fake provider.
+points at the fake provider, and so does `SEARXNG_URL` (one fixed search
+result; otherwise web search falls back to a browser search of the live web).
 
 ### Database
 
@@ -72,11 +73,21 @@ recordings at the same time.
   scenario (`tools` runs both of its exports).
 - `model-setup` (conformance-owned) gives the bootstrap model row the
   custom-provider metadata it needs, as `scripts/e2e/acceptance.ts` does.
-- `mcp-tools` (conformance-owned, `src/mcp-scenario.ts`) runs the standalone MCP
-  server's `createServer()` in-process against the backend and calls every
-  `octipus_list_*` / `octipus_get_*` tool without required arguments; its
-  backend traffic is recorded like any other. It runs before the agent flows,
-  whose concurrently created agents have no defined list order.
+- `mcp-tools` (conformance-owned, `src/mcp-scenario.ts`) starts the standalone
+  MCP server as its own stdio process (`mcp-server/dist/index.js`, or the binary
+  in `MCP_SERVER_BIN`) behind a loopback proxy that forwards through the
+  recording `fetch`, and calls every tool of `contract/mcp-tools.json` once
+  (88/88). Its recording holds the backend traffic and, under `mcp`, every
+  tool's answer, so the Node-MCP baseline and a Rust-MCP run
+  (`MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run compare`) are
+  compared request for request and result for result. It turns the
+  `artifacts`, `people`, `inbox` and `channels` modules on for its calls and off
+  again after. Tools behind the `embedding` capability and the media lanes stay
+  hidden (no embedding model or media lane is configured) and are recorded as
+  `Tool … disabled`; their handlers are compared in `mcp-server/handlers.test.mjs`.
+  Calls whose real work would leave the machine get arguments the backend
+  refuses (private URL, unconfigured mail account, missing ids). It runs before
+  the agent flows, whose concurrently created agents have no defined list order.
 - `swarm-flow` is `concurrent`: its children run in parallel, so uuids in its
   HTTP/WS traffic are not numbered, WS frames are compared as sorted multisets,
   and only the response arrays listed in `RULES.unorderedArrays` are sorted
@@ -105,6 +116,9 @@ MCP binary in plan work package 2d.
 | `tool-deadline.test.mjs` | A pure timeout helper. |
 
 The backend side of the MCP surface is covered by the `mcp-tools` scenario.
+All nine files run against the Rust binary as black-box copies in
+`mcp-server/` here; `skills.test.mjs` and `inline-ui.test.mjs` call internal
+functions, so their cases are part of `handlers.test.mjs`.
 
 ### Failing suite assertions in the Node baseline
 

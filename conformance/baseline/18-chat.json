@@ -525,7 +525,7 @@
   },
   "agent_events": {
    "count": 18,
-   "sha": "339a543d50258fb5",
+   "sha": "2da6513ff6550efd",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -586,7 +586,7 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:195>",
+     "run_id": "run_<uuid:193>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -599,7 +599,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:193>",
+     "run_id": "run_<uuid:195>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -4278,14 +4278,14 @@
   },
   "trajectory_runs": {
    "count": 2,
-   "sha": "e39a156bb6f6689f",
+   "sha": "ae4a9ef192be2c98",
    "rows": [
     {
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:211>",
-     "jsonl_line": 1,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "jsonl_line": 2,
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -4297,8 +4297,8 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:212>",
-     "jsonl_line": 2,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "jsonl_line": 1,
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",

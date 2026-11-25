@@ -36,6 +36,12 @@ export const RULES = {
     // Direct tool executions are audited as agent `api-<Date.now() base36>` (src/api/routes/tools.ts).
     { name: 'api-agent', re: /\bapi-[0-9a-z]{8}\b/g, as: 'api-<time36>' },
     // Durations inside markup the agent sees (`<ChildResult … durationMs="51">`).
+    // MCP sessions are opened with channel id `mcp-<Date.now() base36>` (mcp-server/src/client.ts createSession).
+    { name: 'mcp-channel', re: /\bmcp-[0-9a-z]{8}\b/g, as: 'mcp-<time36>' },
+    // A quick capture appends `- HH:MM <text>` with the wall-clock time to the daily note (notes tool capture_note).
+    { name: 'capture-time', re: /(^|\n)- \d{2}:\d{2} /g, as: '$1- <hh:mm> ' },
+    // The MCP chat tool's footer (`… | Latency: 47ms`, mcp-server/src/tools/chat.ts).
+    { name: 'latency-ms', re: /\bLatency: \d+ms\b/g, as: 'Latency: <num>ms' },
     { name: 'attr-duration', re: /\b(\w*(?:Ms|_ms|[Dd]uration))="\d+"/g, as: '$1="<num>"' },
     { name: 'hex', re: /\b[0-9a-f]{32,}\b/gi, as: '<hex>' },
     { name: 'b64-secret', re: /\b(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Z])[A-Za-z0-9+/_-]{43,}={0,2}(?![A-Za-z0-9])/g, as: '<b64>' },

@@ -19,7 +19,10 @@ export interface WsStream {
   frames: Array<{ dir: 'out' | 'in' | 'close'; data: unknown }>;
 }
 
-export interface Recording { http: HttpPair[]; ws: WsStream[] }
+/** One MCP tool call of the `mcp-tools` scenario and what the MCP server answered. */
+export interface McpCall { tool: string; args: unknown; isError?: boolean; content?: unknown[]; protocolError?: string }
+
+export interface Recording { http: HttpPair[]; ws: WsStream[]; mcp: McpCall[] }
 
 const parse = (text: string): unknown => {
   if (!text) return null;
@@ -34,7 +37,7 @@ let current: Recording | null = null;
 
 /** Start a new recording; returns it (filled while scenarios run). */
 export function beginRecording(): Recording {
-  current = { http: [], ws: [] };
+  current = { http: [], ws: [], mcp: [] };
   return current;
 }
 
@@ -57,8 +60,18 @@ export async function unrecorded<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Record an MCP tool call into the current recording (none: dropped). */
+export function recordMcp(call: McpCall): void {
+  current?.mcp.push(call);
+}
+
+let realFetch: typeof fetch = globalThis.fetch;
+
+/** `fetch` that is never recorded, for traffic of another process whose count is timing (the MCP module refresh). */
+export const unrecordedFetch: typeof fetch = (input, init) => realFetch(input, init);
+
 export function installRecorder(backendOrigin: string): void {
-  const realFetch = globalThis.fetch;
+  realFetch = globalThis.fetch;
   globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === 'string' || input instanceof URL ? String(input) : input.url);
     const response = await realFetch(input, init);

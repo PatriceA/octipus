@@ -1309,3 +1309,97 @@ both targets pass. Exact parity reached; no deviation recorded.
 | conformance | `npm run test:mcp-server` (Node) | 0 | tests 53, pass 53 |
 | conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | tests 53, pass 53 |
 | conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 | |
+
+## Item 2d-2 handoff: all 88 MCP tools and the agent bridge client — 2026-11-25
+
+`octipus-mcp` now answers every tool of `contract/mcp-tools.json`. The 77
+handlers that 2d-1 left open are in `rust/crates/octipus-mcp/src/groups.rs`
+(agents, artifacts, audit, documents, email, gateway, knowledge, memory,
+messaging, models, notes, pipelines, plugins, profiles, recurring tasks,
+search, sessions, settings, skills, tasks, tool modules). Each sends the
+request of its `mcp-server/src/tools/*.ts` counterpart and returns the same
+text, including JavaScript details the result text depends on: Zod defaults,
+`||` / `??` / truthiness, `encodeURIComponent`, `URLSearchParams`,
+`String(number)`, `slice` in UTF-16 units, V8's `JSON.parse` messages, and
+the `TypeError` text of a property read on `undefined`/`null`. A result whose
+text JavaScript left `undefined` (a backend tool without `result`, an agent
+reply without `response`) is answered with the Node SDK's own protocol error
+(-32602, `Invalid tools/call result: …` with the captured Zod issues). The
+interactive-answer marker rewrite of `octipus_get_messages` follows the
+`/gim` regex's line semantics. Zod's `.url()` is checked as WHATWG URL
+parsing (`url` crate) instead of jsonschema's RFC 3986 `uri`. A 2xx response
+that is not JSON now reports V8's `SyntaxError` text (closes 2d-1 deviation 4).
+
+The agent bridge's shell fallback is `octipus-mcp agent-bridge-client tools |
+call <tool> '<json>'` (port of `agent-bridge-client.ts`): same output line,
+exit codes and stderr texts.
+
+Conformance:
+
+- `conformance/mcp-server/handlers.test.mjs`: all 88 tools against a stub
+  backend in four passes (rich answers, empty answers, 500/`{error}`, 2xx
+  non-JSON) plus eight branch calls; requests and results must equal
+  `handlers.golden.json`, recorded from Node. It replaces the internal
+  `skills.test.mjs` and `inline-ui.test.mjs` cases for the Rust binary.
+  `bridge-client.test.mjs` covers the shell fallback.
+- The `mcp-tools` scenario now starts the MCP server as a stdio process
+  (Node build or `MCP_SERVER_BIN`) behind a recording proxy and calls all 88
+  tools against the real backend, recording each answer under `mcp`. It turns
+  the `artifacts`, `people`, `inbox` and `channels` modules on for its calls and
+  restores the previous set after. Harness changes: `SEARXNG_URL` points at the
+  fake provider (fixed result instead of a live browser search), the fake
+  provider answers `HEAD` (detailed health probe), normalisation rules
+  `mcp-channel`, `capture-time`, `latency-ms` (each with positive and
+  negative case).
+- Baseline re-recorded (Node backend, Node MCP). Why: the `mcp-tools`
+  recording changed shape and content, and later recordings carry its state.
+  Recordings 18–25 also differ from the 2026-11-24 baseline by date alone: the
+  trajectory JSONL path contains the UTC date (`trajectories/2026-11-24.jsonl`),
+  which reorders two `agent_events` run-id labels. A recording made before any
+  change of this item (`runs/mcp-node-1`) already differed there. Follow-up plan
+  item added for that normalisation gap; not changed here.
+
+| Directory | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust | `cargo fmt --check` | 0 | |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| rust | `cargo test` | 0 | all crates 0 failed; octipus-mcp 29 passed |
+| rust | `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| mcp-server | `npm test` (original suite, Node) | 0 | tests 35, pass 35 |
+| conformance | `npm run test:mcp-server` (Node) | 0 | tests 63, pass 63 |
+| conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | tests 63, pass 63 |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` | 0 | 156 passed; 34 files, no fixes; no diagnostics |
+| conformance | `npm run baseline` | 0 | Node backend, Node MCP |
+| conformance | `npm run compare` (Node backend, Node MCP) | 0 | No differences from the baseline |
+| conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run compare` (run 1) | 0 | MCP server under test: octipus-mcp; No differences |
+| conformance | same (run 2) | 0 | No differences from the baseline |
+| conformance | `CONFORMANCE_TARGET=rust MCP_SERVER_BIN=… npm run compare` | 0 | Rust front + Rust MCP; No differences |
+| conformance | `npm run coverage` | 0 | HTTP 111/796; WS 4/26, 6/24; MCP 88/88; native groups none |
+
+Real-backend coverage limits: the four `embedding` tools
+(`octipus_search_notes`, `octipus_search_knowledge`, `octipus_read_knowledge`,
+`octipus_index_file`) and the four media tools stay hidden in the conformance
+backend (no embedding model or media lane), so the scenario records their
+`Tool … disabled` answer; their handlers are compared only against the stub
+backend. `octipus_create_task`/`update_task`/`complete_task` and
+`octipus_send_channel_message` answer `Approval required` there.
+
+### Deviations (open)
+
+2d-1 deviations 1, 2, 3, 5, 6 and 8 unchanged; 4 closed; 7 narrowed (a float
+argument echoed into a path or text prints like `String()`; one echoed inside
+a pretty-printed body still prints `1.0`; backend JSON never carries `1.0`).
+New:
+
+1. The undefined-text protocol error reproduces the Zod issues for a text item
+   without `text` at `content[0]` only. A field of another wrong type (a
+   numeric `response`) is printed by Rust; Node refuses it with other issues.
+2. `octipus_update_setting` parses the value with `serde_json`; text V8
+   accepts but `serde_json` refuses (nesting deeper than 128, numbers beyond
+   `f64`) is sent as a string, where Node sent the parsed value.
+3. `agent-bridge-client` transport failures (connection refused) print
+   reqwest's message, not Node's `connect ECONNREFUSED …`.
+
+Proxy table unchanged (no route group native). No containers left
+(`docker ps -a --filter label=octipus-conformance=1` empty). `src/`,
+`mcp-server/` and `web/` unchanged; no push, no GitHub action.

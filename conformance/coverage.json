@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 796,
-  "covered": 88,
+  "covered": 111,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -11,7 +11,6 @@
    "DELETE /api/admin/quotas/{userId}",
    "DELETE /api/admin/spend-budgets/{id}",
    "DELETE /api/agents/{id}",
-   "DELETE /api/artifacts/{id}",
    "DELETE /api/artifacts/{id}/data-sources/{sourceId}",
    "DELETE /api/artifacts/{id}/share-links/{linkId}",
    "DELETE /api/auth/api-tokens/{id}",
@@ -25,7 +24,6 @@
    "DELETE /api/context-hooks/{id}",
    "DELETE /api/devices/push-token/{token}",
    "DELETE /api/devices/{sessionId}",
-   "DELETE /api/documents/{id}",
    "DELETE /api/email/uploads/{id}",
    "DELETE /api/hooks/briefing",
    "DELETE /api/knowledge/{id}",
@@ -37,7 +35,6 @@
    "DELETE /api/me/group-channels/{id}/bind",
    "DELETE /api/me/models/{slug}",
    "DELETE /api/me/workspaces/{id}",
-   "DELETE /api/memory/{id}",
    "DELETE /api/models/{name}",
    "DELETE /api/notes/{id}",
    "DELETE /api/persona/arms/{role}",
@@ -99,22 +96,16 @@
    "GET /api/admin/spend-budgets",
    "GET /api/admin/users",
    "GET /api/admin/users/{id}/workspaces",
-   "GET /api/agents/activity",
    "GET /api/agents/overview",
    "GET /api/agents/pulse",
    "GET /api/agents/roster",
    "GET /api/agents/triggers",
    "GET /api/agents/{id}/run",
-   "GET /api/artifacts",
    "GET /api/artifacts/_meta",
-   "GET /api/artifacts/spec/{slugOrId}",
-   "GET /api/artifacts/{id}",
    "GET /api/artifacts/{id}/agent-refresh",
    "GET /api/artifacts/{id}/data-sources",
    "GET /api/artifacts/{id}/data/{sourceName}",
    "GET /api/artifacts/{id}/feed.rss",
-   "GET /api/artifacts/{id}/share-links",
-   "GET /api/artifacts/{id}/versions",
    "GET /api/auth/api-tokens",
    "GET /api/auth/channel-bindings",
    "GET /api/auth/oauth/{provider}/accounts",
@@ -178,10 +169,8 @@
    "GET /api/graph",
    "GET /api/graph/canvas",
    "GET /api/health/browser-bridge",
-   "GET /api/health/channels",
    "GET /api/health/features",
    "GET /api/health/live",
-   "GET /api/health/models",
    "GET /api/health/ready",
    "GET /api/health/storage",
    "GET /api/heartbeat/me",
@@ -429,12 +418,8 @@
    "POST /api/admin/permission-requests/{id}/resolve",
    "POST /api/admin/spend-budgets/{id}/resume",
    "POST /api/admin/users",
-   "POST /api/agents/{id}/message",
-   "POST /api/artifacts",
    "POST /api/artifacts/{id}/agent-refresh/run",
    "POST /api/artifacts/{id}/data-sources",
-   "POST /api/artifacts/{id}/refresh",
-   "POST /api/artifacts/{id}/share-links",
    "POST /api/artifacts/{id}/versions/{versionId}/restore",
    "POST /api/auth/api-tokens",
    "POST /api/auth/channel-bindings/redeem",
@@ -508,10 +493,8 @@
    "POST /api/hooks/incoming/{hookId}",
    "POST /api/hooks/suggestions/{suggestionId}/apply",
    "POST /api/hooks/{id}/test",
-   "POST /api/hooks/{id}/toggle",
    "POST /api/invites/{token}/accept",
    "POST /api/knowledge/cleanup",
-   "POST /api/knowledge/index",
    "POST /api/knowledge/search",
    "POST /api/local-engine/install",
    "POST /api/mail/accounts",
@@ -541,7 +524,6 @@
    "POST /api/models/test",
    "POST /api/models/{name}/check-capabilities",
    "POST /api/models/{name}/default",
-   "POST /api/modules/enable",
    "POST /api/notes",
    "POST /api/notes/capture",
    "POST /api/notes/daily",
@@ -557,13 +539,11 @@
    "POST /api/permission-requests/{id}/respond",
    "POST /api/persona/facts",
    "POST /api/persona/reset",
-   "POST /api/pipelines",
    "POST /api/pipelines/templates/import",
    "POST /api/pipelines/{id}/approve/{stageId}",
    "POST /api/pipelines/{id}/pause",
    "POST /api/pipelines/{id}/plan",
    "POST /api/pipelines/{id}/resume",
-   "POST /api/pipelines/{id}/stop",
    "POST /api/plugin-host/agent/runs",
    "POST /api/plugin-host/calendar/events",
    "POST /api/plugin-host/collector/runs",
@@ -586,7 +566,6 @@
    "POST /api/plugins/{name}/call/{tool}",
    "POST /api/plugins/{name}/dashboards/{id}/widgets/{widget}",
    "POST /api/plugins/{name}/protected/call/{tool}",
-   "POST /api/plugins/{name}/reload",
    "POST /api/record-types",
    "POST /api/record-types/{id}/form-links",
    "POST /api/records",
@@ -656,7 +635,6 @@
    "POST /api/workspace/validate",
    "POST /v1/chat/completions",
    "PUT /api/admin/spend-budgets",
-   "PUT /api/artifacts/{id}",
    "PUT /api/artifacts/{id}/agent-refresh",
    "PUT /api/auth/distill-nudge",
    "PUT /api/auth/recovery-policy",
@@ -676,7 +654,6 @@
    "PUT /api/mcp/servers/{id}/exposure",
    "PUT /api/mcp/servers/{id}/tools/{tool}/exposure",
    "PUT /api/models/providers/{provider}/catalog",
-   "PUT /api/modules/{id}",
    "PUT /api/onboarding/progress",
    "PUT /api/onboarding/standing-instructions",
    "PUT /api/persona/appearance",
@@ -713,7 +690,10 @@
    "PUT /api/workspace"
   ],
   "coveredItems": [
+   "DELETE /api/artifacts/{id}",
+   "DELETE /api/documents/{id}",
    "DELETE /api/hooks/{id}",
+   "DELETE /api/memory/{id}",
    "DELETE /api/pipelines/templates/{id}",
    "DELETE /api/recurring-tasks/{id}",
    "DELETE /api/sessions/{id}",
@@ -721,8 +701,14 @@
    "DELETE /api/vault/{id}",
    "GET /api/admin/audit",
    "GET /api/agents",
+   "GET /api/agents/activity",
    "GET /api/agents/{id}",
    "GET /api/agents/{id}/events",
+   "GET /api/artifacts",
+   "GET /api/artifacts/spec/{slugOrId}",
+   "GET /api/artifacts/{id}",
+   "GET /api/artifacts/{id}/share-links",
+   "GET /api/artifacts/{id}/versions",
    "GET /api/auth/me",
    "GET /api/channels/whatsapp/webhook",
    "GET /api/documents",
@@ -732,8 +718,10 @@
    "GET /api/gateway/events/stats",
    "GET /api/gateway/status",
    "GET /api/health",
+   "GET /api/health/channels",
    "GET /api/health/database",
    "GET /api/health/detailed",
+   "GET /api/health/models",
    "GET /api/health/time",
    "GET /api/hooks",
    "GET /api/hooks/suggestions",
@@ -780,7 +768,11 @@
    "PATCH /api/skills/{id}",
    "POST /api/agents",
    "POST /api/agents/route",
+   "POST /api/agents/{id}/message",
    "POST /api/agents/{id}/stop",
+   "POST /api/artifacts",
+   "POST /api/artifacts/{id}/refresh",
+   "POST /api/artifacts/{id}/share-links",
    "POST /api/auth/login",
    "POST /api/auth/register",
    "POST /api/channels/teams/webhook",
@@ -788,8 +780,14 @@
    "POST /api/chat",
    "POST /api/documents/upload",
    "POST /api/hooks",
+   "POST /api/hooks/{id}/toggle",
+   "POST /api/knowledge/index",
+   "POST /api/modules/enable",
    "POST /api/notifications/read-all",
+   "POST /api/pipelines",
    "POST /api/pipelines/templates",
+   "POST /api/pipelines/{id}/stop",
+   "POST /api/plugins/{name}/reload",
    "POST /api/recurring-tasks",
    "POST /api/sessions",
    "POST /api/sessions/{id}/complete",
@@ -798,6 +796,8 @@
    "POST /api/skills",
    "POST /api/tools/{toolId}/tools/{toolName}/execute",
    "POST /api/vault",
+   "PUT /api/artifacts/{id}",
+   "PUT /api/modules/{id}",
    "PUT /api/pipelines/templates/{id}",
    "PUT /api/settings/batch",
    "PUT /api/settings/{key}"
@@ -871,8 +871,9 @@
  },
  "mcp": {
   "total": 88,
-  "covered": 15,
-  "uncovered": [
+  "covered": 88,
+  "uncovered": [],
+  "coveredItems": [
    "get_skill",
    "list_skills",
    "octipus_add_profile_fact",
@@ -912,11 +913,26 @@
    "octipus_health_channels",
    "octipus_health_models",
    "octipus_index_file",
+   "octipus_list_agents",
    "octipus_list_artifact_share_links",
    "octipus_list_artifact_versions",
    "octipus_list_artifacts",
+   "octipus_list_audit_log",
    "octipus_list_channels",
+   "octipus_list_documents",
+   "octipus_list_memories",
+   "octipus_list_models",
+   "octipus_list_notes",
+   "octipus_list_pipeline_templates",
+   "octipus_list_pipelines",
+   "octipus_list_plugins",
    "octipus_list_profiles",
+   "octipus_list_recurring_tasks",
+   "octipus_list_sessions",
+   "octipus_list_settings",
+   "octipus_list_skills",
+   "octipus_list_tasks",
+   "octipus_list_tools",
    "octipus_mint_artifact_share_link",
    "octipus_model_health",
    "octipus_process_emails",
@@ -946,23 +962,6 @@
    "octipus_upload_document",
    "octipus_write_note",
    "update_skill"
-  ],
-  "coveredItems": [
-   "octipus_list_agents",
-   "octipus_list_audit_log",
-   "octipus_list_documents",
-   "octipus_list_memories",
-   "octipus_list_models",
-   "octipus_list_notes",
-   "octipus_list_pipeline_templates",
-   "octipus_list_pipelines",
-   "octipus_list_plugins",
-   "octipus_list_recurring_tasks",
-   "octipus_list_sessions",
-   "octipus_list_settings",
-   "octipus_list_skills",
-   "octipus_list_tasks",
-   "octipus_list_tools"
   ]
  },
  "groups": {
@@ -980,11 +979,11 @@
   },
   "agents": {
    "total": 14,
-   "covered": 6
+   "covered": 8
   },
   "artifacts": {
    "total": 21,
-   "covered": 0
+   "covered": 10
   },
   "auth": {
    "total": 30,
@@ -1040,7 +1039,7 @@
   },
   "documents": {
    "total": 6,
-   "covered": 3
+   "covered": 4
   },
   "email": {
    "total": 41,
@@ -1064,7 +1063,7 @@
   },
   "health": {
    "total": 11,
-   "covered": 4
+   "covered": 6
   },
   "heartbeat": {
    "total": 2,
@@ -1072,11 +1071,11 @@
   },
   "hooks": {
    "total": 13,
-   "covered": 6
+   "covered": 7
   },
   "knowledge": {
    "total": 9,
-   "covered": 0
+   "covered": 1
   },
   "local-engine": {
    "total": 3,
@@ -1100,7 +1099,7 @@
   },
   "memory": {
    "total": 4,
-   "covered": 1
+   "covered": 2
   },
   "metrics": {
    "total": 1,
@@ -1112,7 +1111,7 @@
   },
   "modules": {
    "total": 3,
-   "covered": 1
+   "covered": 3
   },
   "notes": {
    "total": 22,
@@ -1148,7 +1147,7 @@
   },
   "pipelines": {
    "total": 21,
-   "covered": 6
+   "covered": 8
   },
   "plugin-host": {
    "total": 35,
@@ -1160,7 +1159,7 @@
   },
   "plugins": {
    "total": 5,
-   "covered": 1
+   "covered": 2
   },
   "protection": {
    "total": 1,

@@ -172,6 +172,8 @@ export async function startStack(label: string, extraEnv: Record<string, string>
       OLLAMA_URL: provider.url,
       LITELLM_URL: `${provider.url}/v1`,
       LITELLM_PROXY_URL: `${provider.url}/v1`,
+      // Web search answers from the fake provider; otherwise it falls back to a browser search of the live web.
+      SEARXNG_URL: `${provider.url}/searxng`,
       ...extraEnv,
     };
     mkdirSync(join(HERE, 'runs'), { recursive: true });
@@ -238,6 +240,8 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
         tests: runner.results.map((r) => ({ name: r.name, passed: r.passed, error: r.error ?? null })),
         http: rec.http.filter((p) => !RULES.dropStatuses.includes(p.status)),
         ws: rec.ws.map((s) => ({ path: s.path, frames: canonicalWsFrames(s.frames) })),
+        // Only the mcp-tools scenario calls MCP tools; other recordings keep their shape.
+        ...(rec.mcp.length ? { mcp: rec.mcp } : {}),
         // Sorted: concurrent children call the provider in either order; which calls happened is the contract, not their interleaving.
         provider: sortRows(provider.log.map((e) => ({ ...e }))),
         unmatched: provider.unmatched.map((u) => ({ path: u.path, lastUser: u.view.lastUser.slice(0, 200) })),

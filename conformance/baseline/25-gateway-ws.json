@@ -708,7 +708,7 @@
   },
   "agent_events": {
    "count": 24,
-   "sha": "16dcbc23d05983ff",
+   "sha": "ad1689a795e53622",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -782,7 +782,7 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:195>",
+     "run_id": "run_<uuid:193>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -808,7 +808,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:193>",
+     "run_id": "run_<uuid:195>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -4048,14 +4048,14 @@
   },
   "trajectory_runs": {
    "count": 3,
-   "sha": "9545503c0346cd0e",
+   "sha": "e2e19d11427c849b",
    "rows": [
     {
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:211>",
-     "jsonl_line": 1,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "jsonl_line": 2,
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -4067,8 +4067,8 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:212>",
-     "jsonl_line": 2,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "jsonl_line": 1,
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -4081,7 +4081,7 @@
      "ended_at": "<time>",
      "id": "<uuid:228>",
      "jsonl_line": 3,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-24.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:220>",
      "started_at": "<time>",
