@@ -19,6 +19,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 | 9 | Pipeline: item edits wait while an approval is open | open | Phase 3 (pipelines) |
 | 10 | API: a short id leaks the SQL query in the error | open | Phase 2 (repositories) / 3 |
 | 11 | Approvals: a question without options can only be approved or declined | open | Phase 3 (pipelines) + web |
+| 12 | Pipeline: a model provider's safety refusal fails the whole run | open | Phase 3 (pipelines, model routing) |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -102,3 +103,14 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
   - The answer is stored on the decision item.
 
   Test: a decision without options shows a free-text field, and the typed answer reaches the stage as the recorded decision.
+
+## 12. A model provider's safety refusal fails the whole run
+
+- **Symptom:** at 07:03 UTC on 2026-11-25, the Code Review stage of item 2a-2 (passkeys, TOTP, SAML) ran on `cli/codex`. The provider refused with "This content was flagged for possible cybersecurity risk. … apply for Daybreak access …". The pipeline went to `failed` and stopped all 59 remaining items. The implementation and its tests had passed (commits `9da7c4e4`, `1fbf8f2e`; four Rust gates exit 0; 209 Rust tests).
+- **Root cause:** a provider content refusal is treated as a stage failure. There is no fallback to another configured model for that stage and no retry with another provider. Security-sensitive but legitimate work, such as reviewing authentication code, triggers it on some providers.
+- **Required in Rust:**
+  - A provider refusal is classified separately from an implementation failure.
+  - The stage retries once on the next configured provider, for example the Claude CLI.
+  - Only if every eligible provider refuses does the item, not the whole run, pause with the refusal text quoted. Other items continue.
+
+  Test: a stage whose first provider returns a refusal completes on the fallback provider, and the run never enters `failed`.
