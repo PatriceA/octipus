@@ -45,6 +45,11 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 export function crossGroupSuite(c: CrossGroupCase): Suite {
   return async (runner: TestRunner, client: APIClient) => {
     await runner.test(`cross-group: ${c.name}`, async () => {
+      for (const [name, value] of Object.entries({ timeoutMs: c.timeoutMs ?? 5000, intervalMs: c.intervalMs ?? 100 })) {
+        if (!Number.isFinite(value) || value < 0 || value > 2 ** 31 - 1) {
+          throw new Error(`${name} must be finite and between 0 and 2147483647 ms`);
+        }
+      }
       const written = await client.request(c.write.method, c.write.path, c.write.body);
       if (written.status !== c.write.expectStatus) {
         throw new Error(`write ${c.write.method} ${c.write.path}: expected ${c.write.expectStatus}, got ${written.status} ${JSON.stringify(written.data)}`);

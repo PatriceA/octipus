@@ -48,7 +48,7 @@ Unless a row says otherwise, read operations (GET) are NATIVE-SAFE in every grou
 
 ### 2.3 Queue and consumer ownership
 
-All Node background consumers are claim-based and safe to run next to another consumer of the same rows:
+The following Node consumers use database claims or leases:
 
 - cron: `claimDueHook`, `src/core/cron-runner.ts:311`
 - background jobs: `claimNext`, `background-job-repository.ts:72`
@@ -56,7 +56,12 @@ All Node background consumers are claim-based and safe to run next to another co
 - monitor leases: `src/core/monitors/service.ts:46`
 - role-turn leases: `src/core/heartbeat.ts:398-400` with `OCTIPUS_INSTANCE_ID`
 
-Two consumers therefore never run the same item twice. No Phase 2 group consumes a queue, so Phase 2 needs no consumer switch.
+These mechanisms coordinate ownership while a claim or lease remains valid;
+they do not prove exactly-once execution after failures or lease expiry.
+Rust must reproduce their claim and lease semantics. Process-local exclusion
+is separate: manual folder scans and cron sweeps share only an in-memory Set
+(`src/core/scan-folders/sweep.ts:210-220`), so they must retain a single owner.
+No Phase 2 group consumes a queue, so Phase 2 needs no consumer switch.
 
 From item 3d on, Rust owns consumers, and Node must stop consuming the same topics. Otherwise work lands at random in the reference implementation and parity is unprovable.
 
@@ -73,7 +78,7 @@ The starters carry only idempotency guards (for example `src/core/cron-runner.ts
 
 There is one more hazard. `recoverBackgroundJobs()` runs at every Node boot and marks every `running` job `interrupted`, including jobs that Rust is running.
 
-Upstream patch: `docs/plans/upstream/node-background-workers-switch.patch`. It adds `OCTIPUS_BACKGROUND_WORKERS=off`. That setting skips the starters listed above plus boot recovery and the lease sweep. HTTP, WebSocket, channels and the wakeup relay keep running. In a scratch worktree, `git apply --check` exits 0 and the root `tsc --noEmit` exits 0 with zero errors. Applying the patch upstream needs the user's decision, raised for plan item 3d (6f798361). Until it is answered, item 3d cannot make Rust the single consumer.
+Upstream patch: `docs/plans/upstream/node-background-workers-switch.patch`. It adds `OCTIPUS_BACKGROUND_WORKERS=off`. That setting skips the starters listed above plus boot recovery and the lease sweep. HTTP, WebSocket, channels and the wakeup relay keep running. The implementation stage checked it in a scratch worktree (`git apply --check` and root `tsc --noEmit`, both exit 0). Decision D8 is recorded in plan §8; the switch goes upstream. Item 3d waits for tracking item `32c0484b` to bring a merged Node build with the switch into `rust-port`. QA applies no patch to `src/` and takes no outward Git action.
 
 ## 3. Per-tag table (all 75 OpenAPI tags)
 
@@ -95,10 +100,10 @@ Evidence is `file:line`. Paths are relative to `src/`, and route files are in `a
 | `artifacts` | 21 | artifacts.ts | WS, NTF | artifact settings | scheduler (`kv_queue`, shared) | MOVE-WITH-3j | artifacts.ts:18 → core/artifacts/refresh.ts:15; :30 → core/artifacts/agent-refresh.ts:31, :88 |
 | `auth` | 30 | auth.ts, api-tokens.ts, channel-bindings.ts, oauth.ts | none | sessions and rate limits in `kv_store` (shared) | none | NATIVE-SAFE (2a: same `kv_store` keys) | security/auth/session.ts:96, :180-186; security/rate-limiter.ts:23; scan: no in-process sink |
 | `backups` | 3 | backups.ts | NTF | none | none | MOVE-WITH-5b | backups.ts:6 → core/backup/service.ts:28 |
-| `calendar` | 9 | calendar.ts | none | none | none | NATIVE-SAFE (scan; *re-verify*) | scan: no sink |
+| `calendar` | 9 | calendar.ts | none | calendar list (2 min TTL, local invalidation) | none | MOVE-WITH-4f-2 (calendar/OAuth cache ownership; *re-verify* per operation) | calendar.ts:3; core/calendar/calendars.ts:167-174, :191-207, :212-224 |
 | `capabilities` | 4 | capabilities.ts | none | capabilities (NOTIFY-synced) | none | NATIVE-SAFE (with `capabilities:changed` NOTIFY) | core/capabilities/gates.ts:274, :289, :311 |
 | `cases` | 9 | cases.ts | none | none (reads settings) | none | NATIVE-SAFE | cases.ts:1 → core/modules/registry.ts:12 (read) |
-| `contacts` | 5 | cases.ts | none | none | none | NATIVE-SAFE | cases.ts (contactRoutes) |
+| `contacts` | 5 | cases.ts | none | none | none | NATIVE-SAFE | cases.ts:323 (contactRoutes), :465 (scoped delete) |
 | `channels` | 8 | teams-webhook.ts, whatsapp-webhook.ts, group-channels.ts | AG (inbound turn) | group channels | documents (attachments), rooms | MOVE-WITH-4a | teams-webhook.ts:11 → channels/index.ts:1105, :752, :384; group-channels.ts:52 |
 | `chat` | 4 | chat.ts | WS, AG | none | task wakeups | MOVE-WITH-3k | chat.ts:135-136 (`getGatewayHub().publishEvent`), :228, :250 |
 | `code-index` | 4 | code-index.ts | none | capability gate (read) | none | NATIVE-SAFE (scan; *re-verify* index runs) | code-index.ts:8 → api/capability-guard.ts:1 |
@@ -108,7 +113,7 @@ Evidence is `file:line`. Paths are relative to `src/`, and route files are in `a
 | `digest` | 1 | digest.ts | AG (reads agent state) | none | none | MOVE-WITH-3a | digest.ts:3 → core/digest/away.ts:66 |
 | `documents` | 6 | documents.ts | WS (queue events) | none | documents (`background_jobs`, local kick) | MOVE-WITH-4c | documents.ts:108, :202, :237; core/documents/queue.ts:30-46 |
 | `email` | 41 | email*.ts (5 files) | none | email cache | none | MOVE-WITH-4f-2 | email.ts:32; core/email/mailbox.ts:276 |
-| `eval` | 5 | eval.ts | AG (eval runs) | none | none | MOVE-WITH-3a (*re-verify*) | scan only: eval.ts reaches no sink at depth 2; it starts eval runs (route file) |
+| `eval` | 5 | eval.ts | AG (eval runs) | running evals (in-process) | none | MOVE-WITH-3a (*re-verify*) | eval.ts:166 (run), :256 (runningEvals), :263 (status) |
 | `evaluations` | 10 | evaluations.ts | none | model registry (`kv_store`) | none | NATIVE-SAFE (delete the same `kv_store` keys) | evaluations.ts:12 → models/model-registry.ts:48 |
 | `gateway` | 4 | gateway.ts | WS (hub state) | hub | none | MOVE-WITH-3j | gateway.ts:14, :23, :46 (`getGatewayHub()`) |
 | `graph` | 2 | graph.ts | none (scoped repo reachable, task writes not called) | none | none | NATIVE-SAFE | graph.ts:2 → db/repositories/scoped.ts:38 (publish only in task writes :1527/:1536/:1700/:2011) |
@@ -118,15 +123,15 @@ Evidence is `file:line`. Paths are relative to `src/`, and route files are in `a
 | `knowledge` | 9 | knowledge.ts | none | KB readiness (per process) | none | Reads: NATIVE-SAFE (search needs 2c embeddings). `/index`, `/cleanup`, `DELETE`: MOVE-WITH-4c | knowledge.ts:80-256 (reads), :285, :314, :380-459; core/rag/health.ts:38, :280 |
 | `local-engine` | 3 | local-engine.ts | none | install access, capabilities | engine process | MOVE-WITH-4f-1 (owns a child process) | local-engine.ts:22; capabilities/local-engine/engine-process.ts:290 |
 | `logs` | 3 | logs.ts | none | Node's log stream | none | MOVE-WITH-6b | logs.ts:66 (streams this process's logs) |
-| `mail` | 17 | mail.ts, mail-client.ts | none | none (scan) | none | MOVE-WITH-4f-2 (IMAP sessions; *re-verify*) | scan: no sink at depth 2 |
+| `mail` | 17 | mail.ts, mail-client.ts | none | IMAP sessions (*re-verify*) | mail sync | MOVE-WITH-4f-2 (IMAP sessions; *re-verify*) | mail.ts:17, :149-155 (syncAccount); mail-client.ts:25 |
 | `mcp` | 15 | mcp.ts | none | MCP bridge connections | none | MOVE-WITH-4b | mcp.ts:7 → mcp/bridge.ts:9; index.ts:284 |
 | `media` | 3 | media.ts | NTF (budget) | session protection level | none | MOVE-WITH-3a | media.ts:122 → security/spend-budgets.ts:326; :107 → core/protection/routing.ts:15 |
 | `memory` | 4 | memory.ts | none | none | none | NATIVE-SAFE (writes need 2c embeddings) | memory.ts:2 → db/repositories/scoped.ts (no task write) |
-| `metrics` | 1 | metrics.ts | none | Node prom registry | none | MOVE-WITH-6b (top-level `/metrics` native already) | metrics.ts |
+| `metrics` | 1 | metrics.ts | none | Node prom registry | none | MOVE-WITH-6b (top-level `/metrics` native already) | metrics.ts:2 (renderMetrics), :30-40 (probes and rendering) |
 | `models` | 36 | models.ts, me-models.ts | none | model registry (`kv_store`), circuit breakers (in-process) | none | NATIVE-SAFE for CRUD (same `kv_store` deletes). Circuit-breaker and CLI-quota ops: MOVE-WITH-2c/3a (*re-verify*) | models/model-registry.ts:15, :48; models/circuit-breaker.ts:289; services/model-service.ts:407 |
 | `modules` | 3 | modules.ts | none | modules setting (NOTIFY-synced) | none | NATIVE-SAFE (with `settings:changed` NOTIFY) | modules.ts:4 → core/modules/registry.ts:12 |
 | `notes` | 22 | notes.ts | WS (`doc.proposals`), live Yjs doc | DocHub (space notes), notes index TTL | reindex (in-process timer) | Personal-note ops: NATIVE-SAFE once 2c embeddings exist. Space-note writes, merge, archive, proposals: MOVE-WITH-4e+3j | core/knowledge/notes.ts:4, :510-523, :856, :880-892, :406-414; core/docs/hub.ts:1-40, :293-297; core/docs/index.ts:107 |
-| `notifications` | 3 | notifications.ts | none | none | none | NATIVE-SAFE (scan) | scan: no sink |
+| `notifications` | 3 | notifications.ts | none | none | none | NATIVE-SAFE (mark-read only; notification creation is separate) | notifications.ts:24, :57 (markRead), :73 (markAllRead) |
 | `onboarding` | 4 | onboarding.ts | none | settings (NOTIFY-synced) | none | NATIVE-SAFE | onboarding.ts:3 → core/onboarding/state.ts:13 |
 | `openai-compat` | 1 | openai-compat.ts | AG | none | none | MOVE-WITH-3k | openai-compat.ts:212 (`getAgentService().handleMessage`) |
 | `orgs` | 1 | orgs.ts | none | none | none | NATIVE-SAFE (scan) | orgs.ts:268 |
@@ -136,14 +141,14 @@ Evidence is `file:line`. Paths are relative to `src/`, and route files are in `a
 | `plugin-host` | 35 | plugin-host.ts | NTF, AG | session level | channel delivery | MOVE-WITH-P3 | plugin-host.ts:901-902, :568 → plugins/packages/host-agent.ts:200 |
 | `plugin-packages` | 42 | plugin-packages.ts, plugin-setup.ts, plugin-protection.ts, plugin-ui.ts | AG | plugin registry cache | none | MOVE-WITH-P3 | plugin-packages.ts:252 (`clearRegistryCache()`), :441 |
 | `plugins` | 5 | plugins.ts, plugin-protection.ts | none | loaded plugins | none | MOVE-WITH-P3 | plugins.ts:84 (`reloadPlugin`) |
-| `protection` | 1 | protection.ts | none | none (scan) | none | NATIVE-SAFE (scan; *re-verify* session-level cache core/protection/session-level.ts:76) | scan: no sink |
-| `records` | 15 | records.ts | none | none | none | NATIVE-SAFE (scan) | scan: no sink |
+| `protection` | 1 | protection.ts | none | none (scoped level writes) | none | NATIVE-SAFE (*re-verify* session-level cache core/protection/session-level.ts:76) | protection.ts:21; core/protection/levels.ts:49-55, :66 |
+| `records` | 15 | records.ts | none | none | none | NATIVE-SAFE (scan) | records.ts:53 (types), :243 (records), :346 (scoped delete) |
 | `recurring-tasks` | 6 | recurring-tasks.ts | none on CRUD | none | none (cron reads hook rows each tick) | NATIVE-SAFE | recurring-tasks.ts:19-138 (hook CRUD through `scopedRepos(principal).hooks`); core/cron-runner.ts:311, :731 |
 | `roles` | 4 | roles.ts | none | role registry | none | MOVE-WITH-3a | roles.ts:168, :269, :446; core/agent/role-registry.ts:256 |
 | `rooms` | 15 | rooms.ts | WS | none | room queue (in-memory) | MOVE-WITH-3j+4f-3 | rooms.ts:3 → core/gateway/room-handlers.ts:100, :115; core/rooms/queue.ts:1-3 |
 | `runs` | 2 | runs.ts | none | none | none | NATIVE-SAFE | runs.ts:8 → scoped.ts (reads) |
-| `saml` | 3 | saml.ts | none | sessions (`kv_store`) | none | NATIVE-SAFE (2a; whole group flips at once) | scan: no in-process sink |
-| `scan-folders` | 5 | scan-folders.ts | none | none (scan) | none | NATIVE-SAFE (scan; *re-verify* whether a scan enqueues documents → 4c) | scan: no sink |
+| `saml` | 3 | saml.ts | none | sessions (`kv_store`) | none | NATIVE-SAFE (2a; whole group flips at once) | saml.ts:42 (session manager), :205 (ACS), :300 (session cookie) |
+| `scan-folders` | 5 | scan-folders.ts | none | running folder scans (in-process Set) | document ingestion; cron sweep | CRUD: NATIVE-SAFE. Manual scan: MOVE-WITH-3d+4c (single scan owner) | scan-folders.ts:4, :135; core/scan-folders/sweep.ts:170 (ingestDocument), :210-220 (local exclusion), :225 (cron sweep) |
 | `scim` | 6 | scim.ts | WS, AG (deprovisioning) | user change marks | none | MOVE-WITH-3j | scim.ts:31 → security/user-lifecycle.ts:121-131, :172 |
 | `search` | 1 | search.ts | none | none | none | NATIVE-SAFE (needs 2c embeddings) | search.ts:5 → core/rag/embeddings.ts:9 |
 | `sessions` | 31 | sessions.ts, inline-ui.ts | WS, AG | group channels | learning jobs (`background_jobs`) | MOVE-WITH-3k | sessions.ts:93, :113-136; inline-ui.ts:19 → core/artifacts/version-writer.ts:19 |
@@ -200,4 +205,6 @@ import { crossGroupSuite } from './cross-group.ts';
 })] }
 ```
 
-Its unit test, `conformance/test/cross-group.test.ts`, checks three things: the polls are not recorded, a dependant that never catches up fails the case, and an unexpected write status fails before any read. Each group item registers its concrete cases in `src/scenarios.ts` and re-records the baseline additively.
+Its tests, `conformance/test/cross-group.test.ts`, cover polling without recording, timeout and write-status errors, predicate failure, a regressed final read, nested recorder restoration, valid timing boundaries and invalid timing inputs before any write. Timing values must be finite, nonnegative and at most 2147483647 ms (Node's timer limit). The polling deadline does not cancel an in-flight `APIClient` request or its retries. Pauses cannot run concurrently with other scenarios (see `unrecorded()`); each group registers concrete cases in `src/scenarios.ts` and re-records the baseline additively.
+
+QA also checks the table against `contract/openapi.json`: exactly 75 unique tags, per-tag operation counts, populated side-effect columns, a verdict and existing nonblank `file:line` evidence for every row. This verifies inventory and reference integrity; semantic confirmation remains required before each group flips (§5). QA corrected scan-only evidence gaps and found two ownership constraints: the calendar's per-process list/account-change caches, and the scan-folder sweep's per-process exclusion Set. Manual scans must move with their cron owner and document ingestion. Phase 2 verdicts are unchanged. Audit-shadow middleware is assigned to 2a-3 before native writes; plan items 4c and 4f-2 carry the additional ownership constraints.

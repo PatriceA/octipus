@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { after, before, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { APIClient } from '../../scripts/e2e/client.ts';
 import { TestRunner } from '../../scripts/e2e/runner.ts';
 import { crossGroupSuite } from '../src/cross-group.ts';
-import { beginRecording, endRecording, installRecorder } from '../src/recorder.ts';
+import { beginRecording, endRecording, installRecorder, unrecorded } from '../src/recorder.ts';
 
 // A dependant that shows the write only on its third read, as Node does after a NOTIFY round trip.
 let reads = 0;
@@ -15,6 +15,7 @@ const server = createServer((req, res) => {
   else res.end(JSON.stringify({ value: ++reads >= 3 ? 'new' : 'old' }));
 });
 const realFetch = globalThis.fetch;
+const realWebSocket = globalThis.WebSocket;
 let client: APIClient;
 
 before(async () => {
@@ -25,8 +26,11 @@ before(async () => {
 });
 after(() => {
   globalThis.fetch = realFetch;
+  globalThis.WebSocket = realWebSocket;
   server.close();
 });
+beforeEach(() => { reads = 0; });
+afterEach(() => { endRecording(); });
 
 const shows = (expected: string) => (status: number, data: unknown) => status === 200 && (data as { value?: string }).value === expected;
 
@@ -65,4 +69,88 @@ describe('cross-group template', () => {
     assert.match(runner.results[0].error ?? '', /expected 201, got 200/);
     assert.equal(reads, before);
   });
+
+  it('restores recording after a polling predicate throws', async () => {
+    const rec = beginRecording();
+    const runner = new TestRunner();
+    await crossGroupSuite({
+      name: 'predicate failure', write: { method: 'POST', path: '/w', expectStatus: 200 },
+      read: { method: 'GET', path: '/r' }, observed: () => { throw new Error('predicate failed'); },
+    })(runner, client);
+    assert.equal(runner.results[0].passed, false);
+    assert.equal(runner.results[0].error, 'predicate failed');
+    await client.request('POST', '/after');
+    assert.deepEqual(rec.http.map((p) => p.path), ['/w', '/after']);
+  });
+
+  it('checks the final recorded response even when a poll observed the write', async () => {
+    const rec = beginRecording();
+    const runner = new TestRunner();
+    await crossGroupSuite({
+      name: 'regressed', write: { method: 'POST', path: '/w', expectStatus: 200 },
+      read: { method: 'GET', path: '/r' }, observed: () => reads === 1,
+    })(runner, client);
+    assert.equal(runner.results[0].passed, false);
+    assert.match(runner.results[0].error ?? '', /did not observe the write/);
+    assert.equal(reads, 2);
+    assert.deepEqual(rec.http.map((p) => p.path), ['/w', '/r']);
+  });
+
+  it('zero timeout makes one poll and one recorded read without sleeping', async () => {
+    const runner = new TestRunner();
+    await crossGroupSuite({
+      name: 'zero', write: { method: 'POST', path: '/w', expectStatus: 200 },
+      read: { method: 'GET', path: '/r' }, observed: shows('other'), timeoutMs: 0,
+    })(runner, client);
+    assert.equal(reads, 2);
+    assert.match(runner.results[0].error ?? '', /within 0 ms/);
+  });
+
+  it('accepts timing boundaries and records an immediately visible write', async () => {
+    const rec = beginRecording();
+    const runner = new TestRunner();
+    await crossGroupSuite({
+      name: 'boundaries', write: { method: 'POST', path: '/w', expectStatus: 200 },
+      read: { method: 'GET', path: '/r' }, observed: () => true,
+      timeoutMs: 2 ** 31 - 1, intervalMs: 0,
+    })(runner, client);
+    assert.equal(runner.results[0].passed, true);
+    assert.deepEqual(rec.http.map((p) => p.path), ['/w', '/r']);
+  });
+
+  it('nested pauses restore recording after a rejected operation', async () => {
+    const rec = beginRecording();
+    await assert.rejects(unrecorded(async () => {
+      await unrecorded(async () => { await client.request('POST', '/inner'); });
+      await client.request('POST', '/outer');
+      throw new Error('poll transport failed');
+    }), /poll transport failed/);
+    await client.request('POST', '/after');
+    assert.deepEqual(rec.http.map((p) => p.path), ['/after']);
+  });
+
+  it('benchmarks 1000 recorder pauses without timing thresholds', async (t) => {
+    const rec = beginRecording();
+    const start = performance.now();
+    for (let i = 0; i < 1000; i++) assert.equal(await unrecorded(async () => i), i);
+    t.diagnostic(`1000 recorder pauses: ${(performance.now() - start).toFixed(2)} ms (observational)`);
+    await client.request('POST', '/after');
+    assert.equal(rec.http.length, 1);
+  });
+
+  for (const field of ['timeoutMs', 'intervalMs'] as const) {
+    for (const value of [-1, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31]) {
+      it(`rejects invalid ${field}=${value} before writing`, async () => {
+        const rec = beginRecording();
+        const runner = new TestRunner();
+        await crossGroupSuite({
+          name: 'invalid timing', write: { method: 'POST', path: '/w', expectStatus: 200 },
+          read: { method: 'GET', path: '/r' }, observed: () => true, [field]: value,
+        })(runner, client);
+        assert.equal(runner.results[0].passed, false);
+        assert.match(runner.results[0].error ?? '', new RegExp(field));
+        assert.equal(rec.http.length, 0);
+      });
+    }
+  }
 });

@@ -932,3 +932,64 @@ Added the cross-group scenario template `conformance/src/cross-group.ts` (`cross
 ## Consistency audit decision follow-up — 2026-11-25
 
 Decision D8 is recorded in section 8. A re-check at `17461b2a` showed `git apply --check docs/plans/upstream/node-background-workers-switch.patch` exits 0, and `src/index.ts` is unchanged from HEAD. The audit's root `tsc --noEmit` result (exit 0, in a scratch worktree) still applies, because `src/` has not changed since. No GitHub action was taken. A tracking item for the upstream merge has been added to the plan ahead of item 3d.
+
+## Consistency audit independent QA — 2026-11-25
+
+Scope: item 20a34fbe only, based on `9678300b`. Added 17 tests: three audit
+inventory/reference checks in `conformance/test/consistency-audit.test.ts`
+and fourteen template/recorder checks in `conformance/test/cross-group.test.ts`.
+HTTP integration uses an isolated loopback server. Tests cover predicate
+failure, a regressed final read, nested pause restoration, zero and maximum
+timing bounds, invalid values and recorder overhead. Global fetch/WebSocket
+and per-test recording state are restored.
+
+Findings fixed:
+
+- Medium: invalid timing inputs were accepted before writes; NaN/Infinity
+  could defeat the polling deadline. Eight regression cases failed before
+  validation was added to `conformance/src/cross-group.ts`.
+- Medium: audit rows lacked file:line evidence. Every tag now has an existing,
+  nonblank reference. Calendar has local list/account-change caches; manual
+  scan-folder runs use process-local exclusion and must move with their cron
+  owner and document ingestion. Plan items 4f-2 and 4c carry these constraints.
+- Audit-shadow middleware is explicitly assigned to 2a-3 before native writes.
+  Its old health-tag proof example is superseded: process-state health routes
+  must wait for their owner, per the audit.
+
+Acceptance: all 75 unique tags match the contract and its per-tag operation
+counts; all eight Phase 2 verdicts remain explicit; the scheduler-disable
+answer is verified against `src/index.ts` starters. D8 remains recorded in §8.
+The inventory test checks reference integrity, not semantic correctness of
+every reachable call chain; each group still performs the pre-flip recheck.
+
+Commands run (paths relative to this repository):
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `npm test` (baseline) | 0 | 132 passed, 0 failed |
+| conformance | `npm test -- --test-name-pattern=consistency` (first regression) | 1 | 134 passed, 1 failed: calendar lacks file:line evidence |
+| conformance | `../node_modules/.bin/tsx --tsconfig ../tsconfig.json --test test/consistency-audit.test.ts` (probe) | 1 | 2 passed, 1 failed: test resolver treated root index.ts as a route; corrected resolver |
+| conformance | `../node_modules/.bin/tsx --tsconfig ../tsconfig.json --test test/consistency-audit.test.ts test/cross-group.test.ts` (before timing fix) | 1 | 9 passed, 8 invalid-timing regressions failed |
+| conformance | `npm test` (after fixes, twice) | 0 each | 149 passed, 0 failed |
+| conformance | `npm run lint`, `npm run typecheck`, `npm run coverage` (twice each) | 0 each | 25 files linted; compiler clean; coverage ratchet unchanged |
+| rust | `cargo fmt --check` | 0 | empty output |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| rust | `cargo test` | 0 | 112 passed, 0 failed, including 20 throwaway-Postgres tests |
+| rust | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| root | `npm run typecheck`, `npm run lint`, `npm run catalog:check` | 0 each | 2008 files linted; Catalog is current |
+| root | `git apply --check docs/plans/upstream/node-background-workers-switch.patch` | 0 | empty output; patch not applied |
+| root | `git diff --exit-code 9678300b -- src/ mcp-server/ web/ rust/ conformance/baseline/ conformance/coverage.json` | 0 | empty output |
+| root | `docker ps -a --filter label=octipus-rust-test=1 --filter name=octipus-rust-db-test- --format "{{.Names}}"` | 0 | empty stdout; test containers removed |
+
+Coverage: HTTP 88/796, WS 4/26 client→server and 6/24 server→client, MCP 15/88.
+No instrumented line/branch coverage collected. Observational benchmark:
+1000 recorder pauses in 1.37 ms; no timing threshold. Existing npm warning:
+`Unknown env config "store-dir"`.
+
+Proxy table unchanged: top-level `/health` and `/metrics` native; all contract
+operations proxied. No baseline recording changed. Differential comparisons,
+full-stack web E2E and the root reference suite were not rerun for this
+template/audit item; no new backend parity claim is made. No live database,
+reference code or upstream GitHub action was involved. D8's upstream merge
+tracking item still precedes 3d. Continue with 2d-1, not further implementation
+inside this QA item.
