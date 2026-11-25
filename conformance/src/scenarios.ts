@@ -85,4 +85,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: the full notifications group with seeded rows (src/notifications-scenario.ts). Last, so the
   // seeded rows and its audit rows change no earlier recording.
   { name: 'notifications-native', load: async () => [(await import('./notifications-scenario.ts')).testNotificationsNative] },
+  // Conformance-owned: non-admin refusals of the notifications group (second, seeded user). Own recording, after
+  // notifications-native, so that recording stays as it is.
+  { name: 'notifications-tenancy', load: async () => [(await import('./notifications-scenario.ts')).testNotificationsTenancy] },
 ];

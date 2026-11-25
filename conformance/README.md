@@ -93,6 +93,14 @@ recordings at the same time.
   HTTP/WS traffic are not numbered, WS frames are compared as sorted multisets,
   and only the response arrays listed in `RULES.unorderedArrays` are sorted
   (currently `GET /api/swarm/nodes` → `nodes`); every other array keeps its order.
+- `notifications-native` and `notifications-tenancy` (conformance-owned,
+  `src/notifications-scenario.ts`) run last and cover the whole native
+  `notifications` group with rows seeded into the scenario database. The suite's
+  user is an admin, so `notifications-tenancy` seeds a second, non-admin user
+  with a session row and a shared space he is not a member of: markRead of
+  another user's row answers `{"success": false}` and leaves it unread, and
+  every route under the denied space header answers 404 `workspace_denied`
+  without touching a row.
 
 Provider scripts live in `scenarios/<name>.json` (`default.json` unless the
 scenario names another).

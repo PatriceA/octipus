@@ -180,6 +180,12 @@
    "tests": 21,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "notifications-tenancy",
+   "tests": 5,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

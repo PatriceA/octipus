@@ -2762,3 +2762,58 @@ Approved by the user on 2026-11-25 (pipeline decision on item `8474cc6c`, "Appro
 - `0x`/`0o`/`0b` literals above 2^53 may round differently (digit fold).
 
 `src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.
+
+## Item #31 handoff: non-admin notifications tenancy in differential conformance — 2026-11-25
+
+### Completed scope
+
+The QA follow-up to 2a-3 noted that the notifications conformance scenario
+authenticates only as the install admin, so the non-admin refusals had Rust
+integration-test evidence (`tests/pipeline_pg.rs`) but no Node differential
+evidence. A new conformance-owned scenario `notifications-tenancy`
+(`conformance/src/notifications-scenario.ts`, recording
+`baseline/31-notifications-tenancy.json`) now seeds a second, non-admin user
+`conformance_bob` with his personal workspace, a login session (the
+`session:<sha256(token)>` cache row both Node's `SessionManager` and the Rust
+front read), a shared space `conf-team` owned by the suite's user and one
+unread row each. It records:
+
+- the non-admin's inbox lists only his own row;
+- non-admin `POST /notifications/:id/read` on the admin's row answers
+  `200 {"success": false}` and the row stays unread (admin `?unread=1` read
+  back, DB snapshot);
+- `GET /notifications`, `POST /notifications/read-all` and
+  `POST /notifications/:id/read` under the denied space header, by id and by
+  slug, each answer `404 {"error": "Space not found", "code": "workspace_denied"}`;
+- both users' rows unchanged afterwards (API read-back and DB snapshot).
+
+It is a separate scenario so the `30-notifications-native` recording stays as
+recorded: re-recording the baseline changed only `index.json` (one new entry)
+and added the new file; `00`–`30` are byte-identical. `test/qa.test.ts`
+lists the new conformance-owned scenario.
+
+### Verification
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `CONFORMANCE_ONLY=health,auth,model-setup,notifications-tenancy npm run record -- runs/diag-tenancy` | 0 | 5/5 tenancy tests pass on Node |
+| conformance | `npm run baseline` | 0 | `git diff --stat baseline` = `index.json` +6 lines; new `31-notifications-tenancy.json` |
+| conformance | `npm run compare` (Node, twice) | 0, 0 | "No differences from the baseline" both runs |
+| conformance | `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0, 0 | "No differences from the baseline" both runs; native 26×200, 6×404, 4×401, 1×400, 1×422 |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | 160 + 14 passed; native group `notifications` covered |
+| rust | `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo test` / `cargo deny check` | 0 / 0 / 0 / 0 | 392 passed, 0 failed, 5 ignored; deny ok |
+
+The first `npm test` exited 1: `test/qa.test.ts` did not yet list the new
+conformance-owned scenario; fixed, rerun exited 0. Container filters
+`label=octipus-conformance=1` and `label=octipus-rust-test=1` empty afterwards.
+
+### Proxy table
+
+Unchanged: `/health`, `/metrics` and the three `notifications` operations
+native; everything else proxied. The six denied-space refusals are answered
+natively by Rust (6×404).
+
+### Deviations
+
+None new. `src/`, `mcp-server/`, `web/` and Rust code unchanged. No push, no
+GitHub action.

@@ -69,7 +69,7 @@ export async function testNotificationsNative(runner: TestRunner, client: APICli
 
   // The suite's user is the install's first user, an admin: by id, an admin
   // reaches any personal row (`scope.own(…, { byId: true })`). The non-admin
-  // refusal is covered by the Rust integration test (tests/pipeline_pg.rs).
+  // refusal is the `notifications-tenancy` scenario below.
   await runner.test("POST /notifications/:id/read by an admin reaches another user's row", async () => {
     const { data } = await client.request<{ success: boolean }>('POST', `/notifications/${OTHER_ROW}/read`);
     check(data.success === true, JSON.stringify(data));
@@ -112,5 +112,88 @@ export async function testNotificationsNative(runner: TestRunner, client: APICli
     check(data.success === true, JSON.stringify(data));
     const after = await client.request<Inbox>('GET', '/notifications');
     check(after.data.unreadCount === 0, JSON.stringify(after.data));
+  });
+}
+
+const BOB = '0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e';
+const BOB_WS = '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f';
+const SPACE = '1a1a1a1a-1a1a-4a1a-8a1a-1a1a1a1a1a1a';
+const BOB_ROW = '1b1b1b1b-1b1b-4b1b-8b1b-1b1b1b1b1b1b';
+const ADMIN_ROW = '1c1c1c1c-1c1c-4c1c-8c1c-1c1c1c1c1c1c';
+const BOB_TOKEN = 'conformance-bob-session';
+
+/**
+ * Notifications tenancy scenario: the refusals a non-admin gets (plan item
+ * #31). The suite's user is an admin, so a second, non-admin user `bob` is
+ * seeded with a login session (the `session:<sha256(token)>` cache row Node's
+ * SessionManager reads) and a shared space he is not a member of. Covers
+ * markRead of someone else's row (silent `false`, row unchanged) and every
+ * notifications route under a denied shared-space header (refused before any
+ * update). Its own scenario, so the `notifications-native` recording stays
+ * as recorded.
+ */
+export async function testNotificationsTenancy(runner: TestRunner, client: APIClient): Promise<void> {
+  const base = process.env.API_URL ?? '';
+  const asBob = async (method: string, path: string, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${base}${path}`, {
+      method, headers: { Connection: 'close', Authorization: `Bearer ${BOB_TOKEN}`, ...headers },
+    });
+    return { status: res.status, data: (await res.json()) as Record<string, unknown> };
+  };
+  const adminUnread = async () => (await client.request<Inbox>('GET', '/notifications?unread=1')).data;
+
+  await runner.test('seed a non-admin user, his session, a shared space and one row each', async () => {
+    const iso = (sql: string) => `to_char((${sql}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+    seedSql(`
+      INSERT INTO users (id, username, is_admin) VALUES ('${BOB}', 'conformance_bob', false);
+      INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind)
+        VALUES ('${BOB_WS}', '${BOB}', 'default', 'Default', 'default', true, 'personal');
+      INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('${SPACE}', 'conf-team', 'Conf Team', 'conf-team', 'shared');
+      INSERT INTO workspace_members (workspace_id, user_id, role)
+        SELECT '${SPACE}', id, 'owner' FROM users WHERE username = 'conformance_user';
+      INSERT INTO kv_store (key, value, expires_at)
+        SELECT 'session:' || encode(sha256('${BOB_TOKEN}'::bytea), 'hex'),
+          json_build_object('userId', '${BOB}', 'username', 'conformance_bob', 'isAdmin', false,
+            'createdAt', ${iso('now()')}, 'expiresAt', ${iso("now() + interval '1 hour'")},
+            'lastActivityAt', ${iso('now()')})::text,
+          now() + interval '1 hour';
+      INSERT INTO notifications (id, user_id, type, title) VALUES ('${BOB_ROW}', '${BOB}', 'agent_done', 'Bob own');
+      INSERT INTO notifications (id, user_id, type, title)
+        SELECT '${ADMIN_ROW}', id, 'agent_done', 'Tenant target' FROM users WHERE username = 'conformance_user';
+    `);
+  });
+
+  await runner.test('non-admin GET /notifications lists only his own row', async () => {
+    const { status, data } = await asBob('GET', '/notifications');
+    check(status === 200, `status ${status}`);
+    const titles = (data.notifications as Notification[]).map((n) => n.title).join();
+    check(titles === 'Bob own' && data.unreadCount === 1, JSON.stringify(data));
+  });
+
+  await runner.test("non-admin POST /notifications/:id/read on another user's row is a silent false", async () => {
+    const { status, data } = await asBob('POST', `/notifications/${ADMIN_ROW}/read`);
+    check(status === 200 && data.success === false, `${status} ${JSON.stringify(data)}`);
+    const inbox = await adminUnread();
+    check(inbox.notifications.some((n) => n.id === ADMIN_ROW && !n.read) && inbox.unreadCount === 1, JSON.stringify(inbox));
+  });
+
+  await runner.test('non-admin with a denied shared-space header is refused on every route', async () => {
+    for (const ws of [SPACE, 'conf-team']) {
+      for (const [method, path] of [
+        ['GET', '/notifications'],
+        ['POST', '/notifications/read-all'],
+        ['POST', `/notifications/${BOB_ROW}/read`],
+      ] as const) {
+        const { status, data } = await asBob(method, path, { 'X-Octipus-Workspace': ws });
+        check(status === 404 && data.code === 'workspace_denied', `${ws} ${method} ${path}: ${status} ${JSON.stringify(data)}`);
+      }
+    }
+  });
+
+  await runner.test('rows are unchanged after the refusals', async () => {
+    const { data } = await asBob('GET', '/notifications');
+    check(data.unreadCount === 1 && (data.notifications as Notification[])[0]?.read === false, JSON.stringify(data));
+    const inbox = await adminUnread();
+    check(inbox.unreadCount === 1, JSON.stringify(inbox));
   });
 }
