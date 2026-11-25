@@ -1,0 +1,92 @@
+# Octipus known issues to fix in the Rust port
+
+This file collects defects in the current Node/TypeScript Octipus that were observed while running the Rust-port pipelines. Each entry records the symptom, the evidence, the root cause where it is known, and the behaviour the Rust implementation must have instead. The Rust port does not reproduce these defects. The item that ports a subsystem fixes the matching entries and adds a regression test for each.
+
+Conformance rule: the differential suite compares Rust against the Node baseline. Where a fix below changes observable behaviour, the scenario records a deliberate deviation in the plan's handoff instead of expecting byte equality.
+
+Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
+
+| # | Area | Status | Rust owner |
+|---|---|---|---|
+| 1 | Pipeline: result delivery after the parent turn ends | open | Phase 3 (pipelines, CLI workers) |
+| 2 | Pipeline: user decisions inferred from stage notes | open | Phase 3 (pipelines) |
+| 3 | Pipeline: one pending decision pauses the whole run | open | Phase 3 (pipelines) |
+| 4 | Pipeline: contract retry ignores work committed by an earlier attempt | open | Phase 3 (pipelines) |
+| 5 | Pipeline: outward actions not gated by an unanswered question | open | Phase 3 (pipelines, tools) |
+| 6 | Pipeline: token budget cannot change while running | open | Phase 3 (pipelines) |
+| 7 | Pipeline: a deferred item blocks the whole run | open | Phase 3 (pipelines) |
+| 8 | Pipeline: an expired decision prompt cannot be presented again | open | Phase 3 (pipelines) |
+| 9 | Pipeline: item edits wait while an approval is open | open | Phase 3 (pipelines) |
+| 10 | API: a short id leaks the SQL query in the error | open | Phase 2 (repositories) / 3 |
+
+## 1. Pipeline results are lost when the parent turn's wait runs out
+
+- **Symptom:** a pipeline completed and wrote its Summary & Handoff, but nothing reached the chat.
+- **Evidence:** `~/.octipus/backend.log` on 2026-11-24. The parent run auto-collected detached children with `autoTimeoutMs: 6005000`. At 20:56:02 it logged "Cancelling detached children still pending at CLI completion" and "detached child cancel-cascade" for pipeline `e975a9be`. The pipeline kept running and completed at 21:20:34 with no listener. The same happened at 12:09:58.
+- **Root cause:** `src/core/cli-agent-worker.ts:1056` and `:1085`. When the wait runs out, the parent finalises and cuts the link to the child. A pipeline is not cancelled by this, but its later result has nowhere to go.
+- **Required in Rust:** a pipeline that outlives its parent turn posts its terminal result (completed, failed, paused, or awaiting a decision) to the owning session, as a message or a wake-up. Losing the parent turn never drops a result. Test: start a pipeline, end the parent turn, complete the pipeline, and assert that the session receives the summary.
+
+## 2. User decisions inferred from free-text stage notes
+
+- **Symptom:** the run paused three times with a "question" that had no options and was only a note to the next stage. Examples: "D6 plugin runtime decision still to be raised (item e82f1476)", "Phase 6 DB-copy decision item bbb57c4a still pending recording", and "Pre-existing locale failure calendar.spec.ts:508 … tracked as plan item f8ee11fa". In the second case the user was asked again for an answer they had already given.
+- **Root cause:** `src/core/agent/pipeline-manager.ts` around line 3560. With no `blockedOnDecision` in the handoff, the coordinator promotes an `openQuestions` entry to a blocking decision when all of these hold:
+  - the entry matches `/user|decision|approval|rule|blocked/`;
+  - it contains the id, or the 8-character id prefix, of another unfinished item;
+  - that item's title or detail matches `/decision|user|approval|rule/`.
+
+  It never checks whether the referenced item already holds a recorded user answer.
+- **Required in Rust:**
+  - Only an explicit, structured `blockedOnDecision` with at least one option pauses for the user.
+  - `openQuestions` is informational only.
+  - A decision whose item already holds a recorded answer is never asked again.
+
+  Tests: a handoff whose `openQuestions` mention another decision item does not pause; asking a decision that was already answered resolves from the stored answer.
+
+## 3. One pending decision pauses every item
+
+- **Symptom:** a question that belonged to one item, the plugin runtime or the soak database, stopped all 60+ unrelated items.
+- **Root cause:** a pending decision sets the whole pipeline to `paused`/`awaiting_approval` (`pipeline-manager.ts`, around lines 3570–3585).
+- **Required in Rust:** a decision blocks only its item and the items that declare a dependency on it. Independent items keep running. Test: with two independent items, a decision raised on one does not stop the other.
+
+## 4. Contract retry ignores work committed by an earlier attempt
+
+- **Symptom:** item `e82f1476` had already committed its work (`eb442a57`). Later attempts correctly changed nothing and were retried twice with "Stage "Implementation" did not do what it declared: changed 0 files". That cost about 120k tokens.
+- **Root cause:** the side-effect contract counts only files changed by the current attempt. It does not count commits made by earlier attempts of the same item.
+- **Required in Rust:** commits on the working branch that reference the item, or that an earlier attempt of the item recorded, count as evidence of done work. A "verified, already done" handoff that points to such a commit passes the contract. Test: an item whose work is already committed completes without a retry.
+
+## 5. Outward actions are not gated by an unanswered question
+
+- **Symptom:** in pipeline `e975a9be`, the implementation stage asked in prose whether to open an upstream PR. The code review stage then opened PR #590 on GitHub before the user answered.
+- **Root cause:** a question written in stage prose is not a gate. Nothing stops later stages of the same item from taking the outward action.
+- **Required in Rust:** outward actions (push, opening or commenting on an issue or PR, external messages) require either a recorded approval for that action or a run profile that explicitly allows it. An open question on the item blocks outward actions in all of its later stages. Test: with an open question on an item, a later stage's `gh pr create` is refused with a clear reason.
+
+## 6. Token budget cannot be changed while the pipeline runs
+
+- **Symptom:** the user asked for a 50M pool at 23:58. `resume_pipeline` with `tokenBudget` failed with "Pipeline is already running". The only ways to apply it were to stop the run mid-stage or to wait for a pause.
+- **Required in Rust:** raising, or lowering above the amount spent, the token pool of a running pipeline is a direct operation, approval-gated when the policy requires it. It takes effect at once, with no stop or resume. Test: raise the pool of a running pipeline and assert the new pool is in effect without a pause.
+
+## 7. A deferred item blocks the whole run
+
+- **Symptom:** the calendar item was deferred until the user merged PR #589. The whole pipeline paused until 08:00 the next day, and the other items waited with it. After the merge, `resume_pipeline` refused with "Pipeline deferred until 2026-11-25T08:00:00.000Z. Edit the item's scope with evidence to waive this constraint before resuming."
+- **Root cause:** `pipeline-manager.ts:2490`. `resumeAfter` is stored at pipeline level, not item level.
+- **Required in Rust:** deferral is per item. Other items continue. A deferred item resumes early as soon as its condition is met or the user says so, without editing the item. Test: deferring one item lets the next item start; resuming early with an explicit override works.
+
+## 8. An expired decision prompt cannot be presented again
+
+- **Symptom:** the user said the approval had expired. `answer_pipeline_approval` returned "This pipeline is not waiting on an approval", because the run was `paused` with a `pendingDecision` rather than `awaiting_approval`. The only way to get the prompt back was to resume, which re-runs the stage.
+- **Required in Rust:** a pending decision can always be shown again without re-running a stage, whatever the pipeline status. Test: show a pending decision again after its prompt expired; no stage attempt starts.
+
+## 9. Item edits wait while an approval is open
+
+- **Symptom:** while the run was `awaiting_approval` on a false question (#2), skipping the item that caused it was only queued ("appliesAt: next_stage_boundary"). The user still had to answer the bogus prompt before anything moved.
+- **Required in Rust:** editing or skipping the item that a pending decision refers to cancels that decision and applies at once. Test: skip the item behind a pending decision; the decision is withdrawn and the run continues.
+
+## 10. A short id leaks the SQL query in the error
+
+- **Symptom:** `get_pipeline_status` with the 8-character id `e975a9be` returned `Failed query: select "id", "root_agent_id", … from "pipelines" where "pipelines"."id" = $1 limit $2 params: e975a9be,1`.
+- **Required in Rust:**
+  - Ids are validated at the API boundary. A malformed id returns 400 with a plain message, and an unknown id returns 404.
+  - Database errors are never sent to the client.
+  - A unique short prefix may resolve to the full id where the tool contract allows it.
+
+  Test: a malformed id gets 400 and no SQL text appears in any error body.
