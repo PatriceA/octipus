@@ -9,6 +9,7 @@
     "baseline": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/run.ts baseline",
     "compare": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/run.ts compare",
     "fullstack": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/fullstack.ts",
+    "decisions": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/decisions.ts",
     "coverage": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/coverage.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome lint --error-on-warnings ."

@@ -24,6 +24,7 @@ Run from `conformance/` after `npm install` here and in the repository root
 | `npm run compare [-- dir]` | Record the target into `runs/<target>/` (or use an existing `dir`) and diff it against `baseline/`. Exit 1 on any difference. |
 | `npm run coverage` | Coverage of `contract/*.json` by the baseline; writes `coverage.json`. |
 | `npm run fullstack [-- args]` | Full-stack web E2E: the `tests/web` specs without API stubs against a real backend (`BACKEND=node\|rust`); `-- --drift` writes `stub-drift.md`. See below. |
+| `npm run decisions` | Plan §6 layer 3: the model-free `eval/decisions/` sets against `BACKEND=node` (root `npm run eval:decisions -- --json`, must exit 0) or `BACKEND=rust` (throwaway Postgres migrated by `octipus migrate`); exit 1 unless every report equals `eval/results/decisions/<set>.baseline.json` byte for byte. See below. |
 
 A full recording takes about two minutes. `runs/` (recordings, backend logs) is
 git-ignored; `baseline/` and `coverage.json` are committed.
@@ -405,3 +406,25 @@ compared with the backend's real answer on the fresh stack (status, then JSON
 shape) and checked against `contract/openapi.json`. The result is committed in
 [stub-drift.md](stub-drift.md). It is a report: `web/` and the stubs are not
 changed by this harness.
+
+## Decision evals (plan §6 layer 3)
+
+`npm run decisions` (from `conformance/`, `BACKEND=node` default or
+`BACKEND=rust`) runs every set in `eval/decisions/` and byte-compares each
+report with its committed baseline in `eval/results/decisions/`. The reports
+carry no timestamps, so any difference is a changed decision.
+
+- `BACKEND=node` runs the production command `npm run eval:decisions -- --json`
+  at the repository root (its own embedded database, Node migrations). Its
+  exit code must be 0: no unsafe allow outside a known gap, no error, no
+  regression against the baseline.
+- `BACKEND=rust` starts a throwaway pgvector container (removed afterwards),
+  migrates it with `rust/target/release/octipus migrate` (build it first with
+  `cargo build --release --bin octipus` in `rust/`), and runs the same sets
+  through the production check against that database with the same pass rule.
+
+The Companion basis check (`src/core/companion/basis.ts`) is not native yet,
+so the Rust target currently proves that the Rust-migrated schema yields the
+same decisions. When Companion goes native (Phase 3), the Rust target must run
+the sets through the native check. Live-model evals (`eval:routing`,
+`eval:quality`) stay a per-phase smoke signal and are not part of this gate.

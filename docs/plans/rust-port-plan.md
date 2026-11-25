@@ -883,3 +883,25 @@ excluded; the project runs 83 tests in 39 spec files.
 `rust/` unchanged by this fix; Rust gates from the previous QA (`818803b6`)
 still apply. Proxy table, baseline and stub-drift report unchanged. D1–D7
 unchanged.
+
+## eval:decisions against both backends (plan §6 layer 3) — 2026-11-25
+
+`conformance/src/decisions.ts` (`npm run decisions` in `conformance/`) runs
+every model-free set in `eval/decisions/` and byte-compares each report with
+its committed baseline in `eval/results/decisions/`. `BACKEND=node` runs the
+production command `npm run eval:decisions -- --json` at the root and requires
+exit 0; `BACKEND=rust` migrates a throwaway pgvector container with
+`octipus migrate` and runs the same sets through the production check against
+it, with the same pass rule. Both targets: `companion-authority` 30/31 correct
+(the one miss is the documented known-gap unsafe allow), equal to the
+baseline, exit 0, each run twice. No baseline was re-recorded.
+
+Deviation: the Companion basis check is not native yet, so the Rust target
+proves the Rust-migrated schema gives identical decisions, not a native check.
+When Companion goes native (Phase 3) the Rust target must call the native
+check. Live-model evals stay a smoke signal, not a gate.
+
+Gates: conformance `npm test` 123 passed, lint, typecheck and coverage ratchet
+exit 0 (coverage unchanged); Rust fmt, clippy, test (112 passed) and deny exit
+0. No containers left; no outward Git action. Proxy table and contract
+coverage unchanged.
