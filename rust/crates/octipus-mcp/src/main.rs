@@ -99,10 +99,11 @@ async fn run(args: &[String]) -> Result<(), String> {
                 let _ = pump.await;
             } else {
                 let server = OctipusServer::new(catalog, client, toolset);
+                let first = server.start_sync();
                 let (io, pump) = stdio();
                 let service = server.clone().serve(io).await.map_err(|e| e.to_string())?;
                 // Runs until stdin closes.
-                server.run(service).await;
+                server.run(service, first).await;
                 let _ = pump.await;
             }
             Ok(())

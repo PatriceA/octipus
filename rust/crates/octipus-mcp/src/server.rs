@@ -3,7 +3,7 @@
 //!
 //! Tools of a module that is off, or needing a capability that is not
 //! configured, are hidden and refused; the state is read from `/api/modules`
-//! at start and every minute. With the `compact` toolset the client sees
+//! as a session opens and every minute. With the `compact` toolset the client sees
 //! three tools that search, describe and call the full set.
 
 use std::collections::BTreeSet;
@@ -167,9 +167,27 @@ impl OctipusServer {
         before != after
     }
 
+    /// Start the first module read as the session opens, before the client
+    /// initializes, as Node's `createServer` does: a `tools/list` sent before it
+    /// answers sees every gated tool hidden, one sent after sees the answer.
+    pub fn start_sync(&self) -> tokio::task::JoinHandle<bool> {
+        let server = self.clone();
+        tokio::spawn(async move { server.sync_modules().await })
+    }
+
     /// Keep the gating current for one connection and tell the client when its list changed.
-    pub async fn keep_modules_synced(self, peer: Peer<RoleServer>) {
-        let mut tick = tokio::time::interval(MODULES_REFRESH);
+    async fn keep_modules_synced(
+        self,
+        peer: Peer<RoleServer>,
+        first: tokio::task::JoinHandle<bool>,
+    ) {
+        // Like Node, a first read that lands after the client connected is announced; one
+        // that landed during the handshake is not, the client lists after it anyway.
+        if !first.is_finished() && first.await.unwrap_or(false) {
+            let _ = peer.notify_tool_list_changed().await;
+        }
+        let start = tokio::time::Instant::now() + MODULES_REFRESH;
+        let mut tick = tokio::time::interval_at(start, MODULES_REFRESH);
         loop {
             tick.tick().await;
             if self.sync_modules().await {
@@ -180,8 +198,13 @@ impl OctipusServer {
     }
 
     /// Serve one connection until it closes, with the module refresh beside it.
-    pub async fn run(self, service: RunningService<RoleServer, Self>) {
-        let sync = tokio::spawn(self.keep_modules_synced(service.peer().clone()));
+    /// `first` is the read [`Self::start_sync`] began when the session opened.
+    pub async fn run(
+        self,
+        service: RunningService<RoleServer, Self>,
+        first: tokio::task::JoinHandle<bool>,
+    ) {
+        let sync = tokio::spawn(self.keep_modules_synced(service.peer().clone(), first));
         let _ = service.waiting().await;
         sync.abort();
     }

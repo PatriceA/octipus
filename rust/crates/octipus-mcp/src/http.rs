@@ -248,11 +248,14 @@ fn open_session(bridge: &Arc<Bridge>) -> Response {
     );
 
     let server = (bridge.make_server)();
+    let first = server.start_sync();
     let ct = cancel.clone();
     tokio::spawn(async move {
-        match server.clone().serve_with_ct((out_tx, in_rx), ct).await {
-            Ok(service) => server.run(service).await,
-            Err(_) => eprintln!("MCP HTTP session transport error"),
+        if let Ok(service) = server.clone().serve_with_ct((out_tx, in_rx), ct).await {
+            server.run(service, first).await;
+        } else {
+            first.abort();
+            eprintln!("MCP HTTP session transport error");
         }
     });
 

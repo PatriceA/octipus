@@ -215,3 +215,44 @@ or web E2E rerun in this bounded item. npm warning remains:
 no labeled containers remained. Earlier unnamed cargo-test failure did not
 reproduce in this stage's single full cargo run; cause remains unknown.
 No reference product files changed; no push or GitHub action performed.
+
+## Initial tools/list gating across concurrent sessions — 2026-11-25
+
+Item `12b37498-0fe7-441c-8414-26c36e9bdb4d`. Root cause: Node's
+`createServer` starts the first `/api/modules` read when an HTTP session
+opens (SSE GET), before `initialize`. The Rust bridge started it inside
+`run()`, i.e. only after rmcp's `serve_with_ct` had finished the handshake,
+so a client's first `tools/list` raced that read; one session could see the
+capability-gated tools still hidden while the other already saw them. Stdio
+had the same late start.
+
+Fix: `OctipusServer::start_sync()` spawns the first read as the session is
+created (HTTP `open_session`, stdio before `serve`); `run()` receives that
+handle, announces `tools/list_changed` only if the read lands after the
+client connected (Node's `enable()` notifies only when connected), and the
+periodic refresh now first fires after 60 s like Node's `setInterval`.
+
+Intended semantics, pinned for both targets by the new test *concurrent
+sessions list the same tools before and after a delayed /api/modules*: the
+backend holds `/api/modules`; a session that never initializes still issues
+its read; while held, both concurrent sessions list identical names without
+gated tools; after release both receive `tools/list_changed` and list
+identical names with the capability tools and without module tools. The
+existing concurrent-session assertion is unchanged; no retries added.
+
+| Directory | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `node --test --test-name-pattern=delayed mcp-server/http.test.mjs` (Node) | 0 | `pass 1` |
+| conformance | same with `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp`, Rust fix stashed | 1 | `pass 0`, `fail 1`, `AssertionError [ERR_ASSERTION]: condition did not settle` (no read before initialize) |
+| conformance | 20× `node --test mcp-server/http.test.mjs`, Rust with fix | 0 each | 20 pass / 0 fail |
+| conformance | 20× same, Node | 0 each | 20 pass / 0 fail |
+| conformance | 20× existing concurrent test, Rust fix stashed | 0 each | 0/20 failed on an idle host; the QA failure appeared under load, the delayed test reproduces it deterministically |
+| rust | `cargo fmt --check` | 0 | after one `cargo fmt` (first check exit 1, signature wrap) |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | first run exit 101 `single_match_else` in `http.rs`; rewritten as `if let` |
+| rust | `cargo test` | 0 | all suites ok; 20 PostgreSQL tests, 23 MCP tests |
+| rust | `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| mcp-server | `npm test` | 0 | `tests 35`, `pass 35` |
+| conformance | `npm run test:mcp-server` | 0 | `tests 59`, `pass 59` |
+| conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | `tests 59`, `pass 59` |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | `pass 153`; no lint fixes; MCP 15/88, native groups none |
+| root | `docker ps -a --filter label=octipus-rust-test=1` | 0 | empty; cargo-test PostgreSQL containers removed themselves, none created by hand |

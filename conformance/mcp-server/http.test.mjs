@@ -10,6 +10,7 @@ import { setTimeout } from 'node:timers/promises';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { listen, serverCommand } from './entry.mjs';
 
 async function freePort() {
@@ -201,5 +202,70 @@ test('real SDK sessions dispatch tools independently and enforce HTTP boundaries
     return ping.status === 400;
   });
   assert.ok((await second.client.listTools()).tools.length > 0);
+  assert.equal(await bridge.stop(), 0);
+});
+
+// Initial gating semantics (Node `createServer`): the first /api/modules read
+// starts when the session opens, before initialize; until it answers every
+// gated tool is hidden; its answer is announced with tools/list_changed. The
+// backend holds /api/modules, so no step depends on which side wins a race.
+test('concurrent sessions list the same tools before and after a delayed /api/modules', { timeout: 30000 }, async t => {
+  const held = [];
+  const backendUrl = await listen(t, (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    // No `capabilities`: every capability counts as configured; no `enabled`: modules stay off.
+    const reply = () => res.end(JSON.stringify({ path: req.url }));
+    if (req.url === '/api/modules') held.push(reply);
+    else reply();
+  });
+  const bridge = await startBridge(t, {
+    OCTIPUS_URL: backendUrl, OCTIPUS_API_KEY: 'backend-test-token', MCP_API_KEY: 'transport-test-token',
+  });
+  const authorization = 'Bearer transport-test-token';
+
+  // A session that never initializes still starts its module read.
+  const raw = new AbortController();
+  t.after(() => raw.abort());
+  const opened = await fetch(`${bridge.baseUrl}/sse`, { headers: { Authorization: authorization }, signal: raw.signal });
+  assert.equal(opened.status, 200);
+  const reader = opened.body.getReader();
+  let stream = '';
+  while (!stream.includes('event: endpoint')) stream += new TextDecoder().decode((await reader.read()).value);
+  await eventually(() => held.length === 1);
+  raw.abort();
+
+  const clients = [];
+  t.after(async () => { await Promise.all(clients.map(client => client.close())); });
+  async function connect() {
+    const client = new Client({ name: 'delayed-modules', version: '1' });
+    clients.push(client);
+    let changed;
+    const listChanged = new Promise(resolve => { changed = resolve; });
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => changed());
+    await client.connect(new SSEClientTransport(new URL(`${bridge.baseUrl}/sse`), {
+      fetch: (url, options) => {
+        const headers = new Headers(options?.headers);
+        headers.set('Authorization', authorization);
+        return fetch(url, { ...options, headers });
+      },
+    }));
+    return { client, listChanged };
+  }
+  const sessions = await Promise.all([connect(), connect()]);
+  await eventually(() => held.length === 3);
+  const names = async () => Promise.all(sessions.map(async ({ client }) => (await client.listTools()).tools.map(tool => tool.name)));
+
+  const gated = ['octipus_search_knowledge', 'octipus_generate_image', 'octipus_describe_image'];
+  const [before1, before2] = await names();
+  assert.deepEqual(before1, before2);
+  assert.ok(before1.includes('octipus_health'), 'core tools are listed at once');
+  for (const name of gated) assert.ok(!before1.includes(name), `${name} hidden until /api/modules answers`);
+
+  for (const reply of held.splice(0)) reply();
+  await Promise.all(sessions.map(session => session.listChanged));
+  const [after1, after2] = await names();
+  assert.deepEqual(after1, after2);
+  for (const name of gated) assert.ok(after1.includes(name), `${name} shown once capabilities are unreported`);
+  assert.ok(!after1.includes('octipus_list_profiles'), 'module tools stay off without `enabled`');
   assert.equal(await bridge.stop(), 0);
 });
