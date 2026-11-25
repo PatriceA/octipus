@@ -822,3 +822,25 @@ Proxy table unchanged (contract traffic 100 % proxied); no baseline,
 normalisation or coverage change. Every container created was removed;
 `octipus-arena-*` untouched. `web/` needed `npm ci` in this clone (no tracked
 file changed). D1–D7 unchanged.
+
+## Full-stack web E2E independent QA handoff — 2026-11-25
+
+Added 11 deterministic registration, stub-suppression, HTTP integration,
+error-path and benchmark tests in `conformance/test/fullstack-qa.test.ts`.
+Fixed a false match in the report: malformed API JSON had been converted to
+wildcard `null`; it now reports drift. The regression failed before the fix.
+The actual Node report is unchanged (59 routes: 28 match, 14 drift, 17 not
+checkable). Exclusions and their README reasons remain unchanged.
+
+Final conformance tests: 120 passed; lint, typecheck and coverage ratchet exit
+0. Full-stack Node and Rust-front runs each pass 102 tests, exit 0. All four
+Rust gates exit 0, with 112 Rust tests passing. Exact commands, intermediate
+failures, warnings and limits: `conformance/QA-fullstack.md`. Both labelled
+container listings are empty. No outward Git action; concurrent documentation
+commit `e72b5dca` preserved.
+
+Proxy table unchanged (contract traffic 100 % proxied); baseline and contract
+coverage unchanged (HTTP 88/796, WS 4/26 + 6/24, MCP 15/88). No instrumented
+code coverage or new differential comparison is claimed in this QA stage.
+Continue with `d4e38f02` (eval:decisions against both backends); decisions
+D1–D7 unchanged. Refreshing drifted web stubs remains outside this item.

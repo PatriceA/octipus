@@ -118,7 +118,13 @@ export async function checkStubs(origin: string, token: string, stubs: Record<st
       continue;
     }
     const res = await fetch(`${origin}${path}`, { headers: { Authorization: `Bearer ${token}` } });
-    const real = await res.json().catch(() => null);
+    let real: unknown;
+    try {
+      real = await res.json();
+    } catch {
+      out.push({ stub, pattern, path, verdict: 'drift', detail: `API response is not valid JSON (status ${res.status})` });
+      continue;
+    }
     const problems = res.status === expected.status ? shapeDrift(shapeOf(expected.body), shapeOf(real)) : [`status: stub ${expected.status}, API ${res.status}`];
     out.push({ stub, pattern, path, verdict: problems.length ? 'drift' : 'match', detail: problems.join('; ') });
   }
