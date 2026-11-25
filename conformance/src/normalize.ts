@@ -65,12 +65,13 @@ export const RULES = {
   anchorKeys: /^(anchor|noteAnchor)$/,
   anchorValue: /^[a-z0-9]{6,16}$/,
   /**
-   * Keys holding a manual order whose default is clock-derived: a new to-do gets `-Date.now()` (migration 0209
-   * todo_personal_layer), a move between two such rows their midpoint. Only values of that magnitude are masked;
-   * an explicit order (`3`, `-1.5`) is behaviour and diffs.
+   * Keys holding a manual order whose default is clock-derived: a new to-do gets `-(epoch ms of now())` (migration
+   * 0209 todo_personal_layer). Only a negative value within `clockOrderWindowMs` of minus the normalising clock is
+   * masked (normalisation runs right after capture); any other order (`3`, `-1.5`, `1e12`, `-2e12`) is behaviour and
+   * diffs. Ceiling: an explicit order inside that ±1 day band around `-now` is indistinguishable from the default.
    */
   clockOrderKeys: /^(sortOrder|sort_order)$/,
-  clockOrderMin: 1e12,
+  clockOrderWindowMs: 86_400_000,
   /**
    * A string the app truncated (ends in `…` / `...`) was cut at a raw length; masking volatile parts before the
    * cut (a 2- vs 3-digit duration becomes `<num>`) shifts where the cut lands, so it is compared up to its raw
@@ -180,7 +181,7 @@ export function normalize(value: unknown, ctx: NormalizeContext, key = ''): unkn
   if (value === null || value === undefined) return value ?? null;
   if (key && RULES.redactKeys.test(key) && !RULES.keepKeys.test(key) && (typeof value === 'string' || typeof value === 'number')) return value === '' ? '' : '<redacted>';
   if (key && typeof value === 'string' && RULES.anchorKeys.test(key) && RULES.anchorValue.test(value)) return label(value, ctx, 'anchor');
-  if (key && typeof value === 'number' && RULES.clockOrderKeys.test(key) && Math.abs(value) >= RULES.clockOrderMin) return '<time>';
+  if (key && typeof value === 'number' && RULES.clockOrderKeys.test(key) && value < 0 && Math.abs(value + Date.now()) <= RULES.clockOrderWindowMs) return '<time>';
   if (key && RULES.timeKeys.test(key) && (typeof value === 'string' || typeof value === 'number')) return '<time>';
   if (key && RULES.durationKeys.test(key) && typeof value === 'number') return '<num>';
   // An id the string patterns already recognise (uuid, api-<time36>) keeps that more specific form.

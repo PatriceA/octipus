@@ -3362,3 +3362,34 @@ the baseline"; rust/ `cargo fmt --check`, `cargo clippy --all-targets
 ignored), `cargo deny check`. Proxy table and open deviations unchanged from
 the implementation handoff. No conformance container remains; no push or
 GitHub action.
+
+## Item #34 notes native — explicit sort order fix (2026-11-25)
+
+Re-review showed the `clockOrderKeys` rule still hid explicit orders: any
+`sortOrder` / `sort_order` with |v| >= 1e12 was masked, so a note-linked task
+created or patched with `sortOrder: 1e12` vs `2e12` (Node answers both with
+HTTP 200 and stores them verbatim) compared equal in responses and DB
+snapshots.
+
+The only clock-derived order is the column default
+`-(extract(epoch from now()) * 1000)` (migration 0209); Node never computes
+one itself (`sortOrderValue` in src/api/routes/tasks.ts passes the client
+value through). The rule now masks only a negative value within one day of
+minus the normalising clock (`clockOrderWindowMs`); normalisation runs right
+after capture, so defaults written during the recording fall inside the band.
+Every other order — positive values, `-1e12`, `-2e12`, values days away from
+`-now` — is behaviour and diffs. Ceiling: an explicit order inside the ±1 day
+band around `-now` (e.g. a client midpoint between two default rows) is
+indistinguishable from the default.
+
+Negative regression tests added in `conformance/test/harness.test.ts`
+(`1e12` vs `2e12`, `-1e12` vs `-2e12`, `now` vs `now+1`, values three and
+four days from `-now`, `5e15` kept verbatim). The stored baseline was not
+re-recorded: its four masked orders are defaults, still masked.
+
+Verification (all exit 0): conformance `npm test` (172 pass, 0 fail),
+`npm run lint`, `npm run typecheck`; `npm run compare` twice and
+`CONFORMANCE_TARGET=rust npm run compare` twice, each "No differences from
+the baseline" over 35 recordings. No Rust source changed since 6f1deecc.
+Proxy table and open deviations unchanged. No conformance container remains;
+no push or GitHub action.

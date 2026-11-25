@@ -213,7 +213,14 @@ describe('normalize: every rule, positive and negative', () => {
   });
 
   it('clockOrderKeys: clock-derived orders masked, explicit orders diff', () => {
-    assert.deepEqual(n({ sortOrder: -1795637909332.656, sort_order: -1795637909332 }), { sortOrder: '<time>', sort_order: '<time>' });
+    const now = Date.now();
+    assert.deepEqual(n({ sortOrder: -now - 0.656, sort_order: -now + 60_000 }), { sortOrder: '<time>', sort_order: '<time>' });
+    // Explicit orders of clock magnitude are behaviour too (sent via POST/PATCH /tasks sortOrder).
+    assert.notDeepEqual(n({ sortOrder: 1e12 }), n({ sortOrder: 2e12 }));
+    assert.notDeepEqual(n({ sort_order: -1e12 }), n({ sort_order: -2e12 }));
+    assert.notDeepEqual(n({ sortOrder: now }), n({ sortOrder: now + 1 }));
+    assert.notDeepEqual(n({ sortOrder: -now - 3 * 86_400_000 }), n({ sortOrder: -now - 4 * 86_400_000 }));
+    assert.deepEqual(n({ sortOrder: 5e15 }), { sortOrder: 5e15 });
     assert.notDeepEqual(n({ sortOrder: 1 }), n({ sortOrder: 2 }));
     assert.notDeepEqual(n({ sort_order: -1.5 }), n({ sort_order: 3 }));
     assert.deepEqual(n({ sortOrder: 3 }), { sortOrder: 3 });
