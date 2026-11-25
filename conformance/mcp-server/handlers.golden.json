@@ -1,0 +1,9140 @@
+{
+ "rich": [
+  {
+   "name": "get_skill",
+   "args": {
+    "skill_id": "arch"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills/arch",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/skills/arch\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "list_skills",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "- **Architecture** (id: arch; engineering): Design"
+    }
+   ]
+  },
+  {
+   "name": "octipus_add_profile_fact",
+   "args": {
+    "id": "p1",
+    "key": "city",
+    "value": "Frankfurt",
+    "source": "chat"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/add_fact/execute",
+     "body": {
+      "args": {
+       "id": "p1",
+       "key": "city",
+       "value": "Frankfurt",
+       "source": "chat"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"add_fact\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_capture_note",
+   "args": {
+    "text": "milk",
+    "date": "2026-11-25"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/capture_note/execute",
+     "body": {
+      "args": {
+       "text": "milk",
+       "date": "2026-11-25"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"capture_note\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_chat",
+   "args": {
+    "message": "hi",
+    "project_path": "C:\\work\\loans",
+    "clientRequestId": "chat-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/sessions",
+     "body": {
+      "channelType": "webchat",
+      "channelId": "mcp-<time36>",
+      "title": "Dev: loans",
+      "context": {
+       "devMode": true,
+       "projectPath": "C:\\work\\loans",
+       "projectName": "loans"
+      }
+     },
+     "key": "chat-key:session"
+    },
+    {
+     "method": "POST",
+     "path": "/api/chat",
+     "body": {
+      "message": "hi",
+      "sessionId": "s-new",
+      "channel": "mcp"
+     },
+     "key": "chat-key"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Hi there\n\n---\nSession: s1 | Agent: ag1 | Model: fake | Tokens: 12 | Latency: 0ms | Cached: yes"
+    }
+   ]
+  },
+  {
+   "name": "octipus_complete_task",
+   "args": {
+    "id": "t1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/complete_task/execute",
+     "body": {
+      "args": {
+       "id": "t1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"complete_task\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_artifact",
+   "args": {
+    "slug": "kpi",
+    "title": "KPI",
+    "type": "dashboard",
+    "visibility": "private",
+    "css": "a{}"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts",
+     "body": {
+      "slug": "kpi",
+      "title": "KPI",
+      "type": "dashboard",
+      "visibility": "private",
+      "css": "a{}"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts\",\n  \"method\": \"POST\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_pipeline",
+   "args": {
+    "templateName": "dev",
+    "description": "Build it",
+    "clientRequestId": "pipe-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/pipelines",
+     "body": {
+      "templateName": "dev",
+      "description": "Build it"
+     },
+     "key": "pipe-key"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/pipelines\",\n  \"method\": \"POST\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_profile",
+   "args": {
+    "name": "Ann",
+    "relationship": "friend"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/create_profile/execute",
+     "body": {
+      "args": {
+       "name": "Ann",
+       "relationship": "friend",
+       "category": "person"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"create_profile\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_recurring_task",
+   "args": {
+    "name": "Daily",
+    "trigger": "schedule",
+    "trigger_config": "{\"cronExpression\":\"0 9 * * *\"}",
+    "action": "notify",
+    "action_config": "{\"notifyOwner\":true}",
+    "description": "d"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks",
+     "body": {
+      "name": "Daily",
+      "description": "d",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 9 * * *"
+      },
+      "action": "notify",
+      "actionConfig": {
+       "notifyOwner": true
+      },
+      "isEnabled": true
+     },
+     "key": "<uuid>"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Created hook \"Daily\" (schedule→notify)\nNext run: 2026-11-26T09:00:00.000Z\nID: h9"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_skill",
+   "args": {
+    "name": "cloud",
+    "description": "Cloud",
+    "principles": [
+     "p"
+    ]
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/skills",
+     "body": {
+      "name": "cloud",
+      "description": "Cloud",
+      "category": "engineering",
+      "principles": [
+       "p"
+      ]
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"skills\": [\n    {\n      \"id\": \"arch\",\n      \"name\": \"Architecture\",\n      \"category\": \"engineering\",\n      \"description\": \"Design\",\n      \"isSystem\": true\n    }\n  ]\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_task",
+   "args": {
+    "title": "Pay",
+    "priority": 2,
+    "dueAt": "2026-12-01T09:00:00Z",
+    "clientRequestId": "task-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/create_task/execute",
+     "body": {
+      "args": {
+       "title": "Pay",
+       "priority": 2,
+       "dueAt": "2026-12-01T09:00:00Z",
+       "source": "agent"
+      }
+     },
+     "key": "task-key"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"create_task\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/artifacts/a1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts/a1\",\n  \"method\": \"DELETE\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_document",
+   "args": {
+    "document_id": "d1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/documents/d1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Document d1 deleted."
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_recurring_task",
+   "args": {
+    "hook_id": "h1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/hooks/h1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Deleted hook h1"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_skill",
+   "args": {
+    "skill_id": "cloud"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/skills/cloud",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Skill \"cloud\" deleted successfully."
+    }
+   ]
+  },
+  {
+   "name": "octipus_describe_image",
+   "args": {
+    "image": "data:image/png;base64,iVBO Rw0K",
+    "question": "what?"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/media/describe",
+     "body": {
+      "image": "iVBORw0K",
+      "question": "what?"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "A cat.\n\n---\nDescribed by vision-1; another model's reading may be wrong."
+    }
+   ]
+  },
+  {
+   "name": "octipus_execute_tool",
+   "args": {
+    "tool_id": "filesystem",
+    "tool_name": "read_file",
+    "args": {
+     "path": "/etc/hostname"
+    }
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/filesystem/tools/read_file/execute",
+     "body": {
+      "args": {
+       "path": "/etc/hostname"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "hostname\n"
+    }
+   ]
+  },
+  {
+   "name": "octipus_fetch_page",
+   "args": {
+    "url": "https://example.com/a b"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/websearch/tools/fetch_page/execute",
+     "body": {
+      "args": {
+       "url": "https://example.com/a b",
+       "max_length": 10000
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"fetch_page\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_forget_memory",
+   "args": {
+    "id": "m1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/memory/m1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Deleted memory m1"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_adapters",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/adapters",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/gateway/adapters\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_connections",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/connections",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/gateway/connections\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_status",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/status",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/gateway/status\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_generate_image",
+   "args": {
+    "prompt": "a cat",
+    "aspect_ratio": "square",
+    "n": 1
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/media/images",
+     "body": {
+      "prompt": "a cat",
+      "aspect_ratio": "square",
+      "n": 1
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "image",
+     "data": "iVBORw0K",
+     "mimeType": "image/png"
+    },
+    {
+     "type": "text",
+     "text": "1 image drawn by img-1.\nPrompt as the model used it: a cat, photo"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_agent_activity",
+   "args": {
+    "session_id": "s 1",
+    "agent_id": "a&1",
+    "after_event_id": 3,
+    "include_events": true,
+    "limit": 5
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents/activity?sessionId=s+1&agentId=a%261&afterEventId=3&includeEvents=true&limit=5",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"sessionId\":\"s 1\",\"agents\":[{\"id\":\"a1\",\"events\":[]}]}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_agent_events",
+   "args": {
+    "agent_id": "a/1",
+    "after_seq": 2
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents/a%2F1/events?after=2",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "[\n  {\n    \"seq\": 3,\n    \"type\": \"tool\",\n    \"data\": {\n      \"name\": \"x\"\n    },\n    \"timestamp\": \"2026-11-25T00:00:00Z\"\n  }\n]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts/a1\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_artifact_spec",
+   "args": {
+    "slugOrId": "kpi board"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/spec/kpi%20board",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts/spec/kpi%20board\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_document",
+   "args": {
+    "document_id": "d1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/documents/d1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/documents/d1\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_email_summary",
+   "args": {
+    "provider": "gmail",
+    "id": "e1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/email-processor/tools/get_email_summary/execute",
+     "body": {
+      "args": {
+       "provider": "gmail",
+       "id": "e1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"get_email_summary\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_messages",
+   "args": {
+    "session_id": "s1",
+    "limit": 10
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/sessions/s1/messages?limit=10&offset=0",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "[\n  {\n    \"id\": \"u1\",\n    \"role\": \"user\",\n    \"content\": \"[[octi-ui:<uuid>|Loan calculator]]\",\n    \"timestamp\": \"t\"\n  },\n  {\n    \"id\": \"a1\",\n    \"role\": \"assistant\",\n    \"content\": \"Here:\\n▸ Interactive answer “Loan calculator” — open this conversation in the Octipus web app to use it.\\nDone.\",\n    \"timestamp\": \"t\"\n  }\n]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_pipeline",
+   "args": {
+    "pipeline_id": "pl1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines/pl1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/pipelines/pl1\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_profile",
+   "args": {
+    "name": "Ann"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/get_profile/execute",
+     "body": {
+      "args": {
+       "name": "Ann"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"get_profile\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_setting",
+   "args": {
+    "key": "ui/theme"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/settings/ui%2Ftheme",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/settings/ui%2Ftheme\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_skill",
+   "args": {
+    "skill_id": "arch"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills/arch",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/skills/arch\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/detailed",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/health/detailed\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health_channels",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/channels",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/health/channels\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health_models",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/models",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/health/models\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_index_file",
+   "args": {
+    "path": "/docs/a.md"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/index_file/execute",
+     "body": {
+      "args": {
+       "path": "/docs/a.md",
+       "type": "document"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Indexed /docs/a.md: 3 chunks stored"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_agents",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "[\n  {\n    \"id\": \"a1\",\n    \"status\": \"running\"\n  }\n]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifact_share_links",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1/share-links",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts/a1/share-links\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifact_versions",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1/versions",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts/a1/versions\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifacts",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_audit_log",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/admin/audit?limit=50",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/admin/audit\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_channels",
+   "args": {},
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/messaging/tools/list_channels/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "- **slack** (Team): connected\n- **telegram** (Bot): disconnected"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_documents",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/documents",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/documents\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_memories",
+   "args": {
+    "factType": "pref erence",
+    "limit": 5,
+    "includeHistory": true
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/memory?factType=pref+erence&limit=5&includeHistory=true",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "2 memories:\n- [preference] likes tea (id: m1)\n- [fact] lives in FFM (id: m2)"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_models",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/models",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "[\n  {\n    \"name\": \"fake\",\n    \"provider\": \"custom\",\n    \"isDefault\": true\n  }\n]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_notes",
+   "args": {
+    "tag": "x",
+    "limit": 3
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/list_notes/execute",
+     "body": {
+      "args": {
+       "tag": "x",
+       "limit": 3
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"list_notes\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_pipeline_templates",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines/templates",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/pipelines/templates\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_pipelines",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/pipelines\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_plugins",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/plugins",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "**reader** v1.2.0 by Octipus\nReads pages\nTools:\n  - read: Read\n  - list: List\n\n**bare** v0.1.0\nNo author\nTools:\n"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_profiles",
+   "args": {},
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/list_profiles/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "- **Ann** (person, friend) — 2 facts [ID: p1]\n- **Fido** (pet) — 0 facts [ID: p2]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_recurring_tasks",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/hooks",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "- **Daily** (schedule→notify) [0 9 * * *] — enabled, runs: 4, next: 2026-11-26T09:00:00.000Z [id: h1]\n- **On fail** (agent_failed→webhook) — disabled, runs: 0, next: N/A [id: h2]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_sessions",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/sessions?limit=20",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "[\n  {\n    \"id\": \"s1\",\n    \"channel\": \"mcp\",\n    \"status\": \"active\"\n  }\n]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_settings",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/settings",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/settings\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_skills",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "- **Architecture** (id: arch; engineering): Design"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_tasks",
+   "args": {
+    "status": "open",
+    "view": "today"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/list_tasks/execute",
+     "body": {
+      "args": {
+       "status": "open",
+       "view": "today"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"list_tasks\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_tools",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/tools",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "[\n  {\n    \"id\": \"filesystem\",\n    \"name\": \"Filesystem\",\n    \"version\": \"1.0.0\",\n    \"description\": \"Files\",\n    \"status\": \"active\",\n    \"tools\": [\n      \"filesystem.read_file: Read a file\"\n    ]\n  },\n  {\n    \"id\": \"browser\",\n    \"name\": \"Browser\",\n    \"version\": \"2.0.0\",\n    \"description\": \"Web\",\n    \"status\": \"unavailable\",\n    \"statusReason\": \"no chrome\",\n    \"tools\": []\n  }\n]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_mint_artifact_share_link",
+   "args": {
+    "id": "a1",
+    "ttlSeconds": 60,
+    "scope": {
+     "read": true
+    }
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts/a1/share-links",
+     "body": {
+      "ttlSeconds": 60,
+      "scope": {
+       "read": true
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts/a1/share-links\",\n  \"method\": \"POST\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_model_health",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/models/health",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/models/health\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_process_emails",
+   "args": {
+    "provider": "outlook",
+    "batchSize": 2,
+    "pageToken": "n2"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/email-processor/tools/process_emails/execute",
+     "body": {
+      "args": {
+       "provider": "outlook",
+       "batch_size": 2,
+       "page_token": "n2"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"process_emails\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_read_knowledge",
+   "args": {
+    "id": "k1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/read_knowledge/execute",
+     "body": {
+      "args": {
+       "id": "k1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "**code** — /src/a.ts\n\nbody"
+    }
+   ]
+  },
+  {
+   "name": "octipus_read_note",
+   "args": {
+    "slug": "daily"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/read_note/execute",
+     "body": {
+      "args": {
+       "slug": "daily"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"read_note\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_refresh_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts/a1/refresh",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts/a1/refresh\",\n  \"method\": \"POST\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_reload_plugin",
+   "args": {
+    "name": "@scope/reader"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/plugins/%40scope%2Freader/reload",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Reloaded reader\nVersion: 1.2.0, Tools: 4"
+    }
+   ]
+  },
+  {
+   "name": "octipus_reset_setting",
+   "args": {
+    "key": "ui/theme"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/settings/ui%2Ftheme/reset",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/settings/ui%2Ftheme/reset\",\n  \"method\": \"POST\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search",
+   "args": {
+    "query": "rust"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/websearch/tools/search/execute",
+     "body": {
+      "args": {
+       "query": "rust",
+       "max_results": 10
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"search\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_knowledge",
+   "args": {
+    "query": "loans",
+    "mode": "keyword"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/search_knowledge/execute",
+     "body": {
+      "args": {
+       "query": "loans",
+       "limit": 5,
+       "mode": "keyword"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "**1.** [0.91] spec — /docs/a.md\nID: k1\nLoan rules\n\n**2.** [0.5] document\nID: k2\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\n\n**3.** [0.4] code\nID: k3\nundefined\n\n_Use octipus_read_knowledge with an ID to get full content._"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_notes",
+   "args": {
+    "query": "milk",
+    "limit": 2
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/search_notes/execute",
+     "body": {
+      "args": {
+       "query": "milk",
+       "limit": 2
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"search_notes\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_profiles",
+   "args": {
+    "query": "Frankfurt"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/search_profiles/execute",
+     "body": {
+      "args": {
+       "query": "Frankfurt"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "- **Ann** (person, friend) [ID: p1]\n  Facts: city: Frankfurt, job: dev\n- **Acme** (organization) [ID: p3]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_send_agent_message",
+   "args": {
+    "agent_id": "a1",
+    "message": "status?"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/agents/a1/message",
+     "body": {
+      "message": "status?"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "All good"
+    }
+   ]
+  },
+  {
+   "name": "octipus_send_channel_message",
+   "args": {
+    "channel": "slack",
+    "target": "C1",
+    "message": "hello",
+    "reply_to": "th1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/messaging/tools/send_message/execute",
+     "body": {
+      "args": {
+       "channel": "slack",
+       "target": "C1",
+       "message": "hello",
+       "reply_to": "th1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Message sent to slack/C1 (ID: msg-1)"
+    }
+   ]
+  },
+  {
+   "name": "octipus_server_time",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/time",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/health/time\",\n  \"method\": \"GET\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_spawn_agent",
+   "args": {
+    "message": "research",
+    "topic": "research",
+    "clientRequestId": "spawn-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/sessions",
+     "body": {
+      "channelType": "mcp",
+      "channelId": "mcp-<time36>",
+      "title": "MCP agent"
+     },
+     "key": "spawn-key:session"
+    },
+    {
+     "method": "POST",
+     "path": "/api/agents",
+     "body": {
+      "sessionId": "s-new",
+      "message": "research",
+      "topic": "research"
+     },
+     "key": "spawn-key"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"agentId\": \"ag2\",\n  \"sessionId\": \"s-new\",\n  \"model\": \"fake\",\n  \"topic\": \"research\",\n  \"status\": \"running\",\n  \"message\": \"Agent spawned. Use octipus_get_agent_events with agentId \\\"ag2\\\" to monitor progress.\"\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_speak",
+   "args": {
+    "text": "hello",
+    "style": "calm",
+    "speed": 1.5
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/voice/speak",
+     "body": {
+      "text": "hello",
+      "instructions": "calm",
+      "speed": 1.5
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "audio",
+     "data": "SUQzYXVkaW8=",
+     "mimeType": "audio/mpeg"
+    },
+    {
+     "type": "text",
+     "text": "Spoken (audio/mpeg)."
+    }
+   ]
+  },
+  {
+   "name": "octipus_stop_agent",
+   "args": {
+    "agent_id": "a1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/agents/a1/stop",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Agent a1 stopped."
+    }
+   ]
+  },
+  {
+   "name": "octipus_stop_pipeline",
+   "args": {
+    "pipeline_id": "pl1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/pipelines/pl1/stop",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Pipeline pl1 stopped."
+    }
+   ]
+  },
+  {
+   "name": "octipus_toggle_hook",
+   "args": {
+    "hook_id": "h1",
+    "enabled": false
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks/h1/toggle",
+     "body": {
+      "enabled": false
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Hook h1 disabled"
+    }
+   ]
+  },
+  {
+   "name": "octipus_transcribe_audio",
+   "args": {
+    "audio": "data:audio/wav;base64,UklG",
+    "format": "wav"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/voice/transcribe",
+     "body": {
+      "audio": "UklG",
+      "format": "wav"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "hello\n\n---\nModel: whisper | Language: en | Duration: 3s"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_artifact",
+   "args": {
+    "id": "a1",
+    "title": "KPI 2",
+    "changeSummary": "rename"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/artifacts/a1",
+     "body": {
+      "title": "KPI 2",
+      "changeSummary": "rename"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/artifacts/a1\",\n  \"method\": \"PUT\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_recurring_task",
+   "args": {
+    "hook_id": "h1",
+    "name": "Nightly",
+    "trigger_config": "{\"cronExpression\":\"0 1 * * *\"}",
+    "is_enabled": false
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/hooks/h1",
+     "body": {
+      "name": "Nightly",
+      "triggerConfig": {
+       "cronExpression": "0 1 * * *"
+      },
+      "isEnabled": false
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Updated hook \"Nightly\" — disabled"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_setting",
+   "args": {
+    "key": "ui/theme",
+    "value": "{\"dark\":true}"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/settings/ui%2Ftheme",
+     "body": {
+      "value": {
+       "dark": true
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/settings/ui%2Ftheme\",\n  \"method\": \"PUT\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_skill",
+   "args": {
+    "skill_id": "arch",
+    "content": "Updated"
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/skills/arch",
+     "body": {
+      "content": "Updated"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/skills/arch\",\n  \"method\": \"PATCH\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_task",
+   "args": {
+    "id": "t1",
+    "status": "done",
+    "category": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/update_task/execute",
+     "body": {
+      "args": {
+       "id": "t1",
+       "status": "done",
+       "category": ""
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"update_task\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_upload_document",
+   "args": {
+    "path": "/docs/b.pdf"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/knowledge/index",
+     "body": {
+      "path": "/docs/b.pdf"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/knowledge/index\",\n  \"method\": \"POST\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_write_note",
+   "args": {
+    "title": "Daily",
+    "body": "See [[Home]] #todo",
+    "noteKind": "note",
+    "tags": [
+     "a"
+    ]
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/write_note/execute",
+     "body": {
+      "args": {
+       "title": "Daily",
+       "body": "See [[Home]] #todo",
+       "note_kind": "note",
+       "tags": [
+        "a"
+       ]
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"write_note\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "update_skill",
+   "args": {
+    "skill_id": "missing",
+    "name": "x"
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/skills/missing",
+     "body": {
+      "name": "x"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/skills/missing\",\n  \"method\": \"PATCH\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_recurring_task",
+   "args": {
+    "name": "Bad",
+    "trigger": "schedule",
+    "trigger_config": "{cron",
+    "action": "notify",
+    "action_config": "{}"
+   },
+   "requests": [],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_recurring_task",
+   "args": {
+    "hook_id": "h1",
+    "action_config": "nope"
+   },
+   "requests": [],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"nope\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_setting",
+   "args": {
+    "key": "plain",
+    "value": "not json"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/settings/plain",
+     "body": {
+      "value": "not json"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"path\": \"/api/settings/plain\",\n  \"method\": \"PUT\",\n  \"data\": {\n    \"list\": [\n      1,\n      2\n    ],\n    \"nested\": {\n      \"ok\": true\n    },\n    \"when\": \"2026-11-25T00:00:00Z\"\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_profile",
+   "args": {
+    "name": "Bo",
+    "category": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/create_profile/execute",
+     "body": {
+      "args": {
+       "name": "Bo"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"create_profile\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_profile",
+   "args": {
+    "id": "p1",
+    "name": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/get_profile/execute",
+     "body": {
+      "args": {
+       "id": "p1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"get_profile\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_chat",
+   "args": {
+    "message": "again",
+    "session_id": "s1",
+    "clientRequestId": "chat-key-2"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/chat",
+     "body": {
+      "message": "again",
+      "sessionId": "s1",
+      "channel": "mcp"
+     },
+     "key": "chat-key-2"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Hi there\n\n---\nSession: s1 | Agent: ag1 | Model: fake | Tokens: 12 | Latency: 0ms | Cached: yes"
+    }
+   ]
+  },
+  {
+   "name": "octipus_execute_tool",
+   "args": {
+    "tool_id": "shell",
+    "tool_name": "execute"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/shell/tools/execute/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"ok\": true,\n  \"tool\": \"execute\",\n  \"n\": 1\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_toggle_hook",
+   "args": {
+    "hook_id": "h2",
+    "enabled": true
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks/h2/toggle",
+     "body": {
+      "enabled": true
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Hook h2 enabled"
+    }
+   ]
+  }
+ ],
+ "empty": [
+  {
+   "name": "get_skill",
+   "args": {
+    "skill_id": "arch"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills/arch",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "list_skills",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No skills found."
+    }
+   ]
+  },
+  {
+   "name": "octipus_add_profile_fact",
+   "args": {
+    "id": "p1",
+    "key": "city",
+    "value": "Frankfurt",
+    "source": "chat"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/add_fact/execute",
+     "body": {
+      "args": {
+       "id": "p1",
+       "key": "city",
+       "value": "Frankfurt",
+       "source": "chat"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_capture_note",
+   "args": {
+    "text": "milk",
+    "date": "2026-11-25"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/capture_note/execute",
+     "body": {
+      "args": {
+       "text": "milk",
+       "date": "2026-11-25"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_chat",
+   "args": {
+    "message": "hi",
+    "project_path": "C:\\work\\loans",
+    "clientRequestId": "chat-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/sessions",
+     "body": {
+      "channelType": "webchat",
+      "channelId": "mcp-<time36>",
+      "title": "Dev: loans",
+      "context": {
+       "devMode": true,
+       "projectPath": "C:\\work\\loans",
+       "projectName": "loans"
+      }
+     },
+     "key": "chat-key:session"
+    },
+    {
+     "method": "POST",
+     "path": "/api/chat",
+     "body": {
+      "message": "hi",
+      "channel": "mcp"
+     },
+     "key": "chat-key"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "undefined\n\n---\nSession: undefined"
+    }
+   ]
+  },
+  {
+   "name": "octipus_complete_task",
+   "args": {
+    "id": "t1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/complete_task/execute",
+     "body": {
+      "args": {
+       "id": "t1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_artifact",
+   "args": {
+    "slug": "kpi",
+    "title": "KPI",
+    "type": "dashboard",
+    "visibility": "private",
+    "css": "a{}"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts",
+     "body": {
+      "slug": "kpi",
+      "title": "KPI",
+      "type": "dashboard",
+      "visibility": "private",
+      "css": "a{}"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_pipeline",
+   "args": {
+    "templateName": "dev",
+    "description": "Build it",
+    "clientRequestId": "pipe-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/pipelines",
+     "body": {
+      "templateName": "dev",
+      "description": "Build it"
+     },
+     "key": "pipe-key"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_profile",
+   "args": {
+    "name": "Ann",
+    "relationship": "friend"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/create_profile/execute",
+     "body": {
+      "args": {
+       "name": "Ann",
+       "relationship": "friend",
+       "category": "person"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_recurring_task",
+   "args": {
+    "name": "Daily",
+    "trigger": "schedule",
+    "trigger_config": "{\"cronExpression\":\"0 9 * * *\"}",
+    "action": "notify",
+    "action_config": "{\"notifyOwner\":true}",
+    "description": "d"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks",
+     "body": {
+      "name": "Daily",
+      "description": "d",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 9 * * *"
+      },
+      "action": "notify",
+      "actionConfig": {
+       "notifyOwner": true
+      },
+      "isEnabled": true
+     },
+     "key": "<uuid>"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Created hook \"Daily\" (schedule→notify)\nID: undefined"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_skill",
+   "args": {
+    "name": "cloud",
+    "description": "Cloud",
+    "principles": [
+     "p"
+    ]
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/skills",
+     "body": {
+      "name": "cloud",
+      "description": "Cloud",
+      "category": "engineering",
+      "principles": [
+       "p"
+      ]
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_task",
+   "args": {
+    "title": "Pay",
+    "priority": 2,
+    "dueAt": "2026-12-01T09:00:00Z",
+    "clientRequestId": "task-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/create_task/execute",
+     "body": {
+      "args": {
+       "title": "Pay",
+       "priority": 2,
+       "dueAt": "2026-12-01T09:00:00Z",
+       "source": "agent"
+      }
+     },
+     "key": "task-key"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/artifacts/a1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_document",
+   "args": {
+    "document_id": "d1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/documents/d1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Document d1 deleted."
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_recurring_task",
+   "args": {
+    "hook_id": "h1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/hooks/h1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Deleted hook h1"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_skill",
+   "args": {
+    "skill_id": "cloud"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/skills/cloud",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Skill \"cloud\" deleted successfully."
+    }
+   ]
+  },
+  {
+   "name": "octipus_describe_image",
+   "args": {
+    "image": "data:image/png;base64,iVBO Rw0K",
+    "question": "what?"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/media/describe",
+     "body": {
+      "image": "iVBORw0K",
+      "question": "what?"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "undefined\n\n---\nDescribed by undefined; another model's reading may be wrong."
+    }
+   ]
+  },
+  {
+   "name": "octipus_execute_tool",
+   "args": {
+    "tool_id": "filesystem",
+    "tool_name": "read_file",
+    "args": {
+     "path": "/etc/hostname"
+    }
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/filesystem/tools/read_file/execute",
+     "body": {
+      "args": {
+       "path": "/etc/hostname"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_fetch_page",
+   "args": {
+    "url": "https://example.com/a b"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/websearch/tools/fetch_page/execute",
+     "body": {
+      "args": {
+       "url": "https://example.com/a b",
+       "max_length": 10000
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_forget_memory",
+   "args": {
+    "id": "m1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/memory/m1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Deleted memory m1"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_adapters",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/adapters",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_connections",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/connections",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_status",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/status",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_generate_image",
+   "args": {
+    "prompt": "a cat",
+    "aspect_ratio": "square",
+    "n": 1
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/media/images",
+     "body": {
+      "prompt": "a cat",
+      "aspect_ratio": "square",
+      "n": 1
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Cannot read properties of undefined (reading 'length')"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_agent_activity",
+   "args": {
+    "session_id": "s 1",
+    "agent_id": "a&1",
+    "after_event_id": 3,
+    "include_events": true,
+    "limit": 5
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents/activity?sessionId=s+1&agentId=a%261&afterEventId=3&includeEvents=true&limit=5",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_agent_events",
+   "args": {
+    "agent_id": "a/1",
+    "after_seq": 2
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents/a%2F1/events?after=2",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get events: Agent events response is missing its event list"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_artifact_spec",
+   "args": {
+    "slugOrId": "kpi board"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/spec/kpi%20board",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_document",
+   "args": {
+    "document_id": "d1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/documents/d1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_email_summary",
+   "args": {
+    "provider": "gmail",
+    "id": "e1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/email-processor/tools/get_email_summary/execute",
+     "body": {
+      "args": {
+       "provider": "gmail",
+       "id": "e1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_messages",
+   "args": {
+    "session_id": "s1",
+    "limit": 10
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/sessions/s1/messages?limit=10&offset=0",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No messages in this session."
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_pipeline",
+   "args": {
+    "pipeline_id": "pl1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines/pl1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_profile",
+   "args": {
+    "name": "Ann"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/get_profile/execute",
+     "body": {
+      "args": {
+       "name": "Ann"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_setting",
+   "args": {
+    "key": "ui/theme"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/settings/ui%2Ftheme",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_skill",
+   "args": {
+    "skill_id": "arch"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills/arch",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/detailed",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health_channels",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/channels",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health_models",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/models",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_index_file",
+   "args": {
+    "path": "/docs/a.md"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/index_file/execute",
+     "body": {
+      "args": {
+       "path": "/docs/a.md",
+       "type": "document"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Indexed /docs/a.md: undefined chunks stored"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_agents",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No agents currently running."
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifact_share_links",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1/share-links",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifact_versions",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1/versions",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifacts",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_audit_log",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/admin/audit?limit=50",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_channels",
+   "args": {},
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/messaging/tools/list_channels/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No channels registered."
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_documents",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/documents",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_memories",
+   "args": {
+    "factType": "pref erence",
+    "limit": 5,
+    "includeHistory": true
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/memory?factType=pref+erence&limit=5&includeHistory=true",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No memories stored."
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_models",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/models",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "[]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_notes",
+   "args": {
+    "tag": "x",
+    "limit": 3
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/list_notes/execute",
+     "body": {
+      "args": {
+       "tag": "x",
+       "limit": 3
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_pipeline_templates",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines/templates",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_pipelines",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_plugins",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/plugins",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No plugins loaded."
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_profiles",
+   "args": {},
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/list_profiles/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No profiles found."
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_recurring_tasks",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/hooks",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No hooks configured."
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_sessions",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/sessions?limit=20",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No sessions found."
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_settings",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/settings",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_skills",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No skills found."
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_tasks",
+   "args": {
+    "status": "open",
+    "view": "today"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/list_tasks/execute",
+     "body": {
+      "args": {
+       "status": "open",
+       "view": "today"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_tools",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/tools",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "[]"
+    }
+   ]
+  },
+  {
+   "name": "octipus_mint_artifact_share_link",
+   "args": {
+    "id": "a1",
+    "ttlSeconds": 60,
+    "scope": {
+     "read": true
+    }
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts/a1/share-links",
+     "body": {
+      "ttlSeconds": 60,
+      "scope": {
+       "read": true
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_model_health",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/models/health",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_process_emails",
+   "args": {
+    "provider": "outlook",
+    "batchSize": 2,
+    "pageToken": "n2"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/email-processor/tools/process_emails/execute",
+     "body": {
+      "args": {
+       "provider": "outlook",
+       "batch_size": 2,
+       "page_token": "n2"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_read_knowledge",
+   "args": {
+    "id": "k1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/read_knowledge/execute",
+     "body": {
+      "args": {
+       "id": "k1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "**document**\n\nundefined"
+    }
+   ]
+  },
+  {
+   "name": "octipus_read_note",
+   "args": {
+    "slug": "daily"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/read_note/execute",
+     "body": {
+      "args": {
+       "slug": "daily"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_refresh_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts/a1/refresh",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_reload_plugin",
+   "args": {
+    "name": "@scope/reader"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/plugins/%40scope%2Freader/reload",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "undefined\nVersion: undefined, Tools: undefined"
+    }
+   ]
+  },
+  {
+   "name": "octipus_reset_setting",
+   "args": {
+    "key": "ui/theme"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/settings/ui%2Ftheme/reset",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search",
+   "args": {
+    "query": "rust"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/websearch/tools/search/execute",
+     "body": {
+      "args": {
+       "query": "rust",
+       "max_results": 10
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_knowledge",
+   "args": {
+    "query": "loans",
+    "mode": "keyword"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/search_knowledge/execute",
+     "body": {
+      "args": {
+       "query": "loans",
+       "limit": 5,
+       "mode": "keyword"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No relevant knowledge found."
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_notes",
+   "args": {
+    "query": "milk",
+    "limit": 2
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/search_notes/execute",
+     "body": {
+      "args": {
+       "query": "milk",
+       "limit": 2
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_profiles",
+   "args": {
+    "query": "Frankfurt"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/search_profiles/execute",
+     "body": {
+      "args": {
+       "query": "Frankfurt"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "No profiles found matching the query."
+    }
+   ]
+  },
+  {
+   "name": "octipus_send_agent_message",
+   "args": {
+    "agent_id": "a1",
+    "message": "status?"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/agents/a1/message",
+     "body": {
+      "message": "status?"
+     },
+     "key": null
+    }
+   ],
+   "protocolError": {
+    "code": -32602,
+    "message": "MCP error -32602: MCP error -32602: Invalid tools/call result: ["
+   }
+  },
+  {
+   "name": "octipus_send_channel_message",
+   "args": {
+    "channel": "slack",
+    "target": "C1",
+    "message": "hello",
+    "reply_to": "th1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/messaging/tools/send_message/execute",
+     "body": {
+      "args": {
+       "channel": "slack",
+       "target": "C1",
+       "message": "hello",
+       "reply_to": "th1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: undefined"
+    }
+   ]
+  },
+  {
+   "name": "octipus_server_time",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/time",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_spawn_agent",
+   "args": {
+    "message": "research",
+    "topic": "research",
+    "clientRequestId": "spawn-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/sessions",
+     "body": {
+      "channelType": "mcp",
+      "channelId": "mcp-<time36>",
+      "title": "MCP agent"
+     },
+     "key": "spawn-key:session"
+    },
+    {
+     "method": "POST",
+     "path": "/api/agents",
+     "body": {
+      "message": "research",
+      "topic": "research"
+     },
+     "key": "spawn-key"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"message\": \"Agent spawned. Use octipus_get_agent_events with agentId \\\"undefined\\\" to monitor progress.\"\n}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_speak",
+   "args": {
+    "text": "hello",
+    "style": "calm",
+    "speed": 1.5
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/voice/speak",
+     "body": {
+      "text": "hello",
+      "instructions": "calm",
+      "speed": 1.5
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "audio",
+     "data": "",
+     "mimeType": "audio/mpeg"
+    },
+    {
+     "type": "text",
+     "text": "Spoken (audio/mpeg)."
+    }
+   ]
+  },
+  {
+   "name": "octipus_stop_agent",
+   "args": {
+    "agent_id": "a1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/agents/a1/stop",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Agent a1 stopped."
+    }
+   ]
+  },
+  {
+   "name": "octipus_stop_pipeline",
+   "args": {
+    "pipeline_id": "pl1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/pipelines/pl1/stop",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Pipeline pl1 stopped."
+    }
+   ]
+  },
+  {
+   "name": "octipus_toggle_hook",
+   "args": {
+    "hook_id": "h1",
+    "enabled": false
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks/h1/toggle",
+     "body": {
+      "enabled": false
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Hook h1 disabled"
+    }
+   ]
+  },
+  {
+   "name": "octipus_transcribe_audio",
+   "args": {
+    "audio": "data:audio/wav;base64,UklG",
+    "format": "wav"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/voice/transcribe",
+     "body": {
+      "audio": "UklG",
+      "format": "wav"
+     },
+     "key": null
+    }
+   ],
+   "protocolError": {
+    "code": -32602,
+    "message": "MCP error -32602: MCP error -32602: Invalid tools/call result: ["
+   }
+  },
+  {
+   "name": "octipus_update_artifact",
+   "args": {
+    "id": "a1",
+    "title": "KPI 2",
+    "changeSummary": "rename"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/artifacts/a1",
+     "body": {
+      "title": "KPI 2",
+      "changeSummary": "rename"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_recurring_task",
+   "args": {
+    "hook_id": "h1",
+    "name": "Nightly",
+    "trigger_config": "{\"cronExpression\":\"0 1 * * *\"}",
+    "is_enabled": false
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/hooks/h1",
+     "body": {
+      "name": "Nightly",
+      "triggerConfig": {
+       "cronExpression": "0 1 * * *"
+      },
+      "isEnabled": false
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Updated hook \"undefined\" — disabled"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_setting",
+   "args": {
+    "key": "ui/theme",
+    "value": "{\"dark\":true}"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/settings/ui%2Ftheme",
+     "body": {
+      "value": {
+       "dark": true
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_skill",
+   "args": {
+    "skill_id": "arch",
+    "content": "Updated"
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/skills/arch",
+     "body": {
+      "content": "Updated"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_task",
+   "args": {
+    "id": "t1",
+    "status": "done",
+    "category": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/update_task/execute",
+     "body": {
+      "args": {
+       "id": "t1",
+       "status": "done",
+       "category": ""
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_upload_document",
+   "args": {
+    "path": "/docs/b.pdf"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/knowledge/index",
+     "body": {
+      "path": "/docs/b.pdf"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_write_note",
+   "args": {
+    "title": "Daily",
+    "body": "See [[Home]] #todo",
+    "noteKind": "note",
+    "tags": [
+     "a"
+    ]
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/write_note/execute",
+     "body": {
+      "args": {
+       "title": "Daily",
+       "body": "See [[Home]] #todo",
+       "note_kind": "note",
+       "tags": [
+        "a"
+       ]
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "update_skill",
+   "args": {
+    "skill_id": "missing",
+    "name": "x"
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/skills/missing",
+     "body": {
+      "name": "x"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_recurring_task",
+   "args": {
+    "name": "Bad",
+    "trigger": "schedule",
+    "trigger_config": "{cron",
+    "action": "notify",
+    "action_config": "{}"
+   },
+   "requests": [],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_recurring_task",
+   "args": {
+    "hook_id": "h1",
+    "action_config": "nope"
+   },
+   "requests": [],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"nope\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_setting",
+   "args": {
+    "key": "plain",
+    "value": "not json"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/settings/plain",
+     "body": {
+      "value": "not json"
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_profile",
+   "args": {
+    "name": "Bo",
+    "category": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/create_profile/execute",
+     "body": {
+      "args": {
+       "name": "Bo"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_profile",
+   "args": {
+    "id": "p1",
+    "name": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/get_profile/execute",
+     "body": {
+      "args": {
+       "id": "p1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_chat",
+   "args": {
+    "message": "again",
+    "session_id": "s1",
+    "clientRequestId": "chat-key-2"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/chat",
+     "body": {
+      "message": "again",
+      "sessionId": "s1",
+      "channel": "mcp"
+     },
+     "key": "chat-key-2"
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "undefined\n\n---\nSession: undefined"
+    }
+   ]
+  },
+  {
+   "name": "octipus_execute_tool",
+   "args": {
+    "tool_id": "shell",
+    "tool_name": "execute"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/shell/tools/execute/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_toggle_hook",
+   "args": {
+    "hook_id": "h2",
+    "enabled": true
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks/h2/toggle",
+     "body": {
+      "enabled": true
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "Hook h2 enabled"
+    }
+   ]
+  }
+ ],
+ "error": [
+  {
+   "name": "get_skill",
+   "args": {
+    "skill_id": "arch"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills/arch",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get skill: API GET /api/skills/arch failed: 500 {\"error\":\"boom\",\"path\":\"/api/skills/arch\"}"
+    }
+   ]
+  },
+  {
+   "name": "list_skills",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list skills: API GET /api/skills failed: 500 {\"error\":\"boom\",\"path\":\"/api/skills\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_add_profile_fact",
+   "args": {
+    "id": "p1",
+    "key": "city",
+    "value": "Frankfurt",
+    "source": "chat"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/add_fact/execute",
+     "body": {
+      "args": {
+       "id": "p1",
+       "key": "city",
+       "value": "Frankfurt",
+       "source": "chat"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to add fact: tool broke at /api/tools/profiles/tools/add_fact/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_capture_note",
+   "args": {
+    "text": "milk",
+    "date": "2026-11-25"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/capture_note/execute",
+     "body": {
+      "args": {
+       "text": "milk",
+       "date": "2026-11-25"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/notes/tools/capture_note/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_chat",
+   "args": {
+    "message": "hi",
+    "project_path": "C:\\work\\loans",
+    "clientRequestId": "chat-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/sessions",
+     "body": {
+      "channelType": "webchat",
+      "channelId": "mcp-<time36>",
+      "title": "Dev: loans",
+      "context": {
+       "devMode": true,
+       "projectPath": "C:\\work\\loans",
+       "projectName": "loans"
+      }
+     },
+     "key": "chat-key:session"
+    },
+    {
+     "method": "POST",
+     "path": "/api/chat",
+     "body": {
+      "message": "hi",
+      "channel": "mcp"
+     },
+     "key": "chat-key"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Chat failed: API POST /api/chat failed: 500 {\"error\":\"boom\",\"path\":\"/api/chat\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_complete_task",
+   "args": {
+    "id": "t1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/complete_task/execute",
+     "body": {
+      "args": {
+       "id": "t1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/tasks/tools/complete_task/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_artifact",
+   "args": {
+    "slug": "kpi",
+    "title": "KPI",
+    "type": "dashboard",
+    "visibility": "private",
+    "css": "a{}"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts",
+     "body": {
+      "slug": "kpi",
+      "title": "KPI",
+      "type": "dashboard",
+      "visibility": "private",
+      "css": "a{}"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create artifact: API POST /api/artifacts failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_pipeline",
+   "args": {
+    "templateName": "dev",
+    "description": "Build it",
+    "clientRequestId": "pipe-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/pipelines",
+     "body": {
+      "templateName": "dev",
+      "description": "Build it"
+     },
+     "key": "pipe-key"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create pipeline: API POST /api/pipelines failed: 500 {\"error\":\"boom\",\"path\":\"/api/pipelines\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_profile",
+   "args": {
+    "name": "Ann",
+    "relationship": "friend"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/create_profile/execute",
+     "body": {
+      "args": {
+       "name": "Ann",
+       "relationship": "friend",
+       "category": "person"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create profile: tool broke at /api/tools/profiles/tools/create_profile/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_recurring_task",
+   "args": {
+    "name": "Daily",
+    "trigger": "schedule",
+    "trigger_config": "{\"cronExpression\":\"0 9 * * *\"}",
+    "action": "notify",
+    "action_config": "{\"notifyOwner\":true}",
+    "description": "d"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks",
+     "body": {
+      "name": "Daily",
+      "description": "d",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 9 * * *"
+      },
+      "action": "notify",
+      "actionConfig": {
+       "notifyOwner": true
+      },
+      "isEnabled": true
+     },
+     "key": "<uuid>"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API POST /api/hooks failed: 500 {\"error\":\"boom\",\"path\":\"/api/hooks\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_skill",
+   "args": {
+    "name": "cloud",
+    "description": "Cloud",
+    "principles": [
+     "p"
+    ]
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/skills",
+     "body": {
+      "name": "cloud",
+      "description": "Cloud",
+      "category": "engineering",
+      "principles": [
+       "p"
+      ]
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create skill: API POST /api/skills failed: 500 {\"error\":\"boom\",\"path\":\"/api/skills\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_task",
+   "args": {
+    "title": "Pay",
+    "priority": 2,
+    "dueAt": "2026-12-01T09:00:00Z",
+    "clientRequestId": "task-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/create_task/execute",
+     "body": {
+      "args": {
+       "title": "Pay",
+       "priority": 2,
+       "dueAt": "2026-12-01T09:00:00Z",
+       "source": "agent"
+      }
+     },
+     "key": "task-key"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/tasks/tools/create_task/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/artifacts/a1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to delete artifact: API DELETE /api/artifacts/a1 failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts/a1\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_document",
+   "args": {
+    "document_id": "d1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/documents/d1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to delete document: API DELETE /api/documents/d1 failed: 500 {\"error\":\"boom\",\"path\":\"/api/documents/d1\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_recurring_task",
+   "args": {
+    "hook_id": "h1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/hooks/h1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API DELETE /api/hooks/h1 failed: 500 {\"error\":\"boom\",\"path\":\"/api/hooks/h1\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_skill",
+   "args": {
+    "skill_id": "cloud"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/skills/cloud",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to delete skill: API DELETE /api/skills/cloud failed: 500 {\"error\":\"boom\",\"path\":\"/api/skills/cloud\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_describe_image",
+   "args": {
+    "image": "data:image/png;base64,iVBO Rw0K",
+    "question": "what?"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/media/describe",
+     "body": {
+      "image": "iVBORw0K",
+      "question": "what?"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API POST /api/media/describe failed: 500 {\"error\":\"boom\",\"path\":\"/api/media/describe\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_execute_tool",
+   "args": {
+    "tool_id": "filesystem",
+    "tool_name": "read_file",
+    "args": {
+     "path": "/etc/hostname"
+    }
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/filesystem/tools/read_file/execute",
+     "body": {
+      "args": {
+       "path": "/etc/hostname"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Tool execution failed: tool broke at /api/tools/filesystem/tools/read_file/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_fetch_page",
+   "args": {
+    "url": "https://example.com/a b"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/websearch/tools/fetch_page/execute",
+     "body": {
+      "args": {
+       "url": "https://example.com/a b",
+       "max_length": 10000
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Page fetch failed: tool broke at /api/tools/websearch/tools/fetch_page/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_forget_memory",
+   "args": {
+    "id": "m1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/memory/m1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API DELETE /api/memory/m1 failed: 500 {\"error\":\"boom\",\"path\":\"/api/memory/m1\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_adapters",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/adapters",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get gateway adapters: API GET /api/gateway/adapters failed: 500 {\"error\":\"boom\",\"path\":\"/api/gateway/adapters\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_connections",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/connections",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get gateway connections: API GET /api/gateway/connections failed: 500 {\"error\":\"boom\",\"path\":\"/api/gateway/connections\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_status",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/status",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get gateway status: API GET /api/gateway/status failed: 500 {\"error\":\"boom\",\"path\":\"/api/gateway/status\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_generate_image",
+   "args": {
+    "prompt": "a cat",
+    "aspect_ratio": "square",
+    "n": 1
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/media/images",
+     "body": {
+      "prompt": "a cat",
+      "aspect_ratio": "square",
+      "n": 1
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API POST /api/media/images failed: 500 {\"error\":\"boom\",\"path\":\"/api/media/images\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_agent_activity",
+   "args": {
+    "session_id": "s 1",
+    "agent_id": "a&1",
+    "after_event_id": 3,
+    "include_events": true,
+    "limit": 5
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents/activity?sessionId=s+1&agentId=a%261&afterEventId=3&includeEvents=true&limit=5",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Agent history could not be retrieved. Check session/workspace authorization and diagnostic availability."
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_agent_events",
+   "args": {
+    "agent_id": "a/1",
+    "after_seq": 2
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents/a%2F1/events?after=2",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get events: API GET /api/agents/a%2F1/events?after=2 failed: 500 {\"error\":\"boom\",\"path\":\"/api/agents/a%2F1/events\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get artifact: API GET /api/artifacts/a1 failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts/a1\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_artifact_spec",
+   "args": {
+    "slugOrId": "kpi board"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/spec/kpi%20board",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get artifact spec: API GET /api/artifacts/spec/kpi%20board failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts/spec/kpi%20board\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_document",
+   "args": {
+    "document_id": "d1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/documents/d1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get document: API GET /api/documents/d1 failed: 500 {\"error\":\"boom\",\"path\":\"/api/documents/d1\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_email_summary",
+   "args": {
+    "provider": "gmail",
+    "id": "e1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/email-processor/tools/get_email_summary/execute",
+     "body": {
+      "args": {
+       "provider": "gmail",
+       "id": "e1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/email-processor/tools/get_email_summary/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_messages",
+   "args": {
+    "session_id": "s1",
+    "limit": 10
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/sessions/s1/messages?limit=10&offset=0",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get messages: API GET /api/sessions/s1/messages?limit=10&offset=0 failed: 500 {\"error\":\"boom\",\"path\":\"/api/sessions/s1/messages\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_pipeline",
+   "args": {
+    "pipeline_id": "pl1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines/pl1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get pipeline: API GET /api/pipelines/pl1 failed: 500 {\"error\":\"boom\",\"path\":\"/api/pipelines/pl1\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_profile",
+   "args": {
+    "name": "Ann"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/get_profile/execute",
+     "body": {
+      "args": {
+       "name": "Ann"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get profile: tool broke at /api/tools/profiles/tools/get_profile/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_setting",
+   "args": {
+    "key": "ui/theme"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/settings/ui%2Ftheme",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get setting: API GET /api/settings/ui%2Ftheme failed: 500 {\"error\":\"boom\",\"path\":\"/api/settings/ui%2Ftheme\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_skill",
+   "args": {
+    "skill_id": "arch"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills/arch",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get skill: API GET /api/skills/arch failed: 500 {\"error\":\"boom\",\"path\":\"/api/skills/arch\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/detailed",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get health: API GET /api/health/detailed failed: 500 {\"error\":\"boom\",\"path\":\"/api/health/detailed\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health_channels",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/channels",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get channel health: API GET /api/health/channels failed: 500 {\"error\":\"boom\",\"path\":\"/api/health/channels\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health_models",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/models",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get model health: API GET /api/health/models failed: 500 {\"error\":\"boom\",\"path\":\"/api/health/models\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_index_file",
+   "args": {
+    "path": "/docs/a.md"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/index_file/execute",
+     "body": {
+      "args": {
+       "path": "/docs/a.md",
+       "type": "document"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/knowledge/tools/index_file/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_agents",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list agents: API GET /api/agents failed: 500 {\"error\":\"boom\",\"path\":\"/api/agents\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifact_share_links",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1/share-links",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list share links: API GET /api/artifacts/a1/share-links failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts/a1/share-links\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifact_versions",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1/versions",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list versions: API GET /api/artifacts/a1/versions failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts/a1/versions\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifacts",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list artifacts: API GET /api/artifacts failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_audit_log",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/admin/audit?limit=50",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list audit log: API GET /api/admin/audit?limit=50 failed: 500 {\"error\":\"boom\",\"path\":\"/api/admin/audit\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_channels",
+   "args": {},
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/messaging/tools/list_channels/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/messaging/tools/list_channels/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_documents",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/documents",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list documents: API GET /api/documents failed: 500 {\"error\":\"boom\",\"path\":\"/api/documents\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_memories",
+   "args": {
+    "factType": "pref erence",
+    "limit": 5,
+    "includeHistory": true
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/memory?factType=pref+erence&limit=5&includeHistory=true",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API GET /api/memory?factType=pref+erence&limit=5&includeHistory=true failed: 500 {\"error\":\"boom\",\"path\":\"/api/memory\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_models",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/models",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list models: API GET /api/models failed: 500 {\"error\":\"boom\",\"path\":\"/api/models\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_notes",
+   "args": {
+    "tag": "x",
+    "limit": 3
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/list_notes/execute",
+     "body": {
+      "args": {
+       "tag": "x",
+       "limit": 3
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/notes/tools/list_notes/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_pipeline_templates",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines/templates",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list pipeline templates: API GET /api/pipelines/templates failed: 500 {\"error\":\"boom\",\"path\":\"/api/pipelines/templates\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_pipelines",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list pipelines: API GET /api/pipelines failed: 500 {\"error\":\"boom\",\"path\":\"/api/pipelines\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_plugins",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/plugins",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list plugins: API GET /api/plugins failed: 500 {\"error\":\"boom\",\"path\":\"/api/plugins\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_profiles",
+   "args": {},
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/list_profiles/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list profiles: tool broke at /api/tools/profiles/tools/list_profiles/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_recurring_tasks",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/hooks",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API GET /api/hooks failed: 500 {\"error\":\"boom\",\"path\":\"/api/hooks\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_sessions",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/sessions?limit=20",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list sessions: API GET /api/sessions?limit=20 failed: 500 {\"error\":\"boom\",\"path\":\"/api/sessions\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_settings",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/settings",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list settings: API GET /api/settings failed: 500 {\"error\":\"boom\",\"path\":\"/api/settings\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_skills",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list skills: API GET /api/skills failed: 500 {\"error\":\"boom\",\"path\":\"/api/skills\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_tasks",
+   "args": {
+    "status": "open",
+    "view": "today"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/list_tasks/execute",
+     "body": {
+      "args": {
+       "status": "open",
+       "view": "today"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/tasks/tools/list_tasks/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_tools",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/tools",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list tools: API GET /api/tools failed: 500 {\"error\":\"boom\",\"path\":\"/api/tools\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_mint_artifact_share_link",
+   "args": {
+    "id": "a1",
+    "ttlSeconds": 60,
+    "scope": {
+     "read": true
+    }
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts/a1/share-links",
+     "body": {
+      "ttlSeconds": 60,
+      "scope": {
+       "read": true
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to mint share link: API POST /api/artifacts/a1/share-links failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts/a1/share-links\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_model_health",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/models/health",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get model health: API GET /api/models/health failed: 500 {\"error\":\"boom\",\"path\":\"/api/models/health\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_process_emails",
+   "args": {
+    "provider": "outlook",
+    "batchSize": 2,
+    "pageToken": "n2"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/email-processor/tools/process_emails/execute",
+     "body": {
+      "args": {
+       "provider": "outlook",
+       "batch_size": 2,
+       "page_token": "n2"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/email-processor/tools/process_emails/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_read_knowledge",
+   "args": {
+    "id": "k1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/read_knowledge/execute",
+     "body": {
+      "args": {
+       "id": "k1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/knowledge/tools/read_knowledge/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_read_note",
+   "args": {
+    "slug": "daily"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/read_note/execute",
+     "body": {
+      "args": {
+       "slug": "daily"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/notes/tools/read_note/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_refresh_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts/a1/refresh",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to refresh artifact: API POST /api/artifacts/a1/refresh failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts/a1/refresh\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_reload_plugin",
+   "args": {
+    "name": "@scope/reader"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/plugins/%40scope%2Freader/reload",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to reload plugin: API POST /api/plugins/%40scope%2Freader/reload failed: 500 {\"error\":\"boom\",\"path\":\"/api/plugins/%40scope%2Freader/reload\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_reset_setting",
+   "args": {
+    "key": "ui/theme"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/settings/ui%2Ftheme/reset",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to reset setting: API POST /api/settings/ui%2Ftheme/reset failed: 500 {\"error\":\"boom\",\"path\":\"/api/settings/ui%2Ftheme/reset\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search",
+   "args": {
+    "query": "rust"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/websearch/tools/search/execute",
+     "body": {
+      "args": {
+       "query": "rust",
+       "max_results": 10
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Search failed: tool broke at /api/tools/websearch/tools/search/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_knowledge",
+   "args": {
+    "query": "loans",
+    "mode": "keyword"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/search_knowledge/execute",
+     "body": {
+      "args": {
+       "query": "loans",
+       "limit": 5,
+       "mode": "keyword"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/knowledge/tools/search_knowledge/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_notes",
+   "args": {
+    "query": "milk",
+    "limit": 2
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/search_notes/execute",
+     "body": {
+      "args": {
+       "query": "milk",
+       "limit": 2
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/notes/tools/search_notes/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_profiles",
+   "args": {
+    "query": "Frankfurt"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/search_profiles/execute",
+     "body": {
+      "args": {
+       "query": "Frankfurt"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to search profiles: tool broke at /api/tools/profiles/tools/search_profiles/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_send_agent_message",
+   "args": {
+    "agent_id": "a1",
+    "message": "status?"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/agents/a1/message",
+     "body": {
+      "message": "status?"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to message agent: API POST /api/agents/a1/message failed: 500 {\"error\":\"boom\",\"path\":\"/api/agents/a1/message\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_send_channel_message",
+   "args": {
+    "channel": "slack",
+    "target": "C1",
+    "message": "hello",
+    "reply_to": "th1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/messaging/tools/send_message/execute",
+     "body": {
+      "args": {
+       "channel": "slack",
+       "target": "C1",
+       "message": "hello",
+       "reply_to": "th1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/messaging/tools/send_message/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_server_time",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/time",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get server time: API GET /api/health/time failed: 500 {\"error\":\"boom\",\"path\":\"/api/health/time\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_spawn_agent",
+   "args": {
+    "message": "research",
+    "topic": "research",
+    "clientRequestId": "spawn-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/sessions",
+     "body": {
+      "channelType": "mcp",
+      "channelId": "mcp-<time36>",
+      "title": "MCP agent"
+     },
+     "key": "spawn-key:session"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to spawn agent: API POST /api/sessions failed: 500 {\"error\":\"boom\",\"path\":\"/api/sessions\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_speak",
+   "args": {
+    "text": "hello",
+    "style": "calm",
+    "speed": 1.5
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/voice/speak",
+     "body": {
+      "text": "hello",
+      "instructions": "calm",
+      "speed": 1.5
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API POST /api/voice/speak failed: 500 {\"error\":\"boom\",\"path\":\"/api/voice/speak\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_stop_agent",
+   "args": {
+    "agent_id": "a1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/agents/a1/stop",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to stop agent: API POST /api/agents/a1/stop failed: 500 {\"error\":\"boom\",\"path\":\"/api/agents/a1/stop\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_stop_pipeline",
+   "args": {
+    "pipeline_id": "pl1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/pipelines/pl1/stop",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to stop pipeline: API POST /api/pipelines/pl1/stop failed: 500 {\"error\":\"boom\",\"path\":\"/api/pipelines/pl1/stop\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_toggle_hook",
+   "args": {
+    "hook_id": "h1",
+    "enabled": false
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks/h1/toggle",
+     "body": {
+      "enabled": false
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API POST /api/hooks/h1/toggle failed: 500 {\"error\":\"boom\",\"path\":\"/api/hooks/h1/toggle\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_transcribe_audio",
+   "args": {
+    "audio": "data:audio/wav;base64,UklG",
+    "format": "wav"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/voice/transcribe",
+     "body": {
+      "audio": "UklG",
+      "format": "wav"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API POST /api/voice/transcribe failed: 500 {\"error\":\"boom\",\"path\":\"/api/voice/transcribe\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_artifact",
+   "args": {
+    "id": "a1",
+    "title": "KPI 2",
+    "changeSummary": "rename"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/artifacts/a1",
+     "body": {
+      "title": "KPI 2",
+      "changeSummary": "rename"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update artifact: API PUT /api/artifacts/a1 failed: 500 {\"error\":\"boom\",\"path\":\"/api/artifacts/a1\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_recurring_task",
+   "args": {
+    "hook_id": "h1",
+    "name": "Nightly",
+    "trigger_config": "{\"cronExpression\":\"0 1 * * *\"}",
+    "is_enabled": false
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/hooks/h1",
+     "body": {
+      "name": "Nightly",
+      "triggerConfig": {
+       "cronExpression": "0 1 * * *"
+      },
+      "isEnabled": false
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API PATCH /api/hooks/h1 failed: 500 {\"error\":\"boom\",\"path\":\"/api/hooks/h1\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_setting",
+   "args": {
+    "key": "ui/theme",
+    "value": "{\"dark\":true}"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/settings/ui%2Ftheme",
+     "body": {
+      "value": {
+       "dark": true
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update setting: API PUT /api/settings/ui%2Ftheme failed: 500 {\"error\":\"boom\",\"path\":\"/api/settings/ui%2Ftheme\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_skill",
+   "args": {
+    "skill_id": "arch",
+    "content": "Updated"
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/skills/arch",
+     "body": {
+      "content": "Updated"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update skill: API PATCH /api/skills/arch failed: 500 {\"error\":\"boom\",\"path\":\"/api/skills/arch\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_task",
+   "args": {
+    "id": "t1",
+    "status": "done",
+    "category": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/update_task/execute",
+     "body": {
+      "args": {
+       "id": "t1",
+       "status": "done",
+       "category": ""
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/tasks/tools/update_task/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_upload_document",
+   "args": {
+    "path": "/docs/b.pdf"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/knowledge/index",
+     "body": {
+      "path": "/docs/b.pdf"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to upload document: API POST /api/knowledge/index failed: 500 {\"error\":\"boom\",\"path\":\"/api/knowledge/index\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_write_note",
+   "args": {
+    "title": "Daily",
+    "body": "See [[Home]] #todo",
+    "noteKind": "note",
+    "tags": [
+     "a"
+    ]
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/write_note/execute",
+     "body": {
+      "args": {
+       "title": "Daily",
+       "body": "See [[Home]] #todo",
+       "note_kind": "note",
+       "tags": [
+        "a"
+       ]
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: tool broke at /api/tools/notes/tools/write_note/execute"
+    }
+   ]
+  },
+  {
+   "name": "update_skill",
+   "args": {
+    "skill_id": "missing",
+    "name": "x"
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/skills/missing",
+     "body": {
+      "name": "x"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update skill: API PATCH /api/skills/missing failed: 500 {\"error\":\"boom\",\"path\":\"/api/skills/missing\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_recurring_task",
+   "args": {
+    "name": "Bad",
+    "trigger": "schedule",
+    "trigger_config": "{cron",
+    "action": "notify",
+    "action_config": "{}"
+   },
+   "requests": [],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_recurring_task",
+   "args": {
+    "hook_id": "h1",
+    "action_config": "nope"
+   },
+   "requests": [],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"nope\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_setting",
+   "args": {
+    "key": "plain",
+    "value": "not json"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/settings/plain",
+     "body": {
+      "value": "not json"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update setting: API PUT /api/settings/plain failed: 500 {\"error\":\"boom\",\"path\":\"/api/settings/plain\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_profile",
+   "args": {
+    "name": "Bo",
+    "category": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/create_profile/execute",
+     "body": {
+      "args": {
+       "name": "Bo"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create profile: tool broke at /api/tools/profiles/tools/create_profile/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_profile",
+   "args": {
+    "id": "p1",
+    "name": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/get_profile/execute",
+     "body": {
+      "args": {
+       "id": "p1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get profile: tool broke at /api/tools/profiles/tools/get_profile/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_chat",
+   "args": {
+    "message": "again",
+    "session_id": "s1",
+    "clientRequestId": "chat-key-2"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/chat",
+     "body": {
+      "message": "again",
+      "sessionId": "s1",
+      "channel": "mcp"
+     },
+     "key": "chat-key-2"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Chat failed: API POST /api/chat failed: 500 {\"error\":\"boom\",\"path\":\"/api/chat\"}"
+    }
+   ]
+  },
+  {
+   "name": "octipus_execute_tool",
+   "args": {
+    "tool_id": "shell",
+    "tool_name": "execute"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/shell/tools/execute/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Tool execution failed: tool broke at /api/tools/shell/tools/execute/execute"
+    }
+   ]
+  },
+  {
+   "name": "octipus_toggle_hook",
+   "args": {
+    "hook_id": "h2",
+    "enabled": true
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks/h2/toggle",
+     "body": {
+      "enabled": true
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: API POST /api/hooks/h2/toggle failed: 500 {\"error\":\"boom\",\"path\":\"/api/hooks/h2/toggle\"}"
+    }
+   ]
+  }
+ ],
+ "not-json": [
+  {
+   "name": "get_skill",
+   "args": {
+    "skill_id": "arch"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills/arch",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get skill: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "list_skills",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list skills: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_add_profile_fact",
+   "args": {
+    "id": "p1",
+    "key": "city",
+    "value": "Frankfurt",
+    "source": "chat"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/add_fact/execute",
+     "body": {
+      "args": {
+       "id": "p1",
+       "key": "city",
+       "value": "Frankfurt",
+       "source": "chat"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to add fact: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_capture_note",
+   "args": {
+    "text": "milk",
+    "date": "2026-11-25"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/capture_note/execute",
+     "body": {
+      "args": {
+       "text": "milk",
+       "date": "2026-11-25"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_chat",
+   "args": {
+    "message": "hi",
+    "project_path": "C:\\work\\loans",
+    "clientRequestId": "chat-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/sessions",
+     "body": {
+      "channelType": "webchat",
+      "channelId": "mcp-<time36>",
+      "title": "Dev: loans",
+      "context": {
+       "devMode": true,
+       "projectPath": "C:\\work\\loans",
+       "projectName": "loans"
+      }
+     },
+     "key": "chat-key:session"
+    },
+    {
+     "method": "POST",
+     "path": "/api/chat",
+     "body": {
+      "message": "hi",
+      "channel": "mcp"
+     },
+     "key": "chat-key"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Chat failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_complete_task",
+   "args": {
+    "id": "t1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/complete_task/execute",
+     "body": {
+      "args": {
+       "id": "t1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_artifact",
+   "args": {
+    "slug": "kpi",
+    "title": "KPI",
+    "type": "dashboard",
+    "visibility": "private",
+    "css": "a{}"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts",
+     "body": {
+      "slug": "kpi",
+      "title": "KPI",
+      "type": "dashboard",
+      "visibility": "private",
+      "css": "a{}"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create artifact: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_pipeline",
+   "args": {
+    "templateName": "dev",
+    "description": "Build it",
+    "clientRequestId": "pipe-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/pipelines",
+     "body": {
+      "templateName": "dev",
+      "description": "Build it"
+     },
+     "key": "pipe-key"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create pipeline: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_profile",
+   "args": {
+    "name": "Ann",
+    "relationship": "friend"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/create_profile/execute",
+     "body": {
+      "args": {
+       "name": "Ann",
+       "relationship": "friend",
+       "category": "person"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create profile: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_recurring_task",
+   "args": {
+    "name": "Daily",
+    "trigger": "schedule",
+    "trigger_config": "{\"cronExpression\":\"0 9 * * *\"}",
+    "action": "notify",
+    "action_config": "{\"notifyOwner\":true}",
+    "description": "d"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks",
+     "body": {
+      "name": "Daily",
+      "description": "d",
+      "trigger": "schedule",
+      "triggerConfig": {
+       "cronExpression": "0 9 * * *"
+      },
+      "action": "notify",
+      "actionConfig": {
+       "notifyOwner": true
+      },
+      "isEnabled": true
+     },
+     "key": "<uuid>"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_skill",
+   "args": {
+    "name": "cloud",
+    "description": "Cloud",
+    "principles": [
+     "p"
+    ]
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/skills",
+     "body": {
+      "name": "cloud",
+      "description": "Cloud",
+      "category": "engineering",
+      "principles": [
+       "p"
+      ]
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create skill: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_task",
+   "args": {
+    "title": "Pay",
+    "priority": 2,
+    "dueAt": "2026-12-01T09:00:00Z",
+    "clientRequestId": "task-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/create_task/execute",
+     "body": {
+      "args": {
+       "title": "Pay",
+       "priority": 2,
+       "dueAt": "2026-12-01T09:00:00Z",
+       "source": "agent"
+      }
+     },
+     "key": "task-key"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/artifacts/a1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to delete artifact: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_document",
+   "args": {
+    "document_id": "d1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/documents/d1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to delete document: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_recurring_task",
+   "args": {
+    "hook_id": "h1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/hooks/h1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_delete_skill",
+   "args": {
+    "skill_id": "cloud"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/skills/cloud",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to delete skill: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_describe_image",
+   "args": {
+    "image": "data:image/png;base64,iVBO Rw0K",
+    "question": "what?"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/media/describe",
+     "body": {
+      "image": "iVBORw0K",
+      "question": "what?"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_execute_tool",
+   "args": {
+    "tool_id": "filesystem",
+    "tool_name": "read_file",
+    "args": {
+     "path": "/etc/hostname"
+    }
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/filesystem/tools/read_file/execute",
+     "body": {
+      "args": {
+       "path": "/etc/hostname"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Tool execution failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_fetch_page",
+   "args": {
+    "url": "https://example.com/a b"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/websearch/tools/fetch_page/execute",
+     "body": {
+      "args": {
+       "url": "https://example.com/a b",
+       "max_length": 10000
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Page fetch failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_forget_memory",
+   "args": {
+    "id": "m1"
+   },
+   "requests": [
+    {
+     "method": "DELETE",
+     "path": "/api/memory/m1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_adapters",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/adapters",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get gateway adapters: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_connections",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/connections",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get gateway connections: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_gateway_status",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/gateway/status",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get gateway status: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_generate_image",
+   "args": {
+    "prompt": "a cat",
+    "aspect_ratio": "square",
+    "n": 1
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/media/images",
+     "body": {
+      "prompt": "a cat",
+      "aspect_ratio": "square",
+      "n": 1
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_agent_activity",
+   "args": {
+    "session_id": "s 1",
+    "agent_id": "a&1",
+    "after_event_id": 3,
+    "include_events": true,
+    "limit": 5
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents/activity?sessionId=s+1&agentId=a%261&afterEventId=3&includeEvents=true&limit=5",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Agent history could not be retrieved. Check session/workspace authorization and diagnostic availability."
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_agent_events",
+   "args": {
+    "agent_id": "a/1",
+    "after_seq": 2
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents/a%2F1/events?after=2",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get events: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get artifact: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_artifact_spec",
+   "args": {
+    "slugOrId": "kpi board"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/spec/kpi%20board",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get artifact spec: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_document",
+   "args": {
+    "document_id": "d1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/documents/d1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get document: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_email_summary",
+   "args": {
+    "provider": "gmail",
+    "id": "e1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/email-processor/tools/get_email_summary/execute",
+     "body": {
+      "args": {
+       "provider": "gmail",
+       "id": "e1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_messages",
+   "args": {
+    "session_id": "s1",
+    "limit": 10
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/sessions/s1/messages?limit=10&offset=0",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get messages: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_pipeline",
+   "args": {
+    "pipeline_id": "pl1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines/pl1",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get pipeline: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_profile",
+   "args": {
+    "name": "Ann"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/get_profile/execute",
+     "body": {
+      "args": {
+       "name": "Ann"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get profile: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_setting",
+   "args": {
+    "key": "ui/theme"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/settings/ui%2Ftheme",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get setting: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_skill",
+   "args": {
+    "skill_id": "arch"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills/arch",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get skill: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/detailed",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get health: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health_channels",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/channels",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get channel health: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_health_models",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/models",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get model health: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_index_file",
+   "args": {
+    "path": "/docs/a.md"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/index_file/execute",
+     "body": {
+      "args": {
+       "path": "/docs/a.md",
+       "type": "document"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_agents",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/agents",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list agents: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifact_share_links",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1/share-links",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list share links: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifact_versions",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts/a1/versions",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list versions: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_artifacts",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/artifacts",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list artifacts: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_audit_log",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/admin/audit?limit=50",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list audit log: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_channels",
+   "args": {},
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/messaging/tools/list_channels/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_documents",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/documents",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list documents: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_memories",
+   "args": {
+    "factType": "pref erence",
+    "limit": 5,
+    "includeHistory": true
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/memory?factType=pref+erence&limit=5&includeHistory=true",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_models",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/models",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list models: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_notes",
+   "args": {
+    "tag": "x",
+    "limit": 3
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/list_notes/execute",
+     "body": {
+      "args": {
+       "tag": "x",
+       "limit": 3
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_pipeline_templates",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines/templates",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list pipeline templates: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_pipelines",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/pipelines",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list pipelines: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_plugins",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/plugins",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list plugins: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_profiles",
+   "args": {},
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/list_profiles/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list profiles: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_recurring_tasks",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/hooks",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_sessions",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/sessions?limit=20",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list sessions: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_settings",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/settings",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list settings: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_skills",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/skills",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list skills: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_tasks",
+   "args": {
+    "status": "open",
+    "view": "today"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/list_tasks/execute",
+     "body": {
+      "args": {
+       "status": "open",
+       "view": "today"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_list_tools",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/tools",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to list tools: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_mint_artifact_share_link",
+   "args": {
+    "id": "a1",
+    "ttlSeconds": 60,
+    "scope": {
+     "read": true
+    }
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts/a1/share-links",
+     "body": {
+      "ttlSeconds": 60,
+      "scope": {
+       "read": true
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to mint share link: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_model_health",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/models/health",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get model health: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_process_emails",
+   "args": {
+    "provider": "outlook",
+    "batchSize": 2,
+    "pageToken": "n2"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/email-processor/tools/process_emails/execute",
+     "body": {
+      "args": {
+       "provider": "outlook",
+       "batch_size": 2,
+       "page_token": "n2"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_read_knowledge",
+   "args": {
+    "id": "k1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/read_knowledge/execute",
+     "body": {
+      "args": {
+       "id": "k1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_read_note",
+   "args": {
+    "slug": "daily"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/read_note/execute",
+     "body": {
+      "args": {
+       "slug": "daily"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_refresh_artifact",
+   "args": {
+    "id": "a1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/artifacts/a1/refresh",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to refresh artifact: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_reload_plugin",
+   "args": {
+    "name": "@scope/reader"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/plugins/%40scope%2Freader/reload",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to reload plugin: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_reset_setting",
+   "args": {
+    "key": "ui/theme"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/settings/ui%2Ftheme/reset",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to reset setting: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search",
+   "args": {
+    "query": "rust"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/websearch/tools/search/execute",
+     "body": {
+      "args": {
+       "query": "rust",
+       "max_results": 10
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Search failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_knowledge",
+   "args": {
+    "query": "loans",
+    "mode": "keyword"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/knowledge/tools/search_knowledge/execute",
+     "body": {
+      "args": {
+       "query": "loans",
+       "limit": 5,
+       "mode": "keyword"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_notes",
+   "args": {
+    "query": "milk",
+    "limit": 2
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/search_notes/execute",
+     "body": {
+      "args": {
+       "query": "milk",
+       "limit": 2
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_search_profiles",
+   "args": {
+    "query": "Frankfurt"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/search_profiles/execute",
+     "body": {
+      "args": {
+       "query": "Frankfurt"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to search profiles: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_send_agent_message",
+   "args": {
+    "agent_id": "a1",
+    "message": "status?"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/agents/a1/message",
+     "body": {
+      "message": "status?"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to message agent: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_send_channel_message",
+   "args": {
+    "channel": "slack",
+    "target": "C1",
+    "message": "hello",
+    "reply_to": "th1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/messaging/tools/send_message/execute",
+     "body": {
+      "args": {
+       "channel": "slack",
+       "target": "C1",
+       "message": "hello",
+       "reply_to": "th1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_server_time",
+   "args": {},
+   "requests": [
+    {
+     "method": "GET",
+     "path": "/api/health/time",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get server time: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_spawn_agent",
+   "args": {
+    "message": "research",
+    "topic": "research",
+    "clientRequestId": "spawn-key"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/sessions",
+     "body": {
+      "channelType": "mcp",
+      "channelId": "mcp-<time36>",
+      "title": "MCP agent"
+     },
+     "key": "spawn-key:session"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to spawn agent: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_speak",
+   "args": {
+    "text": "hello",
+    "style": "calm",
+    "speed": 1.5
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/voice/speak",
+     "body": {
+      "text": "hello",
+      "instructions": "calm",
+      "speed": 1.5
+     },
+     "key": null
+    }
+   ],
+   "isError": false,
+   "content": [
+    {
+     "type": "audio",
+     "data": "bm90IGpzb24=",
+     "mimeType": "text/plain"
+    },
+    {
+     "type": "text",
+     "text": "Spoken (text/plain)."
+    }
+   ]
+  },
+  {
+   "name": "octipus_stop_agent",
+   "args": {
+    "agent_id": "a1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/agents/a1/stop",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to stop agent: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_stop_pipeline",
+   "args": {
+    "pipeline_id": "pl1"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/pipelines/pl1/stop",
+     "body": null,
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to stop pipeline: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_toggle_hook",
+   "args": {
+    "hook_id": "h1",
+    "enabled": false
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks/h1/toggle",
+     "body": {
+      "enabled": false
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_transcribe_audio",
+   "args": {
+    "audio": "data:audio/wav;base64,UklG",
+    "format": "wav"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/voice/transcribe",
+     "body": {
+      "audio": "UklG",
+      "format": "wav"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_artifact",
+   "args": {
+    "id": "a1",
+    "title": "KPI 2",
+    "changeSummary": "rename"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/artifacts/a1",
+     "body": {
+      "title": "KPI 2",
+      "changeSummary": "rename"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update artifact: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_recurring_task",
+   "args": {
+    "hook_id": "h1",
+    "name": "Nightly",
+    "trigger_config": "{\"cronExpression\":\"0 1 * * *\"}",
+    "is_enabled": false
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/hooks/h1",
+     "body": {
+      "name": "Nightly",
+      "triggerConfig": {
+       "cronExpression": "0 1 * * *"
+      },
+      "isEnabled": false
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_setting",
+   "args": {
+    "key": "ui/theme",
+    "value": "{\"dark\":true}"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/settings/ui%2Ftheme",
+     "body": {
+      "value": {
+       "dark": true
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update setting: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_skill",
+   "args": {
+    "skill_id": "arch",
+    "content": "Updated"
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/skills/arch",
+     "body": {
+      "content": "Updated"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update skill: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_task",
+   "args": {
+    "id": "t1",
+    "status": "done",
+    "category": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/tasks/tools/update_task/execute",
+     "body": {
+      "args": {
+       "id": "t1",
+       "status": "done",
+       "category": ""
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_upload_document",
+   "args": {
+    "path": "/docs/b.pdf"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/knowledge/index",
+     "body": {
+      "path": "/docs/b.pdf"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to upload document: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_write_note",
+   "args": {
+    "title": "Daily",
+    "body": "See [[Home]] #todo",
+    "noteKind": "note",
+    "tags": [
+     "a"
+    ]
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/notes/tools/write_note/execute",
+     "body": {
+      "args": {
+       "title": "Daily",
+       "body": "See [[Home]] #todo",
+       "note_kind": "note",
+       "tags": [
+        "a"
+       ]
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "update_skill",
+   "args": {
+    "skill_id": "missing",
+    "name": "x"
+   },
+   "requests": [
+    {
+     "method": "PATCH",
+     "path": "/api/skills/missing",
+     "body": {
+      "name": "x"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update skill: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_recurring_task",
+   "args": {
+    "name": "Bad",
+    "trigger": "schedule",
+    "trigger_config": "{cron",
+    "action": "notify",
+    "action_config": "{}"
+   },
+   "requests": [],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_recurring_task",
+   "args": {
+    "hook_id": "h1",
+    "action_config": "nope"
+   },
+   "requests": [],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"nope\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_update_setting",
+   "args": {
+    "key": "plain",
+    "value": "not json"
+   },
+   "requests": [
+    {
+     "method": "PUT",
+     "path": "/api/settings/plain",
+     "body": {
+      "value": "not json"
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to update setting: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_create_profile",
+   "args": {
+    "name": "Bo",
+    "category": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/create_profile/execute",
+     "body": {
+      "args": {
+       "name": "Bo"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to create profile: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_get_profile",
+   "args": {
+    "id": "p1",
+    "name": ""
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/profiles/tools/get_profile/execute",
+     "body": {
+      "args": {
+       "id": "p1"
+      }
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed to get profile: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_chat",
+   "args": {
+    "message": "again",
+    "session_id": "s1",
+    "clientRequestId": "chat-key-2"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/chat",
+     "body": {
+      "message": "again",
+      "sessionId": "s1",
+      "channel": "mcp"
+     },
+     "key": "chat-key-2"
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Chat failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_execute_tool",
+   "args": {
+    "tool_id": "shell",
+    "tool_name": "execute"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/tools/shell/tools/execute/execute",
+     "body": {
+      "args": {}
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Tool execution failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  },
+  {
+   "name": "octipus_toggle_hook",
+   "args": {
+    "hook_id": "h2",
+    "enabled": true
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "path": "/api/hooks/h2/toggle",
+     "body": {
+      "enabled": true
+     },
+     "key": null
+    }
+   ],
+   "isError": true,
+   "content": [
+    {
+     "type": "text",
+     "text": "Failed: Unexpected token 'o', \"not json\" is not valid JSON"
+    }
+   ]
+  }
+ ]
+}

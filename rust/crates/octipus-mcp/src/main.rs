@@ -6,6 +6,8 @@
 //! octipus-mcp                                   # stdio transport (default)
 //! octipus-mcp --transport http --port 3010      # legacy HTTP+SSE, needs MCP_API_KEY
 //! octipus-mcp --toolset compact                 # 3 tools that search, describe and call the rest
+//! octipus-mcp agent-bridge-client tools         # shell fallback of the agent bridge
+//! octipus-mcp agent-bridge-client call <tool> '<JSON arguments>'
 //! ```
 //!
 //! Environment: `OCTIPUS_URL` (default `http://localhost:3005`),
@@ -18,6 +20,7 @@ mod agent_bridge;
 mod auth;
 mod catalog;
 mod client;
+mod groups;
 mod http;
 mod server;
 mod tools;
@@ -171,6 +174,21 @@ async fn shutdown_signal() {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("agent-bridge-client") {
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+            .and_then(|rt| rt.block_on(agent_bridge::client(&args[1..])));
+        return match result {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

@@ -64,8 +64,9 @@ impl AgentBridge {
             .await
             .map_err(|e| e.to_string())?;
         let status = res.status();
-        let result: Value = serde_json::from_str(&res.text().await.map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        let text = res.text().await.map_err(|e| e.to_string())?;
+        let result: Value = serde_json::from_str(&text)
+            .map_err(|e| crate::v8_json::parse_error(&text).unwrap_or_else(|| e.to_string()))?;
         if !status.is_success() {
             return Err(format!(
                 "Agent bridge rejected request ({}): {result}",
@@ -74,6 +75,33 @@ impl AgentBridge {
         }
         Ok(result)
     }
+}
+
+/// Shell fallback for CLIs without a per-run MCP configuration interface
+/// (port of `mcp-server/src/agent-bridge-client.ts`):
+/// `tools` | `call <tool-name> <JSON arguments>`. Prints the bridge's answer
+/// as one JSON line; exit 1 on an error or a tool result with `isError`.
+pub async fn client(args: &[String]) -> Result<bool, String> {
+    let operation = args.first().map(String::as_str);
+    let body = match operation {
+        Some("tools") => None,
+        Some("call") => {
+            let raw = args
+                .get(2)
+                .map(String::as_str)
+                .filter(|a| !a.is_empty())
+                .unwrap_or("{}");
+            let arguments: Value = serde_json::from_str(raw)
+                .map_err(|e| crate::v8_json::parse_error(raw).unwrap_or_else(|| e.to_string()))?;
+            Some(json!({ "name": args.get(1), "arguments": arguments }))
+        }
+        _ => return Err("Usage: tools | call <tool-name> <JSON arguments>".into()),
+    };
+    let bridge = AgentBridge::from_env()?;
+    let path = if body.is_some() { "/call" } else { "/tools" };
+    let result = bridge.request(path, body).await?;
+    println!("{result}");
+    Ok(!result.get("isError").is_some_and(crate::client::truthy))
 }
 
 impl ServerHandler for AgentBridge {

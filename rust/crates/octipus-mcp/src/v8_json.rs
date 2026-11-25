@@ -297,7 +297,7 @@ fn carrier() -> &'static str {
 }
 
 /// Decodes UTF-16, replacing each lone surrogate with a carrier token.
-fn utf16(src: &[u16]) -> String {
+pub(crate) fn utf16(src: &[u16]) -> String {
     let mut out = String::with_capacity(src.len());
     for r in char::decode_utf16(src.iter().copied()) {
         match r {

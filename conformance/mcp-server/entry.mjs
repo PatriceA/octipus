@@ -16,6 +16,14 @@ export function serverCommand(args = []) {
   return bin ? { command: bin, args } : { command: process.execPath, args: [NODE_ENTRY, ...args] };
 }
 
+const NODE_BRIDGE_CLIENT = fileURLToPath(new URL('../../mcp-server/dist/agent-bridge-client.js', import.meta.url));
+
+/** `{ command, args }` of the agent bridge's shell fallback (`tools` | `call <name> <json>`). */
+export function bridgeClientCommand(args = []) {
+  const bin = process.env.MCP_SERVER_BIN;
+  return bin ? { command: bin, args: ['agent-bridge-client', ...args] } : { command: process.execPath, args: [NODE_BRIDGE_CLIENT, ...args] };
+}
+
 /** A fake backend on a loopback port; closed after the test. */
 export async function listen(t, handler) {
   const server = createServer(handler);

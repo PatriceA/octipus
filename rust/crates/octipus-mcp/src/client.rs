@@ -149,8 +149,13 @@ impl OctiClient {
     ) -> Result<Value, ClientError> {
         let res = self.send(method, path, body, idempotency).await?;
         let text = res.text().await.map_err(|e| transport_error(&e))?;
-        serde_json::from_str(&text)
-            .map_err(|e| ClientError::Other(format!("Unexpected response, not valid JSON: {e}")))
+        // `res.json()` throws V8's JSON.parse SyntaxError.
+        serde_json::from_str(&text).map_err(|e| {
+            ClientError::Other(
+                crate::v8_json::parse_error(&text)
+                    .unwrap_or_else(|| format!("Unexpected response, not valid JSON: {e}")),
+            )
+        })
     }
 
     pub async fn get(&self, path: &str) -> Result<Value, ClientError> {
@@ -228,7 +233,7 @@ impl OctiClient {
         name: &str,
         args: Map<String, Value>,
         key: Option<&str>,
-    ) -> Result<Value, ClientError> {
+    ) -> Result<Option<Value>, ClientError> {
         let res = self
             .post(
                 &format!("/api/tools/{tool}/tools/{name}/execute"),
@@ -239,7 +244,8 @@ impl OctiClient {
         if let Some(error) = res.get("error").filter(|e| truthy(e)) {
             return Err(ClientError::Other(js_string(Some(error))));
         }
-        Ok(res.get("result").cloned().unwrap_or(Value::Null))
+        // `None`: no `result`, JavaScript's `undefined`.
+        Ok(res.get("result").cloned())
     }
 }
 
@@ -285,6 +291,15 @@ pub fn js_string(value: Option<&Value>) -> String {
             })
             .collect::<Vec<_>>()
             .join(","),
+        // `String(1.0)` is "1": integral floats print without a fraction.
+        Some(Value::Number(n)) if n.is_f64() => {
+            let f = n.as_f64().unwrap_or_default();
+            if f.fract() == 0.0 && f.abs() < 1e21 {
+                format!("{f:.0}")
+            } else {
+                n.to_string()
+            }
+        }
         Some(other) => other.to_string(),
     }
 }

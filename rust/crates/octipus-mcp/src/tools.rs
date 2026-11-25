@@ -1,10 +1,9 @@
 //! Tool handlers (ports of `mcp-server/src/tools/*.ts`) and the retry key of
 //! tools that create work (`tools/retry-key.ts`).
 //!
-//! Ported so far: the health and media groups and the three creating tools
-//! that carry a `clientRequestId` (chat, spawn agent, create task). The rest
-//! of the 88 tools are listed from the contract and answer with a tool error
-//! until plan item 2d-2 ports them.
+//! Here: the health and media groups and the three creating tools that carry
+//! a `clientRequestId` (chat, spawn agent, create task); every other tool is
+//! in `groups.rs`.
 
 use base64::Engine as _;
 use rmcp::model::{CallToolResult, ContentBlock as Content, JsonObject};
@@ -18,6 +17,30 @@ pub fn text(value: impl Into<String>) -> CallToolResult {
 
 pub fn error(value: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![Content::text(value)])
+}
+
+// ponytail: an in-band marker; a CallToolResult has no slot for "text was
+// undefined". Tool output equal to it would be refused too (never seen).
+const UNDEFINED_TEXT: &str = "\u{FDD1}octipus:undefined-text";
+
+/// A result whose text JavaScript left `undefined` (`JSON.stringify(undefined)`,
+/// a missing field). The Node SDK refuses such a result with a protocol
+/// error; `server.rs` answers the same way (see [`is_undefined_text`]).
+pub fn undefined_text() -> CallToolResult {
+    text(UNDEFINED_TEXT)
+}
+
+pub fn is_undefined_text(result: &CallToolResult) -> bool {
+    result
+        .content
+        .first()
+        .and_then(|c| c.as_text())
+        .is_some_and(|t| t.text == UNDEFINED_TEXT)
+}
+
+/// `JSON.stringify(value, null, 2)` as the text, `undefined` for `None`.
+pub fn json_text(value: Option<&Value>) -> CallToolResult {
+    value.map_or_else(undefined_text, |v| text(pretty(v)))
 }
 
 /// `JSON.stringify(value, null, 2)`.
@@ -100,9 +123,9 @@ pub async fn call(client: &OctiClient, name: &str, args: &JsonObject) -> CallToo
         "octipus_chat" => chat(client, args).await,
         "octipus_spawn_agent" => spawn_agent(client, args).await,
         "octipus_create_task" => create_task(client, args).await,
-        _ => error(format!(
-            "Octipus tool \"{name}\" is not available in the Rust MCP server yet (plan item 2d-2)."
-        )),
+        _ => crate::groups::call(client, name, args)
+            .await
+            .unwrap_or_else(|| error(format!("Unknown tool: {name}"))),
     }
 }
 
@@ -199,6 +222,9 @@ async fn transcribe_audio(client: &OctiClient, args: &JsonObject) -> CallToolRes
     if let Some(d) = r.get("duration").and_then(Value::as_f64) {
         // Math.round: halves round up.
         meta.push(format!("Duration: {}s", (d + 0.5).floor()));
+    }
+    if meta.is_empty() && r.get("text").is_none() {
+        return undefined_text();
     }
     let said = js_string(r.get("text"));
     text(if meta.is_empty() {
@@ -386,7 +412,7 @@ async fn create_task(client: &OctiClient, args: &JsonObject) -> CallToolResult {
         .execute_tool("tasks", "create_task", task, Some(&key))
         .await
     {
-        Ok(result) => text(pretty(&result)),
+        Ok(result) => json_text(result.as_ref()),
         Err(e) => retry_notice(&e, "octipus_create_task", &key).map_or_else(|| failed(&e), error),
     }
 }

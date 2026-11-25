@@ -76,7 +76,12 @@ fn entry(value: &Value) -> Result<Entry, String> {
     let schema = value
         .get("inputSchema")
         .ok_or_else(|| format!("tool {name}: no inputSchema"))?;
-    let validator = jsonschema::validator_for(schema).map_err(|e| format!("tool {name}: {e}"))?;
+    // Zod's `.url()` (the only format in the contract) is `new URL(value)`:
+    // WHATWG parsing, which accepts what RFC 3986 `uri` refuses (a space).
+    let validator = jsonschema::options()
+        .with_format("uri", |s: &str| reqwest::Url::parse(s).is_ok())
+        .build(schema)
+        .map_err(|e| format!("tool {name}: {e}"))?;
     let tool = Tool::new(
         name.to_owned(),
         value

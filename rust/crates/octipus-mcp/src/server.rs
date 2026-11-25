@@ -116,6 +116,10 @@ fn invalid_params(message: &str) -> CallToolResult {
     error(format!("MCP error -32602: {message}"))
 }
 
+/// Zod's issues for a text item without `text` at `content[0]`, captured from
+/// the Node server (`@modelcontextprotocol/sdk` 1.x, Zod 4).
+const UNDEFINED_TEXT_ISSUES: &str = include_str!("undefined-text-issues.txt");
+
 #[derive(Clone)]
 pub struct OctipusServer {
     catalog: Arc<Catalog>,
@@ -337,11 +341,18 @@ impl ServerHandler for OctipusServer {
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let args = request.arguments.unwrap_or_default();
-        Ok(match self.toolset {
+        let result = match self.toolset {
             Toolset::Full => self.call_full(&request.name, args).await,
             Toolset::Compact => self.call_compact(&request.name, args).await,
+        };
+        if tools::is_undefined_text(&result) {
+            // The Node SDK's own check of the handler's result, Zod issues and all.
+            return Err(ErrorData::invalid_params(
+                format!("MCP error -32602: Invalid tools/call result: {UNDEFINED_TEXT_ISSUES}"),
+                None,
+            ));
         }
-        .into())
+        Ok(result.into())
     }
 }
 
