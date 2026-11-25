@@ -1828,3 +1828,180 @@ async fn persona_lifecycle_boundaries_and_isolation_against_postgres() {
     let (_, arms, _, _) = w.call("GET", "/api/persona/arms", &alice).await;
     assert_eq!(arms["arms"], json!({}));
 }
+
+/// The native notes reads and pin follow the personal workspace rule (own
+/// workspace plus user-level rows, never another workspace's or user's), the
+/// space-only routes answer 404 in the personal scope, and every request
+/// acting in a space or writing a note is handed to Node.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one container, one ordered scenario
+async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    let note = |id: &str, user: &str, ws: &str, slug: &str, tags: &str, extra: &str| {
+        format!(
+            "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256, tags{c}) VALUES
+             ('{id}', '{user}', {ws}, '{slug}', '{slug}', 'Body of {slug}', 'x', '{tags}'{v});",
+            c = if extra.is_empty() { "" } else { ", frontmatter" },
+            v = if extra.is_empty() { String::new() } else { format!(", '{extra}'") },
+        )
+    };
+    let ids = [
+        "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
+        "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2",
+        "c3c3c3c3-c3c3-43c3-83c3-c3c3c3c3c3c3",
+        "c4c4c4c4-c4c4-44c4-84c4-c4c4c4c4c4c4",
+        "c5c5c5c5-c5c5-45c5-85c5-c5c5c5c5c5c5",
+    ];
+    w.exec(&[
+        note(ids[0], ALICE, &format!("'{WS_A}'"), "own", "{a,Zeta}", r#"{"movedFrom": ["old", 1, ""]}"#),
+        note(ids[1], ALICE, "NULL", "user-level", "{a,beta}", ""),
+        note(ids[2], ALICE, &format!("'{WS_A2}'"), "side", "{side}", ""),
+        note(ids[3], BOB, "NULL", "bobs", "{b}", ""),
+        note(ids[4], ALICE, &format!("'{SPACE}'"), "space", "{s}", ""),
+        format!("UPDATE notes SET note_kind = 'daily' WHERE id = '{}'; UPDATE notes SET slug = 'daily/2026-03-04' WHERE id = '{}';", ids[1], ids[1]),
+    ]
+    .concat())
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let slugs = |v: &Value| -> Vec<String> {
+        v["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["slug"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let (status, body, kind, _) = w.call("GET", "/api/notes", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    let mut got = slugs(&body);
+    got.sort();
+    assert_eq!(got, ["daily/2026-03-04", "own"]);
+    assert_eq!(body["total"], 2);
+    let (_, body, _, _) = w
+        .call(
+            "GET",
+            "/api/notes",
+            &[alice[0], ("x-octipus-workspace", WS_A2)],
+        )
+        .await;
+    let mut got = slugs(&body);
+    got.sort();
+    assert_eq!(got, ["daily/2026-03-04", "side"]);
+    let (_, body, _, _) = w.call("GET", "/api/notes?q=own&preview=true", &alice).await;
+    assert_eq!(slugs(&body), ["own"]);
+    assert_eq!(body["notes"][0]["preview"], "Body of own");
+    assert!(body["notes"][0].get("body").is_none());
+    let (status, _, _, _) = w.call("GET", "/api/notes?archived=no", &alice).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (_, body, _, _) = w.call("GET", "/api/notes/index", &alice).await;
+    let own = body["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["slug"] == "own")
+        .unwrap();
+    assert_eq!(own["movedFrom"], json!(["old"]));
+    let (_, body, _, _) = w.call("GET", "/api/notes/tags", &alice).await;
+    assert_eq!(
+        body["tags"],
+        json!([{"tag": "a", "count": 2}, {"tag": "beta", "count": 1}, {"tag": "Zeta", "count": 1}])
+    );
+    let (_, body, _, _) = w
+        .call("GET", "/api/notes/daily?date=2026-03-04", &alice)
+        .await;
+    assert_eq!(body["note"]["id"], ids[1]);
+    let (status, body, _, _) = w
+        .call("GET", "/api/notes/daily?date=2026-02-30", &alice)
+        .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (
+            StatusCode::BAD_REQUEST,
+            &json!("Invalid date for daily note: 2026-02-30")
+        )
+    );
+    let (status, body, _) = w
+        .call_json(
+            "POST",
+            "/api/notes/query",
+            &alice,
+            &json!({"sort": "title", "order": "asc", "limit": 1}),
+        )
+        .await;
+    assert_eq!(
+        (status, slugs(&body)),
+        // Titles stay as inserted: `own` before `user-level`.
+        (StatusCode::OK, vec!["own".to_owned()])
+    );
+    let (status, _, _) = w
+        .call_json("POST", "/api/notes/query", &alice, &json!({"limit": 1.5}))
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    for path in [
+        "/api/notes/proposals",
+        &format!("/api/notes/{}/revisions", ids[0]),
+    ] {
+        let (status, body, kind, _) = w.call("GET", path, &alice).await;
+        assert_eq!(
+            (status, kind, body),
+            (StatusCode::NOT_FOUND, None, json!({"error": "Not found"}))
+        );
+    }
+
+    let (status, body, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/notes/{}/pin", ids[1]),
+            &alice,
+            &json!({"pinned": true}),
+        )
+        .await;
+    assert_eq!(
+        (status, kind, body),
+        (StatusCode::OK, None, json!({"id": ids[1], "pinned": true}))
+    );
+    for id in [ids[2], ids[3], ids[4]] {
+        let (status, _, _) = w
+            .call_json(
+                "PATCH",
+                &format!("/api/notes/{id}/pin"),
+                &alice,
+                &json!({"pinned": true}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+    }
+    let (status, body, _, _) = w
+        .call("GET", "/api/notes", &[("authorization", "Bearer tok-bob")])
+        .await;
+    assert_eq!(
+        (status, slugs(&body)),
+        (StatusCode::OK, vec!["bobs".to_owned()])
+    );
+
+    // Node's: the space scope, writes, the note read, escaped paths, other bodies.
+    let space = [alice[0], ("x-octipus-workspace", SPACE)];
+    let (_, _, kind, _) = w.call("GET", "/api/notes", &space).await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (_, _, kind) = w
+        .call_json("POST", "/api/notes", &alice, &json!({"title": "x"}))
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    for path in [
+        format!("/api/notes/{}", ids[0]),
+        format!("/api/notes/{}/suggestions", ids[0]),
+        "/api/notes/a%2Fb/revisions".into(),
+    ] {
+        let (_, _, kind, _) = w.call("GET", &path, &alice).await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{path}");
+    }
+    let (_, _, kind, _) = w.call("GET", "/api/notes?q=%ZZ", &alice).await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+}

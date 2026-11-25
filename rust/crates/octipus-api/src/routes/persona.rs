@@ -144,7 +144,7 @@ pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[
 }
 
 /// `application/json` body as `JSON.parse` gives it, else `None`.
-fn json_body(headers: &HeaderMap, body: &[u8]) -> Option<Value> {
+pub(crate) fn json_body(headers: &HeaderMap, body: &[u8]) -> Option<Value> {
     let ct = headers.get(header::CONTENT_TYPE)?.to_str().ok()?;
     if !ct.to_ascii_lowercase().starts_with("application/json") {
         return None;

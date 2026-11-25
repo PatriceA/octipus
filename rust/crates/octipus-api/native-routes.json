@@ -1,5 +1,6 @@
 {
   "groups": [
+    "notes",
     "notifications",
     "persona",
     "settings"
@@ -124,6 +125,51 @@
       "method": "POST",
       "path": "/api/persona/reset",
       "group": "persona"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/query",
+      "group": "notes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes/index",
+      "group": "notes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes/tags",
+      "group": "notes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes/daily",
+      "group": "notes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes/proposals",
+      "group": "notes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes/{id}/revisions",
+      "group": "notes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes/{id}/revisions/{revisionId}",
+      "group": "notes"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/notes/{id}/pin",
+      "group": "notes"
     }
   ]
 }

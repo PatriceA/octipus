@@ -50,7 +50,7 @@ fn own(principal: &Principal, by_id_admin: bool) -> (&'static str, Option<String
 }
 
 /// `parseInt(text, 10)`; `None` is `NaN`.
-fn js_parse_int(text: &str) -> Option<f64> {
+pub(crate) fn js_parse_int(text: &str) -> Option<f64> {
     let t = text.trim_start_matches(|c: char| crate::pipeline::js_trim(&c.to_string()).is_empty());
     let (sign, digits) = match t.as_bytes().first() {
         Some(b'-') => (-1.0, &t[1..]),
@@ -62,7 +62,7 @@ fn js_parse_int(text: &str) -> Option<f64> {
 }
 
 /// `Object.fromEntries(url.searchParams)`: last value wins.
-fn query_map(raw: Option<&str>) -> HashMap<String, String> {
+pub(crate) fn query_map(raw: Option<&str>) -> HashMap<String, String> {
     serde_urlencoded::from_str::<Vec<(String, String)>>(raw.unwrap_or_default())
         .unwrap_or_default()
         .into_iter()

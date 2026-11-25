@@ -202,6 +202,8 @@ pub struct NativeRoute {
 /// The native route table: the single source of [`router`]'s native routes and
 /// of `native-routes.json`, which the conformance coverage gate reads to know
 /// which route groups must be fully covered by scenarios.
+// One entry per route: the table grows with every native group.
+#[allow(clippy::too_many_lines)]
 fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let route = |method, path, group| NativeRoute {
         method,
@@ -211,6 +213,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let notifications = Some("notifications");
     let settings = Some("settings");
     let persona = Some("persona");
+    let notes = Some("notes");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -301,6 +304,39 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/persona/reset", persona),
             post(routes::persona::reset),
+        ),
+        (route("GET", "/api/notes", notes), get(routes::notes::list)),
+        (
+            route("POST", "/api/notes/query", notes),
+            post(routes::notes::query),
+        ),
+        (
+            route("GET", "/api/notes/index", notes),
+            get(routes::notes::index),
+        ),
+        (
+            route("GET", "/api/notes/tags", notes),
+            get(routes::notes::tags),
+        ),
+        (
+            route("GET", "/api/notes/daily", notes),
+            get(routes::notes::daily),
+        ),
+        (
+            route("GET", "/api/notes/proposals", notes),
+            get(routes::notes::proposals),
+        ),
+        (
+            route("GET", "/api/notes/{id}/revisions", notes),
+            get(routes::notes::revisions),
+        ),
+        (
+            route("GET", "/api/notes/{id}/revisions/{revisionId}", notes),
+            get(routes::notes::revisions),
+        ),
+        (
+            route("PATCH", "/api/notes/{id}/pin", notes),
+            patch(routes::notes::pin),
         ),
     ]
 }

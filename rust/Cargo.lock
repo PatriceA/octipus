@@ -1622,6 +1622,7 @@ dependencies = [
  "octipus-models",
  "octipus-security",
  "prometheus",
+ "regex",
  "serde",
  "serde_json",
  "serde_urlencoded",

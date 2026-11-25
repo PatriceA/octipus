@@ -3146,3 +3146,108 @@ web E2E and performance parity were not re-proven by this bounded QA stage.
 Final Rust-test and conformance container label listings are empty.
 `src/`, `mcp-server/`, `web/` unchanged. No push, GitHub action, or main
 checkout change.
+
+## Item #34 handoff: 2-g3 notes native — 2026-11-25
+
+### Completed scope
+
+Step 1 (commit `68909bf8`): the new conformance-owned scenario
+`notes-native` (`conformance/src/notes-scenario.ts`, recording
+`baseline/34-notes-native.json`) covers all 22 operations of the `notes`
+tag, none of which the e2e suite called: anonymous refusals for every
+operation (the API guard answers 401 before any route schema), every route
+schema (save body incl. the sha patterns, list query, query body, daily
+date pattern, proposal filters, pin and move bodies, to-do lines), the
+personal flows (save, update, create-only and `ifSha256` conflicts, capture,
+daily notes with archive, `fresh` and `restore`, move with its alias, pin,
+archive, restore, hard delete, to-dos from task lines, suggestions), list
+filters, search (`%`, `_`, blank), preview and limits (`0`, `-5`, `2.7`,
+`9999`, `abc`, repeated), the property query (frontmatter containment, all
+sorts, fractional limit), index, tags, the workspace rule (a seeded
+user-level note is read in the default workspace, another personal
+workspace's note only there), the space scope through the seeded `conf-team`
+space (live saves with and without a base, merge, revisions and their
+restore, proposals) and isolation through `conformance_bob` (own notes only,
+404 on the admin's, `workspace_denied` in the space). Three values vary
+Node against Node and are now masked by the normalizer (with harness
+cases): to-do anchors (`^todo-<anchor>`, keys `anchor`/`noteAnchor`), the
+archived daily note's `-archived-<base36 time>` slug, and a to-do's
+clock-derived `sortOrder`/`sort_order`. No earlier recording holds any of
+them; the baseline changed additively (`index.json` + the new file, 00–33
+byte-identical). Two Node compares exited 0.
+
+Step 2, audit verdict (rust-port-consistency.md §4): personal reads are
+NATIVE-SAFE; personal writes need embeddings (2c-3, not ported: the Node
+`NoteService` re-indexes in an in-process timer), space notes need the Yjs
+`DocHub` (4e) and `doc.proposals` (3j). Two gaps found beyond the audit:
+`GET /notes/{id}` writes (`healNoteLines` makes owed to-do ticks through the
+note writer) and `GET /notes/{id}/suggestions` runs an embedding search when
+an embedding model is configured, so both stay with Node.
+
+Step 3 (this commit): `rust/crates/octipus-api/src/routes/notes.rs`, nine
+routes in the native table, notes hand-over in `routes/mod.rs` (now one
+`Group` switch for settings, persona and notes), and a scope delegation in
+the pipeline: after workspace resolution, a notes request acting in a space
+goes to Node before any rate-limit counter moves. Reads reproduce
+`PersonalNoteRepo`/`NoteRepository` (owner + personal workspace rule, list
+order incl. title-match and lesson ordering, `searchWords`, `parseInt`
+limits with NaN reading every row, `bodyPreview`/`plainLine` with
+JavaScript `\s`/`\w`/`.` classes and the lookahead/back-reference patterns
+rewritten, `listIndex` `movedFrom`, `normalizeDay` incl. `Date.UTC` years
+0–99). `regex` (already in the lockfile through octipus-core) is a new
+direct dependency of octipus-api. New tests: 5 unit tests (preview cases
+checked against Node), one Postgres lifecycle test
+(`notes_group_reads_personal_scope_and_hands_spaces_to_node`).
+
+Node keeps, decided before the pipeline (body intact): notes requests whose
+path has percent escapes, whose query string has an escape that is not
+`%XX` or does not decode to UTF-8, and `POST /notes/query` /
+`PATCH /notes/{id}/pin` bodies that are not `application/json`, have no or a
+>1 MiB `Content-Length`, or do not parse; after workspace resolution, every
+notes request in a shared workspace.
+
+### Verification
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `CONFORMANCE_ONLY=health,auth,model-setup,notifications-tenancy,notes-native npm run record -- runs/diag-notes-<target>` (node, rust) | 0, 0 | all notes tests pass; only diff the then-unmasked to-do anchors |
+| conformance | `npm run baseline` (after the normalizer rules) | 0 | `git status`: `index.json` modified, `34-notes-native.json` new |
+| conformance | `npm run compare` (Node, twice) | 0, 0 | "No differences from the baseline" |
+| conformance | `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0, 0 | "No differences from the baseline"; native 220×200, 15×400, 32×401, 1×403, 20×404, 28×422, 2×500 (persona item: 152/12/20/1/10/16/0) |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | 14 + 169 passed; native groups `notes, notifications, persona, settings`; notes 22/22 |
+| rust | `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo test` / `cargo deny check` | 0 / 0 / 0 / 0 | 412 passed, 0 failed, 5 ignored; deny: advisories, bans, licenses, sources ok |
+
+Coverage: HTTP 156/796 (was 134), WS client→server 4/26, server→client
+6/24, MCP 88/88. The first Node compare exited 1 (clock values above, fixed
+by the normalizer rules and a `kind=note` preview filter that keeps an
+earlier scenario's MCP capture time out of a preview); the first full
+`cargo test` exited 101 on the new lifecycle test's own expectation (titles
+stay as inserted), fixed in the test. Container filters
+`label=octipus-rust-test=1` and `label=octipus-conformance=1` empty
+afterwards.
+
+### Proxy table delta
+
+| Route | Owner |
+|---|---|
+| `GET /api/notes`, `POST /api/notes/query`, `GET /api/notes/index`, `GET /api/notes/tags`, `GET /api/notes/daily`, `PATCH /api/notes/{id}/pin` | Rust, native in the personal scope (was Node); Node in a shared workspace and for the hand-overs above |
+| `GET /api/notes/proposals`, `GET /api/notes/{id}/revisions`, `GET /api/notes/{id}/revisions/{revisionId}` | Rust, native 404 in the personal scope (incl. query validation); Node in a shared workspace |
+| `POST /api/notes`, `POST /api/notes/capture`, `POST /api/notes/daily`, `DELETE /api/notes/{id}`, `POST /api/notes/{id}/move`, `POST /api/notes/{id}/restore`, `POST /api/notes/{id}/todos`, `GET /api/notes/{id}`, `GET /api/notes/{id}/suggestions`, `POST /api/notes/{id}/merge`, `POST /api/notes/{id}/revisions/{revisionId}/restore`, `POST /api/notes/proposals/{proposalId}/accept`, `POST /api/notes/proposals/{proposalId}/reject` | Node, proxied (unchanged) |
+
+### Deviations (open)
+
+- Scope of 2-g3 narrowed (recorded): personal note writes, `GET /notes/{id}`
+  and suggestions stay with Node until embeddings (2c-3) exist; space
+  operations until 4e + 3j. Follow-up plan item added.
+- Tag ties sort with Postgres `COLLATE "und-x-icu"` where Node uses
+  `localeCompare` in its default locale (`de-DE` here); equal for the tags
+  checked, needs a Postgres built with ICU (the pgvector images are).
+- `bodyPreview` slices in UTF-16 units; a cut through a surrogate pair gives
+  U+FFFD where JavaScript keeps a lone surrogate (lines over 560 units or a
+  preview cut at an astral character).
+- `PATCH …/pin` stamps `updated_at` with Postgres' clock truncated to
+  milliseconds (Node: `new Date()` of the Node process).
+- A fractional `limit` on `POST /notes/query` answers 500 like Node, without
+  running the query.
+
+`src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.
