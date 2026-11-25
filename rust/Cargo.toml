@@ -14,6 +14,7 @@ octipus-db = { path = "crates/octipus-db" }
 octipus-api = { path = "crates/octipus-api" }
 octipus-security = { path = "crates/octipus-security" }
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
@@ -21,6 +22,7 @@ futures-channel = { version = "0.3", features = ["sink"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 http = "1"
 http-body-util = "0.1"
+ipnet = "2"
 hyper = "1"
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 # JSON Schema validation of MCP tool arguments (no remote $ref resolution).

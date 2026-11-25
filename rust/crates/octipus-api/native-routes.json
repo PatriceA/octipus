@@ -1,15 +1,32 @@
 {
-  "groups": [],
+  "groups": [
+    "notifications"
+  ],
   "routes": [
     {
-      "group": null,
       "method": "GET",
-      "path": "/health"
+      "path": "/health",
+      "group": null
     },
     {
-      "group": null,
       "method": "GET",
-      "path": "/metrics"
+      "path": "/metrics",
+      "group": null
+    },
+    {
+      "method": "GET",
+      "path": "/api/notifications",
+      "group": "notifications"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notifications/read-all",
+      "group": "notifications"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notifications/{id}/read",
+      "group": "notifications"
     }
   ]
 }

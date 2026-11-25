@@ -7,7 +7,9 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::StatusCode;
+use octipus_api::pipeline::Native;
 use octipus_api::{AppState, NativeRoute, RouteKind, native_registry, native_route_table, router};
+use octipus_core::config::Env;
 use tower::ServiceExt;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/native-routes.json");
@@ -73,11 +75,23 @@ fn registry_file_matches_route_table() {
     );
 }
 
+/// A front whose native routes have a database, on which nothing listens:
+/// they answer (500) natively instead of proxying.
+#[allow(clippy::unwrap_used)] // test helper: a panic fails the test
+fn native_state() -> AppState {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(200))
+        .connect_lazy("postgres://x@127.0.0.1:1/x")
+        .unwrap();
+    AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_native(Native::new(pool, Env::new()))
+}
+
 #[tokio::test]
 async fn router_serves_every_registered_route_natively() {
     // Nothing listens on port 1: a proxied request would be tagged `Proxied`.
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
-    let app = router(Arc::new(state));
+    let app = router(Arc::new(native_state()));
     let table = native_route_table();
     assert!(!table.is_empty());
     for r in table {
@@ -97,6 +111,23 @@ async fn router_serves_every_registered_route_natively() {
         assert_ne!(res.status(), StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
         assert_eq!(res.extensions().get::<RouteKind>(), None, "{r:?}");
     }
+}
+
+#[tokio::test]
+async fn native_api_routes_are_proxied_without_a_database() {
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
+    let res = router(Arc::new(state))
+        .oneshot(
+            Request::get("/api/notifications")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        res.extensions().get::<RouteKind>(),
+        Some(&RouteKind::Proxied)
+    );
 }
 
 #[tokio::test]

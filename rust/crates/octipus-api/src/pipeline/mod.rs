@@ -1,0 +1,552 @@
+//! The Node request pipeline for native `/api` routes.
+//!
+//! A native route answers like the Node route it replaces, including
+//! everything `createServer` (src/api/server.ts) and the application layer
+//! (src/api/http/app.ts) do around a handler, in Node's order:
+//!
+//! 1. non-canonical path → 400 (the after-steps still run);
+//! 2. derives: who is asking ([`auth`]), in which workspace ([`workspace`]);
+//! 3. before-hooks: module off → 404, workspace unresolved → 503, rate
+//!    limits → 429, auth guard → 401, workspace denied → 404;
+//! 4. the handler, which gets the [`Principal`] as an extension;
+//! 5. after-hooks: CORS and security headers, rate-limit headers, audit shadow.
+//!
+//! Where a request needs Node state Rust does not own yet (the artifact host,
+//! an admin impersonating a user, a user without a default workspace), the
+//! request is handed to Node untouched before any rate-limit counter moves;
+//! Node then answers exactly as it would have. Without a database the
+//! pipeline hands every request to Node.
+
+pub mod audit;
+pub mod auth;
+mod client_ip;
+pub mod guards;
+mod kv;
+mod settings;
+pub mod workspace;
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use octipus_core::config::Env;
+pub(crate) use octipus_security::crypto::js_trim;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+pub use auth::{Principal, User, Workspace};
+use settings::Settings;
+
+use crate::AppState;
+
+/// What native routes need besides the proxy: the shared database and the
+/// process environment (settings fall back to it like Node's registry).
+pub struct Native {
+    pub(crate) db: PgPool,
+    pub(crate) env: Env,
+    /// `API_RATE_LIMIT_PER_MINUTE`, read once like Node's module constant.
+    baseline_ip_limit: f64,
+}
+
+impl Native {
+    #[must_use]
+    pub fn new(db: PgPool, env: Env) -> Self {
+        let baseline_ip_limit = env
+            .get("API_RATE_LIMIT_PER_MINUTE")
+            .and_then(|raw| settings::js_number(raw))
+            .filter(|n| *n >= 0.0)
+            .unwrap_or(600.0);
+        Self {
+            db,
+            env,
+            baseline_ip_limit,
+        }
+    }
+}
+
+/// A failure inside the pipeline or a handler, answered like Node's error hook.
+#[derive(Debug, thiserror::Error)]
+pub enum Failure {
+    /// A route schema rejected the input: 422 `Invalid request data`.
+    #[error("invalid {0}")]
+    Validation(String),
+    /// Anything else: 500 `Internal server error`, logged.
+    #[error("{0}")]
+    Internal(String),
+}
+
+impl Failure {
+    pub(crate) fn internal(msg: impl Into<String>) -> Self {
+        Self::Internal(msg.into())
+    }
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(err: sqlx::Error) -> Self {
+        Self::Internal(err.to_string())
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        // Node's error hook never sets `set.status`: the audit row says 200.
+        match self {
+            Self::Validation(detail) => {
+                tracing::debug!(detail, "Request rejected");
+                json_response(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &json!({ "error": "Invalid request data" }),
+                )
+            }
+            Self::Internal(detail) => {
+                tracing::error!(detail, "Request error");
+                json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &json!({ "error": "Internal server error" }),
+                )
+            }
+        }
+    }
+}
+
+/// Marks a response whose status a hook or handler set explicitly
+/// (`ctx.set.status`); the audit row records it, others record 200.
+#[derive(Clone, Copy)]
+struct ExplicitStatus(StatusCode);
+
+/// A handler's JSON answer.
+pub struct Reply {
+    status: Option<StatusCode>,
+    body: Value,
+}
+
+impl Reply {
+    /// 200, status not set explicitly (Node returns the object).
+    #[must_use]
+    pub fn ok(body: Value) -> Self {
+        Self { status: None, body }
+    }
+
+    /// `ctx.set.status = status; return body`.
+    #[must_use]
+    pub fn status(status: StatusCode, body: Value) -> Self {
+        Self {
+            status: Some(status),
+            body,
+        }
+    }
+}
+
+impl IntoResponse for Reply {
+    fn into_response(self) -> Response {
+        let mut res = json_response(self.status.unwrap_or(StatusCode::OK), &self.body);
+        if let Some(s) = self.status {
+            res.extensions_mut().insert(ExplicitStatus(s));
+        }
+        res
+    }
+}
+
+/// `toResponse` for an object: `JSON.stringify` with Node's content type.
+fn json_response(status: StatusCode, body: &Value) -> Response {
+    (
+        status,
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json;charset=utf-8"),
+        )],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+fn refusal((status, body): guards::Refusal) -> Response {
+    Reply::status(status, body).into_response()
+}
+
+/// What the before-steps decided.
+enum Flow {
+    Respond(Response),
+    Delegate(Request),
+}
+
+/// Request facts every step reads.
+struct Facts {
+    method: Method,
+    path: String,
+    query: Option<String>,
+    headers: HeaderMap,
+    peer: Option<IpAddr>,
+}
+
+/// The middleware around every native `/api` route.
+pub(crate) async fn node_pipeline(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let Some(native) = state.native.as_ref() else {
+        return crate::proxy_fallback(State(state), req).await;
+    };
+    let started = Instant::now();
+    let settings = match Settings::load(&native.db, &native.env).await {
+        Ok(s) => s,
+        Err(err) => return Failure::from(err).into_response(),
+    };
+    // The artifact host is configured: its routing rules are Node's.
+    if !settings.artifacts_host.is_empty() {
+        return crate::proxy_fallback(State(state), req).await;
+    }
+    let facts = Facts {
+        method: req.method().clone(),
+        path: req.uri().path().to_owned(),
+        query: req.uri().query().map(str::to_owned),
+        headers: req.headers().clone(),
+        peer: req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ConnectInfo(a)| a.ip()),
+    };
+    let mut principal = Principal::ANONYMOUS;
+    let mut extra: Vec<(HeaderName, String)> = vec![];
+    let res = if guards::is_non_canonical_path(&facts.path) {
+        refusal((
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Bad request path", "code": "non_canonical_path" }),
+        ))
+    } else {
+        match before(
+            native,
+            &settings,
+            &facts,
+            &mut principal,
+            &mut extra,
+            req,
+            next,
+        )
+        .await
+        {
+            Ok(Flow::Delegate(req)) => return crate::proxy_fallback(State(state), req).await,
+            Ok(Flow::Respond(res)) => res,
+            Err(failure) => failure.into_response(),
+        }
+    };
+    after(native, &settings, &facts, principal, extra, started, res)
+}
+
+async fn before(
+    native: &Native,
+    settings: &Settings,
+    facts: &Facts,
+    principal: &mut Principal,
+    extra: &mut Vec<(HeaderName, String)>,
+    mut req: Request,
+    next: Next,
+) -> Result<Flow, Failure> {
+    let cfg = auth::SessionConfig {
+        #[allow(clippy::cast_possible_truncation)] // milliseconds of a configured age
+        index_ttl_secs: (settings.session_max_age_ms.max(settings.mobile_session_max_age_ms) / 1000.0) as i64,
+    };
+    match auth::derive(&native.db, &facts.headers, &cfg).await? {
+        auth::Derived::Impersonating => return Ok(Flow::Delegate(req)),
+        auth::Derived::Principal(p) => *principal = p,
+    }
+    let mut unresolved = false;
+    let mut denied = false;
+    if let Some(user) = &principal.user {
+        let resolved = workspace::resolve(
+            &native.db,
+            &user.id,
+            &facts.headers,
+            &facts.method,
+            &facts.path,
+            facts.query.as_deref(),
+        )
+        .await;
+        match resolved {
+            Ok(workspace::Resolved::Use(ws)) => principal.workspace = ws,
+            Ok(workspace::Resolved::Denied) => denied = true,
+            Ok(workspace::Resolved::NoDefault) => return Ok(Flow::Delegate(req)),
+            Err(err) => {
+                tracing::error!(%err, user_id = user.id, "Workspace resolution failed; refusing the request");
+                unresolved = true;
+            }
+        }
+    }
+    if let Some(off) = guards::module_off(&facts.path, &settings.modules_enabled) {
+        return Ok(Flow::Respond(refusal(off)));
+    }
+    if unresolved {
+        return Ok(Flow::Respond(refusal((
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "Workspace unavailable. Try again shortly." }),
+        ))));
+    }
+    if let Some(limited) = rate_limit(native, settings, facts, principal, extra).await? {
+        return Ok(Flow::Respond(refusal(limited)));
+    }
+    if let Some(refused) = guards::auth_guard(&facts.method, &facts.path, principal) {
+        return Ok(Flow::Respond(refusal(refused)));
+    }
+    if denied && (facts.path.starts_with("/api/") || facts.path.starts_with("/v1/")) {
+        return Ok(Flow::Respond(refusal((
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Space not found", "code": "workspace_denied" }),
+        ))));
+    }
+    req.extensions_mut().insert(principal.clone());
+    Ok(Flow::Respond(next.run(req).await))
+}
+
+/// `String(n)` for the integral and simple decimal values the limits hold.
+fn js_num(n: f64) -> String {
+    #[allow(clippy::cast_possible_truncation)]
+    if n.fract() == 0.0 && n.abs() < 1e15 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
+}
+
+/// A JS number as `JSON.stringify` writes it (integral values without `.0`).
+fn js_json_num(n: f64) -> Value {
+    #[allow(clippy::cast_possible_truncation)]
+    if n.fract() == 0.0 && n.abs() < 9e15 {
+        Value::from(n as i64)
+    } else {
+        Value::from(n)
+    }
+}
+
+/// `RateLimiter.check`: `(allowed, remaining, retry_after)`.
+async fn check(
+    db: &PgPool,
+    key: &str,
+    limit: f64,
+    window: i64,
+) -> Result<(bool, f64, i64), Failure> {
+    let key = format!("ratecount:{key}");
+    let count = kv::increment(db, &key).await?;
+    if count == 1 {
+        kv::expire(db, &key, window).await?;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let count = count as f64;
+    if count <= limit {
+        return Ok((true, limit - count, 0));
+    }
+    let mut ttl = kv::ttl(db, &key).await?;
+    if ttl == -1 {
+        tracing::warn!(
+            key,
+            "Rate-limit counter had no expiry; restarting its window"
+        );
+        kv::expire(db, &key, window).await?;
+        ttl = window;
+    }
+    Ok((false, 0.0, ttl.max(1)))
+}
+
+const TOO_MANY: &str = "Too many requests. Please try again later.";
+
+/// The rate-limit before-hook (src/api/middleware/rate-limit.ts).
+async fn rate_limit(
+    native: &Native,
+    settings: &Settings,
+    facts: &Facts,
+    principal: &Principal,
+    extra: &mut Vec<(HeaderName, String)>,
+) -> Result<Option<guards::Refusal>, Failure> {
+    let path = facts.path.as_str();
+    let db = &native.db;
+    let ip = || -> Result<String, Failure> {
+        let list = client_ip::parse_trusted(&settings.trusted_proxies)
+            .map_err(|e| Failure::internal(e.to_string()))?;
+        Ok(client_ip::client_ip(&facts.headers, facts.peer, &list)
+            .unwrap_or_else(|| "unknown".to_owned()))
+    };
+    let limited = |retry: i64, extra: &mut Vec<(HeaderName, String)>| {
+        extra.push((header::RETRY_AFTER, retry.to_string()));
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({ "error": TOO_MANY, "retryAfter": retry }),
+        )
+    };
+    let limit_name = HeaderName::from_static("x-ratelimit-limit");
+    let remaining_name = HeaderName::from_static("x-ratelimit-remaining");
+
+    if guards::is_credential_attempt(path) {
+        let (ok, remaining, retry) = check(db, &format!("auth:ip:{}", ip()?), 20.0, 60).await?;
+        extra.push((limit_name, "20".into()));
+        extra.push((remaining_name, js_num(remaining)));
+        return Ok((!ok).then(|| limited(retry, extra)));
+    }
+    if path.starts_with("/api/forms/") {
+        let (ok, _, retry) = check(db, &format!("form:ip:{}", ip()?), 30.0, 60).await?;
+        if !ok {
+            return Ok(Some(limited(retry, extra)));
+        }
+    }
+    if !path.starts_with("/api/")
+        || path.starts_with("/api/health")
+        || path.starts_with("/api/metrics")
+    {
+        return Ok(None);
+    }
+    let workload = guards::rate_workload(path, &facts.method);
+    if native.baseline_ip_limit > 0.0 {
+        let (ok, _, retry) = check(
+            db,
+            &format!("{workload}:ip:{}", ip()?),
+            native.baseline_ip_limit,
+            60,
+        )
+        .await?;
+        if !ok {
+            tracing::warn!(path, retry, "Baseline per-IP API rate limit exceeded");
+            return Ok(Some(limited(retry, extra)));
+        }
+    }
+    let Some(user) = &principal.user else {
+        return Ok(None);
+    };
+    // A failed quota lookup allows the request (Node: logged at debug).
+    let quota: Result<Option<Option<i32>>, sqlx::Error> = sqlx::query_scalar(
+        "SELECT max_api_calls_per_minute FROM user_quotas WHERE user_id = $1::uuid LIMIT 1",
+    )
+    .bind(&user.id)
+    .fetch_optional(db)
+    .await;
+    let max = match quota {
+        Ok(row) => row.flatten().map_or(settings.rate_limit_max, f64::from),
+        Err(err) => {
+            tracing::debug!(%err, "Per-user rate-limit lookup failed; allowing request");
+            return Ok(None);
+        }
+    };
+    if !max.is_finite() || max <= 0.0 {
+        return Ok(None);
+    }
+    let suffix = if workload == "indexing" {
+        ":indexing"
+    } else {
+        ""
+    };
+    let (ok, remaining, retry) =
+        match check(db, &format!("user:rl:{}{suffix}", user.id), max, 60).await {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::debug!(%err, "Per-user rate-limit lookup failed; allowing request");
+                return Ok(None);
+            }
+        };
+    extra.push((limit_name, js_num(max)));
+    extra.push((remaining_name, js_num(remaining)));
+    if ok {
+        return Ok(None);
+    }
+    extra.push((header::RETRY_AFTER, retry.to_string()));
+    let max_s = js_num(max);
+    Ok(Some((
+        StatusCode::TOO_MANY_REQUESTS,
+        json!({
+            "error": format!("API request quota reached ({max_s} requests per minute). Retry in {retry} seconds. An admin can change your per-user limit in Settings → System → Administration → Quotas & budgets (/admin/quotas), or the installation default api.rateLimitMax in Settings → System → Advanced configuration → API."),
+            "retryAfter": retry,
+            "quota": { "kind": "apiCallsPerMinute", "max": js_json_num(max) },
+        }),
+    )))
+}
+
+fn after(
+    native: &Native,
+    settings: &Settings,
+    facts: &Facts,
+    principal: Principal,
+    extra: Vec<(HeaderName, String)>,
+    started: Instant,
+    mut res: Response,
+) -> Response {
+    let origin = client_ip::header(&facts.headers, "origin");
+    let headers = res.headers_mut();
+    for (name, value) in extra.into_iter().chain(guards::cors_headers(
+        &settings.cors_origins,
+        origin.as_deref(),
+    )) {
+        if let Ok(v) = HeaderValue::from_str(&value) {
+            headers.insert(name, v);
+        }
+    }
+    guards::security_headers(&facts.path, headers);
+    if settings.audit_shadow && audit::should_audit(&facts.method, &facts.path) {
+        let status = res
+            .extensions()
+            .get::<ExplicitStatus>()
+            .map_or(200, |s| s.0.as_u16());
+        let ip = client_ip::parse_trusted(&settings.trusted_proxies)
+            .ok()
+            .and_then(|list| client_ip::client_ip(&facts.headers, facts.peer, &list));
+        audit::record(
+            &native.db,
+            audit::Entry {
+                principal,
+                method: facts.method.clone(),
+                path: facts.path.clone(),
+                status,
+                duration_ms: started.elapsed().as_millis(),
+                ip,
+                user_agent: client_ip::header(&facts.headers, "user-agent"),
+            },
+        );
+    }
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn js_num_formats_like_string_of_number() {
+        assert_eq!(js_num(600.0), "600");
+        assert_eq!(js_num(0.0), "0");
+        assert_eq!(js_num(1.5), "1.5");
+    }
+
+    #[tokio::test]
+    async fn baseline_limit_follows_number_semantics() {
+        let env = |v: Option<&str>| -> Env {
+            v.map(|v| ("API_RATE_LIMIT_PER_MINUTE".to_owned(), v.to_owned()))
+                .into_iter()
+                .collect()
+        };
+        let lazy = || sqlx::PgPool::connect_lazy("postgres://x@127.0.0.1:1/x").unwrap();
+        assert!((Native::new(lazy(), env(None)).baseline_ip_limit - 600.0).abs() < f64::EPSILON);
+        assert!(Native::new(lazy(), env(Some(""))).baseline_ip_limit.abs() < f64::EPSILON);
+        assert!(
+            (Native::new(lazy(), env(Some("-1"))).baseline_ip_limit - 600.0).abs() < f64::EPSILON
+        );
+        assert!(
+            (Native::new(lazy(), env(Some("abc"))).baseline_ip_limit - 600.0).abs() < f64::EPSILON
+        );
+    }
+
+    #[test]
+    fn failures_answer_like_node_and_leave_the_audit_status_unset() {
+        let res = Failure::Validation("query".into()).into_response();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(res.extensions().get::<ExplicitStatus>().is_none());
+        assert_eq!(
+            res.headers()[header::CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+        let res = Reply::status(StatusCode::UNAUTHORIZED, json!({})).into_response();
+        assert_eq!(
+            res.extensions().get::<ExplicitStatus>().map(|s| s.0),
+            Some(StatusCode::UNAUTHORIZED)
+        );
+    }
+}

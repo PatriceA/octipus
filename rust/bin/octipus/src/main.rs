@@ -45,7 +45,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
     match cli.command {
-        Command::Serve => serve(config).await,
+        Command::Serve => serve(config, env).await,
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
     }
 }
@@ -102,10 +102,17 @@ fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
     .map_err(|err| anyhow::anyhow!("cannot install the log subscriber: {err}"))
 }
 
-async fn serve(config: Config) -> anyhow::Result<()> {
+async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     let upstream = config.require_upstream()?.clone();
     let web_dist = web_dist_dir(config.web_dist_dir)?;
-    let state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?;
+    let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?;
+    // Native route groups need the database; without one, everything is proxied.
+    if let Some(url) = &config.database.url {
+        let pool = octipus_db::connect(url, &config.database).await?;
+        state = state.with_native(octipus_api::pipeline::Native::new(pool, env));
+    } else {
+        tracing::warn!("DATABASE_URL unset: native route groups are proxied to Node");
+    }
     let app = octipus_api::router(Arc::new(state));
 
     let addr = (config.api.host.as_str(), config.api.port);

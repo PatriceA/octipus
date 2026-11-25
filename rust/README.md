@@ -74,9 +74,17 @@ table, `crates/octipus-api/src/lib.rs`:
 
 | Route kind | Requests | Answered by |
 | --- | --- | --- |
-| `native` | `GET /health`, `GET /metrics` | Rust |
+| `native` | `GET /health`, `GET /metrics`, and the contract route groups listed in `crates/octipus-api/native-routes.json` (needs `DATABASE_URL`; without it they are proxied) | Rust |
 | `static` | `GET`/`HEAD` outside the backend prefixes, file present in the web dist (extensionless path: `index.html`) | Rust |
-| `proxied` | everything else, every WebSocket upgrade, and all of `/api`, `/v1`, `/a`, `/__artifacts__`, `/octipus-artifact-client.js`, `/gateway`, `/federation`, `/ws` | Node |
+| `proxied` | everything else, every WebSocket upgrade, and the rest of `/api`, `/v1`, `/a`, `/__artifacts__`, `/octipus-artifact-client.js`, `/gateway`, `/federation`, `/ws` | Node |
+
+Native contract routes run behind `crates/octipus-api/src/pipeline/`, a port of
+Node's request pipeline (src/api/server.ts, src/api/http/app.ts): session,
+API-token and cookie auth, workspace/space resolution, module guard, rate
+limits, auth guard, error and validation shapes, CORS and security headers,
+audit shadow. Requests that need Node state Rust does not own yet (artifact
+host configured, admin impersonation, user without a default workspace) are
+handed to Node unchanged before any counter moves.
 
 Proxy behaviour:
 

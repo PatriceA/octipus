@@ -5,16 +5,20 @@
 //!
 //! | Route kind | Paths | Served by |
 //! | --- | --- | --- |
-//! | `native` | `GET /health`, `GET /metrics` ([`router`]) | Rust |
+//! | `native` | `GET /health`, `GET /metrics`, the route groups of [`native_route_table`] | Rust |
 //! | `static` | `GET`/`HEAD` outside [`BACKEND_PREFIXES`] with a file in `WEB_DIST_DIR` (or SPA route) | Rust, `web/dist` |
 //! | `proxied` | everything else, including every WebSocket upgrade | Node backend |
 //!
-//! Phase 1 serves no contract operation natively: all of `contract/openapi.json`
-//! lies under [`BACKEND_PREFIXES`] and is proxied. Later phases move route
-//! groups from `proxied` to `native` by adding them to [`router`].
+//! A contract route group moves from `proxied` to `native` by adding its
+//! routes to the native route table. Native `/api` routes run behind
+//! [`pipeline`], which reproduces Node's authentication, workspace scoping,
+//! guards, rate limits, error shapes and audit shadow; without a database
+//! (`DATABASE_URL` unset) they are proxied like everything else.
 
 mod native;
+pub mod pipeline;
 mod proxy;
+mod routes;
 mod web;
 
 use std::path::PathBuf;
@@ -26,9 +30,10 @@ use axum::extract::{Request, State};
 use axum::http::Uri;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{MethodRouter, get};
+use axum::routing::{MethodRouter, get, post};
 use octipus_core::Secret;
 use prometheus::{HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder};
+use sqlx::PgPool;
 
 /// Path prefixes that always belong to the Node backend, even when `web/dist`
 /// has a file of the same name. Matched on whole path segments (`/a` matches
@@ -141,6 +146,7 @@ pub struct AppState {
     metrics_token: Option<Secret>,
     upstream: proxy::Upstream,
     web_dist: Option<PathBuf>,
+    native: Option<pipeline::Native>,
 }
 
 impl AppState {
@@ -159,7 +165,25 @@ impl AppState {
             metrics_token,
             upstream: proxy::Upstream::new(upstream)?,
             web_dist,
+            native: None,
         })
+    }
+
+    /// Serve the native `/api` route groups from this database; without it
+    /// they are proxied to Node.
+    #[must_use]
+    pub fn with_native(mut self, native: pipeline::Native) -> Self {
+        self.native = Some(native);
+        self
+    }
+
+    /// The database of native routes (only reached behind the pipeline,
+    /// which proxies when there is none).
+    pub(crate) fn db(&self) -> Result<&PgPool, pipeline::Failure> {
+        self.native
+            .as_ref()
+            .map(|n| &n.db)
+            .ok_or_else(|| pipeline::Failure::internal("native route without a database"))
     }
 }
 
@@ -183,9 +207,22 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         path,
         group,
     };
+    let notifications = Some("notifications");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
+        (
+            route("GET", "/api/notifications", notifications),
+            get(routes::notifications::list),
+        ),
+        (
+            route("POST", "/api/notifications/read-all", notifications),
+            post(routes::notifications::mark_all_read),
+        ),
+        (
+            route("POST", "/api/notifications/{id}/read", notifications),
+            post(routes::notifications::mark_read),
+        ),
     ]
 }
 
@@ -224,6 +261,16 @@ pub fn router(state: Arc<AppState>) -> Router {
     routes
         .into_iter()
         .fold(Router::new(), |r, (route, handler)| {
+            // Contract routes run behind Node's request pipeline. Layered
+            // before the HEAD fallback below, which must reach Node untouched.
+            let handler = if is_backend_path(route.path) {
+                handler.route_layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    pipeline::node_pipeline,
+                ))
+            } else {
+                handler
+            };
             // Axum implicitly serves HEAD through GET handlers. Keep ownership
             // explicit: undeclared HEAD belongs to Node like every other method.
             let handler = if route.method == "GET" && !head_paths.contains(&route.path) {
@@ -254,7 +301,7 @@ async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response 
 
 /// An undeclared method on a native path always belongs to Node, even when
 /// static web serving would otherwise accept the request (notably HEAD).
-async fn proxy_fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
+pub(crate) async fn proxy_fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let mut res = proxy::forward(state, req).await;
     res.extensions_mut().insert(RouteKind::Proxied);
     res

@@ -1727,3 +1727,94 @@ items. Rust-to-Node TOTP record/code/URI compatibility is now checked.
 `src/`, `mcp-server/`, `web/` and contract fixtures unchanged. No push or
 GitHub action. Both Rust test label and database-container name checks return
 empty stdout; no test containers remain and no arena container was touched.
+
+## Item 2a-3 handoff: native-route framework and the first native group — 2026-11-25
+
+New module `rust/crates/octipus-api/src/pipeline/` reproduces the Node
+request pipeline around a native `/api` route, in Node's hook order
+(`src/api/server.ts`, `src/api/http/app.ts`):
+
+- `guards`: non-canonical path (400 `non_canonical_path`), public paths and
+  routes, auth guard (401), `admin_denied` (401/403), module guard (404
+  `module_off`, module table of `src/modules/*`), rate-limit path rules,
+  CORS (`api.corsOrigins` + desktop origins) and security headers.
+- `auth`: bearer token, else the first non-empty `session_token=` cookie;
+  `SessionManager.validate` against `kv_store` (expiry, user re-read,
+  disabled/deleted/remote revoke with the `logout` audit row, 60 s activity
+  rewrite keeping the stored key order); `ApiTokenManager.validate`
+  (active local owner, revoked/expired, scopes, background `last_used_at`).
+- `workspace`: `X-Octipus-Workspace` resolution (owned id/slug, space with
+  membership, unknown → default), denied → 404 `workspace_denied` except the
+  exempt paths, `SPACE_ROUTES` and `spaceTargetOf` for non-space routes,
+  resolution failure → 503.
+- rate limits (`mod.rs`): credential, public-form, per-IP baseline
+  (`API_RATE_LIMIT_PER_MINUTE`) and per-user quota (`user_quotas`, else
+  `api.rateLimitMax`) on the shared `ratecount:*` keys, with Node's headers
+  and 429 bodies; `client_ip` with `security.trustedProxies`.
+- `audit`: audit shadow — one `api_request` row per POST/PUT/PATCH/DELETE
+  under `/api/` (skip list, invite-token masking, resource type, status as
+  `set.status ?? 200`, so 422/500 record 200 as in Node), written in the
+  background, gated by `multiuser.auditShadow`.
+- `settings`: the pipeline's settings resolved like `warmCache`
+  (row > registry env var > default), read per request.
+- Error shapes: 422 `{"error":"Invalid request data"}`, 500
+  `{"error":"Internal server error"}`, JSON as `application/json;charset=utf-8`.
+
+Requests needing Node state Rust does not own yet are handed to Node
+unchanged before any rate-limit counter moves: `artifacts.host` configured,
+an admin with an active impersonation row, a user without a default
+workspace (Node creates it). Without `DATABASE_URL`, `octipus serve` proxies
+native groups too.
+
+Proof group: `notifications` (NATIVE-SAFE, 3 operations). The health tag was
+not flipped: its scheduler/gateway process-state operations move with 6b
+(consistency audit, QA override of this item). New conformance-owned
+scenario `notifications-native` (`conformance/src/notifications-scenario.ts`,
+last in the run, rows seeded with the new `seedSql`) covers filled inboxes,
+filters, paging, the type-filter error, validation (422), mark-read of an own
+row, an admin reaching another user's row by id, a non-uuid id, workspace
+header default/unknown, anonymous and invalid-token 401s (cookie and bearer)
+and the non-canonical 400. It passed against Node before the group went
+native. The runner now prints the Rust front's request counters by route
+kind (`runs/front-route-kinds.txt`, front-only `FRONT_METRICS_TOKEN`).
+
+### Proxy table
+
+| Route | Owner |
+|---|---|
+| `/health`, `/metrics` | Rust, native |
+| `GET /api/notifications`, `POST /api/notifications/read-all`, `POST /api/notifications/{id}/read` | Rust, native (proxied without `DATABASE_URL` and in the three hand-over cases) |
+| every other method or trailing-slash variant of those paths, all other contract operations, every WebSocket | Node, proxied |
+
+### Conformance result
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `npm run baseline` (twice; second after correcting one assertion) | 0 | only `index.json` and the new `30-notifications-native.json` changed; the other 30 recordings are byte-identical |
+| conformance | `npm run compare` (Node, run 1 and 2) | 0, 0 | 31/31 match, "No differences from the baseline" |
+| conformance | `CONFORMANCE_TARGET=rust npm run compare` (runs 1, 2, 3) | 0, 0, 0 | 31/31 match; runs 2 and 3: front counted 27 native responses (21×200, 4×401, 1×400, 1×422) = the 2 `notifications` calls of scenario 11 plus the 25 of `notifications-native`; all other traffic proxied |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | 157 pass (+14 security child); native group `notifications` fully covered |
+| rust | `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo test` / `cargo deny check` | 0 / 0 / 0 / 0 | 243 passed, 1 ignored; includes 55 `octipus-api` unit tests (guards, auth, workspace, audit, settings, client IP, notifications helpers, positive and negative) and `tests/pipeline_pg.rs` (throwaway Postgres, real migrations: sessions incl. expired/disabled revoke and activity rewrite, API tokens valid/revoked/expired, workspace header owned/unknown/space member/non-member, cross-tenant and admin mark-read, quota and per-IP 429, audit rows and audit-shadow off, CORS, the three hand-overs) |
+
+Coverage: HTTP 112/796 (was 111; `POST /api/notifications/{id}/read`
+added), WS 4/26 and 6/24, MCP 88/88. Leftover containers:
+`docker ps -a --filter label=octipus-rust-test=1 --filter label=octipus-conformance=1` → empty.
+
+### Deviations (open)
+
+- Settings are read from the `settings` table per native request; Node holds
+  them in memory and follows `settings:changed`. Same values, except
+  `api.corsOrigins`, which Node fixes at boot while Rust follows a changed
+  row without restart. A database error reading settings is a 500 where Node
+  would still answer from memory.
+- The per-user quota override is read on every request; Node caches it
+  in-process for its TTL, so an admin's quota change takes effect sooner.
+- A `numeric` value with a fractional zero in notification `metadata`
+  (`1.0`) is written back as `1.0`; Node writes `1`. Parsed values are equal.
+- Settings numbers in hex/binary/octal notation or `Infinity` read as NaN
+  (Node's `Number()` accepts them); no setting is stored that way.
+- The non-admin cross-tenant `markRead` refusal is proven by the Rust
+  integration test only: the conformance user is the install's first user and
+  therefore an admin.
+
+`src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.

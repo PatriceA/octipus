@@ -1,0 +1,730 @@
+//! The native request pipeline and the `notifications` group against a
+//! throwaway Postgres migrated with the repository's SQL migrations. Needs
+//! Docker. One container (label `octipus-rust-test=1`) for the whole file,
+//! removed on drop, failed or not.
+// Helpers outside #[test] functions: a panic is how they fail the test.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::net::SocketAddr;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::{ConnectInfo, Request};
+use axum::http::StatusCode;
+use octipus_api::pipeline::Native;
+use octipus_api::{AppState, RouteKind, router};
+use octipus_core::config::Env;
+use octipus_security::crypto::sha256_hex;
+use octipus_security::tokens::{hash_api_token, session_cache_key};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const PASSWORD: &str = "test-only";
+
+fn docker(args: &[&str]) -> String {
+    let out = Command::new("docker")
+        .args(args)
+        .output()
+        .expect("docker must be installed");
+    assert!(
+        out.status.success(),
+        "docker {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+struct Pg(String);
+
+impl Drop for Pg {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["rm", "-f", "-v", &self.0])
+            .output();
+    }
+}
+
+async fn start() -> (Pg, PgPool) {
+    let name = format!("octipus-rust-db-test-pipeline-{}", std::process::id());
+    docker(&[
+        "run",
+        "-d",
+        "--name",
+        &name,
+        "--label",
+        "octipus-rust-test=1",
+        "-e",
+        &format!("POSTGRES_PASSWORD={PASSWORD}"),
+        "-e",
+        "POSTGRES_DB=octipus",
+        "-p",
+        "127.0.0.1::5432",
+        "pgvector/pgvector:pg16",
+    ]);
+    let pg = Pg(name);
+    let port = docker(&["port", &pg.0, "5432/tcp"]);
+    let port = port
+        .lines()
+        .next()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .to_owned();
+    let url = format!("postgres://postgres:{PASSWORD}@127.0.0.1:{port}/octipus");
+    let deadline = Instant::now() + Duration::from_mins(1);
+    while !Command::new("docker")
+        .args([
+            "exec",
+            &pg.0,
+            "pg_isready",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "postgres",
+            "-d",
+            "octipus",
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        assert!(Instant::now() < deadline, "Postgres not ready in 60 s");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let pool = PgPool::connect(&url).await.unwrap();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/db/migrations");
+    let migrations = octipus_db::read_migrations(&dir).unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    octipus_db::migrate(&mut conn, &migrations).await.unwrap();
+    drop(conn);
+    (pg, pool)
+}
+
+struct World {
+    pool: PgPool,
+    app: Router,
+}
+
+impl World {
+    fn new(pool: PgPool, env: &[(&str, &str)]) -> Self {
+        let env: Env = env
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        // Nothing listens on port 1: a delegated request comes back as a proxied 502.
+        let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env));
+        Self {
+            pool,
+            app: router(Arc::new(state)),
+        }
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        uri: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, Value, Option<RouteKind>, axum::http::HeaderMap) {
+        let mut req = Request::builder().method(method).uri(uri);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let mut req = req.body(Body::empty()).unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let (status, kind, headers) = (
+            res.status(),
+            res.extensions().get::<RouteKind>().copied(),
+            res.headers().clone(),
+        );
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (
+            status,
+            serde_json::from_slice(&body).unwrap_or(Value::Null),
+            kind,
+            headers,
+        )
+    }
+
+    async fn exec(&self, sql: &str) {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
+    async fn scalar(&self, sql: &str) -> Option<String> {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+            .fetch_optional(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// A session as `SessionManager.create` stores it.
+    async fn session(&self, token: &str, user_id: &str, expires_in_ms: i64, active_ago_ms: i64) {
+        let now = chrono_ms();
+        let iso = |ms: i64| sqlx_iso(ms);
+        let value = json!({
+            "userId": user_id, "username": "stale", "isAdmin": false,
+            "createdAt": iso(now), "expiresAt": iso(now + expires_in_ms), "lastActivityAt": iso(now - active_ago_ms),
+        });
+        sqlx::query("INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')")
+            .bind(session_cache_key(token))
+            .bind(value.to_string())
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
+    /// The newest `api_request` row for `path` with this status (the insert is async).
+    async fn audit(&self, path: &str, status: u16) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let row: Option<String> = sqlx::query_scalar(
+                "SELECT json_build_object('user', user_id, 'ip', host(ip_address), 'ua', user_agent, 'type', resource_type, 'details', details)::text
+                 FROM audit_log WHERE action = 'api_request' AND details->>'path' = $1 AND details->>'status' = $2
+                 ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(path)
+            .bind(status.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .unwrap();
+            if let Some(r) = row {
+                return serde_json::from_str(&r).unwrap();
+            }
+            assert!(Instant::now() < deadline, "no audit row for {path}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+fn chrono_ms() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+/// `Date.toISOString` of `ms`, computed by hand (days from civil).
+fn sqlx_iso(ms: i64) -> String {
+    let (secs, millis) = (ms.div_euclid(1000), ms.rem_euclid(1000));
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+const BOB: &str = "22222222-2222-4222-8222-222222222222";
+const ADMIN: &str = "33333333-3333-4333-8333-333333333333";
+const NODEF: &str = "44444444-4444-4444-8444-444444444444";
+const WS_A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const WS_A2: &str = "abababab-abab-4bab-8bab-abababababab";
+const WS_B: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const WS_ADMIN: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const SPACE: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const N_A1: &str = "a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1";
+const N_B1: &str = "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1";
+
+async fn seed(w: &World) {
+    w.exec(&format!(
+        "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false), ('{BOB}', 'bob', false),
+           ('{ADMIN}', 'root', true), ('{NODEF}', 'nodef', false);
+         INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+           ('{WS_A}', '{ALICE}', 'default', 'Default', 'default', true, 'personal'),
+           ('{WS_A2}', '{ALICE}', 'side', 'Side', 'side', false, 'personal'),
+           ('{WS_B}', '{BOB}', 'default', 'Default', 'default', true, 'personal'),
+           ('{WS_ADMIN}', '{ADMIN}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('{SPACE}', 'team', 'Team', 'team', 'shared');
+         INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{ALICE}', 'editor');
+         INSERT INTO notifications (id, user_id, workspace_id, type, title, metadata, created_at) VALUES
+           ('{N_A1}', '{ALICE}', NULL, 'agent_done', 'A1', '{{\"k\": [1, \"x\"]}}', now() - interval '3 minutes'),
+           (gen_random_uuid(), '{ALICE}', '{WS_A}', 'pipeline_x', 'A2', '{{}}', now() - interval '2 minutes'),
+           (gen_random_uuid(), '{ALICE}', '{WS_A2}', 'agent_other', 'A-side', '{{}}', now() - interval '1 minutes'),
+           (gen_random_uuid(), '{ALICE}', '{SPACE}', 'agent_space', 'A-space', '{{}}', now()),
+           ('{N_B1}', '{BOB}', NULL, 'agent_done', 'B1', '{{}}', now());
+         UPDATE notifications SET read = true WHERE title = 'A2';"
+    ))
+    .await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one container, one ordered scenario
+async fn pipeline_and_notifications_against_postgres() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    w.session("tok-nodef", NODEF, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+
+    // Auth guard: anonymous, unknown token → 401, audited as anonymous.
+    let (s, b, kind, h) = w.call("GET", "/api/notifications", &[]).await;
+    assert_eq!(
+        (s, b, kind),
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "Authentication required"}),
+            None
+        )
+    );
+    assert_eq!(h["x-content-type-options"], "nosniff");
+    assert_eq!(h["content-type"], "application/json;charset=utf-8");
+    let (s, ..) = w
+        .call(
+            "POST",
+            "/api/notifications/read-all",
+            &[("authorization", "Bearer nope"), ("user-agent", "ua-1")],
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let row = w.audit("/api/notifications/read-all", 401).await;
+    assert_eq!(row["user"], Value::Null);
+    assert_eq!(row["ip"], "127.0.0.1");
+    assert_eq!(row["ua"], "ua-1");
+    assert_eq!(row["type"], "notifications");
+    assert_eq!(row["details"]["status"], 401);
+    assert_eq!(row["details"]["principalKind"], "anonymous");
+
+    // Personal scope: own rows, default workspace + user-level, newest first.
+    let (s, b, ..) = w.call("GET", "/api/notifications", &alice).await;
+    assert_eq!(s, StatusCode::OK);
+    let titles: Vec<&str> = b["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["A2", "A1"]);
+    assert_eq!(b["unreadCount"], 1);
+    let a1 = &b["notifications"][1];
+    let keys: Vec<&str> = a1.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "userId",
+            "workspaceId",
+            "type",
+            "title",
+            "body",
+            "metadata",
+            "read",
+            "deliveredChannels",
+            "createdAt"
+        ]
+    );
+    assert_eq!(a1["metadata"], json!({"k": [1, "x"]}));
+    assert_eq!(a1["deliveredChannels"], json!([]));
+    assert!(
+        a1["createdAt"].as_str().unwrap().ends_with('Z')
+            && a1["createdAt"].as_str().unwrap().len() == 24
+    );
+
+    // Cookie auth, filters, paging, the type-filter error and validation.
+    let cookie = [("cookie", "theme=dark; session_token=tok-alice")];
+    let (_, b, ..) = w
+        .call("GET", "/api/notifications?unread=true", &cookie)
+        .await;
+    assert_eq!(b["notifications"].as_array().unwrap().len(), 1);
+    let (_, b, ..) = w
+        .call("GET", "/api/notifications?type=pipeline", &cookie)
+        .await;
+    assert_eq!(b["notifications"][0]["title"], "A2");
+    let (_, b, ..) = w
+        .call("GET", "/api/notifications?limit=1&offset=1", &cookie)
+        .await;
+    assert_eq!(b["notifications"][0]["title"], "A1");
+    let (_, b, ..) = w
+        .call("GET", "/api/notifications?limit=0&offset=-4", &cookie)
+        .await;
+    assert_eq!(b["notifications"].as_array().unwrap().len(), 2);
+    let (s, b, ..) = w.call("GET", "/api/notifications?type=Bad", &cookie).await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::OK,
+            json!({"error": "Invalid type filter \"Bad\""})
+        )
+    );
+    let long = format!("/api/notifications?type={}", "a".repeat(33));
+    let (s, b, ..) = w.call("GET", &long, &cookie).await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "Invalid request data"})
+        )
+    );
+    let (s, b, ..) = w
+        .call(
+            "GET",
+            "/api/notifications?offset=99999999999999999999",
+            &cookie,
+        )
+        .await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "Internal server error"})
+        )
+    );
+
+    // Workspace header: owned slug, unknown slug (default), space member, non-member.
+    let (_, b, ..) = w
+        .call(
+            "GET",
+            "/api/notifications",
+            &[alice[0], ("x-octipus-workspace", "side")],
+        )
+        .await;
+    assert_eq!(
+        b["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["title"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["A-side", "A1"]
+    );
+    let (_, b, ..) = w
+        .call(
+            "GET",
+            "/api/notifications",
+            &[alice[0], ("x-octipus-workspace", "nope")],
+        )
+        .await;
+    assert_eq!(b["notifications"].as_array().unwrap().len(), 2);
+    let (_, b, ..) = w
+        .call(
+            "GET",
+            "/api/notifications",
+            &[alice[0], ("x-octipus-workspace", " team ")],
+        )
+        .await;
+    assert_eq!(b["notifications"][0]["title"], "A-space");
+    assert_eq!(b["unreadCount"], 1);
+    let bob_team = [
+        ("authorization", "Bearer tok-bob"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let (s, b, ..) = w.call("GET", "/api/notifications", &bob_team).await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error": "Space not found", "code": "workspace_denied"})
+        )
+    );
+
+    // markRead: own row, someone else's row (silent false), non-uuid, admin by id.
+    let (_, b, ..) = w
+        .call("POST", &format!("/api/notifications/{N_B1}/read"), &alice)
+        .await;
+    assert_eq!(b, json!({"success": false}));
+    let (_, b, ..) = w.call("POST", "/api/notifications/nope/read", &alice).await;
+    assert_eq!(b, json!({"success": false}));
+    let (_, b, ..) = w
+        .call("POST", &format!("/api/notifications/{N_A1}/read"), &alice)
+        .await;
+    assert_eq!(b, json!({"success": true}));
+    let row = w
+        .audit(&format!("/api/notifications/{N_A1}/read"), 200)
+        .await;
+    assert_eq!(
+        (
+            row["user"].as_str(),
+            &row["details"]["status"],
+            &row["details"]["principalKind"]
+        ),
+        (Some(ALICE), &json!(200), &json!("user"))
+    );
+    let (_, b, ..) = w
+        .call(
+            "POST",
+            &format!("/api/notifications/{N_B1}/read"),
+            &[("authorization", "Bearer tok-admin")],
+        )
+        .await;
+    assert_eq!(b, json!({"success": true}));
+    let (_, b, ..) = w
+        .call(
+            "POST",
+            "/api/notifications/read-all",
+            &[alice[0], ("x-octipus-workspace", "team")],
+        )
+        .await;
+    assert_eq!(b, json!({"success": true}));
+    assert_eq!(
+        w.scalar("SELECT read::text FROM notifications WHERE title = 'A-space'")
+            .await
+            .as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        w.scalar("SELECT read::text FROM notifications WHERE title = 'A-side'")
+            .await
+            .as_deref(),
+        Some("false")
+    );
+
+    // Non-canonical path: 400 before anything else.
+    let (s, b, ..) = w.call("POST", "/api/notifications/%61/read", &alice).await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Bad request path", "code": "non_canonical_path"})
+        )
+    );
+
+    // API tokens: valid with scopes, revoked, expired, disabled owner.
+    let good = format!("octi_{}", "g".repeat(43));
+    let revoked = format!("octi_{}", "r".repeat(43));
+    let expired = format!("octi_{}", "e".repeat(43));
+    w.exec(&format!(
+        "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes, revoked_at, expires_at) VALUES
+          ('{ALICE}', 'g', '{}', 'octi_g', '{{api:read}}', NULL, NULL),
+          ('{ALICE}', 'r', '{}', 'octi_r', '{{}}', now(), NULL),
+          ('{ALICE}', 'e', '{}', 'octi_e', '{{}}', NULL, now() - interval '1 second')",
+        hash_api_token(&good), hash_api_token(&revoked), hash_api_token(&expired)
+    ))
+    .await;
+    assert_eq!(
+        w.call(
+            "GET",
+            "/api/notifications",
+            &[("authorization", &format!("Bearer {good}"))]
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        w.call(
+            "GET",
+            "/api/notifications",
+            &[("authorization", &format!("Bearer {revoked}"))]
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        w.call(
+            "GET",
+            "/api/notifications",
+            &[("authorization", &format!("Bearer {expired}"))]
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Sessions: stale activity is rewritten, expired and disabled ones are revoked.
+    w.session("tok-stale", ALICE, 3_600_000, 120_000).await;
+    assert_eq!(
+        w.call(
+            "GET",
+            "/api/notifications",
+            &[("authorization", "Bearer tok-stale")]
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let stored: Value = serde_json::from_str(
+        &w.scalar(&format!(
+            "SELECT value FROM kv_store WHERE key = '{}'",
+            session_cache_key("tok-stale")
+        ))
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stored["username"], "alice");
+    assert_eq!(
+        stored
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .map(String::as_str),
+        Some("userId")
+    );
+    w.session("tok-expired", ALICE, -1000, 0).await;
+    assert_eq!(
+        w.call(
+            "GET",
+            "/api/notifications",
+            &[("authorization", "Bearer tok-expired")]
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT key FROM kv_store WHERE key = '{}'",
+            session_cache_key("tok-expired")
+        ))
+        .await,
+        None
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM audit_log WHERE action = 'logout' AND user_id = '{ALICE}'"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+    w.exec(&format!(
+        "UPDATE users SET is_active = false WHERE id = '{BOB}'"
+    ))
+    .await;
+    assert_eq!(
+        w.call(
+            "GET",
+            "/api/notifications",
+            &[("authorization", "Bearer tok-bob")]
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    w.exec(&format!(
+        "UPDATE users SET is_active = true WHERE id = '{BOB}'"
+    ))
+    .await;
+    // The disabled check revoked Bob's session; he signs in again.
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+
+    // Delegation to Node (proxied; nothing listens there): impersonation, no default workspace, artifact host.
+    w.exec(&format!(
+        "INSERT INTO impersonation_sessions (actor_user_id, target_user_id, actor_session_hash, expires_at)
+         VALUES ('{ADMIN}', '{ALICE}', '{}', now() + interval '1 hour')",
+        sha256_hex(b"tok-admin")
+    ))
+    .await;
+    let (_, _, kind, _) = w
+        .call(
+            "GET",
+            "/api/notifications",
+            &[("authorization", "Bearer tok-admin")],
+        )
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (_, _, kind, _) = w
+        .call(
+            "GET",
+            "/api/notifications",
+            &[("authorization", "Bearer tok-nodef")],
+        )
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let hosted = World::new(pool.clone(), &[("ARTIFACTS_HOST", "artifacts.example")]);
+    assert_eq!(
+        hosted.call("GET", "/api/notifications", &alice).await.2,
+        Some(RouteKind::Proxied)
+    );
+
+    // CORS: listed origin echoed with credentials, others get nothing.
+    let (_, _, _, h) = w
+        .call(
+            "GET",
+            "/api/notifications",
+            &[alice[0], ("origin", "http://localhost:3001")],
+        )
+        .await;
+    assert_eq!(h["access-control-allow-origin"], "http://localhost:3001");
+    assert_eq!(h["access-control-allow-credentials"], "true");
+    let (_, _, _, h) = w
+        .call(
+            "GET",
+            "/api/notifications",
+            &[alice[0], ("origin", "http://evil.example")],
+        )
+        .await;
+    assert!(h.get("access-control-allow-origin").is_none());
+
+    // Per-user quota: headers on every call, 429 past the limit; anonymous skips it.
+    w.exec("DELETE FROM kv_store WHERE key LIKE 'ratecount:%'")
+        .await;
+    w.exec(&format!(
+        "INSERT INTO user_quotas (user_id, max_api_calls_per_minute) VALUES ('{BOB}', 2)"
+    ))
+    .await;
+    let bob = [("authorization", "Bearer tok-bob")];
+    let (s, _, _, h) = w.call("GET", "/api/notifications", &bob).await;
+    assert_eq!(
+        (s, &h["x-ratelimit-limit"], &h["x-ratelimit-remaining"]),
+        (StatusCode::OK, &"2".parse().unwrap(), &"1".parse().unwrap())
+    );
+    w.call("GET", "/api/notifications", &bob).await;
+    let (s, b, _, h) = w.call("POST", "/api/notifications/read-all", &bob).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(b["quota"], json!({"kind": "apiCallsPerMinute", "max": 2}));
+    assert!(h.contains_key("retry-after"));
+    let row = w.audit("/api/notifications/read-all", 429).await;
+    assert_eq!(row["user"].as_str(), Some(BOB));
+
+    // Baseline per-IP limit (API_RATE_LIMIT_PER_MINUTE).
+    w.exec("DELETE FROM kv_store WHERE key LIKE 'ratecount:%'")
+        .await;
+    let tight = World::new(pool.clone(), &[("API_RATE_LIMIT_PER_MINUTE", "1")]);
+    assert_eq!(
+        tight.call("GET", "/api/notifications", &[]).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (s, b, ..) = tight.call("GET", "/api/notifications", &[]).await;
+    assert_eq!(
+        (s, &b["error"]),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            &json!("Too many requests. Please try again later.")
+        )
+    );
+
+    // Audit shadow off: no row for a write.
+    w.exec("INSERT INTO settings (key, value, value_type, category) VALUES ('multiuser.auditShadow', 'false', 'boolean', 'multiuser')").await;
+    w.exec("DELETE FROM kv_store WHERE key LIKE 'ratecount:%'")
+        .await;
+    let before = w
+        .scalar("SELECT count(*)::text FROM audit_log WHERE action = 'api_request'")
+        .await;
+    w.call("POST", "/api/notifications/read-all", &alice).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM audit_log WHERE action = 'api_request'")
+            .await,
+        before
+    );
+}
