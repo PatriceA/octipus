@@ -2496,3 +2496,56 @@ dyadic fractions) against Node `String(x)` gives 0 mismatches. Unit test
 | conformance/ | `npm test`, `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | |
 
 No test containers remain.
+
+#### Item 2c-1b QA re-verification of 3b049ea6
+
+Added three deterministic regressions for the shortest-digit tie fix:
+
+- `js::tests::numeric_json_matches_node_for_seeded_bits_and_boundaries`
+  compares 200,345 IEEE-754 bit patterns with Node `JSON.stringify`, using
+  a fixed xorshift seed, dyadic fractions, signed zero, non-finite values,
+  subnormals, maximum finite values, and neighbours of decimal notation and
+  safe-integer boundaries. Bit strings give Node exactly the same doubles.
+- `numeric_argument_ties_reach_http_peer_as_javascript_bytes` captures a real
+  OpenAI-compatible HTTP request and asserts exact embedded argument bytes.
+- `collected_numeric_arguments_resend_without_rounding_or_order_drift`
+  splits a decimal token across stream chunks, collects the call, and checks
+  that its next request retains JavaScript number and property-order semantics.
+
+Both provider regressions include three halfway values, negative zero,
+`1e-7`/`1e-6`, `1e20`/`1e21`, the smallest subnormal, a rounded unsafe
+integer, and index-like keys. Existing error-path, reasoning, providerRaw,
+leak-recovery and cache-retention tests remain green.
+
+Mutation check: temporarily replaced only the ryu digit source with the old
+Rust `{:e}` formatter, then restored it before final verification. The numeric
+oracle failed at bits `3fc561a000000000` (`0.16704177856445313` versus Node's
+`0.16704177856445312`), and both provider regressions failed on the expected
+three argument values. No production behaviour changed in this QA stage.
+
+| cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust/ | `cargo test --workspace` (baseline) | 0 | existing suite green before adding tests |
+| rust/ | `cargo test -p octipus-models -- --nocapture` | 0 | 70 passed, 0 failed, 2 ignored; 200,345 numeric comparisons match; all 81 Node peer scenarios pass |
+| rust/ | `cargo test -p octipus-models numeric -- --nocapture` (old formatter mutation) | 101 | numeric oracle fails; 1 passed, 1 failed |
+| rust/ | `cargo test -p octipus-models --test fidelity_edges numeric -- --nocapture` (old formatter mutation) | 101 | 0 passed, 2 failed |
+| rust/ | `cargo fmt --check` | 0 | empty output |
+| rust/ | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | no lint diagnostics |
+| rust/ | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| rust/ | `cargo test -p octipus-models --test fidelity_edges benchmark_fragmented_reasoning -- --ignored --nocapture` | 0 | 1 passed; 10,000 fragments in 13.493762 ms (informational, no timing assertion) |
+| rust/ | `cargo test --workspace` (final, fixed formatter restored) | 0 | 347 passed, 0 failed, 4 ignored |
+| conformance/ | `npm test` | 0 | tests 160; pass 160; fail 0 |
+| conformance/ | `npm run lint` | 0 | 39 files checked; no fixes |
+| conformance/ | `npm run typecheck` | 0 | no type diagnostics |
+| conformance/ | `npm run coverage` | 0 | HTTP 112/796, WS client 4/26, WS server 6/24, MCP 88/88; notifications native-group gate passes |
+
+Coverage above measures contract operations, not Rust line coverage (not
+measured in this stage). npm emitted its existing warning: `Unknown env config
+"store-dir". This will stop working in the next major version of npm.` The
+conformance tests also intentionally log error cases; the runner reports zero
+failures. No new implementation issue found. Known issues 13/14 deviations,
+2c-1c and 2c-2 deferred scope, and the proxy table remain unchanged. No route
+group became native. No push or GitHub action performed; Node reference files
+unchanged. Both `docker ps -a --filter label=octipus-rust-test=1 --format
+"{{.Names}}"` and the corresponding `name=octipus-rust-db-test-` check exited 0
+with empty stdout after the final suite.

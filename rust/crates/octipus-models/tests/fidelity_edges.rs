@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use octipus_models::{
-    ChunkStream, Dialect, FailoverReason, Message, Provider, Request, StreamChunk, ToolCallDelta,
-    collect,
+    ChunkStream, Dialect, FailoverReason, Message, Provider, Request, Role, StreamChunk, ToolCall,
+    ToolCallDelta, collect,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -279,4 +279,81 @@ async fn benchmark_fragmented_reasoning() {
     let result = collect(&mut stream, &request("m"), |_| {}).await.unwrap();
     assert_eq!(result.reasoning_content.unwrap(), "思考".repeat(10_000));
     eprintln!("collect 10000 reasoning fragments: {:?}", start.elapsed());
+}
+
+// Expected bytes use JavaScript JSON.stringify, including even-digit ties,
+// signed zero, scientific-notation thresholds and integer-index key order.
+const NUMERIC_ARGUMENTS: &str = r#"{"tail":0.167041778564453125,"10":12.3944854736328125,"2":[0.75852203369140625,-0.0,1e-7,1e-6,1e20,1e21,5e-324],"01":9007199254740993}"#;
+const JS_ARGUMENTS: &str = r#"{"2":[0.7585220336914062,0,1e-7,0.000001,100000000000000000000,1e+21,5e-324],"10":12.394485473632812,"tail":0.16704177856445312,"01":9007199254740992}"#;
+
+fn with_numeric_call(arguments: Value) -> Request {
+    let mut assistant = Message::user("");
+    assistant.role = Role::Assistant;
+    assistant.tool_calls.push(ToolCall {
+        id: "call_numeric".into(),
+        name: "calculate".into(),
+        arguments,
+    });
+    let mut tool = Message::user("done");
+    tool.role = Role::Tool;
+    tool.tool_call_id = Some("call_numeric".into());
+    let mut req = request("qa-numeric-model");
+    req.messages.extend([assistant, tool]);
+    req
+}
+
+#[tokio::test]
+async fn numeric_argument_ties_reach_http_peer_as_javascript_bytes() {
+    const OK: &str = r#"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#;
+    let (url, task) = scripted_peer(vec![(200, OK)]).await;
+    let provider = Provider::new("openai", Dialect::OpenAi, &url, None).unwrap();
+    let req = with_numeric_call(serde_json::from_str(NUMERIC_ARGUMENTS).unwrap());
+    assert_eq!(provider.complete(&req).await.unwrap().content, "ok");
+    let bodies = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        bodies[0]["messages"][1]["tool_calls"][0]["function"]["arguments"],
+        JS_ARGUMENTS
+    );
+}
+
+#[tokio::test]
+async fn collected_numeric_arguments_resend_without_rounding_or_order_drift() {
+    // Split inside a decimal token: collect must parse only after reassembly.
+    let split = NUMERIC_ARGUMENTS.find("8125").unwrap() + 2;
+    let mut stream = ChunkStream::replay(
+        "openai",
+        vec![
+            StreamChunk {
+                tool_call_delta: Some(ToolCallDelta {
+                    id: "call_numeric".into(),
+                    name: Some("calculate".into()),
+                    arguments: Some(NUMERIC_ARGUMENTS[..split].into()),
+                }),
+                ..StreamChunk::default()
+            },
+            StreamChunk {
+                tool_call_delta: Some(ToolCallDelta {
+                    id: "call_numeric".into(),
+                    name: None,
+                    arguments: Some(NUMERIC_ARGUMENTS[split..].into()),
+                }),
+                ..StreamChunk::default()
+            },
+        ],
+    );
+    let completion = collect(&mut stream, &request("m"), |_| {}).await.unwrap();
+    assert_eq!(completion.tool_calls.len(), 1);
+    let arguments = completion.tool_calls[0].arguments.clone();
+    assert_eq!(arguments["01"].as_u64(), Some(9_007_199_254_740_992));
+    let provider = Provider::new("openai", Dialect::OpenAi, "http://127.0.0.1", None).unwrap();
+    let prepared = provider
+        .prepare(&with_numeric_call(arguments), false)
+        .unwrap();
+    assert_eq!(
+        prepared.body["messages"][1]["tool_calls"][0]["function"]["arguments"],
+        JS_ARGUMENTS
+    );
 }

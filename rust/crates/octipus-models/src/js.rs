@@ -262,4 +262,80 @@ mod tests {
         assert_eq!(utf16_to_byte("a😀b", 3), 5);
         assert_eq!(utf16_to_byte("ab", 9), 2);
     }
+
+    /// Fixed seed, exact IEEE bits, independent Node oracle. Exercise both
+    /// shortest-digit ties and notation boundaries without decimal parsing
+    /// accidentally rounding the oracle's input before comparison.
+    #[test]
+    fn numeric_json_matches_node_for_seeded_bits_and_boundaries() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let mut bits = vec![0, 1, u64::MAX, f64::INFINITY.to_bits(), f64::NAN.to_bits()];
+        for value in [
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            1e-7,
+            1e-6,
+            1e20,
+            1e21,
+            9_007_199_254_740_992.0,
+            0.167_041_778_564_453_12,
+            12.394_485_473_632_812,
+            0.758_522_033_691_406_2,
+        ] {
+            for offset in -8_i64..=8 {
+                let raw = value.to_bits().checked_add_signed(offset).unwrap();
+                bits.extend([raw, raw | (1 << 63)]);
+            }
+        }
+        let mut seed = 0x9376_fd12_3456_789a_u64;
+        for i in 1..=100_000_u32 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            bits.push(seed);
+            // Dyadic fractions densely cover shortest-digit halfway cases.
+            bits.push((f64::from(i) / 524_288.0).to_bits());
+        }
+        let input =
+            serde_json::to_vec(&bits.iter().map(|b| format!("{b:016x}")).collect::<Vec<_>>())
+                .unwrap();
+        let mut child = Command::new("node")
+            .args([
+                "--input-type=module",
+                "-e",
+                r"
+                import { readFileSync } from 'node:fs';
+                const bits = JSON.parse(readFileSync(0, 'utf8'));
+                const out = bits.map(hex => {
+                    const b = Buffer.from(hex, 'hex');
+                    return JSON.stringify(b.readDoubleBE());
+                });
+                process.stdout.write(JSON.stringify(out));
+            ",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("Node required for numeric differential test");
+        child.stdin.take().unwrap().write_all(&input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(expected.len(), bits.len());
+        for (raw, expected) in bits.iter().zip(expected) {
+            let value = f64::from_bits(*raw);
+            assert_eq!(stringify(&number(value)), expected, "bits {raw:016x}");
+        }
+        eprintln!(
+            "numeric JSON: {} exact-bit Node comparisons matched",
+            bits.len()
+        );
+    }
 }
