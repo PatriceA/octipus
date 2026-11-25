@@ -5,7 +5,7 @@
 
 use octipus_security::artifact_token::{self, ArtifactClaims, ArtifactTokenKey};
 use octipus_security::vault::{VaultKeyRow, VaultKeys};
-use octipus_security::{crypto, password, tokens};
+use octipus_security::{crypto, password, tokens, totp};
 use serde_json::{Value, json};
 
 const USER: &str = "00000000-0000-4000-8000-000000000001";
@@ -50,6 +50,21 @@ fn base64_vectors() -> Vec<Value> {
     .into_iter()
     .map(|value| json!({ "value": value, "bytes": crypto::node_base64_decode(value) }))
     .collect()
+}
+
+fn totp_artifacts(master: &str) -> Result<Value, octipus_security::SecurityError> {
+    let record = totp::TotpRecord::generate()?;
+    let key = totp::record_key(master.as_bytes());
+    let codes: Vec<Value> = [0, 29, 30, 59, 1_767_225_600, 20_000_000_000]
+        .into_iter()
+        .map(|epoch| json!({ "epoch": epoch, "code": totp::generate_code(&record.secret, epoch) }))
+        .collect();
+    Ok(json!({
+        "record": record,
+        "column": record.encrypt(&key)?,
+        "codes": codes,
+        "uri": totp::otpauth_url("Octipus QA", "qa+🔐@example.test", &record.secret),
+    }))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -151,6 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "apiShapes": api_shapes,
         "protocols": protocols,
         "base64": base64_vectors(),
+        "totp": totp_artifacts(&master)?,
     });
     println!("{out}");
     Ok(())

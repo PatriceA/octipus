@@ -636,3 +636,276 @@ fn saml_replay_and_config_refusals() {
         "ERROR_UNMATCH_CERTIFICATE_DECLARATION_IN_METADATA"
     );
 }
+
+#[test]
+fn totp_secret_length_boundaries_and_invalid_attempts_preserve_state() {
+    // All-zero base32 strings: 15, 16, 64 and 65 decoded bytes.
+    for (length, valid) in [(24, false), (26, true), (103, true), (104, false)] {
+        let secret = "A".repeat(length);
+        let code = totp::generate_code(&secret, 59);
+        assert_eq!(code.is_some(), valid, "base32 length {length}");
+        if let Some(code) = code {
+            assert!(totp::verify_code(&secret, &code, 59));
+            assert!(totp::verify_code(&secret.to_lowercase(), &code, 59));
+        } else {
+            assert!(!totp::verify_code(&secret, "000000", 59));
+        }
+    }
+    let (_, mut record, key) = totp_fixture();
+    let original = record.clone();
+    assert_eq!(record.verify("invalid", 59), TotpCheck::Invalid);
+    assert_eq!(record, original);
+    let backup = record.backup_codes[0].to_lowercase();
+    assert_eq!(record.verify(&backup, 59), TotpCheck::BackupCode);
+    let mut restored = TotpRecord::decrypt(&record.encrypt(&key).unwrap(), &key).unwrap();
+    assert_eq!(restored.verify(&backup, 59), TotpCheck::Invalid);
+    // A separate user's copy is unaffected by consumption in this record.
+    let mut isolated = original;
+    assert_eq!(isolated.verify(&backup, 59), TotpCheck::BackupCode);
+}
+
+#[test]
+fn totp_authenticated_but_malformed_records_are_rejected() {
+    let (f, record, key) = totp_fixture();
+    // Node destructures the first three fields; trailing fields are ignored.
+    let column = format!("{}:ignored", s(&f, &["outputs", "totpSecretColumn"]));
+    assert_eq!(TotpRecord::decrypt(&column, &key).unwrap(), record);
+    for plain in [
+        "not json",
+        "null",
+        "[]",
+        "{}",
+        r#"{"secret":7,"backupCodes":[]}"#,
+        r#"{"secret":"A","backupCodes":[null]}"#,
+    ] {
+        let encrypted = crypto::encrypt(plain, &key).unwrap();
+        let column = format!(
+            "{}:{}:{}",
+            encrypted.iv, encrypted.auth_tag, encrypted.ciphertext
+        );
+        assert!(matches!(
+            TotpRecord::decrypt(&column, &key),
+            Err(SecurityError::Invalid("invalid TOTP record"))
+        ));
+    }
+}
+
+// Re-sign modified authenticator bytes with the public contract's test seed.
+// No clock, authenticator, database or shared mutable state is involved.
+fn signed_auth_data(f: &Value, auth: &[u8]) -> Value {
+    let seed_hex = s(f, &["inputs", "privateKeySeedHex"]);
+    let seed: Vec<u8> = (0..32)
+        .map(|i| u8::from_str_radix(&seed_hex[2 * i..2 * i + 2], 16).unwrap())
+        .collect();
+    let pair = Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
+    let mut response = f["outputs"]["authenticationResponse"].clone();
+    let client = URL_SAFE_NO_PAD
+        .decode(s(&response, &["response", "clientDataJSON"]))
+        .unwrap();
+    let mut signed = auth.to_vec();
+    signed.extend(Sha256::digest(client));
+    response["response"]["authenticatorData"] = json!(URL_SAFE_NO_PAD.encode(auth));
+    response["response"]["signature"] = json!(URL_SAFE_NO_PAD.encode(pair.sign(&signed)));
+    response
+}
+
+#[test]
+fn passkey_counter_zero_and_u32_max_have_node_semantics() {
+    let (f, mut credential) = passkey_fixture();
+    let mut auth = URL_SAFE_NO_PAD
+        .decode(s(
+            &f,
+            &[
+                "outputs",
+                "authenticationResponse",
+                "response",
+                "authenticatorData",
+            ],
+        ))
+        .unwrap();
+    auth[33..37].copy_from_slice(&0u32.to_be_bytes());
+    let zero = signed_auth_data(&f, &auth);
+    // Authenticators without counters can return zero repeatedly.
+    for _ in 0..2 {
+        assert!(
+            passkey::verify_authentication(&zero, &expected(&f), &credential)
+                .unwrap()
+                .verified
+        );
+    }
+    credential.counter = 1;
+    assert!(passkey::verify_authentication(&zero, &expected(&f), &credential).is_err());
+    auth[33..37].copy_from_slice(&u32::MAX.to_be_bytes());
+    let maximum = signed_auth_data(&f, &auth);
+    credential.counter = u64::from(u32::MAX) - 1;
+    let result = passkey::verify_authentication(&maximum, &expected(&f), &credential).unwrap();
+    assert!(result.verified);
+    assert_eq!(result.info.new_counter, u32::MAX);
+    credential.counter = u64::from(u32::MAX);
+    assert!(passkey::verify_authentication(&maximum, &expected(&f), &credential).is_err());
+}
+
+#[test]
+fn passkey_signed_presence_backup_and_extension_flags_are_checked() {
+    let (f, credential) = passkey_fixture();
+    let original = URL_SAFE_NO_PAD
+        .decode(s(
+            &f,
+            &[
+                "outputs",
+                "authenticationResponse",
+                "response",
+                "authenticatorData",
+            ],
+        ))
+        .unwrap();
+    for (flags, device, backed_up) in [
+        (0x05, "singleDevice", false),
+        (0x0d, "multiDevice", false),
+        (0x1d, "multiDevice", true),
+    ] {
+        let mut auth = original.clone();
+        auth[32] = flags;
+        let result = passkey::verify_authentication(
+            &signed_auth_data(&f, &auth),
+            &expected(&f),
+            &credential,
+        )
+        .unwrap();
+        assert!(result.verified);
+        assert_eq!(
+            (
+                result.info.credential_device_type,
+                result.info.credential_backed_up
+            ),
+            (device, backed_up)
+        );
+    }
+    for (flags, message) in [
+        (0x04, "User not present during authentication"),
+        (
+            0x15,
+            "Single-device credential indicated that it was backed up, which should be impossible.",
+        ),
+    ] {
+        let mut auth = original.clone();
+        auth[32] = flags;
+        assert_eq!(
+            passkey::verify_authentication(
+                &signed_auth_data(&f, &auth),
+                &expected(&f),
+                &credential
+            )
+            .unwrap_err()
+            .0,
+            message
+        );
+    }
+    let mut auth = original;
+    auth[32] |= 0x80; // ED: exactly one CBOR extension item follows.
+    auth.push(0xa0); // Empty extension map.
+    assert!(
+        passkey::verify_authentication(&signed_auth_data(&f, &auth), &expected(&f), &credential)
+            .unwrap()
+            .verified
+    );
+    auth.push(0);
+    assert_eq!(
+        passkey::verify_authentication(&signed_auth_data(&f, &auth), &expected(&f), &credential)
+            .unwrap_err()
+            .0,
+        "Leftover bytes detected while parsing authenticator data"
+    );
+}
+
+#[test]
+fn passkey_all_fixed_header_truncations_and_missing_extensions_fail() {
+    let (f, credential) = passkey_fixture();
+    let original = URL_SAFE_NO_PAD
+        .decode(s(
+            &f,
+            &[
+                "outputs",
+                "authenticationResponse",
+                "response",
+                "authenticatorData",
+            ],
+        ))
+        .unwrap();
+    for length in 0..37 {
+        assert!(
+            passkey::verify_authentication(
+                &signed_auth_data(&f, &original[..length]),
+                &expected(&f),
+                &credential
+            )
+            .is_err(),
+            "length {length}"
+        );
+    }
+    for flags in [0x45, 0x85, 0xc5] {
+        let mut auth = original.clone();
+        auth[32] = flags;
+        assert!(
+            passkey::verify_authentication(
+                &signed_auth_data(&f, &auth),
+                &expected(&f),
+                &credential
+            )
+            .is_err(),
+            "flags {flags}"
+        );
+    }
+}
+
+#[test]
+fn auth_verification_benchmark_without_timing_assertions() {
+    let (tf, record, _) = totp_fixture();
+    let (pf, credential) = passkey_fixture();
+    let (sf, sp, idp, _) = saml_setup();
+    let now = ms(s(&sf, &["inputs", "validAt"]));
+    let start = std::time::Instant::now();
+    for _ in 0..100 {
+        assert!(totp::verify_code(
+            &record.secret,
+            s(&tf, &["outputs", "codesAtEpoch", "59"]),
+            59
+        ));
+    }
+    eprintln!(
+        "TOTP: 100 verifications {:?} (observational)",
+        start.elapsed()
+    );
+    let start = std::time::Instant::now();
+    for _ in 0..100 {
+        assert!(
+            passkey::verify_authentication(
+                &pf["outputs"]["authenticationResponse"],
+                &expected(&pf),
+                &credential
+            )
+            .unwrap()
+            .verified
+        );
+    }
+    eprintln!(
+        "passkey: 100 verifications {:?} (observational)",
+        start.elapsed()
+    );
+    let start = std::time::Instant::now();
+    for _ in 0..10 {
+        assert!(
+            saml::parse_login_response(
+                Some(s(&sf, &["cases", "ok-assertion-signed", "samlResponse"])),
+                &sp,
+                &idp,
+                now
+            )
+            .is_ok()
+        );
+    }
+    eprintln!(
+        "SAML: 10 verifications {:?} (observational)",
+        start.elapsed()
+    );
+}

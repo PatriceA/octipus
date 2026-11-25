@@ -33,6 +33,12 @@ interface Artifacts {
   apiShapes: Array<{ value: string; valid: boolean }>;
   protocols: Array<{ value: string; https: boolean }>;
   base64: Array<{ value: string; bytes: number[] }>;
+  totp: {
+    record: { secret: string; backupCodes: string[] };
+    column: string;
+    codes: Array<{ epoch: number; code: string }>;
+    uri: string;
+  };
 }
 
 // The child keeps the ambient environment (cargo, rustup); this process
@@ -188,5 +194,23 @@ describe('Rust security artifacts verify in Node', () => {
     for (const { value, bytes } of rust.base64) {
       assert.deepEqual(bytes, [...Buffer.from(value, 'base64')], JSON.stringify(value));
     }
+  });
+
+  it('decrypts a Rust TOTP record and checks its codes and enrollment URI in Node', async () => {
+    const { generateSync, generateURI, verify } = await import('otplib');
+    const { record, column, codes, uri } = rust.totp;
+    const key = crypto.deriveDek(Buffer.from(CONTRACT_ENV.MASTER_KEY), 'totp', 'global');
+    const [iv, authTag, ciphertext] = column.split(':');
+    assert.deepEqual(JSON.parse(crypto.decrypt({ iv, authTag, ciphertext }, key)), record);
+    assert.equal(record.backupCodes.length, 10);
+    for (const code of record.backupCodes) assert.match(code, /^[A-Z0-9]{8}$/);
+    for (const { epoch, code } of codes) {
+      assert.equal(code, generateSync({ secret: record.secret, epoch }));
+      assert.equal((await verify({ token: code, secret: record.secret, epoch, epochTolerance: 30 })).valid, true);
+    }
+    assert.equal(uri, generateURI({ issuer: 'Octipus QA', label: 'qa+🔐@example.test', secret: record.secret }));
+    const tag = Buffer.from(authTag, 'base64');
+    tag[0] ^= 1;
+    assert.throws(() => crypto.decrypt({ iv, authTag: tag.toString('base64'), ciphertext }, key));
   });
 });

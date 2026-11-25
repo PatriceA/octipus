@@ -1698,3 +1698,32 @@ Deviations (open):
   in samlify.
 - Not in this item (added to the plan): passkey registration and option
   builders (2a-2b), SAML SP metadata and AuthnRequest redirect (2a-2c).
+
+## Item 2a-2 QA handoff — 2026-11-25
+
+Independent QA of `9da7c4e4` adds six Rust tests for TOTP record and secret
+boundaries, isolated/persisted backup-code consumption, signed passkey
+counter/flag boundaries and truncated authenticator data, plus observational
+TOTP/passkey/SAML benchmarks. A new conformance test decrypts Rust-generated
+TOTP records and checks their codes and Unicode enrollment URI in Node.
+No production implementation changes were required.
+
+Final Rust gates all exit 0: fmt, Clippy (all targets/features, warnings
+denied), workspace tests (209 passed, 1 ignored; auth_fixtures 17 passed),
+deny. Contract check/test exit 0 (21 tests; 22 hashes stable across two
+captures). Conformance test/lint/typecheck/coverage exit 0 (top-level 157
+passing tests; security child 14 passing tests). Initial new-test typecheck
+and exporter Clippy failures were fixed before final gates. Detailed commands,
+failure messages, benchmarks and limits: `docs/plans/rust-security-auth-qa.md`.
+
+Operation coverage unchanged: HTTP 111/796, WS 4/26 + 6/24, MCP 88/88.
+No instrumented line/branch coverage collected. Proxy table unchanged; no
+native route groups. No full-stack E2E or backend comparison performed for
+this primitives-only item. All 25 Node SAML fixture verdicts match; the
+implementation handoff's untested/unsupported parity deviations remain open.
+Passkey registration/options and SAML SP request generation remain separate
+items. Rust-to-Node TOTP record/code/URI compatibility is now checked.
+
+`src/`, `mcp-server/`, `web/` and contract fixtures unchanged. No push or
+GitHub action. Both Rust test label and database-container name checks return
+empty stdout; no test containers remain and no arena container was touched.
