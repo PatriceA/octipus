@@ -1458,3 +1458,209 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
     let (_, _, kind, _) = w.call("GET", "/api/settings/category/agent", &admin).await;
     assert_eq!(kind, None);
 }
+
+#[tokio::test]
+async fn settings_notifications_obey_utf8_spill_boundary_and_read_your_write() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    w.session("settings-boundary-admin", ADMIN, 3_600_000, 0)
+        .await;
+    let admin = [("authorization", "Bearer settings-boundary-admin")];
+    let started = Instant::now();
+
+    for target in [6999, 7000, 7001] {
+        let (_, body, kind) = w
+            .call_json(
+                "PUT",
+                "/api/settings/voice.profiles",
+                &admin,
+                &json!({"value": []}),
+            )
+            .await;
+        assert_eq!((body["success"].clone(), kind), (json!(true), None));
+        let mut wire = sqlx::postgres::PgListener::connect_with(&pool)
+            .await
+            .unwrap();
+        wire.listen("settings_changed_1ufqc0t").await.unwrap();
+        let mut consumer = octipus_db::pubsub::Subscriber::connect(&pool)
+            .await
+            .unwrap();
+        consumer.subscribe("settings:changed").await.unwrap();
+        let overhead = octipus_models::js::stringify(&json!({
+            "key": "voice.profiles", "value": [""], "oldValue": [], "updatedBy": ADMIN
+        }))
+        .len();
+        // Multibyte data distinguishes UTF-8 bytes from character/UTF-16 counts.
+        let remaining = target - overhead;
+        let text = format!("{}{}", "é".repeat(remaining / 2), "x".repeat(remaining % 2));
+        let value = json!([text]);
+        let expected = json!({
+            "key": "voice.profiles", "value": value, "oldValue": [], "updatedBy": ADMIN
+        });
+        let serialized = octipus_models::js::stringify(&expected);
+        assert_eq!(serialized.len(), target);
+        let (status, body, kind) = w
+            .call_json(
+                "PUT",
+                "/api/settings/voice.profiles",
+                &admin,
+                &json!({"value": value}),
+            )
+            .await;
+        assert_eq!(
+            (status, body["success"].clone(), kind),
+            (StatusCode::OK, json!(true), None)
+        );
+        let note = tokio::time::timeout(Duration::from_secs(5), wire.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(note.channel(), "settings_changed_1ufqc0t");
+        let payload: Value = serde_json::from_str(note.payload()).unwrap();
+        if target <= 7000 {
+            assert_eq!(payload, expected);
+            assert_eq!(note.payload(), serialized);
+        } else {
+            let key = payload["__spill"].as_str().unwrap();
+            assert!(key.starts_with("pubsub:spill:settings:changed:"));
+            let row: (String, bool) = sqlx::query_as(
+                "SELECT value, expires_at > now() + interval '290 seconds' AND expires_at <= now() + interval '300 seconds' FROM kv_store WHERE key = $1",
+            )
+            .bind(key).fetch_one(&pool).await.unwrap();
+            assert_eq!(row, (serialized, true));
+        }
+        let (_, message) = tokio::time::timeout(Duration::from_secs(5), consumer.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(message, expected);
+        let (_, read, kind, _) = w.call("GET", "/api/settings/voice.profiles", &admin).await;
+        assert_eq!((read["value"].clone(), kind), (value.clone(), None));
+        assert_eq!(
+            w.scalar("SELECT value FROM settings WHERE key = 'voice.profiles'")
+                .await,
+            Some(octipus_models::js::stringify(&value))
+        );
+        assert_eq!(
+            w.scalar("SELECT value FROM kv_store WHERE key = 'settings:voice.profiles'")
+                .await,
+            Some(octipus_models::js::stringify(&value))
+        );
+    }
+    eprintln!(
+        "settings spill boundary flow (6 writes, 3 reads): {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn settings_rejections_and_delegated_batches_leave_no_partial_writes() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    w.session("settings-refusal-admin", ADMIN, 3_600_000, 0)
+        .await;
+    w.session("settings-refusal-alice", ALICE, 3_600_000, 0)
+        .await;
+    let admin = [("authorization", "Bearer settings-refusal-admin")];
+    let alice = [("authorization", "Bearer settings-refusal-alice")];
+    let (_, body, _) = w
+        .call_json(
+            "PUT",
+            "/api/settings/logging.level",
+            &admin,
+            &json!({"value": "warn"}),
+        )
+        .await;
+    assert_eq!(body["success"], json!(true));
+    let before = settings_rows(&pool).await;
+    let audits = w
+        .scalar("SELECT count(*)::text FROM audit_log WHERE action = 'settings_changed'")
+        .await;
+
+    for (headers, uri, body, delegated) in [
+        (
+            &admin,
+            "/api/settings/logging.level",
+            json!({"value": "invalid"}),
+            false,
+        ),
+        (
+            &admin,
+            "/api/settings/sessions.retentionDays",
+            json!({"value": 2.5}),
+            false,
+        ),
+        (
+            &admin,
+            "/api/settings/batch",
+            json!({"settings": {"no.key": 1, "logging.level": "invalid"}}),
+            false,
+        ),
+        (
+            &alice,
+            "/api/settings/batch",
+            json!({"settings": {"logging.level": "error"}}),
+            false,
+        ),
+        (
+            &admin,
+            "/api/settings/batch",
+            json!({"settings": {}}),
+            false,
+        ),
+        (
+            &admin,
+            "/api/settings/batch",
+            json!({"settings": {"logging.level": "error", "n8n.url": "http://example.invalid"}}),
+            true,
+        ),
+        (
+            &admin,
+            "/api/settings/batch",
+            json!({"settings": {"logging.level": "error", "litellm.apiKey": "test-only"}}),
+            true,
+        ),
+    ] {
+        let (status, result, kind) = w.call_json("PUT", uri, headers, &body).await;
+        if delegated {
+            assert_eq!(
+                (status, kind),
+                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+            );
+        } else {
+            assert_eq!((status, kind), (StatusCode::OK, None), "{result}");
+            assert!(
+                result.get("error").is_some() || result["updated"] == json!([]),
+                "{result}"
+            );
+        }
+        let after = settings_rows(&pool).await;
+        assert_eq!(after, before, "{uri}: {body}");
+        assert_eq!(
+            w.scalar("SELECT value FROM kv_store WHERE key = 'settings:logging.level'")
+                .await,
+            Some("warn".into())
+        );
+        assert_eq!(
+            w.scalar("SELECT count(*)::text FROM audit_log WHERE action = 'settings_changed'")
+                .await,
+            audits
+        );
+        assert_eq!(
+            w.scalar(
+                "SELECT count(*)::text FROM kv_store WHERE key = 'settings:sessions.retentionDays'"
+            )
+            .await,
+            Some("0".into())
+        );
+    }
+}
+
+async fn settings_rows(pool: &PgPool) -> Vec<(String, String, String)> {
+    sqlx::query_as("SELECT key, value, updated_at::text FROM settings ORDER BY key")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}

@@ -2984,3 +2984,19 @@ MCP 88/88. Container filters `label=octipus-rust-test=1` and
   answered by Node (vault reads are Node's until 2-g8).
 
 `src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.
+
+## Item #32 settings native — independent QA handoff (2026-11-25)
+
+Verified implementation `681c1621`; added two isolated PostgreSQL API regressions
+for UTF-8 NOTIFY spill boundaries and rejected/delegated batch side effects.
+Final Rust gates exit 0 (398 passed, 0 failed, 5 ignored); Node and Rust compares
+each exit 0 twice with zero diff. Settings contract coverage 21/21; native groups
+notifications + settings. Exact commands, initial test-only clippy failure and
+its fix, benchmark, coverage limits and cleanup evidence:
+[qa-settings-native.md](qa-settings-native.md).
+
+Proxy delta in QA: none. Nine core settings operations remain native subject to
+the existing handovers; twelve host-bound operations remain proxied. All six
+implementation deviations listed above remain open and unchanged. No baseline
+re-recording, production-code changes, pushes or GitHub actions. Reference
+`src/`, `mcp-server/` and `web/` unchanged.
