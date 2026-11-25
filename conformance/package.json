@@ -5,6 +5,7 @@
   "description": "Black-box differential conformance harness: Node baseline vs. Rust port",
   "scripts": {
     "test": "tsx --tsconfig ../tsconfig.json --test test/*.test.ts",
+    "test:mcp-server": "node --test mcp-server/*.test.mjs",
     "record": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/run.ts record",
     "baseline": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/run.ts baseline",
     "compare": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/run.ts compare",
@@ -15,6 +16,7 @@
     "lint": "biome lint --error-on-warnings ."
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^25.9.1",
     "openai": "^7.62.0",
     "tsx": "^4.23.15"

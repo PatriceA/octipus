@@ -1,0 +1,82 @@
+// Black-box cases of mcp-server/test/auth.test.mjs and retry-key.test.mjs
+// (those import Node internals; their unit cases are mirrored as Rust tests
+// in rust/crates/octipus-mcp). Run against Node or Rust (entry.mjs).
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { listen, serverCommand } from './entry.mjs';
+
+async function connect(t, url, env) {
+  const client = new Client({ name: 'backend-client', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({ ...serverCommand(), env: { OCTIPUS_URL: url, ...env }, stderr: 'pipe' }));
+  return client;
+}
+
+test('credential login uses login-mobile and retries one 401 with a fresh session', { timeout: 15000 }, async t => {
+  const calls = [];
+  let logins = 0;
+  let healthCalls = 0;
+  const url = await listen(t, async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push({ path: req.url, authorization: req.headers.authorization, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined });
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/auth/login-mobile') {
+      return res.end(JSON.stringify({ token: `session-${++logins}`, expiresAt: new Date(Date.now() + 120_000).toISOString() }));
+    }
+    if (req.url === '/api/health/detailed' && ++healthCalls === 1) {
+      res.statusCode = 401;
+      return res.end('expired');
+    }
+    res.end(JSON.stringify({ path: req.url }));
+  });
+  const client = await connect(t, url, { OCTIPUS_USER: 'alice', OCTIPUS_PASSWORD: 'secret' });
+  const result = await client.callTool({ name: 'octipus_health', arguments: {} });
+  assert.deepEqual(JSON.parse(result.content[0].text), { path: '/api/health/detailed' });
+  const login = calls.find(call => call.path === '/api/auth/login-mobile');
+  assert.deepEqual(login.body, { username: 'alice', password: 'secret', deviceName: 'Octipus MCP server' });
+  assert.deepEqual(calls.filter(call => call.path === '/api/health/detailed').map(call => call.authorization),
+    ['Bearer session-1', 'Bearer session-2']);
+});
+
+test('a failed login names the status, never the submitted credentials', { timeout: 15000 }, async t => {
+  const url = await listen(t, (_req, res) => {
+    res.statusCode = 401;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'bad password secret-value' }));
+  });
+  const client = await connect(t, url, { OCTIPUS_USER: 'alice', OCTIPUS_PASSWORD: 'secret-value' });
+  const result = await client.callTool({ name: 'octipus_health', arguments: {} });
+  assert.equal(result.isError, true);
+  assert.equal(result.content[0].text, 'Failed to get health: Login failed: 401');
+});
+
+test('creating tools send Idempotency-Key and name the key while the server is still working', { timeout: 15000 }, async t => {
+  const calls = [];
+  const url = await listen(t, (req, res) => {
+    calls.push({ path: req.url, key: req.headers['idempotency-key'] });
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/chat') {
+      res.statusCode = 409;
+      return res.end(JSON.stringify({ code: 'idempotency_in_progress', sessionId: 's9' }));
+    }
+    res.end(JSON.stringify(req.url === '/api/sessions' ? { id: 'sess' } : { id: 'agent', sessionId: 'sess', status: 'running' }));
+  });
+  const client = await connect(t, url, { OCTIPUS_API_KEY: 'k' });
+  const spawned = await client.callTool({ name: 'octipus_spawn_agent', arguments: { message: 'go', clientRequestId: 'k1' } });
+  assert.deepEqual(JSON.parse(spawned.content[0].text), {
+    agentId: 'agent', sessionId: 'sess', status: 'running',
+    message: 'Agent spawned. Use octipus_get_agent_events with agentId "agent" to monitor progress.',
+  });
+  const busy = await client.callTool({ name: 'octipus_chat', arguments: { message: 'hi', clientRequestId: 'k2' } });
+  assert.notEqual(busy.isError, true);
+  assert.match(busy.content[0].text, /still working on this request in session s9/);
+  assert.match(busy.content[0].text, /clientRequestId "k2"/);
+  assert.deepEqual(calls.filter(call => call.path !== '/api/modules'), [
+    { path: '/api/sessions', key: 'k1:session' },
+    { path: '/api/agents', key: 'k1' },
+    { path: '/api/chat', key: 'k2' },
+  ]);
+});

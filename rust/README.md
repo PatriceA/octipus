@@ -12,6 +12,7 @@ while `conformance/` proves parity against the recorded Node baseline.
 | `crates/octipus-core` | Configuration (same env names and `.env` rules as Node) and shared error types |
 | `crates/octipus-db` | Postgres pool and the migration runner over `src/db/migrations` |
 | `crates/octipus-api` | The HTTP front: native routes, strangler proxy to Node (HTTP + WebSocket), `web/dist` |
+| `crates/octipus-mcp` | Binary `octipus-mcp`, the port of `mcp-server/`: stdio and HTTP+SSE transports, backend auth, module/capability gating, compact toolset, run-scoped agent bridge. Tool definitions come from `contract/mcp-tools.json` |
 | `bin/octipus` | The `octipus` binary: `octipus serve`, `octipus migrate` |
 
 ## Running

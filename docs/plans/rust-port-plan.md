@@ -1088,3 +1088,93 @@ test-only follow-up. Warm-cache behavior with a fake OAuth provider remains
 part of 4f-2. Coordinator must add the accounts-read holdback to item 2a,
 then close audit item 20a34fbe and proceed to 2d-1; this QA stage does not
 start that next item or change the visible plan.
+
+## Item 2d-1 handoff: octipus-mcp crate — 2026-11-25
+
+New crate `rust/crates/octipus-mcp` (binary `octipus-mcp`, version 0.7.0 as
+`mcp-server/package.json`) on rmcp 3.11. Same arguments and environment as
+`mcp-server/src/index.ts`: `--transport stdio|http`, `--port`, `--host`,
+`--toolset full|compact`, `OCTIPUS_URL`, `OCTIPUS_API_KEY` /
+`OCTIPUS_USER` + `OCTIPUS_PASSWORD`, `OCTIPUS_MCP_TOOLSET`, `MCP_HOST`,
+`MCP_API_KEY`, `CORS_ORIGINS`, `OCTIPUS_AGENT_URL` / `OCTIPUS_AGENT_KEY`.
+
+Ported semantics: backend auth (API key, credential login through
+`/api/auth/login-mobile` with one shared login, server-expiry refresh, one
+retry after 401 when the rejected token is still current), the backend
+client (25 s request timeout, `ApiError` text, `Idempotency-Key`), module and
+capability gating read from `/api/modules` at start and every minute with
+`notifications/tools/list_changed`, argument validation against each tool's
+input schema, the 30 s tool deadline, the compact toolset (search ranking,
+describe, call, recursion refusal), the legacy HTTP+SSE bridge (origin check,
+CORS, timing-safe key, 4 MB body limit, per-session server), the run-scoped
+agent bridge with its 15 s progress heartbeat, and the retry key. Tool
+definitions are read from `contract/mcp-tools.json` (embedded at build), so
+`tools/list` is the captured Node output. Handlers ported in this item: the
+health group (4), the media group (4) and the three creating tools that carry
+`clientRequestId` (`octipus_chat`, `octipus_spawn_agent`,
+`octipus_create_task`). The other 77 tools are listed and validated but
+answer with a tool error naming plan item 2d-2.
+
+`conformance/mcp-server/` holds a black-box copy of `mcp-server/test` that
+starts either the Node build or `MCP_SERVER_BIN`; `mcp-server/` is unchanged.
+
+| mcp-server/test | Original vs Node | Black-box copy (Node and Rust) | Rust unit mirror |
+|---|---|---|---|
+| `stdio.test.mjs` (6) | pass | copied unchanged except the entry | — |
+| `media.test.mjs` (2) | pass | copied unchanged except the entry | `base64_of` |
+| `compact.test.mjs` (5) | pass | 3 copied; `parseToolset` as process exit, `rankTools` as search order | `parse_toolset`, `rank_tools` |
+| `http.test.mjs` (2) | pass | run as `--transport http`; session end observed by the endpoint's 400, exit 0 on SIGTERM | — |
+| `auth.test.mjs` (11) | pass | login-mobile body, one 401 refresh, no credential echo | API key precedence, partial config, 401 retry, stop after one retry, shared login/refresh, API key not retried, no echo |
+| `retry-key.test.mjs` (3) | pass | `Idempotency-Key` per call, in-progress 409 notice | `retry_notice`, `retry_key`, idempotency keys, 409 body |
+| `tool-deadline.test.mjs` (2) | pass | — | `with_deadline` |
+| `skills.test.mjs` (1), `inline-ui.test.mjs` (1) | pass | — (skills and sessions tools are 2d-2) | — |
+| new `contract.test.mjs` (2) | — | `tools/list` = contract for full (all gates open) and compact | catalog load and schema check |
+
+Not covered for Rust yet: the `auth.test.mjs` case where the server-given
+expiry triggers a re-login (needs a clock; the arithmetic is the same as
+Node's) and the two internal tests of 2d-2 tools.
+
+### Results
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| mcp-server | `npm test` (original suite, Node) | 0 | 35 passed, 0 failed |
+| conformance | `npm run test:mcp-server` (Node) | 0 | 21 passed, 0 failed |
+| conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | 21 passed, 0 failed |
+| conformance | `npm test` | 0 | 153 passed, 0 failed |
+| conformance | `npm run lint` | 0 | 32 files checked, no fixes |
+| conformance | `npm run typecheck` | 0 | no diagnostics |
+| conformance | `npm run coverage` | 0 | HTTP 88/796; WS 4/26, 6/24; MCP 15/88; ratchet passed, `coverage.json` unchanged |
+| rust | `cargo fmt --check` | 0 | — |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | — |
+| rust | `cargo test` | 0 | octipus-mcp 19 passed; all crates 0 failed |
+| rust | `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+
+Manual probes over stdio, Node and Rust side by side, gave identical output
+for the handshake (`octipus` 0.7.0, `tools.listChanged`), a disabled tool,
+an unknown tool through `octipus_call_tool`, a connection failure
+(`Failed to get health: fetch failed`) and `octipus_search_tools`.
+
+### Deviations (open)
+
+1. `tools/list` order: Rust lists in contract (name) order, Node in
+   registration order. Same set and content.
+2. Rust tools carry no `execution: { taskSupport: "forbidden" }`; rmcp's
+   `Tool` has no such field. The contract does not record it.
+3. Argument validation: the message prefix is identical
+   (`MCP error -32602: Input validation error: Invalid arguments for tool X:`),
+   the detail is jsonschema's wording, not Zod's.
+4. A 2xx response that is not JSON reports
+   `Unexpected response, not valid JSON: …` instead of Node's SyntaxError text.
+5. `expiresAt` of a login must be ISO 8601 with `Z` or `±HH:MM` (what the
+   backend sends); `new Date()` accepts more formats.
+6. Protocol version `2024-10-07` is not offered (rmcp knows 2024-11-05 and
+   later); Node's SDK still accepted it.
+7. A float the backend sends as `1.0` is printed `1.0`; `JSON.stringify` printed `1`.
+8. `cargo deny`: RUSTSEC-2026-0543 (chrono unmaintained, no vulnerability)
+   ignored with reason, because chrono is a non-optional dependency of rmcp;
+   `MIT-0` (borrow-or-share via jsonschema) added to the allowed licenses.
+9. Not in this item: the other 77 tool handlers and the
+   `agent-bridge-client` shell fallback (`tools | call`), both plan item 2d-2.
+
+No containers were created. `src/`, `mcp-server/` and `web/` are unchanged.

@@ -22,6 +22,7 @@ Run from `conformance/` after `npm install` here and in the repository root
 | `npm run baseline` | Record the Node backend into `baseline/` (committed). |
 | `npm run record [-- dir]` | Record the target into `runs/<target>/` (or `dir`). |
 | `npm run compare [-- dir]` | Record the target into `runs/<target>/` (or use an existing `dir`) and diff it against `baseline/`. Exit 1 on any difference. |
+| `npm run test:mcp-server` | Black-box copy of `mcp-server/test` (stdio, HTTP+SSE, compact, media, gating, auth, retry key) plus `tools/list` = `contract/mcp-tools.json`. Runs the Node build (`mcp-server/dist`, build it first) or, with `MCP_SERVER_BIN=<path>`, that binary (`rust/target/debug/octipus-mcp`). |
 | `npm run coverage` | Coverage of `contract/*.json` by the baseline; writes `coverage.json`. |
 | `npm run fullstack [-- args]` | Full-stack web E2E: the `tests/web` specs without API stubs against a real backend (`BACKEND=node\|rust`); `-- --drift` writes `stub-drift.md`. See below. |
 | `npm run decisions` | Plan §6 layer 3: the model-free `eval/decisions/` sets against `BACKEND=node` (root `npm run eval:decisions -- --json`, must exit 0) or `BACKEND=rust` (throwaway Postgres migrated by `octipus migrate`); exit 1 unless every report equals `eval/results/decisions/<set>.baseline.json` byte for byte. See below. |
