@@ -154,3 +154,64 @@ unit, so real code points pass through. Added private-use/noncharacter oracle
 cases, a stdio tool-output test and private-use text in the HTTP+SSE session
 payloads. Old binary: 4 failures; fixed binary: Node and Rust each tests 53,
 pass 53, fail 0 (exit 0).
+
+## Carrier follow-up QA at 509c5044 — 2026-11-25
+
+Scope: malformed-login item `46f622d0`, branch `rust-port`. Baseline working
+tree was clean. Added four stdio oracle cases: marker-shaped text, other
+noncharacters, paired/escaped lone surrogates, and a low surrogate at the
+start of V8's ten-unit context window. Added an HTTP/SSE login-error oracle
+test covering seven inputs, rejection before backend dispatch, uncached
+failed login, continued tools/list service, and recovery with a valid login.
+Each test owns its loopback backend and MCP process. Rust unit test checks
+marker-shaped user text alongside a genuine diagnostic surrogate and verifies
+that transport rewriting is idempotent. No product behavior changed.
+
+Commands ran under the repository root in the directories below. Rust target
+selection used `MCP_SERVER_BIN=/home/patrice/Github Rep/octipus-rust/rust/target/debug/octipus-mcp`
+as a structured environment value, not shell text. Existing dependencies were
+sufficient; no dependency installation or alternate Node runtime was needed.
+
+| Directory | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust | `cargo build -p octipus-mcp` | 0 | `Finished dev profile` |
+| conformance | `npm run test:mcp-server` (Node baseline) | 0 | `tests 53`, `pass 53`, `fail 0` |
+| conformance | `npm run test:mcp-server` (Rust baseline) | 0 | `tests 53`, `pass 53`, `fail 0` |
+| conformance | `npm run test:mcp-server` (Node expanded, both runs) | 0 | `tests 58`, `pass 58`, `fail 0` |
+| conformance | `npm run test:mcp-server` (Rust first expanded run) | 1 | existing concurrent-session tools/list equality assertion failed; new login tests passed |
+| conformance | `node --test mcp-server/http.test.mjs` (Rust first focused run) | 0 | `tests 3`, `pass 3`, `fail 0` |
+| conformance | `npm run test:mcp-server` (Rust next run) | 0 | `tests 58`, `pass 58`, `fail 0` |
+| conformance | `node --test mcp-server/http.test.mjs` (Rust attempted repeat loop; stopped at first failure) | 1 | `tests 3`, `pass 2`, `fail 1`; tools/list equality, not login |
+| conformance | `npm run test:mcp-server` (Node/Rust final, after correcting context-start fixture) | 0 each | `tests 58`, `pass 58`, `fail 0` each |
+| rust | `cargo fmt --check` | 0 | no diagnostics |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | `Finished dev profile` |
+| rust | `cargo test` | 0 | 137 passed, 0 failed; includes 25 MCP tests and 20 PostgreSQL tests |
+| rust | `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| conformance | `npm test` | 0 | `tests 153`, `pass 153`, `fail 0` |
+| conformance | `npm run lint` | 0 | `Checked 32 files ... No fixes applied` |
+| conformance | `npm run typecheck` | 0 | no type errors |
+| conformance | `npm run coverage` | 0 | HTTP 88/796, WS 4/26 and 6/24, MCP 15/88; native groups none |
+| root | `git diff --check` | 0 | empty output |
+| root | `docker ps -a --filter label=octipus-rust-test=1 --format "{{.Names}}"` | 0 | empty output |
+
+Major follow-up: Rust HTTP initial tool visibility is intermittent across two
+concurrent sessions. Reproduce using the focused HTTP command above with the
+Rust target. Failure: `AssertionError [ERR_ASSERTION]: Expected values to be
+strictly deep-equal` at the existing `list1`/`list2` comparison. One list omits
+`octipus_describe_image`, `octipus_generate_image`, `octipus_index_file`,
+`octipus_read_knowledge`, `octipus_search_knowledge`, and
+`octipus_search_notes`. An initial-module-sync race is suspected from
+`server.rs`, not proven. Tracked separately as pipeline item
+`12b37498-0fe7-441c-8414-26c36e9bdb4d`; no unrelated product fix made here.
+Passing reruns do not erase this failure. Malformed-login wording matches
+Node for all tested inputs, but consistently green whole-MCP QA remains open.
+
+Final 32-call health benchmark: Node 36.61 ms, Rust 39.69 ms. Diagnostic only;
+no latency-parity conclusion. Contract coverage unchanged; instrumented
+line/branch coverage was not collected. Proxy registry unchanged: `/health`
+and `/metrics` native, no native contract route group. No full backend compare
+or web E2E rerun in this bounded item. npm warning remains:
+`Unknown env config "store-dir"`. PostgreSQL test containers cleaned themselves;
+no labeled containers remained. Earlier unnamed cargo-test failure did not
+reproduce in this stage's single full cargo run; cause remains unknown.
+No reference product files changed; no push or GitHub action performed.

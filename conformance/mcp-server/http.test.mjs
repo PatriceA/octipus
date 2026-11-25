@@ -46,6 +46,60 @@ async function eventually(check) {
   assert.ok(await check(), 'condition did not settle');
 }
 
+test('SSE login diagnostics match Node across Unicode boundaries and recover', { timeout: 15000 }, async t => {
+  let body;
+  let logins = 0;
+  const dispatched = [];
+  const backendUrl = await listen(t, (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/auth/login-mobile') {
+      logins++;
+      return res.end(body);
+    }
+    dispatched.push(req.url);
+    res.end(JSON.stringify({ path: req.url }));
+  });
+  const bridge = await startBridge(t, {
+    OCTIPUS_URL: backendUrl, OCTIPUS_USER: 'alice', OCTIPUS_PASSWORD: 'secret',
+    MCP_API_KEY: 'transport-test-token',
+  });
+  const client = new Client({ name: 'unicode-login', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new SSEClientTransport(new URL(`${bridge.baseUrl}/sse`), {
+    fetch: (url, options) => {
+      const headers = new Headers(options?.headers);
+      headers.set('Authorization', 'Bearer transport-test-token');
+      return fetch(url, { ...options, headers });
+    },
+  }));
+  for (const input of [
+    'not-json', '😀', 'A'.repeat(9) + '😀' + 'A'.repeat(12),
+    '\uFDD0' + '0123456789abcdefd800',
+    '\uFDD1\uFFFE\uFFFF\u{1FFFE}\u{10FFFE}',
+    '["😀\\ud800\\udfff" \uFDD0]',
+    '["' + 'a'.repeat(6) + '😀aaaaaaa",\uFDD0' + 'z'.repeat(20),
+  ]) {
+    let expected;
+    try { JSON.parse(input); } catch (error) { expected = error.message; }
+    assert.equal(typeof expected, 'string', 'oracle input must be invalid JSON');
+    body = input;
+    const before = logins;
+    const result = await client.callTool({ name: 'octipus_health', arguments: {} });
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, `Failed to get health: ${expected}`);
+    assert.ok(logins > before, 'failed authentication must not be cached');
+    assert.deepEqual(dispatched, [], 'invalid login must prevent backend dispatch');
+    assert.ok((await client.listTools()).tools.some(tool => tool.name === 'octipus_health'));
+  }
+  body = JSON.stringify({ token: 'recovered-session', expiresAt: '2099-01-01T00:00:00Z' });
+  const before = logins;
+  const result = await client.callTool({ name: 'octipus_health', arguments: {} });
+  assert.notEqual(result.isError, true);
+  assert.equal(logins, before + 1);
+  assert.deepEqual(JSON.parse(result.content[0].text), { path: '/api/health/detailed' });
+  assert.ok(dispatched.includes('/api/health/detailed'));
+});
+
 test('HTTP transport requires an explicit key', { timeout: 15000 }, async () => {
   const { command, args } = serverCommand(['--transport', 'http', '--port', String(await freePort())]);
   const child = spawn(command, args, { env: { PATH: process.env.PATH, MCP_API_KEY: ' ' }, stdio: ['ignore', 'ignore', 'pipe'] });

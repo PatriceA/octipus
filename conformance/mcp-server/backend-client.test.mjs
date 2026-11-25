@@ -133,6 +133,10 @@ test('login JSON errors match the running Node oracle and allow a later valid lo
     ['private-use astral token', '\u{10F800}'],
     ['private-use at context cut', 'A'.repeat(9) + '\u{10F800}' + 'A'.repeat(12)],
     ['noncharacter token', '\uFDD0x'],
+    ['marker-shaped token', '\uFDD0' + '0123456789abcdefd800'],
+    ['other noncharacters', '\uFDD1\uFFFE\uFFFF\u{1FFFE}\u{10FFFE}'],
+    ['paired and escaped lone surrogates', '["😀\\ud800\\udfff" \uFDD0]'],
+    ['low surrogate at context start', '["' + 'a'.repeat(6) + '😀aaaaaaa",\uFDD0' + 'z'.repeat(20)],
   ];
   let body;
   let logins = 0;

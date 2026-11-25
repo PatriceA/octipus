@@ -382,6 +382,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn surrogate_escape_writer_preserves_marker_shaped_user_text() {
+        // Exercise several carrier-like values beside a genuine diagnostic
+        // surrogate; real text must survive both one and repeated rewrites.
+        let diagnostic = parse_error("😀").expect("invalid JSON");
+        for suffix in ["", "d800", "0123456789abcdefd800", "ffffffffffffffffdfff"] {
+            let real = format!("\u{FDD0}{suffix}\u{FDD1}\u{FFFE}\u{FFFF}\u{10FFFE}");
+            let json = serde_json::to_string(&(real.clone(), &diagnostic)).expect("serialize");
+            let escaped = escape_lone_surrogates(&json);
+            assert!(escaped.contains(&real));
+            assert!(escaped.contains(r"\ud83d"));
+            assert_eq!(escape_lone_surrogates(&escaped), escaped);
+        }
+    }
+
     /// Expected texts captured from Node v26.13.0 `JSON.parse`.
     const CASES: &[(&str, &str)] = &[
         (
