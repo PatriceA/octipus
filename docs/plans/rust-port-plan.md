@@ -993,3 +993,37 @@ template/audit item; no new backend parity claim is made. No live database,
 reference code or upstream GitHub action was involved. D8's upstream merge
 tracking item still precedes 3d. Continue with 2d-1, not further implementation
 inside this QA item.
+
+### Consistency audit review fix (OAuth account changes)
+
+Review of `29a889fb` found the `auth` row marked NATIVE-SAFE although three
+OAuth operations publish Node's in-process `accountsChanged` event
+(`src/security/oauth.ts:240`), whose only consumer drops the warm calendar
+list cache (`src/core/calendar/calendars.ts:204`, 2-minute TTL). A Rust-native
+OAuth callback, set-default or disconnect would leave Node serving the old
+list, and after a default change it would read the old calendar ids with the
+new default account's token.
+
+The `auth` verdict is now split: sessions, login, API tokens, channel bindings
+and OAuth reads stay NATIVE-SAFE for 2a; `GET /auth/oauth/:provider/callback`,
+`POST /auth/oauth/:provider/accounts/default` and
+`POST /auth/oauth/:provider/disconnect` are MOVE-WITH-4f-2. §2.2 of the audit
+records the listener, its four publishers (including a refused token refresh,
+which deletes the account) and the rule that Rust must not delete a refused
+OAuth account itself before 4f-2. Phase 2 group verdicts are unchanged; vault
+deletes of `oauth_token` entries publish nothing in Node either.
+
+Regression: `conformance/test/consistency-audit.test.ts` derives the calendar
+subscriber, every `accountsChanged` publisher and every OAuth route calling a
+publisher from `src/`, and fails unless each is cited and the auth verdict
+holds those operations back with the calendar. It failed against the
+uncorrected audit (149 passed, 1 failed, exit 1) and passes with the fix. It is
+a static guard; a behavioural warm-cache scenario needs a fake OAuth provider
+and belongs to 4f-2's conformance scenarios.
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `npm test` (uncorrected audit, new test) | 1 | 149 passed, 1 failed (OAuth guard) |
+| conformance | `npm test` | 0 | 150 passed, 0 failed |
+| conformance | `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | native groups: none |
+| rust | `cargo fmt --check` | 0 | no Rust change in this commit |

@@ -47,3 +47,27 @@ test('Phase 2 split verdicts and scheduler decision remain explicit', () => {
   const plan = readFileSync(resolve(root, 'docs/plans/rust-port-plan.md'), 'utf8');
   assert.match(plan.split('## 8. Decisions')[1].split('## 9.')[0], /\*\*D8 Node background-workers switch: goes upstream\*\*/);
 });
+
+test('OAuth account changes that warm-invalidate the Node calendar cache keep their ops proxied until 4f-2', () => {
+  const source = (path: string) => readFileSync(resolve(root, 'src', path), 'utf8').split('\n');
+  const linesOf = (lines: string[], pattern: RegExp) => lines.flatMap((line, i) => (pattern.test(line) ? [i + 1] : []));
+  const auth = rows.find(([tag]) => tag === '`auth`');
+  assert.ok(auth);
+  const evidence = auth[7];
+  // The calendar keeps a per-process list and drops it only on this in-process event.
+  const calendar = source('core/calendar/calendars.ts');
+  const subscribers = linesOf(calendar, /onAccountsChanged\(/).filter((n) => !calendar[n - 1].includes('import'));
+  assert.deepEqual(subscribers.map((n) => `core/calendar/calendars.ts:${n}`).filter((ref) => !evidence.includes(ref)), []);
+  // Every publisher is cited, so a new one cannot slip in unaudited (the refused refresh is cited in §2.2).
+  const oauth = source('security/oauth.ts');
+  const publishers = linesOf(oauth, /^\s+(?:if \(.*\) )?accountsChanged\(/);
+  assert.ok(publishers.length >= 4);
+  for (const n of publishers) assert.ok(audit.includes(`:${n}`), `security/oauth.ts:${n} publishes accountsChanged but is not cited`);
+  // Every route reaching a publisher is cited, and the verdict holds those ops back with the calendar.
+  const routes = source('api/routes/oauth.ts');
+  const publishingRoutes = linesOf(routes, /\.(exchangeCode|setDefaultAccount|revokeToken)\(/);
+  assert.equal(publishingRoutes.length, 3);
+  for (const n of publishingRoutes) assert.match(evidence, new RegExp(`oauth\\.ts:(\\d+, :)*${n}\\b`), `oauth.ts:${n}`);
+  assert.match(auth[6], /OAuth callback, set-default and disconnect: MOVE-WITH-4f-2/);
+  assert.doesNotMatch(auth[6], /^NATIVE-SAFE/);
+});
