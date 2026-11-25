@@ -1818,3 +1818,85 @@ added), WS 4/26 and 6/24, MCP 88/88. Leftover containers:
   therefore an admin.
 
 `src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.
+
+## Item 2a-3 independent QA — 2026-11-25
+
+Tested implementation `6be1b8c9` on `rust-port`. Scope is this framework item
+only. Notifications supersedes the stale health-tag acceptance example per
+the item's QA audit: health's process-state operations stay with Node until
+6b. Decisions D1–D5 remain unchanged. No production code changed in QA.
+
+### Added tests
+
+- `rust/crates/octipus-api/tests/guard_edges.rs`: four pure guard tests for
+  protected HTTP methods, anonymous/member/admin principals, public preflight,
+  public form method and segment boundaries, all routed module prefixes,
+  enabled/unknown module names, malformed and unreserved percent escapes,
+  reserved escapes and Unicode.
+- `rust/crates/octipus-api/tests/pipeline_pg.rs`: three isolated Postgres
+  tests for bearer/cookie precedence, audit attribution of refused writes,
+  cross-tenant mark-read and denied-workspace read-all persistence, all three
+  Node hand-overs before quota increments, noncanonical-path precedence,
+  concurrent quota boundary (exactly two successes and two 429s), headers,
+  SQL-driven expiry and zero-quota disable. Includes an observational
+  20-request native inbox read benchmark with no host-speed threshold.
+  Container names now include a process-local atomic sequence, so parallel
+  tests have separate migrated databases and no shared mutable fixtures.
+
+### Verification
+
+Existing `cargo test` and conformance `npm test` ran before adding tests;
+both exited 0. Final gates after test changes:
+
+| Cwd | Exact command | Exit | Evidence |
+|---|---|---:|---|
+| rust | `cargo fmt --check` | 0 | no diff |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | finished dev profile |
+| rust | `cargo test` | 0 | 250 passed, 0 failed, 1 ignored; guard_edges 4/4, pipeline_pg 4/4 |
+| rust | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| conformance | `npm test` | 0 | 157 passed, 0 failed; security child 14 passed |
+| conformance | `npm run lint` | 0 | checked 37 files; no fixes |
+| conformance | `npm run typecheck` | 0 | tsc completed |
+| conformance | `npm run coverage` | 0 | notifications 3/3 operations; native-group ratchet passed |
+| conformance | `npm run compare` (Node, twice) | 0, 0 | 31/31 recordings match; No differences from the baseline |
+| conformance | `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0, 0 | 31/31 recordings match; No differences from the baseline |
+
+Both Rust comparisons report 27 native responses in
+`conformance/runs/front-route-kinds.txt`: 21×200, 4×401, 1×400, 1×422.
+No baseline re-recording. Coverage is contract-operation coverage, not Rust
+line coverage: HTTP 112/796 (14.1%), client WS 4/26 (15.4%), server WS
+6/24 (25.0%), MCP 88/88 (100%). No Rust line coverage was measured.
+
+Transient authored-test failures, corrected before final gates:
+
+| Cwd | Exact command | Exit | Actual error |
+|---|---|---:|---|
+| rust | `cargo test -p octipus-api --test pipeline_pg -- --nocapture` | 101 | error[E0433]: cannot find module or crate `uuid` in this scope; used an atomic sequence instead of adding a dependency |
+| rust | `cargo test -p octipus-api --test pipeline_pg --test guard_edges -- --nocapture` | 101 | benchmark assertion `left: None`, `right: Some(Native)`; in-process native replies have no RouteKind override (existing native_registry test contract) |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 101 | `error: 6 bindings with single-character names in scope`; renamed concurrent response bindings |
+
+Baseline Rust fmt/clippy/deny checks also exited 0; intermediate and final
+fmt checks exited 0. Conformance unit negative-case diagnostics are expected.
+Comparison logs contain inherited scenario failures (including obsolete
+expert commands); zero diff asserts parity with their recorded results,
+not that every inherited scenario succeeds. npm reports its existing
+`Unknown env config "store-dir"` warning. No new production defect confirmed.
+
+### Proxy table and remaining work
+
+Proxy table unchanged: `/health` and `/metrics` native; three declared
+notifications operations native with documented hand-over/no-DB fallback;
+all other contract operations and WebSockets proxied. No health group flip.
+Previous 2a-3 deviations remain open; this QA does not approve or fix them.
+Added bounded follow-ups before settings native: `8474cc6c` (settings/quota
+cache consistency, CORS boot behavior, number parsing and settings outage)
+and `bffa0597` (non-admin differential tenancy refusals). Numeric metadata
+serialization deviation remains as documented above.
+
+No dedicated Docker tool was returned by discovery; cleanup verified through
+registered host shell. Both separate checks exited 0 with empty stdout:
+`docker ps -a --filter label=octipus-rust-test=1 --format "{{.Names}}"` and
+`docker ps -a --filter label=octipus-conformance=1 --format "{{.Names}}"`.
+No arena container touched. `git diff --check` exited 0. Node reference,
+MCP reference, web, main Octipus checkout and store checkouts untouched.
+No push or GitHub action.

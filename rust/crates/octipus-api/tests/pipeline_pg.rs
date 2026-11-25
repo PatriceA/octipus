@@ -1,6 +1,6 @@
 //! The native request pipeline and the `notifications` group against a
 //! throwaway Postgres migrated with the repository's SQL migrations. Needs
-//! Docker. One container (label `octipus-rust-test=1`) for the whole file,
+//! Docker. Each test owns a container (label `octipus-rust-test=1`),
 //! removed on drop, failed or not.
 // Helpers outside #[test] functions: a panic is how they fail the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -50,7 +51,12 @@ impl Drop for Pg {
 }
 
 async fn start() -> (Pg, PgPool) {
-    let name = format!("octipus-rust-db-test-pipeline-{}", std::process::id());
+    static NEXT_CONTAINER: AtomicU64 = AtomicU64::new(0);
+    let name = format!(
+        "octipus-rust-db-test-pipeline-{}-{}",
+        std::process::id(),
+        NEXT_CONTAINER.fetch_add(1, Ordering::Relaxed)
+    );
     docker(&[
         "run",
         "-d",
@@ -726,5 +732,221 @@ async fn pipeline_and_notifications_against_postgres() {
         w.scalar("SELECT count(*)::text FROM audit_log WHERE action = 'api_request'")
             .await,
         before
+    );
+}
+
+#[tokio::test]
+async fn auth_precedence_and_denied_writes_preserve_other_tenants() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    let path = format!("/api/notifications/{N_A1}/read");
+
+    // A valid cookie cannot rescue an invalid bearer or replace its user.
+    let (status, body, ..) = w
+        .call(
+            "POST",
+            &path,
+            &[
+                ("authorization", "Bearer invalid"),
+                ("cookie", "session_token=tok-alice"),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body, json!({"error": "Authentication required"}));
+    assert_eq!(w.audit(&path, 401).await["user"], Value::Null);
+
+    let (status, body, ..) = w
+        .call(
+            "POST",
+            &path,
+            &[
+                ("authorization", "Bearer tok-bob"),
+                ("cookie", "session_token=tok-alice"),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"success": false}));
+    assert_eq!(w.audit(&path, 200).await["user"], BOB);
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT read::text FROM notifications WHERE id = '{N_A1}'"
+        ))
+        .await
+        .as_deref(),
+        Some("false")
+    );
+
+    // Denied shared workspace must stop read-all before any update.
+    let (status, body, ..) = w
+        .call(
+            "POST",
+            "/api/notifications/read-all",
+            &[
+                ("authorization", "Bearer tok-bob"),
+                ("x-octipus-workspace", SPACE),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "workspace_denied");
+    assert_eq!(
+        w.audit("/api/notifications/read-all", 404).await["user"],
+        BOB
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT read::text FROM notifications WHERE id = '{N_B1}'"
+        ))
+        .await
+        .as_deref(),
+        Some("false")
+    );
+
+    // Other auth schemes use the cookie; successful write is persisted.
+    let (status, body, ..) = w
+        .call(
+            "POST",
+            &path,
+            &[
+                ("authorization", "Basic ignored"),
+                ("cookie", "session_token=tok-alice"),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"success": true}));
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT read::text FROM notifications WHERE id = '{N_A1}'"
+        ))
+        .await
+        .as_deref(),
+        Some("true")
+    );
+}
+
+#[tokio::test]
+async fn delegation_and_noncanonical_paths_do_not_consume_native_quota() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    w.session("tok-nodef", NODEF, 3_600_000, 0).await;
+    w.exec(&format!(
+        "INSERT INTO impersonation_sessions (actor_user_id, target_user_id, actor_session_hash, expires_at)
+         VALUES ('{ADMIN}', '{ALICE}', '{}', now() + interval '1 hour')",
+        sha256_hex(b"tok-admin")
+    ))
+    .await;
+
+    let hosted = World::new(pool, &[("ARTIFACTS_HOST", "artifacts.example")]);
+    for (world, token) in [(&w, "tok-admin"), (&w, "tok-nodef"), (&hosted, "tok-alice")] {
+        let bearer = format!("Bearer {token}");
+        let (status, _, kind, _) = world
+            .call(
+                "POST",
+                "/api/notifications/read-all",
+                &[("authorization", &bearer)],
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(kind, Some(RouteKind::Proxied));
+    }
+    let (status, ..) = w.call("POST", "/api/notifications/%61/read", &[]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM kv_store WHERE key LIKE 'ratecount:%'")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM notifications WHERE read = false")
+            .await
+            .as_deref(),
+        Some("4")
+    );
+}
+
+#[tokio::test]
+async fn concurrent_requests_enforce_exact_quota_and_benchmark_native_reads() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.exec(&format!(
+        "INSERT INTO user_quotas (user_id, max_api_calls_per_minute) VALUES ('{ALICE}', 2)"
+    ))
+    .await;
+    let headers = [("authorization", "Bearer tok-alice")];
+    let (first, second, third, fourth) = tokio::join!(
+        w.call("GET", "/api/notifications", &headers),
+        w.call("GET", "/api/notifications", &headers),
+        w.call("GET", "/api/notifications", &headers),
+        w.call("GET", "/api/notifications", &headers),
+    );
+    let responses = [first, second, third, fourth];
+    assert_eq!(
+        responses.iter().filter(|r| r.0 == StatusCode::OK).count(),
+        2
+    );
+    assert_eq!(
+        responses
+            .iter()
+            .filter(|r| r.0 == StatusCode::TOO_MANY_REQUESTS)
+            .count(),
+        2
+    );
+    let mut remaining: Vec<_> = responses
+        .iter()
+        .filter(|r| r.0 == StatusCode::OK)
+        .map(|r| r.3["x-ratelimit-remaining"].to_str().unwrap())
+        .collect();
+    remaining.sort_unstable();
+    assert_eq!(remaining, ["0", "1"]);
+    for (_, body, _, h) in responses
+        .iter()
+        .filter(|r| r.0 == StatusCode::TOO_MANY_REQUESTS)
+    {
+        assert_eq!(
+            body["quota"],
+            json!({"kind": "apiCallsPerMinute", "max": 2})
+        );
+        assert_eq!(h["x-ratelimit-remaining"], "0");
+        let retry: u64 = h["retry-after"].to_str().unwrap().parse().unwrap();
+        assert!((1..=60).contains(&retry));
+    }
+
+    // Expire by SQL, not wall-clock sleeps. The next window starts at one.
+    w.exec(
+        "UPDATE kv_store SET expires_at = now() - interval '1 second' WHERE key LIKE 'ratecount:%'",
+    )
+    .await;
+    let (status, _, _, h) = w.call("GET", "/api/notifications", &headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h["x-ratelimit-remaining"], "1");
+
+    // Observational benchmark: no host-speed assertion or shared fixtures.
+    w.exec(&format!(
+        "UPDATE user_quotas SET max_api_calls_per_minute = 0 WHERE user_id = '{ALICE}'"
+    ))
+    .await;
+    let started = Instant::now();
+    for _ in 0..20 {
+        let (status, body, kind, _) = w.call("GET", "/api/notifications", &headers).await;
+        assert_eq!(status, StatusCode::OK);
+        // In-process native replies have no override; metrics assigns Native.
+        assert_eq!(kind, None);
+        assert_eq!(body["notifications"].as_array().unwrap().len(), 2);
+    }
+    eprintln!(
+        "native notification read benchmark: 20 requests in {:?}",
+        started.elapsed()
     );
 }
