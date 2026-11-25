@@ -1976,3 +1976,37 @@ Leftover containers: none (`label=octipus-rust-test=1`,
 
 Proxy table unchanged. `src/`, `mcp-server/`, `web/` unchanged. No push,
 no GitHub action.
+
+## Item 2b QA handoff — 2026-11-25
+
+QA of 427cd297 adds four unit tests, seven isolated Postgres integration tests
+and one explicitly run manual storage benchmark. Covers atomic claims/takes/
+increments, exact-once queue consumption, locked-head skipping, inclusive
+dueBy and FIFO ties, malformed/overflow counter rollback, UTF-8 pub/sub spill
+boundaries, missing/expired spills, unsubscribe, and seed failure isolation
+with recovery. Node subscriber readiness/read/exit waits now have 30-second
+deadlines and kill-on-drop cleanup (test-only Tokio process support).
+
+Verified: rust/ cargo fmt --check, cargo clippy --all-targets --all-features
+-- -D warnings, cargo test (272 passed, 0 failed, 2 ignored), cargo deny check:
+all exit 0. conformance/ npm test (160 passed plus 14 security child tests),
+npm run lint, npm run typecheck, npm run coverage, npm run seeds: all exit 0.
+Seed fresh/second boot/drift/cross rounds each give zero diff. Interop 3/3.
+Manual benchmark: 100 set/get/push/pop cycles, 400 DB round trips, 1.84196556 s;
+exit 0, no machine-dependent assertion or Node speed comparison.
+
+Contract coverage unchanged: HTTP 112/796, client WS 4/26, server WS 6/24,
+MCP 88/88. Native group remains notifications; /health and /metrics native;
+other groups and WS proxied, static serving unchanged. No Rust instrumented
+coverage, full HTTP/WS compare or web E2E run for this storage-only QA item.
+
+Details, exact commands, limits and issue severity:
+docs/plans/rust-port-2b-qa.md. Existing implementation deviations stay open
+except the unbounded Node-subscriber read. No backend behavior changed;
+src/, mcp-server/, web/ unchanged. No push or GitHub action.
+
+Cleanup verified after the final runs: docker ps -a filters
+label=octipus-rust-test=1, label=octipus-conformance=1,
+name=octipus-rust-db-test-, and name=octipus-contract all returned empty
+stdout with exit 0. git diff --exit-code 427cd297 -- src mcp-server web
+also returned empty stdout, exit 0.

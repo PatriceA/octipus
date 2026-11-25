@@ -5,7 +5,6 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -13,6 +12,7 @@ use common::{Pg, node_command, repo_root};
 use octipus_db::{kv, pubsub, queue};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 async fn migrated() -> (Pg, PgPool) {
     let pg = Pg::start();
@@ -203,19 +203,36 @@ async fn pubsub_messages_cross_both_ways_including_spills() {
     drop(sub); // holds a pool connection: `db.close()` would wait for it
 
     // Rust publishes, Node receives.
-    let mut child = node_command(&pg.url, &peer())
+    let mut child = tokio::process::Command::from(node_command(&pg.url, &peer()))
+        .kill_on_drop(true)
         .args(["subscribe", channel, "3"])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    assert_eq!(lines.next().unwrap().unwrap(), "ready");
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(30), lines.next_line())
+            .await
+            .expect("Node subscriber not ready within 30 s")
+            .unwrap()
+            .as_deref(),
+        Some("ready")
+    );
     for m in [&small, &big, &json!("plain")] {
         pubsub::publish(&db, channel, m).await.unwrap();
     }
     // Node's `dispatch` reads a spill asynchronously, so a later small message
     // can overtake it on the Node side: compare as a multiset.
-    let mut got: Vec<String> = lines.by_ref().take(3).map(Result::unwrap).collect();
+    let mut got = Vec::new();
+    for _ in 0..3 {
+        got.push(
+            tokio::time::timeout(Duration::from_secs(30), lines.next_line())
+                .await
+                .expect("Node subscriber did not receive message within 30 s")
+                .unwrap()
+                .expect("Node subscriber exited before receiving all messages"),
+        );
+    }
     let mut want: Vec<String> = [small, big, json!("plain")]
         .iter()
         .map(Value::to_string)
@@ -226,6 +243,12 @@ async fn pubsub_messages_cross_both_ways_including_spills() {
         got == want,
         "Node received other messages than Rust published"
     );
-    assert!(child.wait().unwrap().success());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(30), child.wait())
+            .await
+            .expect("Node subscriber did not exit within 30 s")
+            .unwrap()
+            .success()
+    );
     db.close().await;
 }

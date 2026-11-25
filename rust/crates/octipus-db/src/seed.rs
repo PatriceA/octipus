@@ -694,6 +694,32 @@ mod tests {
     }
 
     #[test]
+    fn canonical_json_uses_utf16_key_order_and_keeps_nested_array_order() {
+        let mut out = String::new();
+        canonical_json(
+            &json!({"\u{e000}": [2, 1], "😀": {"z": false, "a": null}}),
+            &mut out,
+        );
+        // UTF-16 puts the emoji's high surrogate before U+E000.
+        assert_eq!(out, "{\"😀\":{\"a\":null,\"z\":false},\"\u{e000}\":[2,1]}");
+    }
+
+    #[test]
+    fn backfill_keeps_explicit_null_false_and_unmatched_user_steps() {
+        let shipped = vec![json!({
+            "name": "verify", "producesArtifacts": true, "readOnly": true,
+            "stageType": "qa_validation", "retryTargetStage": "build", "verifyCommand": "check"
+        })];
+        let stored = vec![
+            json!({"name": "verify", "producesArtifacts": null, "readOnly": false,
+                "stageType": null, "verifyCommand": ""}),
+            json!({"name": "user-only", "prompt": "mine"}),
+        ];
+        assert_eq!(backfill(&stored, &shipped), None);
+        assert_eq!(plan_reconcile(&stored, None, &shipped), Reconcile::Noop);
+    }
+
+    #[test]
     fn reconcile_covers_every_branch() {
         let shipped = vec![
             json!({"name": "build", "producesArtifacts": true, "runsCommands": true}),

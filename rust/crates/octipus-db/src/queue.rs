@@ -124,6 +124,27 @@ mod tests {
     }
 
     #[test]
+    fn score_is_total_at_integer_extremes_and_due_time_still_wins() {
+        assert_eq!(score(i64::MAX, None, 0), -i64::MAX);
+        assert_eq!(score(i64::MIN, None, 0), i64::MAX);
+        assert_eq!(score(1, None, i64::MIN), i64::MIN);
+        assert_eq!(score(-1, None, i64::MAX), i64::MAX);
+        assert_eq!(score(i64::MAX, Some(101), 100), 101);
+        assert_eq!(score(i64::MIN, Some(100), 100), i64::MAX);
+    }
+
+    #[test]
+    fn payload_preserves_null_scalars_empty_text_and_invalid_json() {
+        assert_eq!(parse_payload("null"), Value::Null);
+        assert_eq!(parse_payload("false"), Value::Bool(false));
+        assert_eq!(parse_payload("0"), serde_json::json!(0));
+        assert_eq!(parse_payload("[]"), serde_json::json!([]));
+        for raw in ["", " ", "{", "01", "NaN", "undefined"] {
+            assert_eq!(parse_payload(raw), Value::String(raw.into()));
+        }
+    }
+
+    #[test]
     fn payload_is_json_or_raw_text() {
         assert_eq!(parse_payload(r#"{"a":1}"#), serde_json::json!({"a": 1}));
         assert_eq!(parse_payload("not json"), Value::String("not json".into()));
