@@ -118,6 +118,59 @@ test('malformed login responses fail without dispatching backend tools', { timeo
   }
 });
 
+test('login JSON errors match the running Node oracle and allow a later valid login', { timeout: 15000 }, async t => {
+  // Fresh listener/client per test; deterministic corpus exercises transport,
+  // parsing, UTF-16 diagnostics, and recovery without touching a real backend.
+  const cases = [
+    ['', ''], ['whitespace', ' \t\r\n'], ['special', 'undefined'],
+    ['number exponent', '1e+'], ['unicode escape', '"\\u00xz"'],
+    ['control character', '"a\nb"'], ['CRLF position', '[\r\n1 2]'],
+    ['UTF-16 position', '["😀" 2]'],
+    ['context length 20', 'A'.repeat(20)], ['context length 21', 'A'.repeat(21)],
+    ['astral unexpected token', '😀'],
+    ['astral at context cut', 'A'.repeat(9) + '😀' + 'A'.repeat(12)],
+  ];
+  let body;
+  let logins = 0;
+  const dispatched = [];
+  const url = await listen(t, (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/auth/login-mobile') {
+      logins++;
+      return res.end(body);
+    }
+    dispatched.push(req.url);
+    res.end(JSON.stringify({ path: req.url, authorization: req.headers.authorization }));
+  });
+  const client = await connect(t, url, { OCTIPUS_USER: 'alice', OCTIPUS_PASSWORD: 'secret' });
+  for (const [name, input] of cases) {
+    await t.test(name || 'empty body', async () => {
+      let expected;
+      try { JSON.parse(input); } catch (error) { expected = error.message; }
+      assert.equal(typeof expected, 'string', 'oracle input must be invalid JSON');
+      body = input;
+      const before = logins;
+      const result = await client.callTool({ name: 'octipus_health', arguments: {} });
+      assert.equal(result.isError, true);
+      // Startup capability discovery can attempt login concurrently with the
+      // first call; require a fresh attempt without constraining that race.
+      assert.ok(logins > before, 'failed login must not be cached');
+      assert.deepEqual(dispatched, [], 'invalid login must prevent backend dispatch');
+      assert.ok((await client.listTools()).tools.some(tool => tool.name === 'octipus_health'));
+      assert.equal(result.content[0].text, `Failed to get health: ${expected}`);
+    });
+  }
+  body = JSON.stringify({ token: 'recovered-session', expiresAt: '2099-01-01T00:00:00Z' });
+  const before = logins;
+  const result = await client.callTool({ name: 'octipus_health', arguments: {} });
+  assert.notEqual(result.isError, true);
+  assert.equal(logins, before + 1);
+  assert.deepEqual(JSON.parse(result.content[0].text), {
+    path: '/api/health/detailed', authorization: 'Bearer recovered-session',
+  });
+  assert.ok(dispatched.includes('/api/health/detailed'));
+});
+
 test('health dispatch benchmark preserves responses and cached authentication', { timeout: 15000 }, async t => {
   let logins = 0;
   let calls = 0;

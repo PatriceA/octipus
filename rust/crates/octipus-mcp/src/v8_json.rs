@@ -461,6 +461,22 @@ mod tests {
     ];
 
     #[test]
+    fn accepts_valid_unicode_numbers_and_deep_nesting_without_a_diagnostic() {
+        for input in [
+            r#"{"token":"😀","escaped":"\ud83d\ude00"}"#,
+            "[-0,0.0,1e+2,-1E-2,true,false,null]",
+            r#"{"a":[{},[],{"b":[]}]}"#,
+            // The scanner must not invent a V8 error when only serde_json's
+            // numeric range rejects the input; auth retains its fallback.
+            "1e400",
+        ] {
+            assert_eq!(parse_error(input), None, "input {input:?}");
+        }
+        let deeply_nested = format!("{}0{}", "[".repeat(100_000), "]".repeat(100_000));
+        assert_eq!(parse_error(&deeply_nested), None);
+    }
+
+    #[test]
     fn matches_node_json_parse_messages() {
         for &(input, expected) in CASES {
             assert_eq!(
