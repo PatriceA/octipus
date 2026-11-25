@@ -2580,7 +2580,9 @@ is unchanged (native: `notifications`, `/health`, `/metrics`).
 
 Tests:
 - `tests/models_parity.rs` + `tests/models-peer.ts` + fixture
-  `tests/fixtures/models-parity.json`: 378 comparisons against Node, all equal.
+  `tests/fixtures/models-parity.json`: 378 scenarios against Node; 363 equal,
+  15 declared known-issue-16 deviations (Node throws on a special token; the
+  test checks Node's error and Rust's chars/4 truncation instead).
   28 token corpus texts (ASCII, German, CJK, emoji ZWJ/modifiers, CRLF code,
   Unicode whitespace, combining marks, RTL/Indic, runs of 256/257/1000
   letters, `=` lines, emoji runs split mid-pair and aligned, CJK run, base64,
@@ -2602,7 +2604,7 @@ Tests:
 | rust/ | `cargo fmt --check` | 0 | empty output |
 | rust/ | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | no diagnostics |
 | rust/ | `cargo test` | 0 | 361 passed, 0 failed, 4 ignored |
-| rust/ | `cargo test -p octipus-models --test models_parity -- --nocapture` | 0 | 378 of 378 match (15 issue-16 deviations) |
+| rust/ | `cargo test -p octipus-models --test models_parity -- --nocapture` | 0 | 378 scenarios: 363 equal, 15 declared issue-16 deviations checked |
 | rust/ | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
 | conformance/ | `npm test` | 0 | 160 + 14 passed, 0 failed |
 | conformance/ | `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | HTTP 112/796; native groups: notifications |
