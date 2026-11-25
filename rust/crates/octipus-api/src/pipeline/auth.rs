@@ -4,6 +4,7 @@
 
 use axum::http::HeaderMap;
 use chrono::{DateTime, SecondsFormat, Utc};
+use octipus_db::kv;
 use octipus_security::crypto::sha256_hex;
 use octipus_security::tokens::{
     hash_api_token, looks_like_api_token, session_cache_key, user_sessions_key,
@@ -11,7 +12,7 @@ use octipus_security::tokens::{
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 
-use super::{Failure, kv};
+use super::Failure;
 use crate::pipeline::client_ip::header;
 
 /// `Principal` (src/security/principal.ts), as far as native routes read it.

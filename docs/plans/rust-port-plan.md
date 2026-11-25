@@ -1900,3 +1900,79 @@ registered host shell. Both separate checks exited 0 with empty stdout:
 No arena container touched. `git diff --check` exited 0. Node reference,
 MCP reference, web, main Octipus checkout and store checkouts untouched.
 No push or GitHub action.
+
+## Item 2b handoff: repository foundation, shared storage, seeds — 2026-11-25
+
+`octipus-db` now holds everything later repositories build on:
+
+- `kv` (moved from `octipus-api/src/pipeline/kv.rs`, which now uses it):
+  `get`, `set`, `delete`, `increment(by)`, `expire`, `ttl`, plus `take`
+  (`takeRaw`), `set_if_absent` / `set_if_absent_or_equal` (claims) and
+  `sweep`, with the statements of `PostgresStorageProvider`.
+- `queue`: `push` / `pop(due_by)` / `peek` / `length` / `clear` on
+  `kv_queue` with `queueScore` (priority and `notBefore`) and
+  `FOR UPDATE SKIP LOCKED`.
+- `pubsub`: `channel_identifier` (Node's sanitise + 31-hash in base 36,
+  UTF-16 semantics), `publish` (> 7000 bytes spilled to
+  `pubsub:spill:<channel>:<ms>:<µs>` for 300 s) and `Subscriber` (a
+  `PgListener`; `recv` resolves spills, skips expired ones). No background
+  sweep task yet: nothing in Rust owns the storage lifecycle before
+  cutover (Node sweeps the same table).
+- `seed`: `seed(&PgPool)` runs presets, skills, skill-topic assignments
+  and roles in src/index.ts order with Node's rules (preset
+  noop/adopt/refresh/backfill + additive parameters with the same
+  canonical-JSON SHA-256 hash, skills shipped-field refresh, retired
+  assignments deleted, role tool merge without retired ids, `customized`
+  gate, `defaultTopic` resync). A failing step is logged and the others
+  run, as `seedStep`. CLI: `octipus seed`. `octipus serve` does not seed;
+  Node seeds on its own boot until cutover.
+- Seed data: `contract/seeds.json`, new contract step `seeds`
+  (`contract/scripts/seeds.ts`). Exported inputs come from the code; the
+  non-exported `SYSTEM_SKILLS` and `DEFAULT_ASSIGNMENTS` are read back from
+  a throwaway DB after the real Node seeds ran (row after boot 1 = insert,
+  shipped fields after boot 2 = update path, since `skills.category`
+  defaults to `engineering` in the table but `general` in
+  `shippedFields`); `RETIRED_ASSIGNMENTS` is parsed from the source text
+  with a shape check. Phase 6 keeps the JSON; the capture script goes with
+  `src/`.
+- Query pattern and transactions: plain `sqlx::query*` on `&PgPool`, JSON
+  as text (`$n::jsonb`, `col::text`), transactions via `pool.begin()` /
+  `commit()`. No wrapper was added: no caller needs one yet.
+- Test helpers: `tests/common/mod.rs` (container + Node command) shared by
+  `migrate_pg.rs` and the new `storage_interop.rs`.
+
+Runtime pool connect timeout (Phase 1b deviation): stays documented, not
+resolved. sqlx 0.9.1 opens pool connections under the acquire deadline
+only (`sqlx-core/src/pool/inner.rs`, `connect` at line 338) and has no
+connector hook, so a later connection is bounded by the OS TCP timeout.
+Revisit when the first runtime caller needs fail-fast connects.
+
+### Results
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| repo root | `npx tsx --import ./scripts/md-loader.mjs contract/scripts/capture.ts seeds` | 0 | `seeds: {"presets":3,"skills":23,"assignments":53,"roles":16}` |
+| conformance | `npm run seeds` (twice) | 0, 0 | `fresh`, `second boot`, `drift`, `cross`: zero diff each (full `snapshot()` of every public table + raw `shipped_hash`; drift round asserts each reseed changed its DB) |
+| rust | `cargo test -p octipus-db --test storage_interop` | 0 | 3/3: kv both ways (TTL, increment, take, claims, expiry, sweep), queue both ways (priority, `notBefore`, `dueBy`, raw-string payload), pub/sub both ways incl. spills |
+| rust | `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo test` / `cargo deny check` | 0 / 0 / 0 / 0 | 261 passed, 1 ignored |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | 160 pass (+14 security child); coverage unchanged (HTTP 112/796, MCP 88/88) |
+
+Leftover containers: none (`label=octipus-rust-test=1`,
+`label=octipus-conformance=1`, `name=octipus-contract` all empty).
+
+### Deviations (open)
+
+- Node's `dispatch` reads a spilled message asynchronously, so on the Node
+  side a later small message can overtake a spilled one; Rust's
+  `Subscriber::recv` delivers in notification order. The interop test
+  compares Node-side receipt as a multiset.
+- `Subscriber` holds one pool connection; `PgPool::close` waits until it
+  is dropped.
+- Canonical hashing prints integral doubles as integers and otherwise uses
+  serde's float form; JavaScript differs only for exponents (>= 1e21,
+  < 1e-6), which no shipped step contains.
+- Seeds use `now()` for `updated_at`; Node sends the client clock. Both
+  are normalised timestamps.
+
+Proxy table unchanged. `src/`, `mcp-server/`, `web/` unchanged. No push,
+no GitHub action.

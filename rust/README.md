@@ -10,10 +10,10 @@ while `conformance/` proves parity against the recorded Node baseline.
 | Path | Contents |
 | --- | --- |
 | `crates/octipus-core` | Configuration (same env names and `.env` rules as Node) and shared error types |
-| `crates/octipus-db` | Postgres pool and the migration runner over `src/db/migrations` |
+| `crates/octipus-db` | Postgres pool, the migration runner over `src/db/migrations`, the `kv_store` / `kv_queue` / `LISTEN`/`NOTIFY` storage shared with Node (`kv`, `queue`, `pubsub`), and the system-data seeds (`seed`, data in `contract/seeds.json`) |
 | `crates/octipus-api` | The HTTP front: native routes, strangler proxy to Node (HTTP + WebSocket), `web/dist` |
 | `crates/octipus-mcp` | Binary `octipus-mcp`, the port of `mcp-server/`: stdio and HTTP+SSE transports, backend auth, module/capability gating, compact toolset, run-scoped agent bridge. Tool definitions come from `contract/mcp-tools.json` |
-| `bin/octipus` | The `octipus` binary: `octipus serve`, `octipus migrate` |
+| `bin/octipus` | The `octipus` binary: `octipus serve`, `octipus migrate`, `octipus seed` |
 
 ## Running
 
@@ -45,6 +45,16 @@ differences from Node. A caller waits for a pooled connection without limit, as
 with postgres-js; `DB_CONNECTION_TIMEOUT` bounds opening the first connection.
 `octipus serve` does not migrate: until phase 7 the Node backend migrates on
 its own start and owns the schema.
+
+`octipus seed` applies the seeds Node's boot runs (preset pipeline
+templates, skills, skill-topic assignments, roles; src/index.ts order) with
+Node's idempotent rules: missing rows are inserted, untouched shipped content
+is refreshed, user edits are kept. A failing step is logged and the others
+still run; the command then exits non-zero. `octipus serve` does not seed:
+until cutover Node seeds on its own start. The data is `contract/seeds.json`,
+regenerated from the Node code by `npx tsx --import ./scripts/md-loader.mjs
+contract/scripts/capture.ts seeds`; parity is checked by `npm run seeds` in
+`conformance/`.
 
 The migration guard also treats sessions with redacted activity (different
 login roles without activity visibility) or disabled `track_activities` as

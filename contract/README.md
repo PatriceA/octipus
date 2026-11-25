@@ -24,6 +24,7 @@ The capture is deterministic. Keys are sorted, no timestamps are written, the fi
 | `mcp-tools.json` | `tools/list` answered by `mcp-server/src/server.ts` `createServer()` over an in-memory MCP connection | `scripts/mcp.ts` |
 | `db-schema.sql` | `pg_dump --schema-only --no-owner --no-privileges` after `scripts/migrate.ts` on a fresh Postgres 16 + pgvector | `scripts/db.ts` |
 | `fixtures/*.json` | The backend's own crypto, token and manifest code with fixed inputs | `scripts/fixtures.ts` |
+| `seeds.json` | What the boot seeds write (`src/db/seed-*.ts`): exported inputs (`PRESET_TEMPLATES`, built-in roles, `RETIRED_TOOL_IDS`) plus the rows the real seeds wrote on a throwaway migrated Postgres for the non-exported ones (skills, default skill-topic assignments); the Rust seeds replay it | `scripts/seeds.ts` |
 | `counts.json` | Counts reported by the steps of the last full run | `scripts/capture.ts` |
 
 ### Counts

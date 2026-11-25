@@ -21,7 +21,6 @@ pub mod audit;
 pub mod auth;
 mod client_ip;
 pub mod guards;
-mod kv;
 mod settings;
 pub mod workspace;
 
@@ -34,6 +33,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use octipus_core::config::Env;
+use octipus_db::kv;
 pub(crate) use octipus_security::crypto::js_trim;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -330,7 +330,7 @@ async fn check(
     window: i64,
 ) -> Result<(bool, f64, i64), Failure> {
     let key = format!("ratecount:{key}");
-    let count = kv::increment(db, &key).await?;
+    let count = kv::increment(db, &key, 1).await?;
     if count == 1 {
         kv::expire(db, &key, window).await?;
     }

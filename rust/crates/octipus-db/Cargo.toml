@@ -1,7 +1,7 @@
 [package]
 name = "octipus-db"
 version = "0.1.0"
-description = "Postgres pool and Drizzle-compatible migration runner for the Octipus Rust backend"
+description = "Postgres pool, Drizzle-compatible migration runner, shared kv/queue/pub-sub storage and seeds for the Octipus Rust backend"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

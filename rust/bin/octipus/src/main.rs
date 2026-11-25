@@ -31,6 +31,10 @@ enum Command {
         #[arg(long, default_value = "src/db/migrations")]
         migrations_dir: PathBuf,
     },
+    /// Seed the system data Node's boot seeds (preset pipeline templates,
+    /// skills, skill-topic assignments, roles) into `DATABASE_URL`, with
+    /// Node's idempotent rules. Fails if any seed step failed.
+    Seed,
 }
 
 #[tokio::main]
@@ -40,14 +44,36 @@ async fn main() -> anyhow::Result<()> {
     let env = load_env_file(process_env(), &cwd)?;
     let required: &[Requirement] = match cli.command {
         Command::Serve => &[Requirement::Upstream],
-        Command::Migrate { .. } => &[Requirement::DatabaseUrl],
+        Command::Migrate { .. } | Command::Seed => &[Requirement::DatabaseUrl],
     };
     let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
     match cli.command {
         Command::Serve => serve(config, env).await,
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
+        Command::Seed => seed(&config).await,
     }
+}
+
+/// The seed steps of Node's boot (src/index.ts), on their own.
+async fn seed(config: &Config) -> anyhow::Result<()> {
+    let url = config
+        .database
+        .url
+        .as_ref()
+        .context("DATABASE_URL is required")?;
+    let pool = octipus_db::connect(url, &config.database).await?;
+    let failed = octipus_db::seed::seed(&pool).await;
+    pool.close().await;
+    if failed.is_empty() {
+        tracing::info!("System data seeded");
+        return Ok(());
+    }
+    let steps: Vec<_> = failed
+        .iter()
+        .map(|(step, err)| format!("{step}: {err}"))
+        .collect();
+    anyhow::bail!("seed steps failed: {}", steps.join("; "))
 }
 
 /// `scripts/migrate.ts` for an external database (`src/db/migrate.ts`).

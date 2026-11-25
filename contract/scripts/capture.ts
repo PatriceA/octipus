@@ -18,6 +18,7 @@ const STEPS: Record<string, string> = {
   mcp: 'mcp.ts',
   db: 'db.ts',
   fixtures: 'fixtures.ts',
+  seeds: 'seeds.ts',
 };
 
 const wanted = process.argv.slice(2);
