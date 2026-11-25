@@ -1618,6 +1618,8 @@ name = "octipus-core"
 version = "0.1.0"
 dependencies = [
  "http",
+ "regex",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]
@@ -1654,6 +1656,16 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
+]
+
+[[package]]
+name = "octipus-models"
+version = "0.1.0"
+dependencies = [
+ "octipus-core",
+ "reqwest",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

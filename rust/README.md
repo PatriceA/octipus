@@ -9,10 +9,11 @@ while `conformance/` proves parity against the recorded Node baseline.
 
 | Path | Contents |
 | --- | --- |
-| `crates/octipus-core` | Configuration (same env names and `.env` rules as Node) and shared error types |
+| `crates/octipus-core` | Configuration (same env names and `.env` rules as Node), shared error types, and failure classification (`FailoverReason` / `RecoveryAction`, port of `src/core/errors/classification.ts`) |
 | `crates/octipus-db` | Postgres pool, the migration runner over `src/db/migrations`, the `kv_store` / `kv_queue` / `LISTEN`/`NOTIFY` storage shared with Node (`kv`, `queue`, `pubsub`), and the system-data seeds (`seed`, data in `contract/seeds.json`) |
 | `crates/octipus-api` | The HTTP front: native routes, strangler proxy to Node (HTTP + WebSocket), `web/dist` |
 | `crates/octipus-mcp` | Binary `octipus-mcp`, the port of `mcp-server/`: stdio and HTTP+SSE transports, backend auth, module/capability gating, compact toolset, run-scoped agent bridge. Tool definitions come from `contract/mcp-tools.json` |
+| `crates/octipus-models` | Model provider clients in three wire dialects (OpenAI-compatible, Anthropic Messages, Ollama native): whole and streamed completions, tool-call assembly, usage normalisation, classified errors |
 | `bin/octipus` | The `octipus` binary: `octipus serve`, `octipus migrate`, `octipus seed` |
 
 ## Running

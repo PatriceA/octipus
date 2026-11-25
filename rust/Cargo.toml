@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-security", "crates/octipus-api", "crates/octipus-mcp", "bin/octipus"]
+members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-security", "crates/octipus-api", "crates/octipus-mcp", "crates/octipus-models", "bin/octipus"]
 
 [workspace.package]
 edition = "2024"
@@ -13,6 +13,7 @@ octipus-core = { path = "crates/octipus-core" }
 octipus-db = { path = "crates/octipus-db" }
 octipus-api = { path = "crates/octipus-api" }
 octipus-security = { path = "crates/octipus-security" }
+octipus-models = { path = "crates/octipus-models" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio"] }

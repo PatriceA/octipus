@@ -1,0 +1,328 @@
+//! Every dialect against the conformance fake provider
+//! (conformance/src/fake-provider.ts, run by tests/fake-provider-peer.ts):
+//! provider x {complete, stream} x {text, tool call, tool round trip,
+//! parallel calls, text + call, HTTP errors}. Needs the repository's
+//! `node_modules`.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::Path;
+use std::process::Stdio;
+
+use octipus_models::{
+    ClassifiedError, Completion, Dialect, FailoverReason as F, Message, Provider, Request,
+    ToolCall, ToolSpec, collect,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::process::{Child, Command};
+
+const HELLO: &str = "Hello there, from the fake provider.";
+const SUNNY: &str = "It is sunny in Berlin.";
+/// The (status, provider error message, expected reason) table of scripted HTTP errors.
+const ERRORS: &[(u16, &str, F)] = &[
+    (429, "Rate limit reached for requests", F::RateLimit),
+    (401, "Invalid API key provided", F::AuthFailed),
+    (403, "forbidden", F::AuthFailed),
+    (402, "payment required", F::QuotaExhausted),
+    (
+        400,
+        "This model's maximum context length is 8192 tokens",
+        F::ContextTooBig,
+    ),
+    (404, "model not found", F::AbortFatal),
+    (500, "boom", F::ProviderDown),
+    (503, "unavailable", F::ProviderDown),
+];
+
+fn script() -> Value {
+    let weather = json!({ "name": "get_weather", "arguments": { "city": "Berlin", "days": 3, "units": { "temp": "C" } } });
+    let mut rules = vec![
+        json!({ "match": { "lastUser": "^say hello$" }, "reply": { "text": HELLO } }),
+        json!({ "match": { "lastUser": "^weather$", "tool": "get_weather", "afterTool": false }, "reply": { "toolCalls": [weather] } }),
+        json!({ "match": { "afterTool": true, "lastCall": "get_weather" }, "reply": { "text": SUNNY } }),
+        json!({ "match": { "lastUser": "^two tools$" }, "reply": { "toolCalls": [
+            { "name": "get_weather", "arguments": { "city": "Paris" } },
+            { "name": "get_time", "arguments": { "zone": "UTC" } },
+        ] } }),
+        json!({ "match": { "lastUser": "^check first$", "system": "^You are terse\\.$" }, "reply": { "text": "Let me check.", "toolCalls": [weather] } }),
+    ];
+    for (status, error, _) in ERRORS {
+        rules.push(json!({ "match": { "lastUser": format!("^err {status}$") }, "reply": { "status": status, "error": error } }));
+    }
+    json!({ "rules": rules })
+}
+
+struct Fake {
+    child: Child,
+    url: String,
+}
+
+impl Fake {
+    async fn start() -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut child = Command::new(root.join("node_modules/.bin/tsx"))
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-provider-peer.ts"))
+            .arg(script().to_string())
+            .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("the repository's node_modules (tsx) is required");
+        let mut first = String::new();
+        BufReader::new(child.stdout.as_mut().unwrap())
+            .read_line(&mut first)
+            .await
+            .unwrap();
+        Self {
+            url: first.trim().to_owned(),
+            child,
+        }
+    }
+
+    /// Close the peer; every request must have matched a scripted rule.
+    async fn finish(mut self) -> Value {
+        drop(self.child.stdin.take());
+        let mut out = String::new();
+        self.child
+            .stdout
+            .as_mut()
+            .unwrap()
+            .read_to_string(&mut out)
+            .await
+            .unwrap();
+        assert!(self.child.wait().await.unwrap().success());
+        let report: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+        assert_eq!(
+            report["unmatched"],
+            json!([]),
+            "unmatched requests: {report}"
+        );
+        report
+    }
+}
+
+fn tools() -> Vec<ToolSpec> {
+    ["get_weather", "get_time"]
+        .iter()
+        .map(|name| ToolSpec {
+            name: (*name).into(),
+            description: format!("{name} tool"),
+            parameters: json!({ "type": "object", "properties": {} }),
+        })
+        .collect()
+}
+
+fn request(messages: Vec<Message>) -> Request {
+    Request {
+        model: "fake-model".into(),
+        messages,
+        tools: tools(),
+        max_tokens: Some(256),
+        ..Request::default()
+    }
+}
+
+/// Run `req` whole or streamed; streamed text must arrive in more than one delta.
+async fn run(p: &Provider, req: &Request, stream: bool) -> Result<Completion, ClassifiedError> {
+    if !stream {
+        return p.complete(req).await;
+    }
+    let mut deltas = Vec::new();
+    let c = collect(&mut p.stream(req).await?, req, |d| {
+        deltas.push(d.to_owned());
+    })
+    .await?;
+    assert_eq!(deltas.concat(), c.content);
+    if !c.content.is_empty() {
+        assert!(
+            deltas.len() >= 2,
+            "{} streamed in one piece: {deltas:?}",
+            p.name()
+        );
+    }
+    Ok(c)
+}
+
+fn assert_usage(p: &Provider, c: &Completion) {
+    let u = &c.usage;
+    assert_eq!(
+        (u.input_tokens, u.output_tokens, u.total_tokens, u.available),
+        (100, 25, 125, true),
+        "{}",
+        p.name()
+    );
+    assert_eq!(c.model, "fake-model");
+}
+
+fn assert_id(p: &Provider, call: &ToolCall) {
+    let prefix = match p.dialect() {
+        Dialect::Anthropic => "toolu_",
+        Dialect::OpenAi | Dialect::Ollama => "call_",
+    };
+    assert!(call.id.starts_with(prefix), "{}: {}", p.name(), call.id);
+}
+
+/// HTTP errors, classified the same way whole or streamed.
+async fn assert_errors(p: &Provider, stream: bool) {
+    let ctx = format!("{} stream={stream}", p.name());
+    for (status, error, reason) in ERRORS {
+        let err = run(
+            p,
+            &request(vec![Message::user(format!("err {status}"))]),
+            stream,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (err.reason, err.status),
+            (*reason, Some(*status)),
+            "{ctx}: {err:?}"
+        );
+        assert_eq!(err.provider_hint.as_deref(), Some(p.name()));
+        let expected = match p.dialect() {
+            Dialect::OpenAi => format!("{status} {error}"),
+            Dialect::Anthropic | Dialect::Ollama => {
+                format!(r#"{{"error":{{"type":"scripted_error","message":"{error}"}}}}"#)
+            }
+        };
+        assert_eq!(err.message, expected, "{ctx}");
+    }
+}
+
+async fn matrix(name: &str, dialect: Dialect) {
+    let fake = Fake::start().await;
+    let base = match dialect {
+        Dialect::Ollama => fake.url.clone(),
+        Dialect::OpenAi | Dialect::Anthropic => format!("{}/v1", fake.url),
+    };
+    let p = Provider::new(name, dialect, base, Some("test-key".into())).unwrap();
+    let tool_finish = if dialect == Dialect::Ollama {
+        "stop"
+    } else {
+        "tool_calls"
+    };
+    let mut ids = Vec::new();
+
+    for stream in [false, true] {
+        let ctx = format!("{name} stream={stream}");
+        // text
+        let c = run(&p, &request(vec![Message::user("say hello")]), stream)
+            .await
+            .unwrap();
+        assert_eq!(
+            (c.content.as_str(), c.finish_reason.as_str()),
+            (HELLO, "stop"),
+            "{ctx}"
+        );
+        assert!(c.tool_calls.is_empty(), "{ctx}");
+        assert_usage(&p, &c);
+
+        // tool call, then the round trip through a tool result
+        let ask = Message::user("weather");
+        let c = run(&p, &request(vec![ask.clone()]), stream).await.unwrap();
+        assert_eq!(c.finish_reason, tool_finish, "{ctx}");
+        assert_eq!(c.tool_calls.len(), 1, "{ctx}");
+        let call = c.tool_calls[0].clone();
+        assert_eq!(call.name, "get_weather");
+        assert_eq!(
+            call.arguments,
+            json!({ "city": "Berlin", "days": 3, "units": { "temp": "C" } }),
+            "{ctx}"
+        );
+        assert_id(&p, &call);
+        ids.push(call.id.clone());
+        assert_usage(&p, &c);
+        let history = vec![
+            ask,
+            Message::assistant("", vec![call.clone()]),
+            Message::tool_result(&call, "sunny, 24C"),
+        ];
+        let c = run(&p, &request(history), stream).await.unwrap();
+        assert_eq!(
+            (c.content.as_str(), c.tool_calls.len()),
+            (SUNNY, 0),
+            "{ctx}"
+        );
+
+        // parallel calls keep their order and their own arguments
+        let c = run(&p, &request(vec![Message::user("two tools")]), stream)
+            .await
+            .unwrap();
+        let got: Vec<_> = c
+            .tool_calls
+            .iter()
+            .map(|t| (t.name.as_str(), t.arguments.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("get_weather", json!({ "city": "Paris" })),
+                ("get_time", json!({ "zone": "UTC" }))
+            ],
+            "{ctx}"
+        );
+        assert_ne!(c.tool_calls[0].id, c.tool_calls[1].id);
+
+        // text and a call in one turn; the system prompt reaches the provider
+        let c = run(
+            &p,
+            &request(vec![
+                Message::system("You are terse."),
+                Message::user("check first"),
+            ]),
+            stream,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (c.content.as_str(), c.tool_calls.len()),
+            ("Let me check.", 1),
+            "{ctx}"
+        );
+
+        assert_errors(&p, stream).await;
+    }
+    // Fake call ids derive from content: whole and streamed calls agree (Ollama sends none; ids are ours).
+    if dialect != Dialect::Ollama {
+        assert_eq!(ids[0], ids[1], "{name}");
+    }
+
+    let report = fake.finish().await;
+    let api = match dialect {
+        Dialect::OpenAi => "openai",
+        Dialect::Anthropic => "anthropic",
+        Dialect::Ollama => "ollama",
+    };
+    let log = report["log"].as_array().unwrap();
+    assert_eq!(log.len(), 2 * (5 + ERRORS.len()));
+    assert!(
+        log.iter().all(|e| e["api"] == api && !e["rule"].is_null()),
+        "{report}"
+    );
+}
+
+#[tokio::test]
+async fn openai() {
+    matrix("openai", Dialect::OpenAi).await;
+}
+
+#[tokio::test]
+async fn gemini_openai_compatible() {
+    matrix("gemini", Dialect::OpenAi).await;
+}
+
+#[tokio::test]
+async fn deepseek_openai_compatible() {
+    matrix("deepseek", Dialect::OpenAi).await;
+}
+
+#[tokio::test]
+async fn anthropic() {
+    matrix("anthropic", Dialect::Anthropic).await;
+}
+
+#[tokio::test]
+async fn ollama() {
+    matrix("ollama", Dialect::Ollama).await;
+}

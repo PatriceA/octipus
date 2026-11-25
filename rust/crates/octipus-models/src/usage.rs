@@ -1,0 +1,189 @@
+//! Token usage normalisation, ported from `src/models/providers/usage.ts`:
+//! one convention for every provider, `input_tokens` is the grand total and
+//! the two cache figures are subsets of it.
+
+use serde_json::Value;
+
+/// Token usage of one call (Node's `CompletionResult['usage']`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub cache_read_tokens: Option<u64>,
+    pub cache_creation_tokens: u64,
+    pub reasoning_tokens: u64,
+    /// USD the provider reported for the call (`openrouter` `cost`).
+    pub reported_cost: Option<f64>,
+    /// False when the provider sent no usage; zero is otherwise a real count.
+    pub available: bool,
+}
+
+/// `a ?? b` over object keys: the first key present and not null.
+fn first<'a>(raw: Option<&'a Value>, paths: &[&[&str]]) -> Option<&'a Value> {
+    paths.iter().find_map(|path| {
+        path.iter()
+            .try_fold(raw?, |v, key| v.get(key))
+            .filter(|v| !v.is_null())
+    })
+}
+
+/// Node's `count`: a finite non-negative number, else 0.
+fn count(v: Option<&Value>) -> u64 {
+    v.and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// Cache counters folded into the input total (Node's `foldCacheCounters`).
+fn fold(raw: Option<&Value>) -> (u64, Option<u64>, u64) {
+    let reported = count(first(raw, &[&["prompt_tokens"], &["input_tokens"]]));
+    let read_openai = count(first(
+        raw,
+        &[
+            &["prompt_tokens_details", "cached_tokens"],
+            &["input_tokens_details", "cached_tokens"],
+            &["prompt_cache_hit_tokens"],
+        ],
+    ));
+    let read_anthropic = count(first(raw, &[&["cache_read_input_tokens"]]));
+    let write_openai = count(first(
+        raw,
+        &[
+            &["prompt_tokens_details", "cache_write_tokens"],
+            &["input_tokens_details", "cache_write_tokens"],
+        ],
+    ));
+    let write_anthropic = count(first(raw, &[&["cache_creation_input_tokens"]]));
+    let read = if read_openai > 0 {
+        read_openai
+    } else {
+        read_anthropic
+    };
+    let write = if write_openai > 0 {
+        write_openai
+    } else {
+        write_anthropic
+    };
+    let mut input = reported;
+    if read_openai == 0 {
+        input += read_anthropic;
+    }
+    if write_openai == 0 {
+        input += write_anthropic;
+    }
+    (input.max(read + write), (read > 0).then_some(read), write)
+}
+
+/// Usage of an OpenAI-shaped (or Anthropic-named) `usage` object.
+#[must_use]
+pub fn normalize(raw: Option<&Value>) -> Usage {
+    let (input_tokens, cache_read_tokens, cache_creation_tokens) = fold(raw);
+    let output_tokens = count(first(raw, &[&["completion_tokens"], &["output_tokens"]]));
+    let total_tokens =
+        first(raw, &[&["total_tokens"]]).map_or(input_tokens + output_tokens, |v| count(Some(v)));
+    let available = [
+        "prompt_tokens",
+        "input_tokens",
+        "completion_tokens",
+        "output_tokens",
+        "total_tokens",
+    ]
+    .iter()
+    .any(|k| {
+        raw.and_then(|r| r.get(k))
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n >= 0.0)
+    });
+    Usage {
+        input_tokens,
+        output_tokens,
+        total_tokens,
+        cache_read_tokens,
+        cache_creation_tokens,
+        reasoning_tokens: count(first(
+            raw,
+            &[
+                &["completion_tokens_details", "reasoning_tokens"],
+                &["output_tokens_details", "reasoning_tokens"],
+            ],
+        )),
+        reported_cost: raw
+            .and_then(|r| r.get("cost"))
+            .and_then(Value::as_f64)
+            .filter(|c| c.is_finite() && *c >= 0.0),
+        available,
+    }
+}
+
+/// Anthropic Messages usage (Node's `anthropicAccountingResponse`).
+#[must_use]
+pub fn anthropic(raw: Option<&Value>) -> Usage {
+    let (input_tokens, cache_read_tokens, cache_creation_tokens) = fold(raw);
+    let output_tokens = count(first(raw, &[&["output_tokens"]]));
+    Usage {
+        input_tokens,
+        output_tokens,
+        total_tokens: input_tokens + output_tokens,
+        cache_read_tokens,
+        cache_creation_tokens,
+        reasoning_tokens: count(first(raw, &[&["output_tokens_details", "thinking_tokens"]])),
+        reported_cost: None,
+        available: raw.is_some_and(|r| !r.is_null()),
+    }
+}
+
+/// Ollama native counters: `prompt_eval_count` / `eval_count`.
+#[must_use]
+pub fn ollama(data: &Value) -> Usage {
+    let input = data.get("prompt_eval_count").and_then(Value::as_u64);
+    let output = data.get("eval_count").and_then(Value::as_u64);
+    let (i, o) = (input.unwrap_or(0), output.unwrap_or(0));
+    Usage {
+        input_tokens: i,
+        output_tokens: o,
+        total_tokens: i + o,
+        available: input.is_some() && output.is_some(),
+        ..Usage::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn folds_cache_counters_by_field_convention() {
+        // OpenAI: cached tokens are already part of prompt_tokens.
+        let u = normalize(Some(
+            &json!({"prompt_tokens": 100, "completion_tokens": 25, "total_tokens": 125, "prompt_tokens_details": {"cached_tokens": 40}}),
+        ));
+        assert_eq!(
+            (
+                u.input_tokens,
+                u.cache_read_tokens,
+                u.total_tokens,
+                u.available
+            ),
+            (100, Some(40), 125, true)
+        );
+        // Anthropic: cache counters are exclusive and get added.
+        let u = anthropic(Some(
+            &json!({"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 90, "cache_creation_input_tokens": 20}),
+        ));
+        assert_eq!(
+            (
+                u.input_tokens,
+                u.cache_read_tokens,
+                u.cache_creation_tokens,
+                u.total_tokens
+            ),
+            (120, Some(90), 20, 125)
+        );
+        assert!(!normalize(None).available);
+        assert!(!anthropic(None).available);
+        assert_eq!(
+            normalize(Some(&json!({"cost": 0.002, "prompt_tokens": 1}))).reported_cost,
+            Some(0.002)
+        );
+    }
+}

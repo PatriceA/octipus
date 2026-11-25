@@ -2038,3 +2038,81 @@ background sweep, spill ordering, and seed normalisation deviations remain
 open. src/, mcp-server/, web/ unchanged. No push or GitHub action; container
 filters label=octipus-rust-test=1, label=octipus-conformance=1,
 name=octipus-rust-db-test-, name=octipus-contract all empty afterwards.
+
+## Item 2c-1 handoff: octipus-models provider clients — 2026-11-25
+
+Scope: new crate `rust/crates/octipus-models` and failure classification in
+`octipus-core`. No route group moved native; the proxy table is unchanged.
+
+- `octipus-core::classification` ports `src/core/errors/classification.ts`:
+  `FailoverReason` and `RecoveryAction` with Node's wire strings, the 25-rule
+  table in Node's order, the unreachable-endpoint message, and
+  `parse_retry_after` (Node's `parseFloat` of seconds).
+- `octipus-models` has `Provider` (reqwest) in three dialects. OpenAI-compatible
+  chat completions cover `openai`, `gemini`, `deepseek`, `mistral`, `grok`,
+  `openrouter`, `moonshot`, `zai` and `meta`; each has a `Provider::preset`
+  with Node's base URL. Anthropic Messages is Node's default native path.
+  Ollama native is `/api/chat`. Each dialect supports `complete` and `stream`.
+  SSE and NDJSON framing tolerates any byte split. `collect` ports
+  `collectStream`, including assembly of tool calls with and without ids.
+  Tool arguments go through `parse_tool_call_arguments` and
+  `repair_truncated_json`. Usage normalisation ports `foldCacheCounters`,
+  `normalizeUsage` and Anthropic accounting. HTTP errors are worded as Node's
+  clients word them: the OpenAI SDK form `"{status} {error.message}"`, and the
+  raw body (first 500 characters) for Anthropic and Ollama. Transport failures
+  carry the OS codes the classifier matches on (`ECONNREFUSED`, `ENOTFOUND`,
+  `EAI_AGAIN`, `ECONNRESET`, `ETIMEDOUT`).
+
+Tests:
+- `octipus-core/tests/classification.rs`: 52-row error mapping table. Each row
+  is asserted against its intended reason and compared field by field
+  (reason, recovery, message, retryAfterMs) with Node's `classifyError`
+  through `tests/classification-peer.ts`.
+- `octipus-models/tests/fake_provider.rs`: the conformance fake provider, run
+  by `tests/fake-provider-peer.ts`. Matrix: `openai`, `gemini`, `deepseek`,
+  `anthropic` and `ollama`, each with `complete` and `stream`. Cases: text, a
+  tool call, a tool-result round trip, parallel calls, text plus a call with a
+  system prompt, and eight HTTP statuses (429, 401, 403, 402, 400, 404, 500,
+  503). Every request must match a scripted rule (no unmatched requests).
+  Streamed text must arrive in at least two deltas. Whole and streamed call
+  ids must agree.
+- `octipus-models/tests/stream_edges.rs`: 17 cases on a raw socket. They cover
+  streams cut mid-argument (repaired) or before Anthropic's `message_delta`,
+  frames split inside a UTF-8 character, data after `[DONE]`, error and
+  garbage payloads mid-stream (OpenAI, Anthropic `error` event, Ollama
+  `error` line), unrepairable arguments, empty `choices`, `Retry-After`,
+  refused connections, the idle timeout, and the request body of each dialect.
+
+Verified (rust/): `cargo fmt --check`, `cargo clippy --all-targets
+--all-features -- -D warnings`, `cargo test` (302 passed, 0 failed,
+2 ignored) and `cargo deny check` all exited 0. In conformance/, unchanged by
+this item, `npm test` (160 passed plus 14), `npm run lint`,
+`npm run typecheck` and `npm run coverage` all exited 0. No containers remain
+(filter `label=octipus-rust-test=1`). src/, mcp-server/ and web/ are
+unchanged.
+
+Open deviations, recorded but not fixed in this item:
+- Transport and parse error messages use reqwest/serde wording (for example
+  `error sending request ...`, `expected value at line 1 column 2`), not
+  V8/undici wording (`Connection error.`, `Unexpected token ...`). The
+  classification is the same because the codes and key phrases are kept. The
+  messages differ.
+- `collect` does not port `stripJsonThinkingLeak` or the DeepSeek
+  chat-template leak recovery. Ollama `thinking` deltas and DeepSeek
+  `reasoning_content` are not surfaced.
+- Not ported yet:
+  - `transformMessagesForProvider` (pairing and id repair).
+  - Media content parts.
+  - Prompt-cache markers and keys.
+  - JSON mode and response format.
+  - Thinking budgets.
+  - Per-provider request quirks other than OpenAI's o-series and gpt-5
+    handling (Mistral, DeepSeek, Grok, OpenRouter and similar).
+  - The Anthropic OpenAI-compatible fallback (`ANTHROPIC_NATIVE_MESSAGES=0`).
+  - Ollama `/v1` routing, `num_ctx` and `keep_alive`.
+  - Embeddings, OCR, image generation, `vertex`, `voyage`, `typesafe`,
+    `local-*` and the CLI providers (item 3i).
+- No 429 retry (Node's `fetchWithRetryAfter` and the SDKs' `maxRetries`).
+  Retry and failover belong to the registry and circuit breaker (item 2c-2).
+- API keys are passed in by the caller. Env and vault key resolution
+  belongs to the registry (item 2c-2).
