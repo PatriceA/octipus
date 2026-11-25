@@ -671,6 +671,48 @@ mod tests {
     }
 
     #[test]
+    fn js_number_preserves_zero_sign_and_rejects_malformed_radix_literals() {
+        // Number(text) boundaries, including ECMAScript-only trim characters.
+        for raw in ["-0", "-0.0", "-1e-999", "\u{feff}-0\u{2029}"] {
+            assert_eq!(
+                js_number(raw).unwrap().to_bits(),
+                (-0.0_f64).to_bits(),
+                "{raw:?}"
+            );
+        }
+        for (raw, expected) in [
+            ("0o377", 255.0_f64),
+            ("0B11111111", 255.0),
+            ("\u{a0}0xFF\u{feff}", 255.0),
+            ("0x20000000000000", 9_007_199_254_740_992.0),
+            ("5e-324", f64::from_bits(1)),
+        ] {
+            assert_eq!(
+                js_number(raw).unwrap().to_bits(),
+                expected.to_bits(),
+                "{raw:?}"
+            );
+        }
+        for raw in [
+            "0o",
+            "0b",
+            "0o8",
+            "0b102",
+            "+0o7",
+            "-0b1",
+            "0x1p2",
+            "0x1_0",
+            "1_000",
+            "1 2",
+            "Infinityx",
+            "\u{200b}1",
+            "1\0",
+        ] {
+            assert_eq!(js_number(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
     fn empty_string_row_falls_back_to_the_variable_like_runtime_loader() {
         let e = env(&[("ARTIFACTS_HOST", "art.example")]);
         let s = Settings::resolve(&[row("artifacts.host", "", "string")], &e);

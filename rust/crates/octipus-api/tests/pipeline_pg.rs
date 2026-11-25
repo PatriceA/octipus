@@ -1119,6 +1119,80 @@ async fn settings_and_quota_changes_follow_node_timing() {
     }
 }
 
+#[tokio::test]
+async fn hot_settings_table_outage_keeps_snapshot_and_applies_notifications() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let headers = [
+        ("authorization", "Bearer tok-alice"),
+        ("origin", "http://localhost:3001"),
+    ];
+    let (status, _, _, h) = w.call("GET", "/api/notifications", &headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h["x-ratelimit-limit"], "600");
+
+    // This database belongs only to this test. Queries for settings now fail,
+    // while auth, quotas, the listener and the notification handler stay usable.
+    w.exec("ALTER TABLE settings RENAME TO settings_unavailable")
+        .await;
+    let (status, _, _, h) = w.call("GET", "/api/notifications", &headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h["x-ratelimit-limit"], "600");
+    octipus_db::pubsub::publish(
+        &w.pool,
+        "settings:changed",
+        &json!({ "key": "api.rateLimitMax", "value": 17 }),
+    )
+    .await
+    .unwrap();
+    octipus_db::pubsub::publish(
+        &w.pool,
+        "settings:changed",
+        &json!({ "key": "api.corsOrigins", "value": ["http://new.example"] }),
+    )
+    .await
+    .unwrap();
+    w.node_write("DELETE", &format!("/api/admin/quotas/{ALICE}"))
+        .await;
+    let (status, _, _, h) = w.call("GET", "/api/notifications", &headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h["x-ratelimit-limit"], "17");
+    assert_eq!(h["access-control-allow-origin"], "http://localhost:3001");
+}
+
+#[tokio::test]
+async fn failed_quota_lookup_is_not_cached_and_recovers_on_next_request() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let headers = [("authorization", "Bearer tok-alice")];
+    w.exec("ALTER TABLE user_quotas RENAME TO quotas_unavailable")
+        .await;
+    let (status, _, _, h) = w.call("GET", "/api/notifications", &headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!h.contains_key("x-ratelimit-limit"));
+    w.exec("ALTER TABLE quotas_unavailable RENAME TO user_quotas")
+        .await;
+    w.exec(&format!(
+        "INSERT INTO user_quotas (user_id, max_api_calls_per_minute) VALUES ('{ALICE}', 1)"
+    ))
+    .await;
+    // No invalidation and no TTL sleep: a failed lookup must not become a cap.
+    let (status, _, _, h) = w.call("GET", "/api/notifications", &headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h["x-ratelimit-limit"], "1");
+    let (status, body, _, _) = w.call("GET", "/api/notifications", &headers).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        body["quota"],
+        json!({ "kind": "apiCallsPerMinute", "max": 1 })
+    );
+    assert!(body["retryAfter"].as_i64().unwrap() > 0);
+}
+
 /// No settings snapshot since start (database unreachable): the request goes
 /// to Node, which answers from the settings it holds, instead of a 500.
 #[tokio::test]

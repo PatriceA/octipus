@@ -657,4 +657,30 @@ mod tests {
             Some(StatusCode::UNAUTHORIZED)
         );
     }
+
+    #[test]
+    fn quota_reads_do_not_extend_ttl_or_mix_users_and_clear_drops_all_caps() {
+        let cache = QuotaCache::default();
+        let start = Instant::now();
+        let staggered = start + Duration::from_secs(3);
+        cache.remember("alice", 7.0, start);
+        cache.remember("bob", 11.0, staggered);
+        assert_eq!(
+            cache.get(
+                "alice",
+                start + QUOTA_TTL.checked_sub(Duration::from_nanos(1)).unwrap(),
+            ),
+            Some(7.0)
+        );
+        assert_eq!(cache.get("alice", start + QUOTA_TTL), None);
+        assert_eq!(cache.get("bob", start + QUOTA_TTL), Some(11.0));
+        // Refill starts a new window only for this user. NaN is an unlimited cap.
+        cache.remember("alice", f64::NAN, start + QUOTA_TTL);
+        assert!(cache.get("alice", staggered + QUOTA_TTL).unwrap().is_nan());
+        assert_eq!(cache.get("bob", staggered + QUOTA_TTL), None);
+        cache.remember("bob", 0.0, staggered + QUOTA_TTL);
+        cache.clear();
+        assert_eq!(cache.get("alice", staggered + QUOTA_TTL), None);
+        assert_eq!(cache.get("bob", staggered + QUOTA_TTL), None);
+    }
 }
