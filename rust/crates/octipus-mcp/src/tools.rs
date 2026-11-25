@@ -6,7 +6,7 @@
 //! in `groups.rs`.
 
 use base64::Engine as _;
-use rmcp::model::{CallToolResult, ContentBlock as Content, JsonObject};
+use rmcp::model::{CallToolResult, ContentBlock as Content, JsonObject, MetaObject};
 use serde_json::{Map, Value, json};
 
 use crate::client::{ClientError, OctiClient, js_string, pick, truthy};
@@ -19,23 +19,27 @@ pub fn error(value: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![Content::text(value)])
 }
 
-// ponytail: an in-band marker; a CallToolResult has no slot for "text was
-// undefined". Tool output equal to it would be refused too (never seen).
-const UNDEFINED_TEXT: &str = "\u{FDD1}octipus:undefined-text";
+// Out of band: handlers never set `_meta`, so no tool output can collide with
+// this marker (an in-band text sentinel could). `server.rs` turns the result
+// into a protocol error before it is serialized.
+const UNDEFINED_TEXT_META: &str = "octipus/undefinedText";
 
 /// A result whose text JavaScript left `undefined` (`JSON.stringify(undefined)`,
 /// a missing field). The Node SDK refuses such a result with a protocol
 /// error; `server.rs` answers the same way (see [`is_undefined_text`]).
 pub fn undefined_text() -> CallToolResult {
-    text(UNDEFINED_TEXT)
+    let mut result = text("");
+    let mut meta = JsonObject::new();
+    meta.insert(UNDEFINED_TEXT_META.into(), Value::Bool(true));
+    result.meta = Some(MetaObject(meta));
+    result
 }
 
 pub fn is_undefined_text(result: &CallToolResult) -> bool {
     result
-        .content
-        .first()
-        .and_then(|c| c.as_text())
-        .is_some_and(|t| t.text == UNDEFINED_TEXT)
+        .meta
+        .as_ref()
+        .is_some_and(|m| m.0.contains_key(UNDEFINED_TEXT_META))
 }
 
 /// `JSON.stringify(value, null, 2)` as the text, `undefined` for `None`.
