@@ -18,6 +18,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 | 8 | Pipeline: an expired decision prompt cannot be presented again | open | Phase 3 (pipelines) |
 | 9 | Pipeline: item edits wait while an approval is open | open | Phase 3 (pipelines) |
 | 10 | API: a short id leaks the SQL query in the error | open | Phase 2 (repositories) / 3 |
+| 11 | Approvals: a question without options can only be approved or declined | open | Phase 3 (pipelines) + web |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -90,3 +91,14 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
   - A unique short prefix may resolve to the full id where the tool contract allows it.
 
   Test: a malformed id gets 400 and no SQL text appears in any error body.
+
+## 11. A question without options can only be approved or declined
+
+- **Symptom:** on 2026-11-25 the run paused on "Does the user submit the patch upstream themselves, or explicitly authorize an agent to open the PR?" The approval prompt offered only Approve and Decline, so the user could not answer it. They had to approve the budget change and answer in chat instead.
+- **Root cause:** the question came from the stage-note inference (#2), which creates decisions without `options`. `requestPipelineApproval(..., options, 'question')` then falls back to the generic approve/decline prompt (`src/core/agent/pipeline-manager.ts`, around line 3575).
+- **Required in Rust:**
+  - A pipeline question always shows its options plus a free-text answer.
+  - A question with no options takes free text, never just approve or decline.
+  - The answer is stored on the decision item.
+
+  Test: a decision without options shows a free-text field, and the typed answer reaches the stage as the recorded decision.
