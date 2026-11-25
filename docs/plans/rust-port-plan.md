@@ -905,3 +905,24 @@ Gates: conformance `npm test` 123 passed, lint, typecheck and coverage ratchet
 exit 0 (coverage unchanged); Rust fmt, clippy, test (112 passed) and deny exit
 0. No containers left; no outward Git action. Proxy table and contract
 coverage unchanged.
+
+## Cross-process consistency audit handoff — 2026-11-25
+
+The audit is in `docs/plans/rust-port-consistency.md`. It gives each of the 75 OpenAPI tags its in-process publishes, the Node caches still-proxied code reads, the queues it touches, a verdict and `file:line` evidence.
+
+The main finding is that Node's gateway hub has no cross-process relay. A write whose Node handler pushes a WebSocket event (for example `tasks.changed`, notifications, `doc.proposals`) can therefore only go native together with the gateway (item 3j). Settings, capability changes, task wakeups, sessions, rate limits and the model cache travel through Postgres (NOTIFY channels and `kv_store`), and Rust can reproduce them.
+
+Phase 2 verdicts:
+
+- **settings, persona, audit:** NATIVE-SAFE. Settings writes must reproduce the `settings:changed` NOTIFY, the `kv_store` key and the channel-name hash.
+- **notes:** personal and read operations are NATIVE-SAFE. Space-note writes stay proxied until 4e and 3j because of the in-memory Yjs DocHub.
+- **tasks:** reads and recurring-tasks CRUD are NATIVE-SAFE. Task writes are MOVE-WITH-3j.
+- **skills:** NATIVE-SAFE except `POST /skills/reload-mounted`.
+- **knowledge:** reads are NATIVE-SAFE.
+- **vault:** NATIVE-SAFE except writes to telephony secrets, which are forwarded to Node until 4d.
+
+Cross-cutting: Rust must write Node's audit-shadow row for every native write.
+
+Node cannot run with its scheduler or queue consumers disabled. All starters in `src/index.ts` are unconditional, and no environment or config switch exists. The consumers are claim-based, so Phase 2 is unaffected. Item 3d needs the upstream patch `docs/plans/upstream/node-background-workers-switch.patch` (`OCTIPUS_BACKGROUND_WORKERS=off`): `git apply --check` exits 0 and the root `tsc --noEmit` exits 0 in a scratch worktree. Applying it upstream is a pending user decision; no outward action has been taken.
+
+Added the cross-group scenario template `conformance/src/cross-group.ts` (`crossGroupSuite` plus `unrecorded()` in `src/recorder.ts`), with a unit test. The proxy table is unchanged: all contract routes are still proxied. Open deviations proposed by the audit: the 2-g3 and 2-g4 scopes are narrowed as above.

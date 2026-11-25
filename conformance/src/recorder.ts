@@ -42,6 +42,21 @@ export function endRecording(): void {
   current = null;
 }
 
+/**
+ * Run `fn` with recording paused, for traffic whose count is not deterministic
+ * (polling until another process has reacted). Not for `concurrent` scenarios:
+ * their sibling requests made meanwhile would go unrecorded too.
+ */
+export async function unrecorded<T>(fn: () => Promise<T>): Promise<T> {
+  const paused = current;
+  current = null;
+  try {
+    return await fn();
+  } finally {
+    current = paused;
+  }
+}
+
 export function installRecorder(backendOrigin: string): void {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
