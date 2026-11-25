@@ -162,7 +162,7 @@ describe('normalize: every rule, positive and negative', () => {
     'mcp-channel': { masks: ['channel mcp-mwvnflca', 'channel mcp-<time36>'], keeps: 'channel mcp-short' },
     'capture-time': { masks: ['## Tasks\n- 04:52 milk', '## Tasks\n- <hh:mm> milk'], keeps: 'at - 04:52 milk' },
     'archived-aside': { masks: ['daily/2026-03-06-archived-mwwkg6aa', 'daily/2026-03-06-archived-<time36>'], keeps: 'daily/2026-03-06-archived-old' },
-    'todo-anchor': { masks: ['- [ ] draft ^todo-tk2dduga', '- [ ] draft ^todo-<anchor>'], keeps: '- [ ] draft ^todo-…' },
+    'todo-anchor': { masks: ['- [ ] draft ^todo-tk2dduga', '- [ ] draft ^todo-<anchor:1>'], keeps: '- [ ] draft ^todo-…' },
     'latency-ms': { masks: ['Cached: no | Latency: 47ms', 'Cached: no | Latency: <num>ms'], keeps: 'Latency: 47s' },
     'attr-duration': { masks: ['<R durationMs="51">', '<R durationMs="<num>">'], keeps: '<R count="51">' },
     hex: { masks: [`sha ${'ab'.repeat(16)}`, 'sha <hex>'], keeps: `sha ${'ab'.repeat(15)}` },
@@ -189,14 +189,34 @@ describe('normalize: every rule, positive and negative', () => {
 
   it('timeKeys: clocks masked; booleans and objects under such keys are not', () => {
     assert.deepEqual(n({ updatedAt: 1, started: '2026-01-01', completed: true }), { completed: true, started: '<time>', updatedAt: '<time>' });
-    // A to-do's default sort order is derived from the clock (-Date.now()).
-    assert.deepEqual(n({ sortOrder: -1795637909332.656, sort_order: 3 }), { sortOrder: '<time>', sort_order: '<time>' });
     assert.notDeepEqual(n({ completed: true }), n({ completed: false }));
   });
 
-  it('anchorKeys: to-do anchors masked, other values under the key kept', () => {
-    assert.deepEqual(n({ anchor: 'tk2dduga', noteAnchor: 'h3jq42nf', line: 'tk2dduga' }), { anchor: '<anchor>', line: 'tk2dduga', noteAnchor: '<anchor>' });
+  it('anchorKeys: to-do anchors numbered, other values under the key kept', () => {
+    assert.deepEqual(n({ anchor: 'tk2dduga', noteAnchor: 'h3jq42nf', line: 'tk2dduga' }), { anchor: '<anchor:1>', line: 'tk2dduga', noteAnchor: '<anchor:2>' });
     assert.deepEqual(n({ anchor: 'Not-An-Anchor' }), { anchor: 'Not-An-Anchor' });
+  });
+
+  it('anchorKeys + todo-anchor: a to-do pointing at the wrong line diffs', () => {
+    const body = '- [ ] a ^todo-aaaaaaaa\n- [ ] b ^todo-bbbbbbbb';
+    const todos = (first: string) => n({ body, todos: [{ anchor: first }, { anchor: first === 'aaaaaaaa' ? 'bbbbbbbb' : 'aaaaaaaa' }] });
+    assert.deepEqual(todos('aaaaaaaa'), { body: '- [ ] a ^todo-<anchor:1>\n- [ ] b ^todo-<anchor:2>', todos: [{ anchor: '<anchor:1>' }, { anchor: '<anchor:2>' }] });
+    assert.notDeepEqual(todos('aaaaaaaa'), todos('bbbbbbbb'));
+    // Fresh random anchors in the same relation still compare equal.
+    assert.deepEqual(n({ body: '^todo-cccccccc', anchor: 'cccccccc' }), n({ body: '^todo-dddddddd', anchor: 'dddddddd' }));
+  });
+
+  it('anchors in DB snapshots keep cross-table identity', () => {
+    const snap = (a: string, b: string) => normalizeTables({ todos: [{ anchor: a }], notes: [{ body: `x ^todo-${b}` }] }, { replace: [] }).tables;
+    assert.deepEqual(snap('eeeeeeee', 'eeeeeeee'), snap('ffffffff', 'ffffffff'));
+    assert.notDeepEqual(snap('eeeeeeee', 'eeeeeeee'), snap('eeeeeeee', 'gggggggg'));
+  });
+
+  it('clockOrderKeys: clock-derived orders masked, explicit orders diff', () => {
+    assert.deepEqual(n({ sortOrder: -1795637909332.656, sort_order: -1795637909332 }), { sortOrder: '<time>', sort_order: '<time>' });
+    assert.notDeepEqual(n({ sortOrder: 1 }), n({ sortOrder: 2 }));
+    assert.notDeepEqual(n({ sort_order: -1.5 }), n({ sort_order: 3 }));
+    assert.deepEqual(n({ sortOrder: 3 }), { sortOrder: 3 });
   });
 
   it('durationKeys: numbers only', () => {

@@ -15,7 +15,7 @@ export const RULES = {
   /** Exceptions to `redactKeys`: token COUNTS are data, not secrets. */
   keepKeys: /(tokens|Tokens|_tokens|token_?count|TokenCount|tokensUsed)$/,
   /** Keys holding wall-clock values (ISO strings or epoch numbers). */
-  timeKeys: /(At|_at|_on|Time|_time|time|timestamp|Timestamp|date|Date|expires|Expires|expiry|created|updated|lastSeen|last_seen|since|until|heartbeat|started|finished|completed|nextRun|next_run|lastRun|last_run|deadline|sortOrder|sort_order)$/,
+  timeKeys: /(At|_at|_on|Time|_time|time|timestamp|Timestamp|date|Date|expires|Expires|expiry|created|updated|lastSeen|last_seen|since|until|heartbeat|started|finished|completed|nextRun|next_run|lastRun|last_run|deadline)$/,
   /** Keys holding measured durations / counters of work done by the clock. */
   durationKeys: /(ms|Ms|_ms|duration|Duration|latency|Latency|elapsed|Elapsed|uptime|Uptime|took|Took|memory|Memory|rss|heapUsed|heapTotal|cpu|pid|loadavg|freeMem|totalMem)$/,
   /** Value patterns replaced wherever they occur inside a string, in order. */
@@ -43,7 +43,8 @@ export const RULES = {
     // A note line made a to-do ends in ` ^todo-<random anchor>` (src/shared/note-todos.ts).
     // A fresh daily note moves the archived one aside to `daily/<date>-archived-<Date.now() base36>` (NoteService.startFreshDaily).
     { name: 'archived-aside', re: /-archived-[0-9a-z]{8}\b/g, as: '-archived-<time36>' },
-    { name: 'todo-anchor', re: /\^todo-[a-z0-9]{6,16}\b/g, as: '^todo-<anchor>' },
+    // Numbered per recording like uuids (see `normString`), so a line's anchor still has to match its to-do's `anchor`.
+    { name: 'todo-anchor', re: /\^todo-([a-z0-9]{6,16})\b/g },
     // The MCP chat tool's footer (`… | Latency: 47ms`, mcp-server/src/tools/chat.ts).
     { name: 'latency-ms', re: /\bLatency: \d+ms\b/g, as: 'Latency: <num>ms' },
     { name: 'attr-duration', re: /\b(\w*(?:Ms|_ms|[Dd]uration))="\d+"/g, as: '$1="<num>"' },
@@ -57,9 +58,19 @@ export const RULES = {
    */
   idKeys: /^(id|.*Id|.*_id|.*Ids|.*_ids)$/,
   idValue: /^(?=.*\d)[A-Za-z0-9_.:-]{8,}$/,
-  /** Keys holding a to-do's random line anchor (`TODO_ANCHOR`, src/shared/note-todos.ts): the value is masked. */
+  /**
+   * Keys holding a to-do's random line anchor (`TODO_ANCHOR`, src/shared/note-todos.ts): the value is numbered like a
+   * uuid and shares its label with the `^todo-<anchor>` in the note body, so a to-do pointing at another line diffs.
+   */
   anchorKeys: /^(anchor|noteAnchor)$/,
   anchorValue: /^[a-z0-9]{6,16}$/,
+  /**
+   * Keys holding a manual order whose default is clock-derived: a new to-do gets `-Date.now()` (migration 0209
+   * todo_personal_layer), a move between two such rows their midpoint. Only values of that magnitude are masked;
+   * an explicit order (`3`, `-1.5`) is behaviour and diffs.
+   */
+  clockOrderKeys: /^(sortOrder|sort_order)$/,
+  clockOrderMin: 1e12,
   /**
    * A string the app truncated (ends in `…` / `...`) was cut at a raw length; masking volatile parts before the
    * cut (a 2- vs 3-digit duration becomes `<num>`) shifts where the cut lands, so it is compared up to its raw
@@ -155,6 +166,8 @@ function normString(s: string, ctx: NormalizeContext): string {
   for (const p of RULES.patterns) {
     if (p.name === 'uuid') {
       out = out.replace(p.re, (m) => label(m, ctx, 'uuid'));
+    } else if (p.name === 'todo-anchor') {
+      out = out.replace(p.re, (_m, a: string) => `^todo-${label(a, ctx, 'anchor')}`);
     } else {
       out = out.replace(p.re, p.as ?? '<x>');
     }
@@ -166,7 +179,8 @@ function normString(s: string, ctx: NormalizeContext): string {
 export function normalize(value: unknown, ctx: NormalizeContext, key = ''): unknown {
   if (value === null || value === undefined) return value ?? null;
   if (key && RULES.redactKeys.test(key) && !RULES.keepKeys.test(key) && (typeof value === 'string' || typeof value === 'number')) return value === '' ? '' : '<redacted>';
-  if (key && typeof value === 'string' && RULES.anchorKeys.test(key) && RULES.anchorValue.test(value)) return '<anchor>';
+  if (key && typeof value === 'string' && RULES.anchorKeys.test(key) && RULES.anchorValue.test(value)) return label(value, ctx, 'anchor');
+  if (key && typeof value === 'number' && RULES.clockOrderKeys.test(key) && Math.abs(value) >= RULES.clockOrderMin) return '<time>';
   if (key && RULES.timeKeys.test(key) && (typeof value === 'string' || typeof value === 'number')) return '<time>';
   if (key && RULES.durationKeys.test(key) && typeof value === 'number') return '<num>';
   // An id the string patterns already recognise (uuid, api-<time36>) keeps that more specific form.
@@ -212,7 +226,7 @@ export function normalizeRow(table: string, row: Record<string, unknown>, ctx: N
   return normalize(kept, ctx);
 }
 
-const MARKER = /<(uuid|id):\d+>/g;
+const MARKER = /<(uuid|id|anchor):\d+>/g;
 
 /**
  * Normalise every table of a DB snapshot with ids numbered canonically, so cross-table references (a message's

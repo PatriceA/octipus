@@ -3326,3 +3326,39 @@ docker ps -a --filter label=octipus-conformance=1 --format "{{.Names}}"
 No test container remains. No arena container touched. Dedicated Docker
 listing tools were not exposed, so registered shell performed these read-only
 checks. No push or GitHub action.
+
+## Item #34 notes native — review fixes (2026-11-25)
+
+The review found two normalisation false negatives in
+`conformance/src/normalize.ts`; both are fixed.
+
+- **To-do anchors lost their relationships.** `^todo-<anchor>` in note bodies
+  and `anchor` / `noteAnchor` values were all masked to one constant, so a
+  to-do pointing at the wrong line compared equal. Anchors are now numbered
+  per recording like uuids (`<anchor:N>`), body and key sharing one label,
+  and `<anchor:N>` takes part in the DB snapshot's canonical id numbering.
+- **Explicit sort orders were hidden.** `sortOrder` / `sort_order` were time
+  keys, so any value compared equal. They now have their own rule
+  (`clockOrderKeys`): only values of clock magnitude (|v| >= 1e12, the
+  `-Date.now()` default from migration 0209 and midpoints between such rows)
+  are masked; explicit orders such as `3` or `-1.5` diff.
+
+Negative regression tests in `conformance/test/harness.test.ts`: swapped
+to-do anchors diff, cross-table anchor identity in DB snapshots, explicit
+sort orders diff while clock-derived ones stay masked.
+
+The Node baseline was re-recorded (`npm run baseline`, exit 0) because the
+stored anchor form changed. Only `34-notes-native.json` changed; a script
+check confirmed every section (http, ws, tests, provider, DB table
+multisets) is identical once `<uuid|id|anchor:N>` labels are stripped, i.e.
+the change is label renumbering only. No other recording changed.
+
+Verification (all exit 0): conformance `npm test` (172 pass), `npm run lint`,
+`npm run typecheck`, `npm run coverage` (coverage.json unchanged; native
+groups notes, notifications, persona, settings); `npm run compare` twice and
+`CONFORMANCE_TARGET=rust npm run compare` twice, each "No differences from
+the baseline"; rust/ `cargo fmt --check`, `cargo clippy --all-targets
+--all-features -- -D warnings`, `cargo test` (418 passed, 0 failed, 5
+ignored), `cargo deny check`. Proxy table and open deviations unchanged from
+the implementation handoff. No conformance container remains; no push or
+GitHub action.
