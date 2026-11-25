@@ -63,11 +63,28 @@ test('OAuth account changes that warm-invalidate the Node calendar cache keep th
   const publishers = linesOf(oauth, /^\s+(?:if \(.*\) )?accountsChanged\(/);
   assert.ok(publishers.length >= 4);
   for (const n of publishers) assert.ok(audit.includes(`:${n}`), `security/oauth.ts:${n} publishes accountsChanged but is not cited`);
+  // Manager methods reaching a publisher, directly or through private helpers (a refused
+  // refresh deletes the account), so a read that refreshes tokens is caught too.
+  const starts = linesOf(oauth, /^ {2}(?:private )?async \w+\(/);
+  const bodies = new Map(starts.map((n, i) => [/async (\w+)\(/.exec(oauth[n - 1])?.[1] ?? '', oauth.slice(n - 1, (starts[i + 1] ?? oauth.length) - 1).join('\n')]));
+  const publishing = new Set([...bodies].filter(([, body]) => /\baccountsChanged\(/.test(body)).map(([name]) => name));
+  for (let grown = true; grown; ) {
+    grown = false;
+    for (const [name, body] of bodies) {
+      if (!publishing.has(name) && [...publishing].some((p) => body.includes(`this.${p}(`))) {
+        publishing.add(name);
+        grown = true;
+      }
+    }
+  }
+  for (const name of ['exchangeCode', 'setDefaultAccount', 'revokeToken', 'listAccounts', 'getValidToken']) assert.ok(publishing.has(name), name);
+  assert.ok(!publishing.has('getConnectionStatus') && !publishing.has('generateAuthorizationUrl'));
   // Every route reaching a publisher is cited, and the verdict holds those ops back with the calendar.
   const routes = source('api/routes/oauth.ts');
-  const publishingRoutes = linesOf(routes, /\.(exchangeCode|setDefaultAccount|revokeToken)\(/);
-  assert.equal(publishingRoutes.length, 3);
+  const publishingRoutes = linesOf(routes, new RegExp(`\\.(${[...publishing].join('|')})\\(`));
+  assert.equal(publishingRoutes.length, 4);
   for (const n of publishingRoutes) assert.match(evidence, new RegExp(`oauth\\.ts:(\\d+, :)*${n}\\b`), `oauth.ts:${n}`);
-  assert.match(auth[6], /OAuth callback, set-default and disconnect: MOVE-WITH-4f-2/);
+  assert.match(auth[6], /OAuth callback, accounts read, set-default and disconnect: MOVE-WITH-4f-2/);
+  assert.doesNotMatch(auth[6], /accounts reads?: NATIVE-SAFE|accounts reads? stay|status\/accounts/);
   assert.doesNotMatch(auth[6], /^NATIVE-SAFE/);
 });

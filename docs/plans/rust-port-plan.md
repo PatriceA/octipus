@@ -1027,3 +1027,25 @@ and belongs to 4f-2's conformance scenarios.
 | conformance | `npm test` | 0 | 150 passed, 0 failed |
 | conformance | `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | native groups: none |
 | rust | `cargo fmt --check` | 0 | no Rust change in this commit |
+
+
+### Consistency audit QA fix (OAuth accounts read)
+
+QA of `abf161a3` found the `auth` row still marking
+`GET /auth/oauth/:provider/accounts` NATIVE-SAFE. `listAccounts`
+(`src/security/oauth.ts:591`) reads the token of every entry stored without an
+account address to ask the provider for it (`:598`); through `tokenOf` an
+expiring token is refreshed, and a refused refresh deletes the vault entry and
+publishes `accountsChanged` (`:463-465`). A Rust-native accounts read could so
+delete an account without Node's calendar list cache hearing of it.
+
+The accounts read is now MOVE-WITH-4f-2 with the callback, set-default and
+disconnect; OAuth authorize and status stay NATIVE-SAFE (status reads only the
+stored entries, `:729`). The regression guard now derives the publishing
+manager methods transitively from `src/security/oauth.ts` (methods whose body
+calls `accountsChanged` or a publishing method via `this.`), then requires every
+route in `src/api/routes/oauth.ts` calling one of them to be cited and held
+back. It failed against `abf161a3`'s audit (`oauth.ts:120` not cited, exit 1)
+and passes with the fix. Other tags whose routes reach `getValidToken`
+(`calendar`, `email`, `mail`, `spaces`, `heartbeat`, `channels`) already move
+with 4f-2 or later, so their verdicts are unchanged.
