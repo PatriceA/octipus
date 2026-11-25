@@ -130,3 +130,15 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Evidence:** the differential case `ollama v1 stream reasoning` (deltas `"one "`, `"two"`) collects to `reasoningContent: "two"` in Node. The chunk-level case `collect reasoning concatenated, providerRaw merged` (`"first"`, `"second"`) collects to `"second"`.
 - **Root cause:** `src/models/stream-collect.ts`, `collectStream`: `if (chunk.reasoningContent) reasoningContent = chunk.reasoningContent;` keeps the last chunk. Ollama's `/v1` (`delta.reasoning`) and native (`message.thinking`) streams yield one chunk per delta (`src/models/providers/ollama-provider.ts`). The providers that report reasoning once, with the finish chunk (DeepSeek, Moonshot, ZAI, Meta), are not affected.
 - **Required in Rust:** `collect` concatenates reasoning chunks. Implemented in `octipus-models` (`client.rs`, `collect`). Test: both parity cases above are declared as `rustDeviation` (issue 14) with the concatenated text, and they assert that Node still truncates.
+
+## 15. A stage that does no work is accepted as completed
+
+- **Symptom:** at 12:08:15 UTC on 2026-11-25, the Implementation stage of item 2c-2 (`daa369ee`, octipus-models registry, circuit breaker, cost tracking, token counting) completed in 3 seconds with the output `[object Object]` (15 characters). It spent no tokens and made no commit; HEAD stayed at `afe3c590` (item 2c-1b). The Testing stage then correctly reported that there was nothing to test, four times (attempts 21–24, about 43k tokens each), and the whole run went to `failed`, stopping 59 items.
+- **Evidence:** pipeline `1b1a42d5-dace-408b-b68e-6e042fa313b8`, history seq 72588–72590 (`node_entered` → `node_completed`, `outputChars: 15`); seq 72612–72667 (four `node_failed` on Testing). The `incompleteAttempt` output: "`2c-2` implementation still absent at `afe3c590`; working tree clean."
+- **Root cause:** not located in source. The stage result is an object that is string-coerced into the stage output (`String(obj)`), and the pipeline accepts any output as a completed coding stage without checking that an agent turn ran or that the item's `side_effect` expectation was met. The same `[object Object]` output appears on Address Review stages that did run, so the coercion alone does not prove a missing run; the 3-second duration and zero tokens do.
+- **Required in Rust:**
+  - Stage outputs are typed; a structured result is serialised as JSON, never coerced to a string.
+  - A coding stage that spent no model tokens, or whose item expects changes and produced none, is not `completed`; it is re-dispatched once, then the item (not the run) pauses with the reason.
+  - A downstream stage that reports "nothing to test" sends the item back to Implementation instead of retrying itself.
+
+  Test: a stage executor that returns immediately with an object and zero tokens leaves the item in `pending`/re-dispatch, the stored output is valid JSON, and the run never enters `failed`.
