@@ -2741,7 +2741,7 @@ Closed from the 2a-3 handoff: settings read per request; `api.corsOrigins`
 following a changed row without restart; settings database error → 500;
 per-user quota read per request; hex/binary/octal/`Infinity` read as NaN.
 
-Open, awaiting the user's approval:
+Approved by the user on 2026-11-25 (pipeline decision on item `8474cc6c`, "Approve all six as recorded"):
 
 - Writes that do not answer through the front's HTTP proxy (WebSocket
   messages, agents, schedulers, another instance) reach Rust over its
