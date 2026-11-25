@@ -97,4 +97,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: the full notes group incl. the space scope and the non-admin's isolation (src/notes-scenario.ts).
   // After persona-native; last, so no earlier recording changes.
   { name: 'notes-native', load: async () => [(await import('./notes-scenario.ts')).testNotesNative] },
+  // Conformance-owned: the full tasks and recurring-tasks groups incl. the space scope and the non-admin's isolation
+  // (src/tasks-scenario.ts). After notes-native; last, so no earlier recording changes.
+  { name: 'tasks-native', load: async () => [(await import('./tasks-scenario.ts')).testTasksNative] },
 ];
