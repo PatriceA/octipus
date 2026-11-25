@@ -21,6 +21,7 @@
 //! a lost listener connection reloads the snapshot (boot keys kept): Node's
 //! own connection carried the events this one missed.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -117,15 +118,17 @@ pub(crate) struct Settings {
     pub rate_limit_max: f64,
     pub session_max_age_ms: f64,
     pub mobile_session_max_age_ms: f64,
+    /// `SettingsService.localCache`: every stored row (by its own value
+    /// type), then each registry key without a row (variable, else
+    /// default), then each `settings:changed` event's value.
+    pub service: HashMap<String, Value>,
 }
 
 impl Settings {
-    /// Read the stored rows of the pipeline's keys and resolve every key.
+    /// Read every stored row (`warmCache`) and resolve every key.
     pub(crate) async fn load(db: &PgPool, env: &Env) -> Result<Self, sqlx::Error> {
-        let keys: Vec<&str> = DEFS.iter().map(|d| d.key).collect();
         let rows: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT key, value, value_type FROM settings WHERE key = ANY($1)")
-                .bind(&keys)
+            sqlx::query_as("SELECT key, value, value_type FROM settings")
                 .fetch_all(db)
                 .await?;
         Ok(Self::resolve(&rows, env))
@@ -171,6 +174,7 @@ impl Settings {
             rate_limit_max: num("api.rateLimitMax"),
             session_max_age_ms: num("security.sessionMaxAge"),
             mobile_session_max_age_ms: num("security.mobileSessionMaxAge"),
+            service: service(rows, env),
         }
     }
 
@@ -178,6 +182,7 @@ impl Settings {
     /// as the key's config value (`refreshConfigKey`); the pipeline reads
     /// these keys per request. Boot-fixed and other keys stay.
     pub(crate) fn apply(&mut self, key: &str, value: &Value) {
+        self.service.insert(key.to_owned(), value.clone());
         match key {
             "artifacts.host" => self.artifacts_host = js_string(value),
             "modules.enabled" => self.modules_enabled = strings(value),
@@ -257,6 +262,11 @@ impl Live {
             }));
             Feed { snapshot, seen }
         })
+    }
+
+    /// The process environment (registry variables, `HOME`).
+    pub(crate) fn env(&self) -> &Env {
+        &self.env
     }
 
     /// The snapshot, `None` while none could be loaded since start.
@@ -444,13 +454,53 @@ async fn run(task: Task) {
     }
 }
 
-/// `SettingsService.deserialize`.
-fn deserialize(raw: &str, value_type: &str) -> Value {
+/// `warmCache`'s `localCache`: rows, then registry keys without one.
+fn service(rows: &[(String, String, String)], env: &Env) -> HashMap<String, Value> {
+    let mut map: HashMap<String, Value> = rows
+        .iter()
+        .map(|(k, raw, t)| (k.clone(), deserialize(raw, t)))
+        .collect();
+    for def in crate::settings_registry::registry().map_or(&[][..], |r| &r.registry) {
+        if map.contains_key(&def.key) {
+            continue;
+        }
+        let var = def
+            .env_var
+            .as_ref()
+            .and_then(|v| env.get(v))
+            .filter(|v| !v.is_empty());
+        let value = match var {
+            Some(v) => from_env(v, kind_of(&def.value_type)),
+            None => def.default_value(env),
+        };
+        map.insert(def.key.clone(), value);
+    }
+    map
+}
+
+/// The `warmCache` parse of a registry value type (`json` stays text).
+fn kind_of(value_type: &str) -> Kind {
     match value_type {
-        "number" => js_number(raw).map_or(Value::Null, Value::from),
+        "number" => Kind::Number,
+        "boolean" => Kind::Boolean,
+        "string_array" => Kind::StringArray,
+        _ => Kind::String,
+    }
+}
+
+/// `Number(x)` as a JSON value: `NaN`/`Infinity` are `null`, integral
+/// values print as JavaScript integers.
+fn js_value(n: Option<f64>) -> Value {
+    n.map_or(Value::Null, octipus_models::js::number)
+}
+
+/// `SettingsService.deserialize`.
+pub(crate) fn deserialize(raw: &str, value_type: &str) -> Value {
+    match value_type {
+        "number" => js_value(js_number(raw)),
         "boolean" => Value::Bool(raw == "true" || raw == "1"),
         "string_array" => match serde_json::from_str::<Value>(raw) {
-            Ok(v @ Value::Array(_)) => v,
+            Ok(v @ Value::Array(_)) => octipus_models::js::normalize(v),
             _ => Value::Array(
                 raw.split(',')
                     .filter(|s| !s.is_empty())
@@ -458,7 +508,8 @@ fn deserialize(raw: &str, value_type: &str) -> Value {
                     .collect(),
             ),
         },
-        "json" => serde_json::from_str(raw).unwrap_or_else(|_| Value::from(raw)),
+        "json" => serde_json::from_str(raw)
+            .map_or_else(|_| Value::from(raw), octipus_models::js::normalize),
         _ => Value::from(raw),
     }
 }
@@ -466,7 +517,7 @@ fn deserialize(raw: &str, value_type: &str) -> Value {
 /// The environment fallback of `warmCache`.
 fn from_env(v: &str, kind: Kind) -> Value {
     match kind {
-        Kind::Number => js_number(v).map_or(Value::Null, Value::from),
+        Kind::Number => js_value(js_number(v)),
         Kind::Boolean => Value::Bool(v != "false"),
         Kind::StringArray => Value::Array(
             v.split(',')
@@ -522,7 +573,8 @@ fn number(v: &Value) -> f64 {
     v.as_f64().unwrap_or(f64::NAN)
 }
 
-fn truthy(v: &Value) -> bool {
+/// JavaScript truthiness of a JSON value.
+pub(crate) fn truthy(v: &Value) -> bool {
     match v {
         Value::Bool(b) => *b,
         Value::Null => false,
@@ -605,7 +657,9 @@ mod tests {
             deserialize("a,,b", "string_array"),
             serde_json::json!(["a", "b"])
         );
-        assert_eq!(deserialize(" 7 ", "number"), serde_json::json!(7.0));
+        // JavaScript prints `Number(" 7 ")` as `7`, not `7.0`.
+        assert_eq!(deserialize(" 7 ", "number").to_string(), "7");
+        assert_eq!(deserialize("[1.0]", "json").to_string(), "[1]");
         assert_eq!(deserialize("x", "number"), Value::Null);
         assert_eq!(deserialize("yes", "boolean"), Value::Bool(false));
         assert_eq!(

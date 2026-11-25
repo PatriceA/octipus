@@ -19,6 +19,7 @@ mod native;
 pub mod pipeline;
 mod proxy;
 mod routes;
+mod settings_registry;
 mod web;
 
 use std::path::PathBuf;
@@ -30,7 +31,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, Uri};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{MethodRouter, get, post};
+use axum::routing::{MethodRouter, get, post, put};
 use octipus_core::Secret;
 use prometheus::{HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder};
 use sqlx::PgPool;
@@ -208,6 +209,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         group,
     };
     let notifications = Some("notifications");
+    let settings = Some("settings");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -222,6 +224,42 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/notifications/{id}/read", notifications),
             post(routes::notifications::mark_read),
+        ),
+        (
+            route("GET", "/api/settings", settings),
+            get(routes::settings::list),
+        ),
+        (
+            route("PUT", "/api/settings/batch", settings),
+            put(routes::settings::batch),
+        ),
+        (
+            route("GET", "/api/settings/category/{category}", settings),
+            get(routes::settings::category),
+        ),
+        (
+            route("GET", "/api/settings/registry", settings),
+            get(routes::settings::registry_list),
+        ),
+        (
+            route("POST", "/api/settings/setup-complete", settings),
+            post(routes::settings::setup_complete),
+        ),
+        (
+            route("GET", "/api/settings/setup-status", settings),
+            get(routes::settings::setup_status),
+        ),
+        (
+            route("GET", "/api/settings/{key}", settings),
+            get(routes::settings::get_one),
+        ),
+        (
+            route("PUT", "/api/settings/{key}", settings),
+            put(routes::settings::put_one),
+        ),
+        (
+            route("POST", "/api/settings/{key}/reset", settings),
+            post(routes::settings::reset),
         ),
     ]
 }

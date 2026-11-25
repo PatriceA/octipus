@@ -11,6 +11,7 @@ publish.workspace = true
 octipus-core.workspace = true
 octipus-db.workspace = true
 octipus-security.workspace = true
+octipus-models.workspace = true
 axum.workspace = true
 chrono.workspace = true
 http-body-util.workspace = true
@@ -18,6 +19,7 @@ hyper = { workspace = true, features = ["client", "server", "http1"] }
 hyper-util.workspace = true
 ipnet.workspace = true
 prometheus.workspace = true
+serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 serde_urlencoded.workspace = true
 sha2.workspace = true

@@ -21,7 +21,7 @@ pub mod audit;
 pub mod auth;
 mod client_ip;
 pub mod guards;
-mod settings;
+pub(crate) mod settings;
 pub mod workspace;
 
 use std::collections::HashMap;
@@ -68,6 +68,11 @@ impl Native {
             baseline_ip_limit,
             quotas: QuotaCache::default(),
         }
+    }
+
+    /// The front's settings snapshot and listener.
+    pub(crate) fn settings(&self) -> &Live {
+        &self.settings
     }
 
     /// Node answered a write the front proxied. Node's own caches already
@@ -245,6 +250,11 @@ pub(crate) async fn node_pipeline(
 ) -> Response {
     let Some(native) = state.native.as_ref() else {
         return crate::proxy_fallback(State(state), req).await;
+    };
+    // A route group keeps some requests with Node; decided before any step.
+    let req = match crate::routes::hand_over(native, req).await {
+        Ok(req) => req,
+        Err(req) => return crate::proxy_fallback(State(state), req).await,
     };
     let started = Instant::now();
     // No snapshot since start: Node answers from the settings it holds.

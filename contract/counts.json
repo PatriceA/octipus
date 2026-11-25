@@ -28,6 +28,17 @@
     "unvalidated": 228,
     "validated": 568
   },
+  "seeds": {
+    "assignments": 53,
+    "presets": 3,
+    "roles": 16,
+    "skills": 23
+  },
+  "settings": {
+    "definitions": 225,
+    "handedToNode": 16,
+    "probes": 5454
+  },
   "ws": {
     "clientToServer": 26,
     "defs": 29,

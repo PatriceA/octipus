@@ -23,8 +23,9 @@ The capture is deterministic. Keys are sorted, no timestamps are written, the fi
 | `ws-messages.schema.json` | `ClientMessageSchema` (Zod), the `GatewayMessage` / `GatewayEvent` / `GatewayEventType` TypeScript types (through the TypeScript 7 checker, `typescript/unstable/sync`), and the federation Zod schemas | `scripts/ws.ts` |
 | `mcp-tools.json` | `tools/list` answered by `mcp-server/src/server.ts` `createServer()` over an in-memory MCP connection | `scripts/mcp.ts` |
 | `db-schema.sql` | `pg_dump --schema-only --no-owner --no-privileges` after `scripts/migrate.ts` on a fresh Postgres 16 + pgvector | `scripts/db.ts` |
-| `fixtures/*.json` | The backend's own crypto, token and manifest code with fixed inputs | `scripts/fixtures.ts` |
+| `fixtures/*.json` | The backend's own crypto, token and manifest code with fixed inputs (`fixtures/settings-validation.json`: see `settings-registry.json`) | `scripts/fixtures.ts`, `scripts/settings.ts` |
 | `seeds.json` | What the boot seeds write (`src/db/seed-*.ts`): exported inputs (`PRESET_TEMPLATES`, built-in roles, `RETIRED_TOOL_IDS`) plus the rows the real seeds wrote on a throwaway migrated Postgres for the non-exported ones (skills, default skill-topic assignments); the Rust seeds replay it | `scripts/seeds.ts` |
+| `settings-registry.json` | `SETTINGS_REGISTRY` (`src/config/settings-registry.ts`) in registry order with `getFieldConstraints` and the part of the boot schema `SettingsService.set` checks, as data for the native `settings` group; `fixtures/settings-validation.json` holds 5 454 values run through the real `set` checks with their error text | `scripts/settings.ts` |
 | `counts.json` | Counts reported by the steps of the last full run | `scripts/capture.ts` |
 
 ### Counts

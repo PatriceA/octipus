@@ -46,7 +46,8 @@ pub(crate) fn utf16_to_byte(s: &str, n: usize) -> usize {
 /// A JavaScript number as JSON: integral values are the integers JavaScript
 /// prints (`JSON.stringify(1)` is `1`, never `1.0`; above 2^53 the shortest
 /// digits, `12345678901234567000`), so serde and JavaScript print alike.
-pub(crate) fn number(n: f64) -> serde_json::Value {
+#[must_use]
+pub fn number(n: f64) -> serde_json::Value {
     if n.fract() == 0.0 {
         let digits = number_to_string(n);
         if let Ok(i) = digits.parse::<i64>() {
@@ -63,7 +64,8 @@ pub(crate) fn number(n: f64) -> serde_json::Value {
 /// string (tool-call arguments): numbers print as JavaScript numbers (`1`, not
 /// `1.0`; `1e+21`) and object keys that are array indices come first in
 /// ascending order, the rest in insertion order.
-pub(crate) fn stringify(v: &Value) -> String {
+#[must_use]
+pub fn stringify(v: &Value) -> String {
     let mut out = String::new();
     write_json(&mut out, v);
     out
@@ -102,7 +104,8 @@ fn write_json(out: &mut String, v: &Value) {
 
 /// `v` as `JSON.parse` would give it to JavaScript: every number a double
 /// (integral ones as integers), object keys in JavaScript property order.
-pub(crate) fn normalize(v: Value) -> Value {
+#[must_use]
+pub fn normalize(v: Value) -> Value {
     match v {
         Value::Number(n) => n.as_f64().map_or(Value::Null, number),
         Value::Array(a) => Value::Array(a.into_iter().map(normalize).collect()),
@@ -138,7 +141,8 @@ fn array_index(k: &str) -> Option<u32> {
 /// spec) over ryu's shortest round-trip digits. Rust's `{:e}` is not usable:
 /// on an exact tie between two shortest candidates it rounds half up, the
 /// spec (and ryu) pick the even digit (0.16704177856445312, not ...313).
-fn number_to_string(f: f64) -> String {
+#[must_use]
+pub fn number_to_string(f: f64) -> String {
     if !f.is_finite() {
         return "null".into();
     }

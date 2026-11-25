@@ -2865,3 +2865,122 @@ diff; they are not passing endpoint assertions. npm emits the existing
 `/metrics` and notifications native; other backend traffic proxied. No new
 deviations. Reference backend, MCP server and web source unchanged. No push or
 GitHub action.
+
+## Item #32 handoff: 2-g1 settings native — 2026-11-25
+
+### Completed scope
+
+Step 1 (commit `33198075`): the new conformance-owned scenario
+`settings-native` (`conformance/src/settings-scenario.ts`, recording
+`baseline/32-settings-native.json`) covers all 21 operations of the
+`settings` tag: the 12 host-bound routes the e2e suite never called
+(egress, execution environments ×4, companion maintenance ×3, CLI tools ×4),
+non-admin refusals of every admin route (the seeded non-admin of
+notifications-tenancy), anonymous access, reads of every value kind,
+`SettingsService.set`'s checks (enum, range, safe integer, type, retired),
+the `PUT /:key` refusals, batch and reset edge cases, the setup flag, a vault
+secret written through Node, and the two cross-group cases the consistency
+audit asked for: `security.shellSandbox` written and reset through this group,
+read back through `GET /settings/execution-environments` (`legacy.sandbox`,
+Node's hot-reloaded config). Baseline re-recorded additively (`index.json` +
+the new file; 00–31 byte-identical); two Node compares exited 0.
+
+Step 2, audit verdict (rust-port-consistency.md §4, NATIVE-SAFE): every
+native write does what `SettingsService.set` does — the `settings` row
+(insert fields of a new key, or value/updated_by/updated_at), the shared cache
+key `settings:<key>` (60 s, `Cache.set` text), then NOTIFY on
+`channelIdentifier("settings:changed")` with `{key, value, oldValue,
+updatedBy}` through `octipus_db::pubsub` (hash and 7000-byte spill ported in
+2b) — plus Node's `settings_changed` audit row. Node's subscriber applies the
+event to `localCache` and runs its hot-reload handlers. The front then waits
+for its own listener (the existing barrier), so the next native read sees the
+write as Node's `localCache` does. Secret settings never reach the vault from
+Rust: those writes stay with Node (below).
+
+Step 3 (this commit): `rust/crates/octipus-api/src/routes/settings.rs`,
+`src/settings_registry.rs`. The registry is captured from Node as data:
+`contract/settings-registry.json` (225 definitions, constraints, the boot-schema
+check in a form Rust interprets) and `contract/fixtures/settings-validation.json`
+(5 454 values run through the real `set` checks, error text included), new
+capture step `settings` (`contract/scripts/settings.ts`). The Rust unit test
+replays every probe: identical error text for all keys Rust checks. The
+settings snapshot (`pipeline/settings.rs`) now also holds `SettingsService`'s
+`localCache` (every row, then variable or default per registry key, then each
+event). Stored numbers and JSON print as JavaScript does
+(`octipus_models::js`, now public). `contract/counts.json` regenerated: it also
+lacked the `seeds` counts of 2b, so `npm run contract:test` failed before this
+item; it passes now.
+
+Node keeps, decided before the pipeline (no counter moves, body intact):
+
+- the 12 host-bound operations (they spawn processes, inspect the host
+  filesystem and PATH, or parse Zod profiles) — they move with the Phase 3
+  shell/sandbox work;
+- any read naming a system vault secret whose row exists (`getSystemSecret`
+  decrypts and updates `access_count`/`last_accessed_at` and writes an audit
+  row): `GET /settings` and `GET /settings/category/:c` when one of their
+  vault secrets exists, `GET /settings/:key` of such a key; with no row the
+  read is native and shows `''` like Node;
+- writes and resets of vault-backed secrets (vault write; group 2-g8),
+  `artifacts.host` (artifact host parsing), `workspace.rootPath` (host
+  filesystem check) and of the 16 keys whose boot-schema check Rust does not
+  reproduce (URL formats, unions, custom refinements, object arrays:
+  `litellm.proxyUrl`, `ollama.url`, `n8n.url`, `agent.evidenceHooks`,
+  `skills.registries`, `security.executionEnvironments`,
+  `security.companionMaintenance`, `security.cliKubeconfigs`,
+  `security.cliRuntimes`, `security.egressPolicy`, `security.trustedProxies`,
+  `plugins.trustedPublishers`, `plugins.revokedKeys`, `plugins.registries`,
+  `plugins.marketplace`, `federation.lanCidrs`); a batch containing one of
+  them goes to Node whole;
+- `PUT` bodies that are not `application/json` of the route's shape, have no
+  or a >1 MiB `Content-Length`, and paths with percent escapes.
+
+### Verification
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `CONFORMANCE_ONLY=health,auth,model-setup,notifications-tenancy,settings-native npm run record -- runs/diag-<target>` (node, rust) | 0, 0 | 72/72 settings tests pass on both; subset diff only `vault.access_count` (Node's unlocked read-modify-write; dropped in full runs after the concurrent swarm-flow, `racyPaths`) |
+| conformance | `npm run baseline` | 0 | `git status`: `index.json` modified, `32-settings-native.json` new |
+| conformance | `npm run compare` (Node, twice) | 0, 0 | "No differences from the baseline" |
+| conformance | `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0, 0 | "No differences from the baseline"; native 100×200, 1×400, 9×401, 1×403, 7×404, 1×422 (notifications alone: 38) |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | 166 + 14 passed; native groups `notifications, settings`; settings 21/21 |
+| repo root | `npm run contract:check` / `npm run contract:test` | 0 / 0 | 21 passed (first run exited 1 on the stale `counts.json`, see above) |
+| rust | `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo test` / `cargo deny check` | 0 / 0 / 0 / 0 | 396 passed, 0 failed, 5 ignored; includes `settings_registry` probe replay and `pipeline_pg::settings_group_writes_like_node_and_hands_over_what_node_keeps` (row, cache key, NOTIFY payload text, audit row, JS JSON text, read-your-write, refusals, non-admin, setup flag, home default, 11 hand-overs, vault presence before/after a row) |
+
+Coverage: HTTP 124/796 (was 112), WS client→server 4/26, server→client 6/24,
+MCP 88/88. Container filters `label=octipus-rust-test=1` and
+`label=octipus-conformance=1` empty afterwards.
+
+### Proxy table
+
+| Route | Owner |
+|---|---|
+| `/health`, `/metrics` | Rust, native |
+| 3 `notifications` operations | Rust, native (unchanged) |
+| `GET /api/settings`, `GET /api/settings/registry`, `GET /api/settings/category/{category}`, `GET /api/settings/{key}`, `GET /api/settings/setup-status`, `PUT /api/settings/{key}`, `PUT /api/settings/batch`, `POST /api/settings/{key}/reset`, `POST /api/settings/setup-complete` | Rust, native, except the hand-overs listed above |
+| `GET /api/settings/egress`, `…/execution-environments` (GET, `PUT/DELETE /{id}`, `POST /{id}/test`), `…/companion-maintenance` (GET, PUT, `POST /test`), `…/cli-tools` (GET, `PUT/DELETE /{name}`), `PUT …/cli-tools-kubeconfig` | Node, proxied (until Phase 3 shell/sandbox) |
+| everything else | Node, proxied |
+
+### Deviations (open)
+
+- A Rust write runs Node's hot-reload handlers once (its NOTIFY); a Node
+  write runs them twice (the direct call and its own NOTIFY). The handlers
+  are idempotent except that each run of a secret key's handler reads the
+  vault (`access_count`, itself racy in Node).
+- Node learns a Rust write over NOTIFY a few milliseconds after the answer;
+  a client calling a Node-served dependant immediately afterwards can still
+  see the old value (the mirror of the approved Node→Rust timing; the
+  cross-group cases poll).
+- A database error during a native write answers 500; Node's handler catches
+  it and answers 200 `{error: <message>}`.
+- `SettingsService.get` for a key outside the registry (only
+  `_system.setupComplete`) reads the row directly; Node memoizes a miss for
+  60 s and consults the shared cache first. They differ only for a row written
+  behind the service's back.
+- New keys are written with an upsert; Node selects, then inserts, so two
+  concurrent first writes of one key can make Node answer a unique-violation
+  error where Rust writes.
+- In installs that hold any settings vault secret, `GET /api/settings` is
+  answered by Node (vault reads are Node's until 2-g8).
+
+`src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.

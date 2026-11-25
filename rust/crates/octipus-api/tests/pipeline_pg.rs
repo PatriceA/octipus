@@ -160,6 +160,36 @@ impl World {
         )
     }
 
+    /// A request with a JSON body, as the web client sends it.
+    async fn call_json(
+        &self,
+        method: &str,
+        uri: &str,
+        headers: &[(&str, &str)],
+        body: &Value,
+    ) -> (StatusCode, Value, Option<RouteKind>) {
+        let text = body.to_string();
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("content-length", text.len().to_string());
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let mut req = req.body(Body::from(text)).unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let (status, kind) = (res.status(), res.extensions().get::<RouteKind>().copied());
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (
+            status,
+            serde_json::from_slice(&body).unwrap_or(Value::Null),
+            kind,
+        )
+    }
+
     async fn exec(&self, sql: &str) {
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
             .execute(&self.pool)
@@ -1219,8 +1249,212 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
     let w = World::new(pool, &[]);
     for r in native_route_table() {
         let path = r.path.replace(['{', '}'], "");
-        let (status, _, kind, _) = w.call(r.method, &path, &[]).await;
+        let (status, _, kind) = w
+            .call_json(r.method, &path, &[], &json!({"value": "x", "settings": {}}))
+            .await;
         assert_ne!(status, StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
         assert_eq!(kind, None, "{r:?}");
     }
+}
+
+/// Native settings writes leave what `SettingsService.set` leaves (row,
+/// shared cache key, `settings:changed` payload, audit row), the next native
+/// read sees them, and the requests Node keeps are handed over untouched.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one scenario, read top to bottom
+async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[("HOME", "/home/conf")]);
+    seed(&w).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer tok-admin")];
+    let alice = [("authorization", "Bearer tok-alice")];
+    let mut sub = octipus_db::pubsub::Subscriber::connect(&pool)
+        .await
+        .unwrap();
+    sub.subscribe("settings:changed").await.unwrap();
+
+    // A plain write: row, cache key, notification, audit, and the next read.
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/logging.level",
+            &admin,
+            &json!({"value": "warn"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body, json!({"success": true, "key": "logging.level"}));
+    let row = w
+        .scalar("SELECT concat_ws('|', value, value_type, category, default_value, is_secret, updated_by, description IS NOT NULL) FROM settings WHERE key = 'logging.level'")
+        .await
+        .unwrap();
+    assert_eq!(row, format!("warn|string|logging|info|f|{ADMIN}|t"));
+    let cached = w
+        .scalar("SELECT value || '|' || (expires_at > now() + interval '50 seconds' AND expires_at <= now() + interval '60 seconds') FROM kv_store WHERE key = 'settings:logging.level'")
+        .await
+        .unwrap();
+    assert_eq!(cached, "warn|true");
+    let (_, event) = tokio::time::timeout(Duration::from_secs(5), sub.try_recv())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        event.to_string(),
+        format!(
+            r#"{{"key":"logging.level","value":"warn","oldValue":"info","updatedBy":"{ADMIN}"}}"#
+        )
+    );
+    let details = w
+        .scalar("SELECT details::text FROM audit_log WHERE action = 'settings_changed' AND resource_id = 'logging.level'")
+        .await
+        .unwrap();
+    assert_eq!(details, r#"{"key": "logging.level", "isSecret": false}"#);
+    let (_, body, kind, _) = w.call("GET", "/api/settings/logging.level", &admin).await;
+    assert_eq!((body["value"].clone(), kind), (json!("warn"), None));
+
+    // JavaScript JSON text: `1.0` is `1`, index-like keys first.
+    let profiles = json!({"value": [{"w": 1.0, "t": {"2": "b", "1": "a"}}]});
+    let (_, body, _) = w
+        .call_json("PUT", "/api/settings/voice.profiles", &admin, &profiles)
+        .await;
+    assert_eq!(body["success"], json!(true), "{body}");
+    let raw = w
+        .scalar("SELECT value FROM settings WHERE key = 'voice.profiles'")
+        .await
+        .unwrap();
+    assert_eq!(raw, r#"[{"w":1,"t":{"1":"a","2":"b"}}]"#);
+
+    // Refused values write nothing and answer like Node's catch.
+    let (_, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/sessions.retentionDays",
+            &admin,
+            &json!({"value": 2.5}),
+        )
+        .await;
+    assert_eq!(kind, None);
+    assert_eq!(
+        body,
+        json!({"error": "Invalid value for sessions.retentionDays: Invalid input: expected int, received number"})
+    );
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'sessions.retentionDays'")
+            .await,
+        None
+    );
+
+    // Reset writes the default; batch reports per key.
+    let (_, body, _) = w
+        .call_json(
+            "POST",
+            "/api/settings/sessions.retentionDays/reset",
+            &admin,
+            &json!({}),
+        )
+        .await;
+    assert_eq!(
+        body,
+        json!({"success": true, "key": "sessions.retentionDays", "value": 14})
+    );
+    let (_, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/batch",
+            &admin,
+            &json!({"settings": {"logging.level": "error", "no.key": 1}}),
+        )
+        .await;
+    assert_eq!(kind, None);
+    assert_eq!(
+        body,
+        json!({"updated": ["logging.level"], "errors": {"no.key": "Unknown setting: no.key"}})
+    );
+
+    // The setup flag and the home-relative default.
+    let (_, body, _, _) = w.call("GET", "/api/settings/setup-status", &[]).await;
+    assert_eq!(body, json!({"setupComplete": false}));
+    let (_, body, _) = w
+        .call_json("POST", "/api/settings/setup-complete", &admin, &json!({}))
+        .await;
+    assert_eq!(body, json!({"success": true}));
+    let (_, body, _, _) = w.call("GET", "/api/settings/setup-status", &[]).await;
+    assert_eq!(body, json!({"setupComplete": true}));
+    let (_, body, _, _) = w
+        .call("GET", "/api/settings/workspace.rootPath", &admin)
+        .await;
+    assert_eq!(body["defaultValue"], json!("/home/conf/.octipus/workspace"));
+
+    // Non-admins: 200 refusal on writes, 403 on the single read.
+    let (status, body, _) = w
+        .call_json(
+            "PUT",
+            "/api/settings/logging.level",
+            &alice,
+            &json!({"value": "info"}),
+        )
+        .await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({"error": "Admin access required"}))
+    );
+    let (status, _, kind, _) = w.call("GET", "/api/settings/logging.level", &alice).await;
+    assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
+
+    // Hand-overs: no native step runs, Node (absent here) answers 502.
+    let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
+    for (method, uri, body) in [
+        ("PUT", "/api/settings/litellm.apiKey", json!({"value": "k"})),
+        ("PUT", "/api/settings/n8n.url", json!({"value": "http://x"})),
+        (
+            "PUT",
+            "/api/settings/artifacts.host",
+            json!({"value": "a.example"}),
+        ),
+        ("PUT", "/api/settings/logging.level", json!({})),
+        (
+            "PUT",
+            "/api/settings/batch",
+            json!({"settings": {"n8n.url": "http://x"}}),
+        ),
+        ("PUT", "/api/settings/batch", json!({"settings": "nope"})),
+        (
+            "PUT",
+            "/api/settings/companion-maintenance",
+            json!({"value": 1}),
+        ),
+        ("POST", "/api/settings/n8n.url/reset", json!({})),
+    ] {
+        let (status, _, kind) = w.call_json(method, uri, &admin, &body).await;
+        assert_eq!((status, kind), proxied, "{method} {uri} {body}");
+    }
+    for uri in [
+        "/api/settings/egress",
+        "/api/settings/cli-tools",
+        "/api/settings/logging%2Elevel",
+    ] {
+        let (status, _, kind, _) = w.call("GET", uri, &admin).await;
+        assert_eq!((status, kind), proxied, "{uri}");
+    }
+    // A vault secret's presence is native until the row exists.
+    let (_, body, kind, _) = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
+    assert_eq!((body["value"].clone(), kind), (json!(""), None));
+    w.exec(
+        "INSERT INTO vault (user_id, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag, scope)
+         VALUES ('system', 'litellm_api_key', 'api_key', 'x', 'x', 'x', 'system')",
+    )
+    .await;
+    for uri in [
+        "/api/settings/litellm.apiKey",
+        "/api/settings/category/litellm",
+        "/api/settings",
+    ] {
+        let (status, _, kind, _) = w.call("GET", uri, &admin).await;
+        assert_eq!((status, kind), proxied, "{uri}");
+    }
+    let (_, _, kind, _) = w.call("GET", "/api/settings/category/agent", &admin).await;
+    assert_eq!(kind, None);
 }

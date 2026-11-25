@@ -1,6 +1,7 @@
 {
   "groups": [
-    "notifications"
+    "notifications",
+    "settings"
   ],
   "routes": [
     {
@@ -27,6 +28,51 @@
       "method": "POST",
       "path": "/api/notifications/{id}/read",
       "group": "notifications"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings",
+      "group": "settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/settings/batch",
+      "group": "settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/category/{category}",
+      "group": "settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/registry",
+      "group": "settings"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/setup-complete",
+      "group": "settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/setup-status",
+      "group": "settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/{key}",
+      "group": "settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/settings/{key}",
+      "group": "settings"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/{key}/reset",
+      "group": "settings"
     }
   ]
 }

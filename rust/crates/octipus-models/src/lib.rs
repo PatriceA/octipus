@@ -17,7 +17,7 @@ mod breaker;
 mod capabilities;
 mod client;
 mod cost;
-mod js;
+pub mod js;
 mod leak;
 mod prompt_cache;
 mod thinking;
