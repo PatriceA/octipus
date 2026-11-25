@@ -1,7 +1,7 @@
 [package]
 name = "octipus-security"
 version = "0.1.0"
-description = "Vault, password hashing, artifact tokens and session cookies, byte-compatible with the Node backend"
+description = "Vault, password hashing, tokens, cookies, TOTP, passkeys and SAML, compatible with the Node backend"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -11,13 +11,17 @@ publish.workspace = true
 aes-gcm = "0.10"
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 base64.workspace = true
+ciborium = "0.2"
 getrandom = "0.3"
 hkdf = "0.12"
 hmac = "0.12"
+quick-xml = "0.41"
+ring = "0.17"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 scrypt = { version = "0.11", default-features = false }
 serde = { workspace = true }
 serde_json.workspace = true
+sha1 = "0.10"
 sha2.workspace = true
 subtle.workspace = true
 thiserror.workspace = true

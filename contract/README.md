@@ -35,12 +35,12 @@ The block below is written by `scripts/capture.ts` from `counts.json` after ever
 - **WebSocket (`/gateway`):** 26 client→server message types, 24 server→client message types, 51 gateway event types and 29 shared definitions, with 0 types that could not be represented. **Federation (`/federation`):** 15 exported schemas or schema maps.
 - **MCP:** 88 tools in 24 groups (one group per `mcp-server/src/tools/*.ts` file). 27 tools are gated by a module or capability. The compact toolset exposes 3 tools.
 - **Database:** 213 migrations in the journal. In `public`: tables 145, views 1, indexes 482, functions 138 (the functions include pgvector's). Extensions: `plpgsql`, `uuid-ossp`, `vector`. Postgres 16.13 (Debian 16.13-1.pgdg12+1).
-- **Fixtures:** 11 files.
+- **Fixtures:** 12 files.
 <!-- counts:end -->
 
 How these compare with older figures: the plan estimated ~390 routes, but the live route table matches `docs/architecture/generated/CATALOG.md`. The plan said 206 migrations and the docs state 87 MCP tools; both are older than this capture. The table count follows from the migrations: they create 146 tables, drop one (`presets`) and rename two (`pipeline_stages` → `pipeline_nodes`, `swarm_ledger` → `run_events`). The dump also contains `drizzle.__drizzle_migrations`, which is outside `public` and not counted.
 
-Fixtures: `vault` (key_version 2 for scopes user, system, workspace and space, a trimmed plaintext, key_version 1 and 0), `password-hash`, `password-encryption`, `session-cookie`, `api-token`, `jwt-artifact-token`, `totp`, `passkey`, and `plugin-manifests` (the shipped `reader` and `research` manifests plus variants).
+Fixtures: `vault` (key_version 2 for scopes user, system, workspace and space, a trimmed plaintext, key_version 1 and 0), `password-hash`, `password-encryption`, `session-cookie`, `api-token`, `jwt-artifact-token`, `totp`, `passkey`, `saml` (25 login responses signed by a test IdP key with xml-crypto, each with samlify's verdict; the test keys are in `fixtures/saml-keys/` and protect nothing), and `plugin-manifests` (the shipped `reader` and `research` manifests plus variants).
 
 ## Conventions in `openapi.json`
 
@@ -80,7 +80,7 @@ The test secrets live in `scripts/lib.ts` (`CONTRACT_ENV`). They protect nothing
 | Embedded (PGlite) schema | Only the external Postgres path is dumped | Embedded-mode scenario in the test plan |
 | Seed data (roles, skills, presets) | `db-schema.sql` is schema only | Conformance seeds plus DB snapshot diff |
 | Passkey with ES256 | ECDSA signatures are randomized by OpenSSL, so the fixture uses Ed25519 (COSE -8), which the same verify path accepts. A real ES256 credential's record format is identical apart from the COSE key | Add a recorded browser assertion if needed |
-| SAML assertions, OAuth/OIDC flows | Need an IdP and signed XML; out of reach of a deterministic offline capture | Integration tests against a test IdP |
+| OAuth/OIDC flows; SAML from a real IdP product | Need a live identity provider. SAML responses are captured (`fixtures/saml.json`), but signed by xml-crypto with a test key rather than by an IdP product such as Okta or Entra ID | Integration tests against a test IdP |
 | Plugin package tarball, content hash and signature format | Needs a packed and signed package; only the manifests are captured | `plugin-sdk` tests and the marketplace fixtures |
 | Config files and env names | Not requested as a fixture here; the Zod schema lives in `src/config/schema.ts` | Can be added as a `z.toJSONSchema` step |
 

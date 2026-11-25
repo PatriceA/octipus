@@ -4,7 +4,9 @@
 //! (`src/utils/crypto.ts`), the HS256 artifact token
 //! (`src/core/artifacts/token.ts`), session tokens and cookies
 //! (`src/api/session-cookie.ts`) and personal API tokens
-//! (`src/security/api-tokens.ts`).
+//! (`src/security/api-tokens.ts`), TOTP records (`src/security/auth/totp.ts`),
+//! passkey assertions (`src/security/auth/passkey.ts`) and SAML login
+//! responses (`src/api/routes/saml.ts` with samlify).
 //!
 //! Every format is pinned by `contract/fixtures/*.json`; the tests in
 //! `tests/fixtures.rs` read those files, and `conformance/test/security.test.ts`
@@ -15,9 +17,13 @@
 
 pub mod artifact_token;
 pub mod crypto;
+pub mod passkey;
 pub mod password;
+pub mod saml;
 pub mod tokens;
+pub mod totp;
 pub mod vault;
+mod xml;
 
 /// Failures of the security primitives. Messages never contain key material
 /// or plaintext.

@@ -245,6 +245,164 @@ fixture('passkey', 'Passkey credential record as stored in users.passkey_credent
   checks: { verified: verification.verified, newCounter: verification.authenticationInfo.newCounter, credentialId: verification.authenticationInfo.credentialID },
 });
 
+// ── SAML ────────────────────────────────────────────────────────────────────
+
+// SAML responses signed with xml-crypto (as an IdP would) and the verdict of
+// samlify's parseLoginResponse with the SP and IdP built the way
+// src/api/routes/saml.ts builds them (buildSp / buildIdp are not exported, so
+// their option objects are repeated here verbatim). The keys under
+// fixtures/saml-keys are test keys generated for this fixture, not secrets.
+const samlify = await import('samlify');
+const { SignedXml } = await import('xml-crypto');
+const { mapAttr } = await import('@/api/routes/saml');
+samlify.setSchemaValidator({ validate: async () => 'SkippedByOctipus' });
+const samlPem = (name: string) => readFileSync(join(REPO_ROOT, 'contract/fixtures/saml-keys', name), 'utf-8');
+const SAML_HOST = 'octipus.example';
+const SAML_SLUG = 'contract-org';
+const samlBase = config.oauth?.publicUrl ?? `https://${SAML_HOST}`;
+const SP_ENTITY = `${samlBase}/api/saml/${SAML_SLUG}/metadata`;
+const ACS = `${samlBase}/api/saml/${SAML_SLUG}/acs`;
+const orgSso = {
+  samlEntityId: 'https://idp.contract.example/metadata',
+  samlSsoUrl: 'https://idp.contract.example/sso',
+  samlX509Cert: samlPem('idp-cert.pem'),
+  samlAttributeMap: { email: 'mail' } as Record<string, string>,
+};
+const samlSp = samlify.ServiceProvider({
+  entityID: SP_ENTITY,
+  assertionConsumerService: [{ Binding: samlify.Constants.namespace.binding.post, Location: ACS }],
+  nameIDFormat: [samlify.Constants.namespace.format.emailAddress],
+  wantAssertionsSigned: true,
+  allowCreate: true,
+});
+const samlIdp = samlify.IdentityProvider({
+  entityID: orgSso.samlEntityId ?? 'urn:idp',
+  singleSignOnService: [{ Binding: samlify.Constants.namespace.binding.redirect, Location: orgSso.samlSsoUrl ?? '' }],
+  signingCert: orgSso.samlX509Cert ?? undefined,
+  wantAuthnRequestsSigned: false,
+});
+
+const SAML_NS = 'xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"';
+const SUCCESS = 'urn:oasis:names:tc:SAML:2.0:status:Success';
+const BEARER = 'urn:oasis:names:tc:SAML:2.0:cm:bearer';
+interface SamlShape {
+  root?: string;
+  destination?: string;
+  inResponseTo?: string;
+  status?: string;
+  issuer?: string;
+  audience?: string;
+  recipient?: string;
+  scdInResponseTo?: string;
+  method?: string;
+  notBefore?: string;
+  notOnOrAfter?: string;
+  sessionNotOnOrAfter?: string;
+  confirmationData?: string;
+}
+function samlXml(shape: SamlShape): string {
+  const v = {
+    root: 'samlp:Response', destination: ACS, status: SUCCESS, issuer: orgSso.samlEntityId, audience: SP_ENTITY, recipient: ACS,
+    method: BEARER, notBefore: '2026-01-01T00:00:00Z', notOnOrAfter: '2126-01-01T00:00:00Z', sessionNotOnOrAfter: '2100-01-01T00:00:00Z',
+    ...shape,
+  };
+  const opt = (name: string, value?: string) => (value ? ` ${name}="${value}"` : '');
+  const data = v.confirmationData ?? `<saml:SubjectConfirmationData${opt('InResponseTo', v.scdInResponseTo)} NotOnOrAfter="${v.notOnOrAfter}"${opt('Recipient', v.recipient)}/>`;
+  return `<${v.root} ${SAML_NS} ID="_response-1" Version="2.0" IssueInstant="2026-01-01T00:00:00Z"${opt('Destination', v.destination)}${opt('InResponseTo', v.inResponseTo)}>`
+    + `<saml:Issuer>${orgSso.samlEntityId}</saml:Issuer><samlp:Status><samlp:StatusCode Value="${v.status}"/></samlp:Status>`
+    + `<saml:Assertion ID="_assertion-1" Version="2.0" IssueInstant="2026-01-01T00:00:00Z"><saml:Issuer>${v.issuer}</saml:Issuer>`
+    + `<saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">alice@contract.example</saml:NameID>`
+    + `<saml:SubjectConfirmation Method="${v.method}">${data}</saml:SubjectConfirmation></saml:Subject>`
+    + `<saml:Conditions NotBefore="${v.notBefore}" NotOnOrAfter="${v.notOnOrAfter}"><saml:AudienceRestriction><saml:Audience>${v.audience}</saml:Audience></saml:AudienceRestriction></saml:Conditions>`
+    + `<saml:AuthnStatement AuthnInstant="2026-01-01T00:00:00Z" SessionIndex="_session-1" SessionNotOnOrAfter="${v.sessionNotOnOrAfter}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>`
+    + '<saml:AttributeStatement><!-- comments are not signed -->\n  '
+    + '<saml:Attribute Name="mail"><saml:AttributeValue xsi:type="xs:string">alice@contract.example</saml:AttributeValue></saml:Attribute>\n  '
+    + '<saml:Attribute Name="groups"><saml:AttributeValue xsi:type="xs:string">admins &amp; ops</saml:AttributeValue><saml:AttributeValue xsi:type="xs:string"><![CDATA[a<b>]]></saml:AttributeValue></saml:Attribute>'
+    + '<saml:Attribute Name="groups"><saml:AttributeValue>third</saml:AttributeValue></saml:Attribute>'
+    + '<saml:Attribute Name="uid" FriendlyName="uid&#xA;line"><saml:AttributeValue>alice</saml:AttributeValue></saml:Attribute>'
+    + `</saml:AttributeStatement></saml:Assertion></${v.root}>`;
+}
+interface SignOptions { target?: 'assertion' | 'response'; key?: 'idp' | 'attacker'; sha1?: boolean; prefixList?: string[]; keyInfo?: boolean }
+function signSaml(xml: string, o: SignOptions = {}): string {
+  const key = o.key ?? 'idp';
+  const onAssertion = (o.target ?? 'assertion') === 'assertion';
+  const sig = new SignedXml({
+    privateKey: samlPem(`${key}-key.pem`),
+    publicCert: o.keyInfo === false ? undefined : samlPem(`${key}-cert.pem`),
+    signatureAlgorithm: o.sha1 ? 'http://www.w3.org/2000/09/xmldsig#rsa-sha1' : 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256',
+    canonicalizationAlgorithm: 'http://www.w3.org/2001/10/xml-exc-c14n#',
+  });
+  sig.addReference({
+    xpath: onAssertion ? "/*/*[local-name(.)='Assertion']" : '/*',
+    transforms: ['http://www.w3.org/2000/09/xmldsig#enveloped-signature', 'http://www.w3.org/2001/10/xml-exc-c14n#'],
+    digestAlgorithm: o.sha1 ? 'http://www.w3.org/2000/09/xmldsig#sha1' : 'http://www.w3.org/2001/04/xmlenc#sha256',
+    inclusiveNamespacesPrefixList: o.prefixList ?? [],
+  });
+  sig.computeSignature(xml, {
+    prefix: 'ds',
+    location: { reference: onAssertion ? "/*/*[local-name(.)='Assertion']/*[local-name(.)='Issuer']" : "/*/*[local-name(.)='Issuer']", action: 'after' },
+  });
+  return sig.getSignedXml();
+}
+async function samlVerdict(xml: string): Promise<Record<string, unknown>> {
+  try {
+    const { extract } = await samlSp.parseLoginResponse(samlIdp, 'post', { body: { SAMLResponse: Buffer.from(xml).toString('base64') } } as never);
+    return {
+      ok: true,
+      issuer: extract.issuer,
+      nameID: extract.nameID,
+      attributes: extract.attributes,
+      username: mapAttr(extract, orgSso.samlAttributeMap, 'username'),
+      email: mapAttr(extract, orgSso.samlAttributeMap, 'email'),
+      usernameFromGroups: mapAttr(extract, { username: 'groups' }, 'username'),
+    };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+}
+const goodSigned = signSaml(samlXml({}));
+const signedAssertion = /<saml:Assertion [\s\S]*<\/saml:Assertion>/.exec(goodSigned)?.[0] ?? '';
+const forgedAssertion = signedAssertion
+  .replace('ID="_assertion-1"', 'ID="_forged"')
+  .replace(/<ds:Signature[\s\S]*<\/ds:Signature>/, '')
+  .replaceAll('alice', 'mallory');
+const samlCases: Record<string, string> = {
+  'ok-assertion-signed': goodSigned,
+  'ok-response-signed-prefix-list': signSaml(samlXml({}), { target: 'response', prefixList: ['xs'] }),
+  'ok-rsa-sha1': signSaml(samlXml({}), { sha1: true }),
+  'ok-without-keyinfo': signSaml(samlXml({}), { keyInfo: false }),
+  'ok-unsigned-forged-assertion-first': goodSigned.replace('<saml:Assertion ', `${forgedAssertion}<saml:Assertion `),
+  'bad-unsigned': samlXml({}),
+  'bad-tampered-value': goodSigned.replace('>third<', '>fourth<'),
+  'bad-signature-value': goodSigned.replace(/<ds:SignatureValue>(.)/, (_m, c: string) => `<ds:SignatureValue>${c === 'A' ? 'B' : 'A'}`),
+  'bad-attacker-key-with-keyinfo': signSaml(samlXml({}), { key: 'attacker' }),
+  'bad-attacker-key-without-keyinfo': signSaml(samlXml({}), { key: 'attacker', keyInfo: false }),
+  'bad-duplicate-id': goodSigned.replace('<saml:Assertion ', `${forgedAssertion.replace('ID="_forged"', 'ID="_assertion-1"')}<saml:Assertion `),
+  'bad-wrapped-in-confirmation-data': signSaml(samlXml({ confirmationData: `<saml:SubjectConfirmationData NotOnOrAfter="2126-01-01T00:00:00Z" Recipient="${ACS}">${forgedAssertion}</saml:SubjectConfirmationData>` })),
+  'bad-issuer': signSaml(samlXml({ issuer: 'https://other-idp.example/metadata' })),
+  'bad-audience': signSaml(samlXml({ audience: 'https://other-sp.example/metadata' })),
+  'bad-destination': signSaml(samlXml({ destination: 'https://other-sp.example/acs' })),
+  'bad-recipient': signSaml(samlXml({ recipient: 'https://other-sp.example/acs' })),
+  'bad-not-bearer': signSaml(samlXml({ method: 'urn:oasis:names:tc:SAML:2.0:cm:holder-of-key' })),
+  'bad-in-response-to-mismatch': signSaml(samlXml({ inResponseTo: '_request-1', scdInResponseTo: '_request-2' })),
+  'bad-in-response-to-unsigned': signSaml(samlXml({ inResponseTo: '_request-1' })),
+  'ok-in-response-to-signed': signSaml(samlXml({ inResponseTo: '_request-1', scdInResponseTo: '_request-1' })),
+  'bad-status': signSaml(samlXml({ status: 'urn:oasis:names:tc:SAML:2.0:status:Responder' })),
+  'bad-expired': signSaml(samlXml({ notOnOrAfter: '2026-01-02T00:00:00Z' })),
+  'bad-not-yet-valid': signSaml(samlXml({ notBefore: '2125-01-01T00:00:00Z' })),
+  'bad-session-expired': signSaml(samlXml({ sessionNotOnOrAfter: '2026-01-02T00:00:00Z' })),
+  'bad-message-type': signSaml(samlXml({ root: 'samlp:LogoutResponse' })),
+};
+const samlResults: Record<string, unknown> = {};
+for (const [name, xml] of Object.entries(samlCases)) {
+  samlResults[name] = { samlResponse: Buffer.from(xml).toString('base64'), node: await samlVerdict(xml) };
+}
+fixture('saml', 'SAML login responses for one org (src/api/routes/saml.ts, samlify 2.15.1 parseLoginResponse over xml-crypto 6.4, POST binding), signed by a test IdP key with exclusive C14N, and samlify\'s verdict for each with the SP and IdP built as the route builds them. Node ran the checks at capture time; every time window in the cases is decided the same way at validAt.', {
+  inputs: { host: SAML_HOST, orgSlug: SAML_SLUG, publicUrl: config.oauth?.publicUrl ?? null, orgSsoConfig: { ...orgSso, samlX509Cert: 'saml-keys/idp-cert.pem' }, validAt: '2026-06-01T00:00:00.000Z' },
+  outputs: { spEntityId: SP_ENTITY, acsUrl: ACS },
+  cases: samlResults,
+});
+
 // ── Plugin manifests ────────────────────────────────────────────────────────
 
 function manifestResult(value: unknown): unknown {
