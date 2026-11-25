@@ -27,11 +27,47 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use rmcp::ServiceExt as _;
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
 
 use crate::agent_bridge::AgentBridge;
 use crate::auth::{AuthConfig, env};
 use crate::client::OctiClient;
 use crate::server::{OctipusServer, parse_toolset};
+
+/// rmcp's stdio transport, with each outgoing line passed through
+/// [`v8_json::escape_lone_surrogates`]. Await the handle after the service
+/// ends so the last messages reach stdout.
+fn stdio() -> (
+    (tokio::io::Stdin, tokio::io::DuplexStream),
+    tokio::task::JoinHandle<()>,
+) {
+    let (writer, reader) = tokio::io::duplex(64 * 1024);
+    let pump = tokio::spawn(async move {
+        let mut lines = tokio::io::BufReader::new(reader).lines();
+        let mut out = tokio::io::stdout();
+        loop {
+            let line = match lines.next_line().await {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(e) => {
+                    eprintln!("MCP stdio output error: {e}");
+                    break;
+                }
+            };
+            let line = v8_json::escape_lone_surrogates(&line);
+            let sent = async {
+                out.write_all(line.as_bytes()).await?;
+                out.write_all(b"\n").await?;
+                out.flush().await
+            };
+            if let Err(e) = sent.await {
+                eprintln!("MCP stdio output error: {e}");
+                break;
+            }
+        }
+    });
+    ((tokio::io::stdin(), writer), pump)
+}
 
 /// The value after `--name`, as the Node entry read it.
 fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -57,20 +93,17 @@ async fn run(args: &[String]) -> Result<(), String> {
         "stdio" => {
             if env("OCTIPUS_AGENT_URL").is_some() || env("OCTIPUS_AGENT_KEY").is_some() {
                 let bridge = AgentBridge::from_env()?;
-                let service = bridge
-                    .serve(rmcp::transport::stdio())
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let (io, pump) = stdio();
+                let service = bridge.serve(io).await.map_err(|e| e.to_string())?;
                 let _ = service.waiting().await;
+                let _ = pump.await;
             } else {
                 let server = OctipusServer::new(catalog, client, toolset);
-                let service = server
-                    .clone()
-                    .serve(rmcp::transport::stdio())
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let (io, pump) = stdio();
+                let service = server.clone().serve(io).await.map_err(|e| e.to_string())?;
                 // Runs until stdin closes.
                 server.run(service).await;
+                let _ = pump.await;
             }
             Ok(())
         }

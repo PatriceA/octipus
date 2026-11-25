@@ -5,6 +5,9 @@
 //! each malformed input reports the same message and position V8 does. It only
 //! validates; values are still parsed with `serde_json`.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
 /// Inputs V8 reports as `"<source>" is not valid JSON` without a token.
 const SPECIAL: [&str; 4] = ["[object Object]", "undefined", "Infinity", "NaN"];
 /// Context characters V8 quotes on each side of the unexpected token.
@@ -79,9 +82,7 @@ impl Scanner<'_> {
         if c == u16::from(b'-') || (0x30..=0x39).contains(&c) {
             return self.at("Unexpected number in JSON");
         }
-        // ponytail: lossy UTF-16 decode; a lone surrogate prints U+FFFD where
-        // V8 prints the raw code unit. Irrelevant for real backend bodies.
-        let text = |s: &[u16]| String::from_utf16_lossy(s);
+        let text = utf16;
         let whole = text(self.src);
         if SPECIAL.contains(&whole.as_str()) {
             return format!("\"{whole}\" is not valid JSON");
@@ -275,6 +276,45 @@ impl Scanner<'_> {
     }
 }
 
+/// Rust strings cannot hold the lone UTF-16 surrogates V8 diagnostics can
+/// quote (an astral character cut at the context edge or as the token). They
+/// are carried as `LONE_BASE + (unit - 0xD800)` and become `\udXXX` escapes
+/// again in the serialized JSON-RPC text, as `JSON.stringify` writes them.
+// ponytail: genuine U+10F800..=U+10FFFF (tail of Supplementary PUA-B) in tool
+// output would also leave as surrogate escapes; carry diagnostics out of band
+// if that range ever holds real data.
+const LONE_BASE: u32 = 0x10_F800;
+
+/// Decodes UTF-16, mapping each lone surrogate into the `LONE_BASE` range.
+fn utf16(src: &[u16]) -> String {
+    char::decode_utf16(src.iter().copied())
+        .map(|r| {
+            r.unwrap_or_else(|e| {
+                char::from_u32(LONE_BASE + u32::from(e.unpaired_surrogate()) - 0xD800)
+                    .unwrap_or(char::REPLACEMENT_CHARACTER)
+            })
+        })
+        .collect()
+}
+
+/// Turns carried lone surrogates in serialized JSON back into `\udXXX` escapes.
+/// They only occur inside JSON strings, where the escape is valid.
+pub(crate) fn escape_lone_surrogates(json: &str) -> Cow<'_, str> {
+    if !json.chars().any(|c| u32::from(c) >= LONE_BASE) {
+        return Cow::Borrowed(json);
+    }
+    let mut out = String::with_capacity(json.len() + 8);
+    for c in json.chars() {
+        let n = u32::from(c);
+        if n >= LONE_BASE {
+            let _ = write!(out, "\\u{:04x}", n - LONE_BASE + 0xD800);
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// The message V8's `JSON.parse(text)` throws, or `None` if `text` is valid JSON.
 pub(crate) fn parse_error(text: &str) -> Option<String> {
     let src: Vec<u16> = text.encode_utf16().collect();
@@ -283,7 +323,29 @@ pub(crate) fn parse_error(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_error;
+    use super::{escape_lone_surrogates, parse_error};
+
+    /// Lone surrogates V8 quotes survive as `JSON.stringify` escapes; texts
+    /// captured from Node v26.13.0 `JSON.stringify(err.message)`.
+    #[test]
+    fn lone_surrogates_serialize_as_json_stringify_escapes() {
+        let cases = [
+            (
+                "\u{1F600}".to_owned(),
+                r#""Unexpected token '\ud83d', \"😀\" is not valid JSON""#,
+            ),
+            (
+                format!("{}\u{1F600}{}", "A".repeat(9), "A".repeat(12)),
+                r#""Unexpected token 'A', \"AAAAAAAAA\ud83d\"... is not valid JSON""#,
+            ),
+        ];
+        for (input, expected) in cases {
+            let message = parse_error(&input).unwrap_or_default();
+            let json = serde_json::to_string(&message).unwrap_or_default();
+            assert_eq!(escape_lone_surrogates(&json), expected);
+        }
+        assert_eq!(escape_lone_surrogates(r#""😀 ok""#), r#""😀 ok""#);
+    }
 
     /// Expected texts captured from Node v26.13.0 `JSON.parse`.
     const CASES: &[(&str, &str)] = &[

@@ -271,7 +271,9 @@ fn open_session(bridge: &Arc<Bridge>) -> Response {
         let _ = &guard;
         Ok(Bytes::from(format!(
             "event: message\ndata: {}\n\n",
-            serde_json::to_string(&message).unwrap_or_default()
+            crate::v8_json::escape_lone_surrogates(
+                &serde_json::to_string(&message).unwrap_or_default()
+            )
         )))
     });
     Response::builder()

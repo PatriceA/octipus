@@ -140,3 +140,8 @@ No backend compare or full-stack E2E rerun for this bounded item. npm emitted
 `Unknown env config "store-dir"` warning. Workspace PostgreSQL test containers
 cleaned themselves; filtered listing above empty. No reference product changes,
 pushes or GitHub actions.
+
+## Lone-surrogate fix — 2026-11-25
+
+Both Unicode regressions pass after the coding fix: Node and Rust
+`test:mcp-server` each report tests 49, pass 49, fail 0 (exit 0).

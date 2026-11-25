@@ -1257,3 +1257,29 @@ Deviation 4 of the 2d-1 list (generic 2xx non-JSON in `client.rs`) is not
 changed by this item; `parse_error` can close it in item 2d-2. Proxy table and
 coverage unchanged (HTTP 88/796, WS 4/26 and 6/24, MCP 15/88). No containers
 created by this item; `src/`, `mcp-server/`, `web/` unchanged; no push.
+
+### Lone-surrogate diagnostics — 2026-11-25
+
+QA (`acff3153`) found two remaining differences, both from lone UTF-16
+surrogates that V8 quotes in the message: an astral character as the
+unexpected token (`😀` → token `'\ud83d'`) and an astral character split at
+the ten-code-unit context edge. Rust `String`s cannot hold lone surrogates, so
+`String::from_utf16_lossy` printed U+FFFD. `v8_json.rs` now decodes each lone
+surrogate into U+10F800 + (unit − 0xD800), and `escape_lone_surrogates`
+rewrites those code points to the `\udXXX` escapes `JSON.stringify` writes.
+Both transports apply it to the serialized JSON-RPC text: stdio through a
+line pump between rmcp and stdout (awaited at shutdown so the last messages
+are flushed), HTTP+SSE on each `message` event. A genuine U+10F800–U+10FFFF
+character in tool output would also leave as a surrogate escape; that range is
+the unused tail of Supplementary Private Use Area-B. Exact parity reached; no
+deviation recorded.
+
+| Directory | Command | Exit | Evidence |
+|---|---|---|---|
+| rust | `cargo fmt --check` | 0 | |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| rust | `cargo test` | 0 | octipus-mcp 24 passed; four full runs: first had 1 failure (name not captured), next three exit 0 |
+| rust | `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| conformance | `npm run test:mcp-server` (Node) | 0 | tests 49, pass 49 |
+| conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | tests 49, pass 49 |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 | |
