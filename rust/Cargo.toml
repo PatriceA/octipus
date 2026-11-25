@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-api", "crates/octipus-mcp", "bin/octipus"]
+members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-security", "crates/octipus-api", "crates/octipus-mcp", "bin/octipus"]
 
 [workspace.package]
 edition = "2024"
@@ -12,6 +12,7 @@ publish = false
 octipus-core = { path = "crates/octipus-core" }
 octipus-db = { path = "crates/octipus-db" }
 octipus-api = { path = "crates/octipus-api" }
+octipus-security = { path = "crates/octipus-security" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio"] }
 base64 = "0.22"

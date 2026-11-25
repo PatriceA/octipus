@@ -1426,3 +1426,72 @@ regeneration, reference-source changes, push or GitHub action. Both conformance
 and Rust-test container label listings are empty after verification; no arena
 container touched. Continue with the next bounded plan item; do not interpret
 zero scenario diff as proof that the documented deviations are resolved.
+
+## Item 2a-1 handoff: octipus-security vault, tokens, cookies, password hashes — 2026-11-25
+
+New crate `rust/crates/octipus-security` (workspace member, no dependants yet):
+
+- `vault`: `VaultKeys` (master key, PBKDF2 key-version-1 key, SHA-256
+  key-version-0 key), `dek_for_row` (space rows keyed by `workspace_id`),
+  `decrypt_row` with Node's fallback order and `needs_reencrypt` flag,
+  `encrypt_for_row` (JS `trim()` semantics, key version 2).
+- `crypto`: AES-256-GCM `EncryptedData` (base64 fields), scrypt
+  `encrypt_with_password`/`decrypt_with_password`, HKDF `derive_dek`,
+  `sha256_hex`, `generate_token`, `secure_compare`, `js_trim`, and a
+  `Buffer.from(…, 'base64')`-compatible lenient decoder used for every stored
+  field.
+- `password`: Argon2id PHC hash/verify, cost parameters read from the hash.
+- `artifact_token`: HS256 `{"alg":"HS256","typ":"AT"}` token, key from
+  `artifacts.tokenSecret` (≥ 16 UTF-16 units) or HKDF of `JWT_SECRET`; signed
+  tokens are byte-identical to Node's.
+- `tokens`: session token, `session:`/`user-sessions:` kv keys,
+  `requestIsHttps`, session and clear cookies, API token generate/hash/shape.
+
+Key-holding types (`Key`, `VaultKeys`, `ArtifactTokenKey`) and
+`Decrypted`/`VaultCiphertext`/`EncryptedData` implement `Debug` by hand with
+the secret parts redacted; unit tests assert it.
+
+Evidence:
+
+- Node → Rust: `tests/fixtures.rs` decrypts all 7 vault cases (v0, v1, five
+  v2 scopes incl. trimmed and space) with Node's plaintext and
+  `needsReencrypt`, matches every `dekHex`, decrypts the password-encryption
+  and TOTP-record fixtures, verifies both Argon2id hashes, reproduces the
+  artifact token, cookies, kv keys and API-token hash byte for byte.
+  Negative: bit flips in value/IV/tag, another owner, another space, another
+  scope, another master key, wrong backup password, missing salt, changed
+  hash tag, changed token signature/payload, wrong key, wrong aid, wrong shape,
+  expiry at `exp + 1`.
+- Rust → Node: `conformance/test/security.test.ts` runs
+  `cargo run -p octipus-security --example security_artifacts` and checks the
+  output with Node's own `decryptRow` (after `initializeVault`),
+  `verifyPassword`, `decryptWithPassword`, `verifyArtifactToken`,
+  `sessionCookie`/`clearSessionCookie`, `looksLikeApiToken`/`hashToken`, plus
+  wrong-owner/space and tampered-tag refusals in `decryptRow`. 8/8 pass.
+
+Gates (all exit 0): `cargo fmt --check`, `cargo clippy --all-targets
+--all-features -- -D warnings`, `cargo test` (security: 11 unit + 10
+fixture tests), `cargo deny check`; conformance `npm test` (157), `npm run
+lint`, `npm run typecheck`, `npm run coverage` (coverage.json unchanged, no
+native groups). No container created; `src/`, `mcp-server/`, `web/` unchanged.
+
+Proxy table unchanged: the crate is a library; no route uses it yet.
+
+Deviations (open, none reachable with data Node writes):
+
+- An AES-GCM IV that is not 12 bytes is refused; Node would derive a counter
+  block from it. Node only ever writes 12-byte IVs.
+- `verify_password` returns `false` where Node's `verifyPassword` rejects
+  (argon2 refusing the stored parameters, e.g. a salt under 8 bytes), and cost
+  fields Node's `Number()` would accept in other notations (`1e3`, ` 3`) are
+  `false`. Node only writes `m=65536,t=3,p=1` with a 16-byte salt.
+- A validly signed artifact token whose payload is JSON `null` makes Node throw
+  a `TypeError`; Rust returns `None`. Needs the signing key to produce.
+- The settings-secret key branch of `getSigningKey` is checked in Node by
+  recomputing the HMAC with `Buffer.from(tokenSecret)`, because the settings
+  service is not running in the test; the JWT_SECRET branch uses the real
+  `verifyArtifactToken`.
+
+Not in this item: TOTP, passkeys and SAML (2a-2), permissions/guards and
+audit shadow (2a-3), vault owner re-encryption for workspace transfer and
+master-key rotation (with their route group / Phase 5 key rotation).
