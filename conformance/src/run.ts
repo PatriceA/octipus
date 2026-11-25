@@ -19,7 +19,7 @@ import { compareDirs } from './compare.ts';
 import { type Database, type DbState, removeStrayContainers, snapshot, startDatabase } from './db.ts';
 import { type FakeProvider, type ProviderScript, startFakeProvider } from './fake-provider.ts';
 import { canonicalWsFrames, type NormalizeContext, normalize, RULES, runReplacements, sortRows, sortUnorderedArrays } from './normalize.ts';
-import { beginRecording, endRecording, installRecorder } from './recorder.ts';
+import { beginRecording, endRecording, installRecorder, unrecordedFetch } from './recorder.ts';
 import { SCENARIOS } from './scenarios.ts';
 
 const HERE = resolve(import.meta.dirname, '..');
@@ -174,6 +174,9 @@ export async function startStack(label: string, extraEnv: Record<string, string>
       LITELLM_PROXY_URL: `${provider.url}/v1`,
       // Web search answers from the fake provider; otherwise it falls back to a browser search of the live web.
       SEARXNG_URL: `${provider.url}/searxng`,
+      // The Rust front's own /metrics token (scripts/start-rust-front.sh hands it to the front only), read by
+      // `frontRouteKinds` at the end of a Rust run. Unknown to Node.
+      FRONT_METRICS_TOKEN: FIXED_SECRET('front-metrics'),
       ...extraEnv,
     };
     mkdirSync(join(HERE, 'runs'), { recursive: true });
@@ -204,6 +207,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
 
     process.env.API_URL = `${backend.origin}/api`;
     process.env.E2E_USERNAME = 'conformance_user';
+    process.env.CONFORMANCE_DB_CONTAINER = db.container;
     installRecorder(backend.origin);
     const { TestRunner } = await import('../../scripts/e2e/runner.ts');
     const { APIClient } = await import('../../scripts/e2e/client.ts');
@@ -258,12 +262,25 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
       if (failed || crash || result.unmatched.length) failedScenarios.push(sc.name);
     }
     writeFileSync(join(outDir, 'index.json'), `${JSON.stringify({ target, scenarios: index }, null, 1)}\n`);
+    if (target === 'rust') await frontRouteKinds(backend.origin);
     return { failedScenarios };
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
     await stack?.cleanup();
   }
+}
+
+/**
+ * Evidence of what the Rust front served itself: its request counters by route kind (native / proxied / static),
+ * printed and written to runs/front-route-kinds.txt. Not part of any recording, which must equal Node's.
+ */
+async function frontRouteKinds(origin: string): Promise<void> {
+  const res = await unrecordedFetch(`${origin}/metrics?token=${FIXED_SECRET('front-metrics')}`);
+  const lines = (await res.text()).split('\n').filter((l) => l.startsWith('http_requests_total'));
+  const text = `${lines.join('\n')}\n`;
+  writeFileSync(join(HERE, 'runs', 'front-route-kinds.txt'), text);
+  process.stdout.write(`\nRust front requests by route kind (HTTP ${res.status}):\n${text}`);
 }
 
 async function main(): Promise<number> {

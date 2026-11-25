@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 796,
-  "covered": 111,
+  "covered": 112,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -535,7 +535,6 @@
    "POST /api/notes/{id}/restore",
    "POST /api/notes/{id}/revisions/{revisionId}/restore",
    "POST /api/notes/{id}/todos",
-   "POST /api/notifications/{id}/read",
    "POST /api/permission-requests/{id}/respond",
    "POST /api/persona/facts",
    "POST /api/persona/reset",
@@ -784,6 +783,7 @@
    "POST /api/knowledge/index",
    "POST /api/modules/enable",
    "POST /api/notifications/read-all",
+   "POST /api/notifications/{id}/read",
    "POST /api/pipelines",
    "POST /api/pipelines/templates",
    "POST /api/pipelines/{id}/stop",
@@ -1119,7 +1119,7 @@
   },
   "notifications": {
    "total": 3,
-   "covered": 2
+   "covered": 3
   },
   "octipus-artifact-client.js": {
    "total": 1,

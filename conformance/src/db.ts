@@ -76,6 +76,17 @@ export function snapshot(db: Database, ctx: NormalizeContext, previous?: DbState
   return { tables: out, ids: norm.ids };
 }
 
+/**
+ * Run seed SQL as `postgres` in the database of the running recording
+ * (`CONFORMANCE_DB_CONTAINER`, set by the runner), for scenario data no route
+ * creates on request. Throws on the first failing statement.
+ */
+export function seedSql(sql: string): void {
+  const container = process.env.CONFORMANCE_DB_CONTAINER;
+  if (!container) throw new Error('seedSql: CONFORMANCE_DB_CONTAINER is not set (only the runner sets it)');
+  docker(['exec', container, 'psql', '-U', 'postgres', '-d', 'octipus_test', '-v', 'ON_ERROR_STOP=1', '-q', '-c', sql]);
+}
+
 /** Remove containers a killed run left behind. */
 export function removeStrayContainers(): void {
   const ids = docker(['ps', '-aq', '--filter', 'label=octipus-conformance=1']).trim();

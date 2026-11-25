@@ -82,4 +82,7 @@ export const SCENARIOS: Scenario[] = [
   { name: 'expert-routing-flow', load: e2e('expert-routing-flow', 'testExpertRoutingFlow') },
   { name: 'expert-registry-parity', load: e2e('expert-registry-parity', 'testExpertRegistryParity') },
   { name: 'swarm-flow', load: e2e('swarm-flow', 'testSwarmFlow'), script: 'swarm-flow', concurrent: true },
+  // Conformance-owned: the full notifications group with seeded rows (src/notifications-scenario.ts). Last, so the
+  // seeded rows and its audit rows change no earlier recording.
+  { name: 'notifications-native', load: async () => [(await import('./notifications-scenario.ts')).testNotificationsNative] },
 ];
