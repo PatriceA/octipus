@@ -76,7 +76,8 @@ fn registry_file_matches_route_table() {
 }
 
 /// A front whose native routes have a database, on which nothing listens:
-/// they answer (500) natively instead of proxying.
+/// front-only routes answer natively; `/api` routes have no settings
+/// snapshot and go to Node (`pipeline_pg.rs` checks them with a database).
 #[allow(clippy::unwrap_used)] // test helper: a panic fails the test
 fn native_state() -> AppState {
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -109,7 +110,8 @@ async fn router_serves_every_registered_route_natively() {
             .unwrap();
         // 405 means the path is routed but not for this method.
         assert_ne!(res.status(), StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
-        assert_eq!(res.extensions().get::<RouteKind>(), None, "{r:?}");
+        let want = r.group.map(|_| RouteKind::Proxied);
+        assert_eq!(res.extensions().get::<RouteKind>().copied(), want, "{r:?}");
     }
 }
 

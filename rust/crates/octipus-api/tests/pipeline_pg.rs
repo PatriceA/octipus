@@ -17,7 +17,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
-use octipus_api::{AppState, RouteKind, router};
+use octipus_api::{AppState, RouteKind, native_route_table, router};
 use octipus_core::config::Env;
 use octipus_security::crypto::sha256_hex;
 use octipus_security::tokens::{hash_api_token, session_cache_key};
@@ -165,6 +165,37 @@ impl World {
             .execute(&self.pool)
             .await
             .unwrap();
+    }
+
+    /// `SettingsService.set` as Node runs it: the row, then the notification.
+    async fn set_setting(&self, key: &str, raw: &str, value_type: &str, value: Value) {
+        sqlx::query(
+            "INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, 'test')
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(key)
+        .bind(raw)
+        .bind(value_type)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        octipus_db::pubsub::publish(
+            &self.pool,
+            "settings:changed",
+            &json!({ "key": key, "value": value, "oldValue": null }),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// A write the front hands to Node (none listens: 502), as the client
+    /// that changed something through Node sees it.
+    async fn node_write(&self, method: &str, uri: &str) {
+        let (status, _, kind, _) = self.call(method, uri, &[]).await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        );
     }
 
     async fn scalar(&self, sql: &str) -> Option<String> {
@@ -688,6 +719,9 @@ async fn pipeline_and_notifications_against_postgres() {
         "INSERT INTO user_quotas (user_id, max_api_calls_per_minute) VALUES ('{BOB}', 2)"
     ))
     .await;
+    // Bob's cap is cached from earlier requests; the admin route drops it.
+    w.node_write("PATCH", &format!("/api/admin/quotas/{BOB}"))
+        .await;
     let bob = [("authorization", "Bearer tok-bob")];
     let (s, _, _, h) = w.call("GET", "/api/notifications", &bob).await;
     assert_eq!(
@@ -720,7 +754,10 @@ async fn pipeline_and_notifications_against_postgres() {
     );
 
     // Audit shadow off: no row for a write.
-    w.exec("INSERT INTO settings (key, value, value_type, category) VALUES ('multiuser.auditShadow', 'false', 'boolean', 'multiuser')").await;
+    w.set_setting("multiuser.auditShadow", "false", "boolean", json!(false))
+        .await;
+    w.node_write("PUT", "/api/settings/multiuser.auditShadow")
+        .await;
     w.exec("DELETE FROM kv_store WHERE key LIKE 'ratecount:%'")
         .await;
     let before = w
@@ -937,6 +974,8 @@ async fn concurrent_requests_enforce_exact_quota_and_benchmark_native_reads() {
         "UPDATE user_quotas SET max_api_calls_per_minute = 0 WHERE user_id = '{ALICE}'"
     ))
     .await;
+    w.node_write("PATCH", &format!("/api/admin/quotas/{ALICE}"))
+        .await;
     let started = Instant::now();
     for _ in 0..20 {
         let (status, body, kind, _) = w.call("GET", "/api/notifications", &headers).await;
@@ -949,4 +988,165 @@ async fn concurrent_requests_enforce_exact_quota_and_benchmark_native_reads() {
         "native notification read benchmark: 20 requests in {:?}",
         started.elapsed()
     );
+}
+
+/// Settings and quota changes reach native requests when they reach Node:
+/// a notified change before the answer to the write that made it, a row
+/// written behind the service's back not at all, CORS never after boot, and
+/// a per-user cap after the admin route or Node's 10 s TTL.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one container, one ordered scenario
+async fn settings_and_quota_changes_follow_node_timing() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let limit = |h: &axum::http::HeaderMap| h["x-ratelimit-limit"].to_str().unwrap().to_owned();
+    let cors = |h: &axum::http::HeaderMap| h.get("access-control-allow-origin").cloned();
+    let clear_counts = || w.exec("DELETE FROM kv_store WHERE key LIKE 'ratecount:%'");
+
+    // Cold: the boot snapshot.
+    let (s, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
+    assert_eq!((s, limit(&h)), (StatusCode::OK, "600".to_owned()));
+
+    // A row written without the notification: Node never sees it.
+    w.exec("INSERT INTO settings (key, value, value_type, category) VALUES ('api.rateLimitMax', '5', 'number', 'api')").await;
+    w.node_write("PATCH", &format!("/api/admin/quotas/{ALICE}"))
+        .await;
+    let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
+    assert_eq!(limit(&h), "600");
+
+    // Hot: a notified change. The cached effective cap keeps the old default
+    // (Node's quotaCache does too) until the admin route or the TTL drops it.
+    w.set_setting("api.rateLimitMax", "7", "number", json!(7))
+        .await;
+    w.node_write("PUT", "/api/settings/api.rateLimitMax").await;
+    let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
+    assert_eq!(limit(&h), "600");
+    w.node_write("DELETE", &format!("/api/admin/quotas/{ALICE}"))
+        .await;
+    let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
+    assert_eq!(limit(&h), "7");
+
+    // An override written behind Node's back shows after the TTL, like an
+    // override another Node instance wrote.
+    clear_counts().await;
+    w.exec(&format!(
+        "INSERT INTO user_quotas (user_id, max_api_calls_per_minute) VALUES ('{ALICE}', 3)"
+    ))
+    .await;
+    let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
+    assert_eq!(limit(&h), "7");
+    tokio::time::sleep(Duration::from_millis(10_100)).await;
+    let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
+    assert_eq!(limit(&h), "3");
+
+    // CORS is fixed at boot, in the row and in the event alike.
+    let origin = |o: &'static str| [alice[0], ("origin", o)];
+    w.set_setting(
+        "api.corsOrigins",
+        r#"["http://new.example"]"#,
+        "string_array",
+        json!(["http://new.example"]),
+    )
+    .await;
+    w.node_write("PUT", "/api/settings/api.corsOrigins").await;
+    clear_counts().await;
+    let (_, _, _, h) = w
+        .call("GET", "/api/notifications", &origin("http://new.example"))
+        .await;
+    assert_eq!(cors(&h), None);
+    let (_, _, _, h) = w
+        .call(
+            "GET",
+            "/api/notifications",
+            &origin("http://localhost:3001"),
+        )
+        .await;
+    assert_eq!(
+        cors(&h).as_ref().and_then(|v| v.to_str().ok()),
+        Some("http://localhost:3001")
+    );
+    // A front booted after the change has the new list.
+    let later = World::new(pool.clone(), &[]);
+    let (_, _, _, h) = later
+        .call("GET", "/api/notifications", &origin("http://new.example"))
+        .await;
+    assert_eq!(
+        cors(&h).as_ref().and_then(|v| v.to_str().ok()),
+        Some("http://new.example")
+    );
+
+    // Node's delete publishes the registry default, not the variable.
+    clear_counts().await;
+    w.exec("DELETE FROM user_quotas").await;
+    octipus_db::pubsub::publish(
+        &pool,
+        "settings:changed",
+        &json!({ "key": "api.rateLimitMax", "value": 600, "oldValue": 7 }),
+    )
+    .await
+    .unwrap();
+    w.node_write("DELETE", &format!("/api/admin/quotas/{ALICE}"))
+        .await;
+    let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
+    assert_eq!(limit(&h), "600");
+
+    // A lost listener connection reloads the rows (events were missed),
+    // keeping the boot CORS list.
+    w.exec("UPDATE settings SET value = '9' WHERE key = 'api.rateLimitMax'")
+        .await;
+    w.exec(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE pid <> pg_backend_pid() AND query LIKE 'LISTEN%'",
+    )
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        clear_counts().await;
+        w.node_write("DELETE", &format!("/api/admin/quotas/{ALICE}"))
+            .await;
+        let (_, _, _, h) = w
+            .call("GET", "/api/notifications", &origin("http://new.example"))
+            .await;
+        if limit(&h) == "9" {
+            assert_eq!(cors(&h), None);
+            break;
+        }
+        assert!(Instant::now() < deadline, "no reload after a lost listener");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// No settings snapshot since start (database unreachable): the request goes
+/// to Node, which answers from the settings it holds, instead of a 500.
+#[tokio::test]
+async fn unreadable_settings_since_start_hand_the_request_to_node() {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy("postgres://x@127.0.0.1:1/x")
+        .unwrap();
+    let w = World::new(pool, &[]);
+    for _ in 0..2 {
+        let (status, _, kind, _) = w.call("GET", "/api/notifications", &[]).await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        );
+    }
+}
+
+/// With a readable settings snapshot every registered route answers natively
+/// (anonymous: the auth guard's 401 for `/api` routes).
+#[tokio::test]
+async fn router_serves_every_registered_route_natively_with_a_database() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    for r in native_route_table() {
+        let path = r.path.replace(['{', '}'], "");
+        let (status, _, kind, _) = w.call(r.method, &path, &[]).await;
+        assert_ne!(status, StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
+        assert_eq!(kind, None, "{r:?}");
+    }
 }

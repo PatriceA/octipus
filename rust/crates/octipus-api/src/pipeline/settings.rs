@@ -1,16 +1,42 @@
-//! The Node settings the request pipeline reads, resolved like
-//! `SettingsService.warmCache` (src/config/settings-service.ts): a stored row
-//! wins, else the registry's environment variable, else the registry default
-//! (src/config/settings-registry.ts).
+//! The Node settings the request pipeline reads, held like Node holds them.
 //!
-//! Node holds these values in memory and refreshes them on `settings:changed`
-//! NOTIFY; Rust reads the rows per request, which reaches the same value
-//! without a listener. ponytail: one indexed query per native request; cache
-//! behind a LISTEN once request volume makes it matter.
+//! Node (`SettingsService`, src/config/settings-service.ts, and the runtime
+//! config of src/config/runtime-loader.ts) reads every row once at boot
+//! (`warmCache`: row > registry env var > default), then changes a value only
+//! when a `settings:changed` notification arrives (`refreshConfigKey`). A row
+//! written behind the service's back stays invisible until restart, and a
+//! settings database outage changes nothing it answers.
+//!
+//! [`Live`] does the same: one background task listens on
+//! `settings:changed`, loads the snapshot once listening, then applies each
+//! event. Keys Node fixes at boot are fixed at the first snapshot here:
+//! `api.corsOrigins` (the CORS plugin of `createServer`) and the session ages
+//! (`SessionManager`'s constructor). Before a first snapshot exists the
+//! request goes to Node, which answers from memory.
+//!
+//! Two additions keep the two processes in step, since each has its own
+//! listener: after Node answers a write the front sent ([`Live::settle`]),
+//! the front waits until its listener has seen everything committed before
+//! the answer, so the client's next native request sees what Node sees. And
+//! a lost listener connection reloads the snapshot (boot keys kept): Node's
+//! own connection carried the events this one missed.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use octipus_core::config::Env;
-use serde_json::Value;
+use octipus_db::pubsub::{self, Subscriber};
+use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::watch;
+
+/// Node's channel (`PUBSUB_CHANNEL`).
+const CHANNEL: &str = "settings:changed";
+/// Front-only channel; Node never listens on it.
+const BARRIER: &str = "octipus-rust:settings-barrier";
+/// How long [`Live::settle`] waits for its own notification.
+const SETTLE_WAIT: Duration = Duration::from_secs(2);
 
 /// A registry entry: key, value type, environment variable, default.
 struct Def {
@@ -79,7 +105,7 @@ const DEFS: &[Def] = &[
     },
 ];
 
-/// The resolved values of one request.
+/// The resolved values the pipeline reads.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
     pub artifacts_host: String,
@@ -106,16 +132,34 @@ impl Settings {
     }
 
     pub(crate) fn resolve(rows: &[(String, String, String)], env: &Env) -> Self {
+        let stored = |key: &str| rows.iter().find(|(k, _, _)| k == key);
+        let var = |def: &Def| env.get(def.env).filter(|v| !v.is_empty());
         let get = |key: &str| -> Value {
             let Some(def) = DEFS.iter().find(|d| d.key == key) else {
                 return Value::Null;
             };
-            if let Some((_, raw, value_type)) = rows.iter().find(|(k, _, _)| k == key) {
-                return deserialize(raw, value_type);
+            let value = match (stored(key), var(def)) {
+                (Some((_, raw, value_type)), _) => deserialize(raw, value_type),
+                (None, Some(v)) => from_env(v, def.kind),
+                (None, None) => (def.default)(),
+            };
+            // runtime-loader: an empty string whose default is empty falls
+            // back to the variable, even over a stored row.
+            match (value.as_str(), var(def)) {
+                (Some(""), Some(v)) if (def.default)() == "" => Value::from(v.as_str()),
+                _ => value,
             }
-            match env.get(def.env).filter(|v| !v.is_empty()) {
-                Some(v) => from_env(v, def.kind),
-                None => (def.default)(),
+        };
+        // Numbers skip `Value`, which cannot hold `Infinity` (`Number()` can).
+        let num = |key: &str| -> f64 {
+            let Some(def) = DEFS.iter().find(|d| d.key == key) else {
+                return f64::NAN;
+            };
+            match (stored(key), var(def)) {
+                (Some((_, raw, t)), _) if t == "number" => js_number(raw).unwrap_or(f64::NAN),
+                (Some((_, raw, t)), _) => number(&deserialize(raw, t)),
+                (None, Some(v)) => js_number(v).unwrap_or(f64::NAN),
+                (None, None) => number(&(def.default)()),
             }
         };
         Self {
@@ -124,9 +168,275 @@ impl Settings {
             audit_shadow: truthy(&get("multiuser.auditShadow")),
             trusted_proxies: strings(&get("security.trustedProxies")),
             cors_origins: strings(&get("api.corsOrigins")),
-            rate_limit_max: number(&get("api.rateLimitMax")),
-            session_max_age_ms: number(&get("security.sessionMaxAge")),
-            mobile_session_max_age_ms: number(&get("security.mobileSessionMaxAge")),
+            rate_limit_max: num("api.rateLimitMax"),
+            session_max_age_ms: num("security.sessionMaxAge"),
+            mobile_session_max_age_ms: num("security.mobileSessionMaxAge"),
+        }
+    }
+
+    /// A `settings:changed` event: Node's handler stores the event's value
+    /// as the key's config value (`refreshConfigKey`); the pipeline reads
+    /// these keys per request. Boot-fixed and other keys stay.
+    pub(crate) fn apply(&mut self, key: &str, value: &Value) {
+        match key {
+            "artifacts.host" => self.artifacts_host = js_string(value),
+            "modules.enabled" => self.modules_enabled = strings(value),
+            "multiuser.auditShadow" => self.audit_shadow = truthy(value),
+            "security.trustedProxies" => self.trusted_proxies = strings(value),
+            "api.rateLimitMax" => self.rate_limit_max = number(value),
+            // api.corsOrigins, security.sessionMaxAge,
+            // security.mobileSessionMaxAge: fixed at boot.
+            _ => {}
+        }
+    }
+
+    /// Carry the boot-fixed values of the first snapshot into a reload.
+    fn keep_boot(&mut self, boot: &Settings) {
+        self.cors_origins.clone_from(&boot.cors_origins);
+        self.session_max_age_ms = boot.session_max_age_ms;
+        self.mobile_session_max_age_ms = boot.mobile_session_max_age_ms;
+    }
+}
+
+#[derive(Clone)]
+enum Snapshot {
+    /// The task has not finished its first attempt.
+    Loading,
+    /// No snapshot yet; the task keeps retrying.
+    Down,
+    Ready(Arc<Settings>),
+}
+
+struct Feed {
+    snapshot: watch::Receiver<Snapshot>,
+    /// Highest own barrier sequence the listener has passed.
+    seen: watch::Receiver<u64>,
+}
+
+/// The settings snapshot of one front process and its listener task.
+pub(crate) struct Live {
+    db: PgPool,
+    env: Env,
+    /// Started by the first request, which runs inside the runtime.
+    feed: OnceLock<Feed>,
+    next: Arc<AtomicU64>,
+    /// Tells this front's barriers from another front's on the same database.
+    nonce: String,
+}
+
+impl Live {
+    pub(crate) fn new(db: PgPool, env: Env) -> Self {
+        static INSTANCE: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        Self {
+            db,
+            env,
+            feed: OnceLock::new(),
+            next: Arc::new(AtomicU64::new(0)),
+            nonce: format!(
+                "{}-{nanos}-{}",
+                std::process::id(),
+                INSTANCE.fetch_add(1, Ordering::Relaxed)
+            ),
+        }
+    }
+
+    fn feed(&self) -> &Feed {
+        self.feed.get_or_init(|| {
+            let (snapshot_tx, snapshot) = watch::channel(Snapshot::Loading);
+            let (seen_tx, seen) = watch::channel(0);
+            tokio::spawn(run(Task {
+                db: self.db.clone(),
+                env: self.env.clone(),
+                snapshot: snapshot_tx,
+                seen: seen_tx,
+                next: Arc::clone(&self.next),
+                nonce: self.nonce.clone(),
+            }));
+            Feed { snapshot, seen }
+        })
+    }
+
+    /// The snapshot, `None` while none could be loaded since start.
+    pub(crate) async fn current(&self) -> Option<Arc<Settings>> {
+        let mut rx = self.feed().snapshot.clone();
+        let state = rx
+            .wait_for(|s| !matches!(s, Snapshot::Loading))
+            .await
+            .ok()?;
+        match &*state {
+            Snapshot::Ready(s) => Some(Arc::clone(s)),
+            Snapshot::Loading | Snapshot::Down => None,
+        }
+    }
+
+    /// Wait until the listener has applied every settings change committed
+    /// before this call. Node publishes a change before it answers, and
+    /// Postgres delivers notifications in commit order, so the front's own
+    /// notification arriving proves the earlier ones arrived. Bounded: a
+    /// lost listener reloads instead (see `run`).
+    pub(crate) async fn settle(&self) {
+        let feed = self.feed();
+        if !matches!(*feed.snapshot.borrow(), Snapshot::Ready(_)) {
+            return;
+        }
+        let seq = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let barrier = json!({ "nonce": self.nonce, "seq": seq });
+        if let Err(err) = pubsub::publish(&self.db, BARRIER, &barrier).await {
+            tracing::debug!(%err, "Settings barrier not published");
+            return;
+        }
+        let mut seen = feed.seen.clone();
+        if tokio::time::timeout(SETTLE_WAIT, seen.wait_for(|s| *s >= seq))
+            .await
+            .is_err()
+        {
+            tracing::warn!(seq, "Settings listener did not confirm a barrier in time");
+        }
+    }
+}
+
+struct Task {
+    db: PgPool,
+    env: Env,
+    snapshot: watch::Sender<Snapshot>,
+    seen: watch::Sender<u64>,
+    next: Arc<AtomicU64>,
+    nonce: String,
+}
+
+impl Task {
+    /// The first attempt failed: requests stop waiting and go to Node. A
+    /// snapshot already served stays, like Node's memory.
+    fn down(&self, err: &sqlx::Error) {
+        tracing::warn!(%err, "Settings snapshot unavailable; retrying");
+        self.snapshot.send_if_modified(|s| {
+            let first = matches!(s, Snapshot::Loading);
+            if first {
+                *s = Snapshot::Down;
+            }
+            first
+        });
+    }
+
+    fn pass(&self, seq: u64) {
+        self.seen.send_if_modified(|s| {
+            let up = seq > *s;
+            if up {
+                *s = seq;
+            }
+            up
+        });
+    }
+
+    fn on_message(&self, channel: &str, message: &Value) {
+        if channel == pubsub::channel_identifier(CHANNEL) {
+            // Node's handler ignores an event without a key.
+            let Some(key) = message.get("key").and_then(Value::as_str) else {
+                return;
+            };
+            if key.is_empty() {
+                return;
+            }
+            let value = message.get("value").unwrap_or(&Value::Null);
+            self.snapshot.send_modify(|s| {
+                if let Snapshot::Ready(cur) = s {
+                    let mut next = Settings::clone(cur);
+                    next.apply(key, value);
+                    *cur = Arc::new(next);
+                }
+            });
+        } else if message.get("nonce").and_then(Value::as_str) == Some(self.nonce.as_str())
+            && let Some(seq) = message.get("seq").and_then(Value::as_u64)
+        {
+            self.pass(seq);
+        }
+    }
+}
+
+async fn listen(db: &PgPool) -> Result<Subscriber, sqlx::Error> {
+    let mut sub = Subscriber::connect(db).await?;
+    sub.subscribe(CHANNEL).await?;
+    sub.subscribe(BARRIER).await?;
+    Ok(sub)
+}
+
+fn backoff(pause: Duration) -> Duration {
+    (pause * 2).clamp(Duration::from_millis(500), Duration::from_secs(30))
+}
+
+/// Listen first, then load: events committed during the load wait in the
+/// listener and are applied after it, so none falls between the two.
+/// Ends when the [`Live`] is dropped.
+async fn run(task: Task) {
+    let mut sub: Option<Subscriber> = None;
+    let mut stale = true;
+    let mut pause = Duration::ZERO;
+    loop {
+        if !pause.is_zero() {
+            tokio::select! {
+                () = task.snapshot.closed() => return,
+                () = tokio::time::sleep(pause) => {}
+            }
+        }
+        let mut current = match sub.take() {
+            Some(s) => s,
+            None => match listen(&task.db).await {
+                Ok(s) => s,
+                Err(err) => {
+                    task.down(&err);
+                    pause = backoff(pause);
+                    continue;
+                }
+            },
+        };
+        if stale {
+            // Barriers numbered so far guard changes committed before now,
+            // which this load reads.
+            let covered = task.next.load(Ordering::SeqCst);
+            match Settings::load(&task.db, &task.env).await {
+                Ok(mut fresh) => {
+                    let boot = match &*task.snapshot.borrow() {
+                        Snapshot::Ready(old) => Some(Arc::clone(old)),
+                        Snapshot::Loading | Snapshot::Down => None,
+                    };
+                    if let Some(boot) = boot {
+                        fresh.keep_boot(&boot);
+                    }
+                    task.snapshot.send_replace(Snapshot::Ready(Arc::new(fresh)));
+                    task.pass(covered);
+                    stale = false;
+                }
+                Err(err) => {
+                    task.down(&err);
+                    sub = Some(current);
+                    pause = backoff(pause);
+                    continue;
+                }
+            }
+        }
+        pause = Duration::ZERO;
+        let received = tokio::select! {
+            () = task.snapshot.closed() => return,
+            m = current.try_recv() => m,
+        };
+        match received {
+            Ok(Some((channel, message))) => {
+                task.on_message(&channel, &message);
+                sub = Some(current);
+            }
+            // Reconnected; what was published meanwhile is lost.
+            Ok(None) => {
+                stale = true;
+                sub = Some(current);
+            }
+            Err(err) => {
+                tracing::warn!(%err, "Settings listener failed; reconnecting");
+                stale = true;
+                pause = backoff(pause);
+            }
         }
     }
 }
@@ -166,21 +476,43 @@ fn from_env(v: &str, kind: Kind) -> Value {
     }
 }
 
-/// JS `Number(text)` for decimal text: trimmed, empty is 0, anything else not
-/// a finite decimal is `NaN` (`None`). ponytail: hex/octal/binary literals
-/// and `Infinity` are `NaN` here; no Node setting is written that way.
+/// JS `Number(text)` (`StringToNumber`): trimmed, empty is 0, `Infinity`
+/// with an optional sign, unsigned `0x`/`0o`/`0b` literals, else a decimal
+/// literal (too large is ±Infinity). `None` is `NaN`.
 pub(crate) fn js_number(text: &str) -> Option<f64> {
     let t = crate::pipeline::js_trim(text);
-    if t.is_empty() {
-        return Some(0.0);
+    match t {
+        "" => return Some(0.0),
+        "Infinity" | "+Infinity" => return Some(f64::INFINITY),
+        "-Infinity" => return Some(f64::NEG_INFINITY),
+        _ => {}
     }
+    let radix = match t.get(..2) {
+        Some("0x" | "0X") => 16,
+        Some("0o" | "0O") => 8,
+        Some("0b" | "0B") => 2,
+        _ => 10,
+    };
+    if radix != 10 {
+        let digits = &t[2..];
+        if digits.is_empty() {
+            return None;
+        }
+        // ponytail: folding rounds at every digit past 2^53 where JS rounds
+        // once; exact for every value a setting holds. Big-int parse if not.
+        return digits.chars().try_fold(0.0_f64, |acc, c| {
+            c.to_digit(radix)
+                .map(|d| acc * f64::from(radix) + f64::from(d))
+        });
+    }
+    // Rust's float grammar adds only `inf`/`nan` spellings, excluded here.
     if !t
         .bytes()
         .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'))
     {
         return None;
     }
-    t.parse::<f64>().ok().filter(|n| n.is_finite())
+    t.parse::<f64>().ok()
 }
 
 fn number(v: &Value) -> f64 {
@@ -288,6 +620,175 @@ mod tests {
         assert_eq!(js_number("  12 "), Some(12.0));
         assert_eq!(js_number("1e3"), Some(1000.0));
         assert_eq!(js_number("12px"), None);
-        assert_eq!(js_number("1e999"), None);
+        assert_eq!(js_number(".5"), Some(0.5));
+        assert_eq!(js_number("5."), Some(5.0));
+        assert_eq!(js_number("."), None);
+        assert_eq!(js_number("1e"), None);
+        assert_eq!(js_number("inf"), None);
+        assert_eq!(js_number("NaN"), None);
+    }
+
+    /// Expected values are `Number(text)` in Node 22.
+    #[test]
+    fn js_number_handles_radix_literals_and_infinity() {
+        assert_eq!(js_number("0x1F"), Some(31.0));
+        assert_eq!(js_number(" 0XfF\n"), Some(255.0));
+        assert_eq!(js_number("0o17"), Some(15.0));
+        assert_eq!(js_number("0B101"), Some(5.0));
+        assert_eq!(js_number("0x"), None);
+        assert_eq!(js_number("0x1G"), None);
+        assert_eq!(js_number("-0x10"), None);
+        assert_eq!(js_number("+0x10"), None);
+        assert_eq!(js_number("0b2"), None);
+        assert_eq!(js_number("0x1fffffffffffff"), Some(9_007_199_254_740_991.0));
+        assert_eq!(js_number("Infinity"), Some(f64::INFINITY));
+        assert_eq!(js_number(" +Infinity "), Some(f64::INFINITY));
+        assert_eq!(js_number("-Infinity"), Some(f64::NEG_INFINITY));
+        assert_eq!(js_number("infinity"), None);
+        assert_eq!(js_number("1e999"), Some(f64::INFINITY));
+        assert_eq!(js_number("-1e999"), Some(f64::NEG_INFINITY));
+        assert_eq!(js_number("1e-999"), Some(0.0));
+    }
+
+    #[test]
+    fn stored_and_env_numbers_keep_infinity_and_radix_values() {
+        let s = Settings::resolve(
+            &[row("api.rateLimitMax", "Infinity", "number")],
+            &Env::new(),
+        );
+        assert_eq!(s.rate_limit_max.to_bits(), f64::INFINITY.to_bits());
+        let s = Settings::resolve(&[row("api.rateLimitMax", "0x20", "number")], &Env::new());
+        assert!((s.rate_limit_max - 32.0).abs() < f64::EPSILON);
+        let s = Settings::resolve(&[], &env(&[("RATE_LIMIT_MAX", "0b1010")]));
+        assert!((s.rate_limit_max - 10.0).abs() < f64::EPSILON);
+        let s = Settings::resolve(&[], &env(&[("SESSION_MAX_AGE", "-Infinity")]));
+        assert_eq!(s.session_max_age_ms.to_bits(), f64::NEG_INFINITY.to_bits());
+        // A non-number row type deserializes first (`json` → JSON.parse).
+        let s = Settings::resolve(&[row("api.rateLimitMax", "12", "json")], &Env::new());
+        assert!((s.rate_limit_max - 12.0).abs() < f64::EPSILON);
+        let s = Settings::resolve(&[row("api.rateLimitMax", "12", "string")], &Env::new());
+        assert!(s.rate_limit_max.is_nan());
+    }
+
+    #[test]
+    fn empty_string_row_falls_back_to_the_variable_like_runtime_loader() {
+        let e = env(&[("ARTIFACTS_HOST", "art.example")]);
+        let s = Settings::resolve(&[row("artifacts.host", "", "string")], &e);
+        assert_eq!(s.artifacts_host, "art.example");
+        let s = Settings::resolve(&[row("artifacts.host", "", "string")], &Env::new());
+        assert!(s.artifacts_host.is_empty());
+    }
+
+    #[test]
+    fn events_change_live_keys_and_leave_boot_keys() {
+        let boot = Settings::resolve(&[], &Env::new());
+        let mut s = boot.clone();
+        s.apply("api.rateLimitMax", &serde_json::json!(7));
+        s.apply("multiuser.auditShadow", &Value::Bool(false));
+        s.apply("modules.enabled", &serde_json::json!(["calendar"]));
+        s.apply(
+            "security.trustedProxies",
+            &serde_json::json!(["10.0.0.0/8"]),
+        );
+        s.apply("artifacts.host", &Value::from("a.example"));
+        s.apply(
+            "api.corsOrigins",
+            &serde_json::json!(["http://new.example"]),
+        );
+        s.apply("security.sessionMaxAge", &serde_json::json!(1));
+        s.apply("security.mobileSessionMaxAge", &serde_json::json!(1));
+        s.apply("unknown.key", &serde_json::json!(1));
+        assert!((s.rate_limit_max - 7.0).abs() < f64::EPSILON);
+        assert!(!s.audit_shadow);
+        assert_eq!(s.modules_enabled, ["calendar"]);
+        assert_eq!(s.trusted_proxies, ["10.0.0.0/8"]);
+        assert_eq!(s.artifacts_host, "a.example");
+        assert_eq!(s.cors_origins, boot.cors_origins);
+        assert_eq!(
+            s.session_max_age_ms.to_bits(),
+            boot.session_max_age_ms.to_bits()
+        );
+        assert_eq!(
+            s.mobile_session_max_age_ms.to_bits(),
+            boot.mobile_session_max_age_ms.to_bits()
+        );
+        // JSON.stringify(NaN) is null: an unlimited cap, as in Node.
+        s.apply("api.rateLimitMax", &Value::Null);
+        assert!(s.rate_limit_max.is_nan());
+
+        // A reload keeps what boot fixed.
+        let mut fresh = Settings::resolve(
+            &[row(
+                "api.corsOrigins",
+                "[\"http://new.example\"]",
+                "string_array",
+            )],
+            &Env::new(),
+        );
+        fresh.keep_boot(&boot);
+        assert_eq!(fresh.cors_origins, boot.cors_origins);
+    }
+
+    fn task() -> (Task, watch::Receiver<Snapshot>, watch::Receiver<u64>) {
+        let (snapshot, snapshot_rx) = watch::channel(Snapshot::Loading);
+        let (seen, seen_rx) = watch::channel(0);
+        let db = sqlx::PgPool::connect_lazy("postgres://x@127.0.0.1:1/x").unwrap();
+        let task = Task {
+            db,
+            env: Env::new(),
+            snapshot,
+            seen,
+            next: Arc::new(AtomicU64::new(0)),
+            nonce: "me".into(),
+        };
+        (task, snapshot_rx, seen_rx)
+    }
+
+    #[tokio::test]
+    async fn outage_marks_only_a_missing_snapshot_down_and_events_need_a_snapshot() {
+        let (task, rx, seen) = task();
+        let settings = pubsub::channel_identifier(CHANNEL);
+        let barrier = pubsub::channel_identifier(BARRIER);
+        let event = serde_json::json!({ "key": "api.rateLimitMax", "value": 5 });
+        // Before a snapshot an event has nothing to change (the load reads it).
+        task.on_message(&settings, &event);
+        assert!(matches!(*rx.borrow(), Snapshot::Loading));
+        task.down(&sqlx::Error::PoolTimedOut);
+        assert!(matches!(*rx.borrow(), Snapshot::Down));
+
+        task.snapshot
+            .send_replace(Snapshot::Ready(Arc::new(Settings::resolve(
+                &[],
+                &Env::new(),
+            ))));
+        task.down(&sqlx::Error::PoolTimedOut);
+        task.on_message(&settings, &event);
+        task.on_message(&settings, &serde_json::json!({ "key": "", "value": 1 }));
+        task.on_message(&settings, &serde_json::json!({ "value": 1 }));
+        let Snapshot::Ready(s) = &*rx.borrow() else {
+            panic!("a served snapshot survives an outage");
+        };
+        assert!((s.rate_limit_max - 5.0).abs() < f64::EPSILON);
+
+        // Barriers: only this front's, never backwards.
+        task.on_message(&barrier, &serde_json::json!({ "nonce": "other", "seq": 9 }));
+        assert_eq!(*seen.borrow(), 0);
+        task.on_message(&barrier, &serde_json::json!({ "nonce": "me", "seq": 3 }));
+        task.on_message(&barrier, &serde_json::json!({ "nonce": "me", "seq": 2 }));
+        assert_eq!(*seen.borrow(), 3);
+    }
+
+    #[tokio::test]
+    async fn unreachable_database_answers_none_instead_of_waiting_forever() {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(300))
+            .connect_lazy("postgres://x@127.0.0.1:1/x")
+            .unwrap();
+        let live = Live::new(db, Env::new());
+        assert!(live.current().await.is_none());
+        // Not Ready: settling is a no-op, not a two-second wait.
+        let started = std::time::Instant::now();
+        live.settle().await;
+        assert!(started.elapsed() < SETTLE_WAIT);
     }
 }

@@ -27,7 +27,7 @@ use std::time::Instant;
 
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::Uri;
+use axum::http::{Method, Uri};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{MethodRouter, get, post};
@@ -302,7 +302,12 @@ async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response 
 /// An undeclared method on a native path always belongs to Node, even when
 /// static web serving would otherwise accept the request (notably HEAD).
 pub(crate) async fn proxy_fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
-    let mut res = proxy::forward(state, req).await;
+    let write = (!matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS))
+        .then(|| req.uri().path().to_owned());
+    let mut res = proxy::forward(Arc::clone(&state), req).await;
+    if let (Some(path), Some(native)) = (write, &state.native) {
+        native.after_node_write(&path).await;
+    }
     res.extensions_mut().insert(RouteKind::Proxied);
     res
 }

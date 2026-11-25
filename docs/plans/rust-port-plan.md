@@ -2623,3 +2623,142 @@ capability boot pass) and the `CostTracker` SQL (pricing-model query,
 `cost_log` insert, usage aggregates). The cost-log warn-once log line for
 missing cache rates is log-only and not ported. No containers were created.
 src/, mcp-server/ and web/ are unchanged.
+
+## Item 2a-3 follow-up `8474cc6c`: settings snapshot and quota cache — 2026-11-25
+
+The native pipeline read the `settings` rows and the `user_quotas` row on
+every request. Node does neither: `SettingsService` loads every row at boot
+(`warmCache`), then changes a value only when a `settings:changed`
+notification arrives (`refreshConfigKey`), and `QuotaManager` caches each
+user's effective cap for `QUOTA_TTL_MS` (10 s). The per-request reads made
+native requests see changes Node never sees, see them at other times, and
+answer 500 during a settings database outage where Node answers from
+memory. This item makes the timing Node's.
+
+Settings (`rust/crates/octipus-api/src/pipeline/settings.rs`, `Live`):
+
+- One background task per front listens on `settings:changed`, then loads
+  the snapshot (row > registry env var > default), so no change can fall
+  between listening and loading. Each event replaces its key's value, as
+  `refreshConfigKey` does; a delete publishes the registry default, which
+  is applied the same way. A row written without a notification stays
+  invisible, as in Node.
+- Boot-fixed keys stay at the first snapshot: `api.corsOrigins` (Node's
+  CORS plugin is built once in `createServer`) and `security.sessionMaxAge`
+  / `security.mobileSessionMaxAge` (`SessionManager`'s constructor; Rust
+  uses them for the session index TTL).
+- Before a first snapshot exists (settings unreadable since start), a
+  native request is handed to Node, which answers from the settings it
+  holds. A served snapshot survives a later outage. The private listener
+  pool now inherits the query pool's acquire timeout, so an unreachable
+  database is noticed within that timeout.
+- Barrier: each process has its own listener, so a client could otherwise
+  read a native route before the front applied a change Node already
+  answered for. After Node answers a non-GET/HEAD/OPTIONS request the
+  front proxied, the front publishes on its own channel
+  (`octipus-rust:settings-barrier`, Node never listens) and waits, at most
+  2 s, until its listener sees that notification. Node publishes before it
+  answers and Postgres delivers notifications in commit order, so every
+  earlier change has been applied by then.
+- A lost listener connection (`Subscriber::try_recv` → `None`, new in
+  `octipus-db`) reloads the rows, keeping the boot-fixed values, because the
+  events published meanwhile are gone; Node's own connection received them.
+- runtime-loader parity: an empty stored string whose registry default is
+  empty falls back to the variable (`artifacts.host` with `ARTIFACTS_HOST`).
+
+Quota (`pipeline/mod.rs`, `QuotaCache`): the effective per-minute cap
+(override, else `api.rateLimitMax` at the time of the read) is cached per
+user for 10 s with Node's `CACHE_MAX` eviction; failed reads are not
+cached. A proxied PATCH/DELETE under `/api/admin/quotas/` (Node's
+`setOverride`/`clearOverride`) clears the cache after Node answers, so an
+admin's change applies to the next request as in Node. As in Node, a
+changed `api.rateLimitMax` reaches a user's cached cap only after the TTL
+or an override write.
+
+JS number semantics (`js_number`): `Number()` for `0x`/`0o`/`0b` literals
+(unsigned only), `Infinity` with an optional sign, and decimal overflow to
+±Infinity. Numbers no longer pass through `serde_json::Value`, which cannot
+hold Infinity. `API_RATE_LIMIT_PER_MINUTE=Infinity` falls back to 600 like
+Node's `Number.isFinite` check; a stored or notified non-finite
+`api.rateLimitMax` disables the per-user layer like Node.
+
+### Regression coverage
+
+- Unit (`settings.rs`, `mod.rs`): radix literals, signed radix, empty radix,
+  `Infinity` spellings, overflow and underflow; stored/env numbers keeping
+  Infinity and radix values; row types `json`/`string` for a number key;
+  empty-string env fallback; events changing live keys and leaving boot
+  keys, `null` → NaN; reload keeping boot keys; the task state machine
+  (outage marks only a missing snapshot down, events need a snapshot,
+  barriers only for this front's nonce and never backwards); an unreachable
+  database answering `None` without waiting for a settle; quota cache TTL
+  boundary, clear, and the 5 000-entry eviction; baseline limit for
+  `Infinity`, `1e999`, `0x10`, `0b11`.
+- Postgres (`tests/pipeline_pg.rs`, throwaway containers):
+  `settings_and_quota_changes_follow_node_timing` — cold boot snapshot; a
+  row written without notification stays invisible; a notified change is
+  applied before the answer to the write, while the cached cap keeps the
+  old default until the admin route clears it; an override written behind
+  Node's back shows after the 10 s TTL; CORS unchanged after a row plus
+  event, while a front booted later has the new list; a delete event
+  restores the registry default; a terminated `LISTEN` backend reloads the
+  rows and keeps the boot CORS list.
+  `unreadable_settings_since_start_hand_the_request_to_node` (no Docker).
+  `router_serves_every_registered_route_natively_with_a_database` takes
+  over the generic route-table check; `native_registry.rs` now expects
+  `/api` routes over an unreachable database to be handed to Node.
+  Existing scenarios that wrote rows directly now write through the
+  Node-shaped path (row + notification + proxied write, or the admin
+  quota route).
+
+### Verification
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust | `cargo fmt --check` | 0 | no diff |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | finished, no diagnostics |
+| rust | `cargo test` | 0 | 387 passed, 0 failed, 5 ignored; `pipeline_pg` 7/7, `native_registry` 7/7 |
+| rust | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | 160 + 14 passed; native group `notifications` covered |
+| conformance | `npm run compare` (Node) | 0 | 31/31, "No differences from the baseline" |
+| conformance | `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0, 0 | 31/31 both runs; 27 native responses (21×200, 4×401, 1×400, 1×422), unchanged |
+
+The first full `cargo test` exited 101: `native_registry` still expected
+the old contract (unreachable database → native 500). The test was moved
+to the new contract as described above; the rerun exited 0. No baseline
+re-recording. Container filters `label=octipus-rust-test=1` and
+`label=octipus-conformance=1` empty afterwards.
+
+### Proxy table
+
+Unchanged: `/health`, `/metrics` and the three `notifications` operations
+native; a native request is now also handed to Node while no settings
+snapshot exists; everything else proxied.
+
+### Deviations
+
+Closed from the 2a-3 handoff: settings read per request; `api.corsOrigins`
+following a changed row without restart; settings database error → 500;
+per-user quota read per request; hex/binary/octal/`Infinity` read as NaN.
+
+Open, awaiting the user's approval:
+
+- Writes that do not answer through the front's HTTP proxy (WebSocket
+  messages, agents, schedulers, another instance) reach Rust over its
+  listener a few milliseconds after Node applied them, the cross-instance
+  timing Node itself has; no barrier orders them against the client's next
+  request.
+- After a lost listener connection Rust reloads the rows and so also picks
+  up rows written behind the service's back, which Node only reads at its
+  next boot.
+- Boot-fixed keys are fixed at each process's own start. If Node and the
+  front start on either side of a `api.corsOrigins` or session-age change,
+  they differ until both have restarted.
+- An admin quota write clears every user's cached cap in Rust (Node: only
+  the target's). Rust's and Node's caches fill on their own requests, so
+  each answers within its own 10 s window.
+- Every proxied write waits for one NOTIFY round trip (at most 2 s with a
+  warning if the listener stalls).
+- `0x`/`0o`/`0b` literals above 2^53 may round differently (digit fold).
+
+`src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.

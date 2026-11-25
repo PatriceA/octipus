@@ -24,9 +24,10 @@ pub mod guards;
 mod settings;
 pub mod workspace;
 
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -39,7 +40,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 pub use auth::{Principal, User, Workspace};
-use settings::Settings;
+use settings::{Live, Settings};
 
 use crate::AppState;
 
@@ -47,9 +48,10 @@ use crate::AppState;
 /// process environment (settings fall back to it like Node's registry).
 pub struct Native {
     pub(crate) db: PgPool,
-    pub(crate) env: Env,
     /// `API_RATE_LIMIT_PER_MINUTE`, read once like Node's module constant.
     baseline_ip_limit: f64,
+    settings: Live,
+    quotas: QuotaCache,
 }
 
 impl Native {
@@ -58,13 +60,65 @@ impl Native {
         let baseline_ip_limit = env
             .get("API_RATE_LIMIT_PER_MINUTE")
             .and_then(|raw| settings::js_number(raw))
-            .filter(|n| *n >= 0.0)
+            .filter(|n| n.is_finite() && *n >= 0.0)
             .unwrap_or(600.0);
         Self {
+            settings: Live::new(db.clone(), env),
             db,
-            env,
             baseline_ip_limit,
+            quotas: QuotaCache::default(),
         }
+    }
+
+    /// Node answered a write the front proxied. Node's own caches already
+    /// show it; catch up before the client sees the answer.
+    pub(crate) async fn after_node_write(&self, path: &str) {
+        // `setOverride`/`clearOverride` drop the user's entry (admin.ts).
+        // ponytail: drops every user's entry, which only refills from the
+        // same rows; parse the user id if refill load ever matters.
+        if path.starts_with("/api/admin/quotas/") {
+            self.quotas.clear();
+        }
+        self.settings.settle().await;
+    }
+}
+
+/// `QUOTA_TTL_MS` of src/security/quotas.ts.
+const QUOTA_TTL: Duration = Duration::from_secs(10);
+/// `CACHE_MAX` of src/security/quotas.ts.
+const QUOTA_CACHE_MAX: usize = 5_000;
+
+/// Node's `quotaCache`: each user's effective per-minute cap (override, else
+/// `api.rateLimitMax` at the time of the read) for [`QUOTA_TTL`]. A failed
+/// read is not cached.
+#[derive(Default)]
+struct QuotaCache(Mutex<HashMap<String, (f64, Instant)>>);
+
+impl QuotaCache {
+    fn get(&self, user: &str, now: Instant) -> Option<f64> {
+        let map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        map.get(user)
+            .filter(|(_, expires)| *expires > now)
+            .map(|(max, _)| *max)
+    }
+
+    /// `remember`: past the cap drop expired entries, then everything.
+    fn remember(&self, user: &str, max: f64, now: Instant) {
+        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if map.len() >= QUOTA_CACHE_MAX {
+            map.retain(|_, (_, expires)| *expires > now);
+            if map.len() >= QUOTA_CACHE_MAX {
+                map.clear();
+            }
+        }
+        map.insert(user.to_owned(), (max, now + QUOTA_TTL));
+    }
+
+    fn clear(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 }
 
@@ -193,9 +247,9 @@ pub(crate) async fn node_pipeline(
         return crate::proxy_fallback(State(state), req).await;
     };
     let started = Instant::now();
-    let settings = match Settings::load(&native.db, &native.env).await {
-        Ok(s) => s,
-        Err(err) => return Failure::from(err).into_response(),
+    // No snapshot since start: Node answers from the settings it holds.
+    let Some(settings) = native.settings.current().await else {
+        return crate::proxy_fallback(State(state), req).await;
     };
     // The artifact host is configured: its routing rules are Node's.
     if !settings.artifacts_host.is_empty() {
@@ -415,18 +469,8 @@ async fn rate_limit(
         return Ok(None);
     };
     // A failed quota lookup allows the request (Node: logged at debug).
-    let quota: Result<Option<Option<i32>>, sqlx::Error> = sqlx::query_scalar(
-        "SELECT max_api_calls_per_minute FROM user_quotas WHERE user_id = $1::uuid LIMIT 1",
-    )
-    .bind(&user.id)
-    .fetch_optional(db)
-    .await;
-    let max = match quota {
-        Ok(row) => row.flatten().map_or(settings.rate_limit_max, f64::from),
-        Err(err) => {
-            tracing::debug!(%err, "Per-user rate-limit lookup failed; allowing request");
-            return Ok(None);
-        }
+    let Some(max) = user_cap(native, settings, &user.id).await else {
+        return Ok(None);
     };
     if !max.is_finite() || max <= 0.0 {
         return Ok(None);
@@ -459,6 +503,31 @@ async fn rate_limit(
             "quota": { "kind": "apiCallsPerMinute", "max": js_json_num(max) },
         }),
     )))
+}
+
+/// `getEffectiveQuota(userId).maxApiCallsPerMinute`, through the cache;
+/// `None` when the lookup failed.
+async fn user_cap(native: &Native, settings: &Settings, user_id: &str) -> Option<f64> {
+    if let Some(max) = native.quotas.get(user_id, Instant::now()) {
+        return Some(max);
+    }
+    let quota: Result<Option<Option<i32>>, sqlx::Error> = sqlx::query_scalar(
+        "SELECT max_api_calls_per_minute FROM user_quotas WHERE user_id = $1::uuid LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(&native.db)
+    .await;
+    match quota {
+        Ok(row) => {
+            let max = row.flatten().map_or(settings.rate_limit_max, f64::from);
+            native.quotas.remember(user_id, max, Instant::now());
+            Some(max)
+        }
+        Err(err) => {
+            tracing::debug!(%err, "Per-user rate-limit lookup failed; allowing request");
+            None
+        }
+    }
 }
 
 fn after(
@@ -532,6 +601,45 @@ mod tests {
         assert!(
             (Native::new(lazy(), env(Some("abc"))).baseline_ip_limit - 600.0).abs() < f64::EPSILON
         );
+        // `Number.isFinite(raw) && raw >= 0`: Infinity is refused, hex is a number.
+        for (raw, want) in [
+            ("Infinity", 600.0),
+            ("1e999", 600.0),
+            ("0x10", 16.0),
+            ("0b11", 3.0),
+        ] {
+            let got = Native::new(lazy(), env(Some(raw))).baseline_ip_limit;
+            assert!((got - want).abs() < f64::EPSILON, "{raw}: {got}");
+        }
+    }
+
+    #[test]
+    fn quota_cache_keeps_a_cap_for_node_ttl_and_clears_on_demand() {
+        let cache = QuotaCache::default();
+        let t0 = Instant::now();
+        assert_eq!(cache.get("u", t0), None);
+        cache.remember("u", 7.0, t0);
+        assert_eq!(cache.get("u", t0 + Duration::from_millis(9_999)), Some(7.0));
+        assert_eq!(cache.get("u", t0 + QUOTA_TTL), None);
+        cache.remember("u", f64::INFINITY, t0);
+        assert_eq!(cache.get("u", t0), Some(f64::INFINITY));
+        cache.clear();
+        assert_eq!(cache.get("u", t0), None);
+
+        // Past CACHE_MAX: expired entries go first, then everything.
+        for i in 0..QUOTA_CACHE_MAX {
+            cache.remember(&i.to_string(), 1.0, t0);
+        }
+        let later = t0 + QUOTA_TTL;
+        cache.remember("fresh", 2.0, later);
+        assert_eq!(cache.get("fresh", later), Some(2.0));
+        assert_eq!(cache.0.lock().unwrap().len(), 1);
+        for i in 0..QUOTA_CACHE_MAX - 1 {
+            cache.remember(&i.to_string(), 1.0, later);
+        }
+        cache.remember("full", 3.0, later);
+        assert_eq!(cache.0.lock().unwrap().len(), 1);
+        assert_eq!(cache.get("full", later), Some(3.0));
     }
 
     #[test]

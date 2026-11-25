@@ -111,6 +111,7 @@ impl Subscriber {
         // PgListener reacquires from this pool after a lost connection.
         let own = PgPoolOptions::new()
             .max_connections(1)
+            .acquire_timeout(db.options().get_acquire_timeout())
             .connect_lazy_with((*db.connect_options()).clone());
         Ok(Self {
             listener: PgListener::connect_with(&own).await?,
@@ -138,14 +139,34 @@ impl Subscriber {
     /// The database error.
     pub async fn recv(&mut self) -> Result<(String, Value), sqlx::Error> {
         loop {
-            let note = self.listener.recv().await?;
+            if let Some(message) = self.try_recv().await? {
+                return Ok(message);
+            }
+        }
+    }
+
+    /// [`recv`](Self::recv), but `Ok(None)` once the connection was lost:
+    /// the listener has reconnected and listens again, and whatever was
+    /// published in between is gone. A caller holding state derived from
+    /// the messages must re-read it.
+    ///
+    /// # Errors
+    /// The database error.
+    pub async fn try_recv(&mut self) -> Result<Option<(String, Value)>, sqlx::Error> {
+        loop {
+            let Some(note) = self.listener.try_recv().await? else {
+                return Ok(None);
+            };
             let message = queue::parse_payload(note.payload());
             let spill = message.get("__spill").and_then(Value::as_str);
             let Some(key) = spill else {
-                return Ok((note.channel().to_owned(), message));
+                return Ok(Some((note.channel().to_owned(), message)));
             };
             if let Some(raw) = kv::get(&self.db, key).await? {
-                return Ok((note.channel().to_owned(), queue::parse_payload(&raw)));
+                return Ok(Some((
+                    note.channel().to_owned(),
+                    queue::parse_payload(&raw),
+                )));
             }
         }
     }
