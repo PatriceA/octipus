@@ -83,3 +83,43 @@ No push or GitHub action performed. Final `docker ps -a` checks filtered
 separately by `label=octipus-rust-test=1` and `name=octipus-rust-db-test-`
 both exited 0 with empty stdout; no test containers remain. No arena container
 was touched.
+
+## Code review of item 2a-2 (commits 9da7c4e4, 1fbf8f2e), 2026-11-25
+
+The pipeline's Code Review stage ran on `cli/codex`, and the provider refused it twice as a "possible cybersecurity risk" (known issue #12). This review was done by the coordinating agent (Claude) instead, by reading `rust/crates/octipus-security/src/{saml,xml,passkey,totp}.rs`.
+
+**Verdict: ship. No blocking findings.**
+
+**SAML (`saml.rs`, `xml.rs`)**
+- **Signature wrapping:**
+  - Login data is read only from the canonical bytes of the signed reference, which are re-parsed (`verify_signature`), never from the unsigned document.
+  - The signed root must have the same `ID`, local name and namespace as the element that contains the signature, or the response is refused with `ERR_POTENTIAL_WRAPPING_ATTACK`.
+  - Duplicate `ID`/`Id`/`id` values and duplicate `SignatureValue`s are refused.
+  - `Assertion` or `Signature` inside `SubjectConfirmationData` is refused.
+- **Trust:** the RSA key comes only from the IdP certificate in metadata. A different `X509Certificate` in the signature is refused, and an attacker-supplied certificate is never used.
+- **What is verified:** the signature is checked over the canonical `SignedInfo` bytes, and the references are taken from those same bytes after re-parsing.
+- **Comment truncation (CVE-2017-11427 class):** not exploitable. References are canonicalized without comments, and NameID and attributes are read from that comment-free signed document.
+- **XML parsing:** DTDs are refused, so there is no entity expansion and no XXE. Only predefined entity references are resolved, and a test covers this (`xml.rs:705`).
+- **Algorithms:** RSA-SHA1 and SHA-1 digests are still accepted, the same as in Node (xml-crypto/samlify). This is recorded as Node parity; removing them is a decision to make at cutover.
+
+**Passkeys (`passkey.rs`)**
+- These are all checked: type `webauthn.get`, challenge, origin, the RP ID hash against `SHA-256(rpId)`, user presence, and user verification when required.
+- The counter must increase, and a non-zero stored counter blocks replay.
+- A cross-origin `topOrigin` is refused, the same as in Node.
+- The signature is verified over `authenticatorData || SHA-256(clientDataJSON)`.
+
+**TOTP (`totp.rs`)**
+- Codes are compared in constant time (`subtle::ConstantTimeEq`), over a ±30 s window.
+- Backup codes are single-use and are removed from the record when used.
+- **Minor, not blocking:** the backup-code match uses ordinary string equality (`totp.rs:124`). Node does the same, the codes are 8 characters drawn from 36 symbols, and they are stored encrypted, so the timing leak is not usable in practice. A constant-time comparison is a cheap hardening if wanted.
+
+**Checks run by the reviewer (cwd `rust/`)**
+
+| Command | Exit |
+|---|---:|
+| `cargo fmt --check` | 0 |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 |
+| `cargo test --quiet -p octipus-security` | 0 (29 + 17 + 7 + 13 passed, 1 ignored benchmark) |
+| `cargo deny check` | 0 |
+
+**Not checked:** live IdP interoperability, and the deviations already listed in the 2a-2 handoff (inclusive C14N, EC-signed IdPs, P-521 passkeys).
