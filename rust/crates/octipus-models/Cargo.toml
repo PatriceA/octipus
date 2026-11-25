@@ -13,7 +13,7 @@ regex = "1"
 reqwest = { workspace = true, features = ["json"] }
 # Node keeps object keys in insertion order; tool-call `arguments` strings and
 # cached prompt prefixes must serialise byte-for-byte the same.
-serde_json = { workspace = true, features = ["preserve_order"] }
+serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
 sha2.workspace = true
 tokio.workspace = true
 

@@ -243,6 +243,60 @@
     "role": "user",
     "content": "   "
    }
+  ],
+  "jsNumbers": [
+   {
+    "role": "user",
+    "content": "weather?"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "toolCalls": [
+     {
+      "id": "call_js",
+      "name": "get_weather",
+      "arguments": {
+       "z": 1.0,
+       "10": "ten",
+       "01": "lead",
+       "2": {
+        "b": 2.5,
+        "1": true,
+        "arr": [
+         1.0,
+         -0.0,
+         1e+21,
+         1e-07,
+         1e-06,
+         1.5e+300,
+         123456789012345680000
+        ]
+       },
+       "4294967295": "max",
+       "4294967294": "idx",
+       "big": 12345678901234567890
+      }
+     },
+     {
+      "id": "call_js2",
+      "name": "get_time",
+      "arguments": "{\"n\":1.0,\"5\":\"x\",\"m\":[2.50]}"
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": "sunny",
+    "toolCallId": "call_js",
+    "name": "get_weather"
+   },
+   {
+    "role": "tool",
+    "content": "12:00",
+    "toolCallId": "call_js2",
+    "name": "get_time"
+   }
   ]
  },
  "toolSets": {
@@ -1822,6 +1876,389 @@
      }
     }
    ]
+  },
+  {
+   "name": "openai gpt-4o json_schema extra js-number arguments",
+   "kind": "body",
+   "provider": "openai",
+   "options": {
+    "model": "gpt-4o",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "toolChoice": "required",
+    "extraBody": {
+     "prompt_cache_retention": "24h",
+     "stream": "ignored"
+    }
+   }
+  },
+  {
+   "name": "anthropic compat fallback js-number arguments",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   },
+   "env": {
+    "ANTHROPIC_NATIVE_MESSAGES": "0"
+   }
+  },
+  {
+   "name": "deepseek chat js-number arguments",
+   "kind": "body",
+   "provider": "deepseek",
+   "options": {
+    "model": "deepseek-chat",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 1,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required"
+   }
+  },
+  {
+   "name": "mistral plain cache off js-number arguments",
+   "kind": "body",
+   "provider": "mistral",
+   "options": {
+    "model": "mistral-large-latest",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "cachePolicy": "off"
+   }
+  },
+  {
+   "name": "grok conv id js-number arguments",
+   "kind": "body",
+   "provider": "grok",
+   "options": {
+    "model": "grok-4",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "openrouter explicit provider js-number arguments",
+   "kind": "body",
+   "provider": "openrouter",
+   "options": {
+    "model": "deepseek/deepseek-v4",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "extraBody": {
+     "provider": {
+      "only": [
+       "deepinfra"
+      ]
+     },
+     "user": "me"
+    }
+   }
+  },
+  {
+   "name": "moonshot js-number arguments",
+   "kind": "body",
+   "provider": "moonshot",
+   "options": {
+    "model": "kimi-k2",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "zai js-number arguments",
+   "kind": "body",
+   "provider": "zai",
+   "options": {
+    "model": "glm-5",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "meta js-number arguments",
+   "kind": "body",
+   "provider": "meta",
+   "options": {
+    "model": "llama-5",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "gemini rich js-number arguments",
+   "kind": "body",
+   "provider": "gemini",
+   "options": {
+    "model": "gemini-3-pro",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "ollama v1 js-number arguments",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "extraBody": {
+     "keep_alive": "1h"
+    }
+   }
+  },
+  {
+   "name": "ollama native pinned context js-number arguments",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   },
+   "ollama": {
+    "contextLength": 65536,
+    "keepAlive": "5m"
+   }
+  },
+  {
+   "name": "anthropic native session cache js-number arguments",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "cachePolicy": "session",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "sharedToolCount": 1
+   }
+  },
+  {
+   "name": "ollama native whole js-number arguments",
+   "kind": "response",
+   "provider": "ollama",
+   "stream": false,
+   "reply": "{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"\", \"tool_calls\": [{\"function\": {\"name\": \"get_weather\", \"arguments\": {\"z\": 1.0, \"10\": \"ten\", \"01\": \"lead\", \"2\": {\"b\": 2.5, \"1\": true, \"arr\": [1.0, -0.0, 1e+21, 1e-07, 1e-06, 1.5e+300, 123456789012345680000]}, \"4294967295\": \"max\", \"4294967294\": \"idx\", \"big\": 12345678901234567890}}}]}, \"done\": true, \"prompt_eval_count\": 4, \"eval_count\": 2}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "ollama": {
+    "contextLength": 65536
+   }
+  },
+  {
+   "name": "ollama native stream js-number arguments",
+   "kind": "response",
+   "provider": "ollama",
+   "stream": true,
+   "reply": "{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"\", \"tool_calls\": [{\"function\": {\"name\": \"get_weather\", \"arguments\": {\"z\": 1.0, \"10\": \"ten\", \"01\": \"lead\", \"2\": {\"b\": 2.5, \"1\": true, \"arr\": [1.0, -0.0, 1e+21, 1e-07, 1e-06, 1.5e+300, 123456789012345680000]}, \"4294967295\": \"max\", \"4294967294\": \"idx\", \"big\": 12345678901234567890}}}]}, \"done\": false}\n{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"done\": true, \"done_reason\": \"stop\", \"prompt_eval_count\": 4, \"eval_count\": 2}\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "ollama": {
+    "contextLength": 65536
+   }
   }
  ]
 }

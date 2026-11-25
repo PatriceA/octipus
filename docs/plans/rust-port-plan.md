@@ -2418,3 +2418,56 @@ Cleanup verified through host shell (no dedicated container-list tool exposed):
 and `docker ps -a --filter name=octipus-rust-db-test- --format "{{.ID}} {{.Names}}"`
 both exit 0 with empty stdout. No arena containers touched. No push or GitHub
 action; Node reference directories unchanged.
+
+## Item 2c-1b review fix: JavaScript JSON semantics — 2026-11-25
+
+Review of `3ce2bac3`/`d7963289` found that embedded tool-call argument
+strings were serialised with serde (`1.0`, insertion key order) where Node uses
+`JSON.stringify` (`1`, array-index keys first). Fixed at the shared root in
+`rust/crates/octipus-models/src/js.rs`:
+
+- `js::stringify` implements `JSON.stringify` over `serde_json::Value`:
+  ECMAScript `Number::toString` (shortest round-trip digits, `1e+21`, `1e-7`,
+  `0.000001`, `-0` as `0`) and JavaScript own-property order (canonical array
+  indices below 2^32 - 1 ascending, then insertion order). Used for every
+  argument string Node builds with `JSON.stringify` (OpenAI-family request
+  bodies, Ollama native stream/whole replay, DeepSeek DSML recovery), for
+  `estimatePromptTokens`, and for the HTTP request body itself, so Rust sends
+  the bytes Node sends.
+- `js::normalize` gives a `Value` the shape `JSON.parse` gives JavaScript
+  (integral numbers as integers, JavaScript key order). Applied to tool-call
+  arguments at the two `Completion` exits (`Provider::complete`, `collect`)
+  and to argument objects embedded in Anthropic `tool_use.input` and Ollama
+  native `tool_calls`.
+- `js::number` maps integral doubles beyond 2^53 to the integer of their
+  shortest JavaScript digits (`12345678901234567000`), so serde and JavaScript
+  print them identically.
+- `serde_json` `float_roundtrip` is enabled for octipus-models (feature
+  unification makes it workspace-wide): the default parser is not correctly
+  rounded and produced a different double than `JSON.parse` for
+  `123456789012345680000`.
+
+Evidence: shared fixture gained message set `jsNumbers` (integral floats,
+`-0.0`, exponent boundaries, values above 2^53 and 2^64, index-like keys
+`2`, `10`, `4294967294` vs non-index `01`, `4294967295`, nested objects and
+arrays, plus a string-argument call) and 15 cases: 13 request cases across
+OpenAI, Anthropic native and compat, DeepSeek, Mistral, Grok, OpenRouter,
+Moonshot, Z.ai, Meta, Gemini, Ollama `/v1` and Ollama native, and 2 Ollama
+native response cases (whole and streamed object arguments). The test masks
+the clock stamp in Ollama native call ids (`call_<ms>_<n>`). With the source
+fix stashed, 28 of 81 cases differ; with it, all match.
+
+| cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust/ | `cargo fmt --check` | 0 | empty output |
+| rust/ | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | no diagnostics |
+| rust/ | `cargo test --workspace` | 0 | 344 passed, 0 failed, 4 ignored |
+| rust/ | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| rust/ | `cargo test -p octipus-models --test node_parity` (source fix stashed) | 101 | 28 of 81 cases differ |
+| conformance/ | `npm test` | 0 | tests 160; pass 160; fail 0 |
+| conformance/ | `npm run lint` | 0 | no diagnostics |
+| conformance/ | `npm run typecheck` | 0 | no diagnostics |
+| conformance/ | `npm run coverage` | 0 | native groups: notifications; coverage.json unchanged |
+
+Known issues 13/14 deviations unchanged. Proxy table unchanged. No test
+containers remain (`docker ps -a --filter label=octipus-rust-test=1` empty).

@@ -208,6 +208,21 @@ fn outcome(r: Result<Completion, ClassifiedError>) -> Value {
     }
 }
 
+/// Ollama native call ids embed the turn's clock (`call_<ms>_<n>`); the
+/// stamp is masked so only the shape is compared.
+fn unstamped(mut v: Value) -> Value {
+    for tc in v["toolCalls"].as_array_mut().into_iter().flatten() {
+        let id = tc["id"].as_str().unwrap_or_default();
+        if let Some((stamp, n)) = id.strip_prefix("call_").and_then(|r| r.split_once('_'))
+            && !stamp.is_empty()
+            && stamp.bytes().all(|b| b.is_ascii_digit())
+        {
+            tc["id"] = format!("call_T_{n}").into();
+        }
+    }
+    v
+}
+
 /// Node's error without a classification (a raw `SyntaxError`) is compared by message.
 fn same_outcome(rust: &Value, node: &Value) -> bool {
     if node["error"]["reason"].is_null() && !node["error"].is_null() {
@@ -381,7 +396,8 @@ async fn providers_match_node() {
                 }
                 continue;
             }
-            if !same_outcome(&rust, &node["result"]) {
+            let (rust, node_result) = (unstamped(rust), unstamped(node["result"].clone()));
+            if !same_outcome(&rust, &node_result) {
                 failures.push(format!(
                     "{name}\n  rust: {rust}\n  node: {}",
                     node["result"]

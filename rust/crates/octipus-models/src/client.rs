@@ -196,7 +196,12 @@ impl Provider {
         stream: bool,
     ) -> Result<reqwest::Response, ClassifiedError> {
         let url = format!("{}{}", self.base_url, built.path);
-        let mut rb = self.http.post(url).json(&built.body);
+        // Node sends `JSON.stringify(body)`: the same bytes, not serde's.
+        let mut rb = self
+            .http
+            .post(url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(crate::js::stringify(&built.body));
         if !stream {
             rb = rb.timeout(self.request_timeout);
         }
@@ -335,7 +340,7 @@ impl Provider {
         let text = resp.text().await.map_err(|e| transport(&e, &self.name))?;
         let data: Value = serde_json::from_str(&text)
             .map_err(|e| fail(format!("Provider returned invalid JSON: {e}"), &self.name))?;
-        wire::completion(built.wire, &self.name, req, &data, elapsed_ms(start))
+        wire::completion(built.wire, &self.name, req, &data, elapsed_ms(start)).map(js_arguments)
     }
 
     /// A streamed completion; read it with [`ChunkStream::next`] or [`collect`].
@@ -383,7 +388,7 @@ fn replay_chunks(c: Completion) -> Vec<StreamChunk> {
         let arguments = tc
             .arguments
             .as_str()
-            .map_or_else(|| tc.arguments.to_string(), str::to_owned);
+            .map_or_else(|| crate::js::stringify(&tc.arguments), str::to_owned);
         out.push(StreamChunk {
             tool_call_delta: Some(ToolCallDelta {
                 id: tc.id,
@@ -687,7 +692,16 @@ pub async fn collect(
         reasoning_content,
         provider_raw,
     };
-    finish_collected(result, calls, &stream.provider)
+    finish_collected(result, calls, &stream.provider).map(js_arguments)
+}
+
+/// Tool-call arguments hold the values Node's `JSON.parse` gives (`1.0` is
+/// the integer `1`), so tools and replays see what Node's would.
+fn js_arguments(mut c: Completion) -> Completion {
+    for tc in &mut c.tool_calls {
+        tc.arguments = crate::js::normalize(std::mem::take(&mut tc.arguments));
+    }
+    c
 }
 
 /// The end of Node's `collectStream`: parse assembled calls, or recover a

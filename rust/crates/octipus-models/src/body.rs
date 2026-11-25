@@ -157,7 +157,7 @@ fn role_content(m: &Message) -> Obj {
 }
 
 fn stringify_args(c: &ToolCall) -> String {
-    c.arguments.to_string()
+    js::stringify(&c.arguments)
 }
 
 /// The `OpenAI` tool-call message; `id` maps each call's id.
@@ -710,7 +710,7 @@ fn anthropic_compat_body(req: &Request, stream: bool) -> Obj {
 
 /// `safeParse`: tool arguments that arrived as a string.
 fn safe_parse(s: &str) -> Value {
-    match serde_json::from_str::<Value>(s) {
+    match serde_json::from_str::<Value>(s).map(js::normalize) {
         Ok(v @ Value::Object(_)) => v,
         Ok(v) => json!({ "value": v }),
         Err(_) => json!({}),
@@ -823,7 +823,7 @@ fn turn_blocks(role: Role, m: &Message) -> Vec<Value> {
             };
             let input = match &c.arguments {
                 Value::String(s) => safe_parse(s),
-                v if truthy(v) => v.clone(),
+                v if truthy(v) => js::normalize(v.clone()),
                 _ => json!({}),
             };
             blocks.push(json!({ "type": "tool_use", "id": id, "name": c.name, "input": input }));
@@ -1063,12 +1063,12 @@ fn estimate_prompt_tokens(req: &Request) -> usize {
             .iter()
             .map(|c| json!({ "id": c.id, "name": c.name, "arguments": c.arguments }))
             .collect();
-        js::utf16_len(&Value::Array(v).to_string())
+        js::utf16_len(&js::stringify(&Value::Array(v)))
     };
     let tools = if req.tools.is_empty() {
         0
     } else {
-        js::utf16_len(&openai_tools(req).to_string())
+        js::utf16_len(&js::stringify(&openai_tools(req)))
     };
     let chars: usize = req
         .messages
@@ -1113,8 +1113,8 @@ fn ollama_native_body(req: &Request, stream: bool, s: &Settings) -> Result<Obj, 
                 "content": m.content,
                 "tool_calls": m.tool_calls.iter().map(|c| {
                     let args = match &c.arguments {
-                        Value::String(raw) => serde_json::from_str(raw).unwrap_or_else(|_| json!({})),
-                        other => other.clone(),
+                        Value::String(raw) => serde_json::from_str(raw).map_or_else(|_| json!({}), js::normalize),
+                        other => js::normalize(other.clone()),
                     };
                     json!({ "function": { "name": c.name, "arguments": args } })
                 }).collect::<Vec<_>>(),
