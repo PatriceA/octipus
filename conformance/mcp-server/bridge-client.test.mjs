@@ -48,3 +48,38 @@ test('usage, bad arguments and a non-loopback endpoint fail before any request',
   assert.deepEqual(await run(['tools'], { ...env, OCTIPUS_AGENT_URL: 'http://example.com/' }), { code: 1, stdout: '', stderr: 'Agent bridge must be an HTTP loopback endpoint\n' });
   assert.deepEqual(await run(['tools'], { OCTIPUS_AGENT_URL: 'http://127.0.0.1:9/' }), { code: 1, stdout: '', stderr: 'Missing agent bridge capability\n' });
 });
+
+test('shell fallback does not follow redirects or leak capability to another endpoint', { timeout: 15000 }, async t => {
+  const leaked = [];
+  const destination = await listen(t, (req, res) => {
+    leaked.push(req.headers.authorization);
+    res.end('{}');
+  });
+  const origin = await listen(t, (_req, res) => {
+    res.writeHead(302, { Location: `${destination}/stolen`, 'Content-Type': 'application/json' });
+    res.end('{"error":"redirect denied"}');
+  });
+  assert.deepEqual(await run(['call', 'x', '{}'], { OCTIPUS_AGENT_URL: origin, OCTIPUS_AGENT_KEY: 'fixture-capability' }), {
+    code: 1, stdout: '', stderr: 'Agent bridge rejected request (302): {"error":"redirect denied"}\n',
+  });
+  assert.deepEqual(leaked, []);
+});
+
+test('shell fallback preserves JSON argument values and JavaScript isError truthiness', { timeout: 15000 }, async t => {
+  let received;
+  let isError;
+  const url = await listen(t, async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received = JSON.parse(Buffer.concat(chunks).toString());
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ isError, content: [] }));
+  });
+  const env = { OCTIPUS_AGENT_URL: url, OCTIPUS_AGENT_KEY: 'fixture-capability' };
+  for (const value of [null, false, 0, '', [], { nested: ['ü😀', null, false] }]) {
+    isError = value;
+    const result = await run(['call', 'edge', JSON.stringify(value)], env);
+    assert.deepEqual(received, { name: 'edge', arguments: value });
+    assert.deepEqual(result, { code: value ? 1 : 0, stdout: `${JSON.stringify({ isError: value, content: [] })}\n`, stderr: '' });
+  }
+});

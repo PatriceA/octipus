@@ -1490,4 +1490,35 @@ mod tests {
         assert_eq!(slice16("ab", 200), "ab");
         assert_eq!(slice16("a😀", 2).chars().count(), 1 + 1 + 16 + 4);
     }
+
+    #[test]
+    fn component_encoding_covers_every_ascii_byte_and_utf8_boundaries() {
+        // Golden output from Node encodeURIComponent over ASCII 0..=127.
+        let ascii: String = (0u8..=127).map(char::from).collect();
+        assert_eq!(
+            enc(&ascii),
+            concat!(
+                "%00%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F",
+                "%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F",
+                "%20!%22%23%24%25%26'()*%2B%2C-.%2F0123456789%3A%3B%3C%3D%3E%3F%40",
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F"
+            )
+        );
+        assert_eq!(
+            enc("\u{80}\u{7ff}\u{800}😀"),
+            "%C2%80%DF%BF%E0%A0%80%F0%9F%98%80"
+        );
+        assert_eq!(enc(""), "");
+    }
+
+    #[test]
+    fn utf16_slice_preserves_whole_pairs_and_represents_split_pairs() {
+        assert_eq!(slice16("a😀z", 0), "");
+        assert_eq!(slice16("a😀z", 1), "a");
+        assert_eq!(slice16("a😀z", 2), crate::v8_json::utf16(&[0x61, 0xd83d]));
+        assert_eq!(slice16("a😀z", 3), "a😀");
+        assert_eq!(slice16("a😀z", 4), "a😀z");
+        assert_eq!(slice16("a😀z", usize::MAX), "a😀z");
+        assert_eq!(slice16("", 1), "");
+    }
 }

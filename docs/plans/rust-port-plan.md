@@ -1403,3 +1403,26 @@ New:
 Proxy table unchanged (no route group native). No containers left
 (`docker ps -a --filter label=octipus-conformance=1` empty). `src/`,
 `mcp-server/` and `web/` unchanged; no push, no GitHub action.
+
+## Item 22 independent MCP QA — 2026-11-25
+
+Verified implementation at `7c8b2678` and added eight tests: four black-box
+handler boundary tests, two bridge-client integration tests, and two Rust
+encoding/truncation unit tests. Tests cover valid values, invalid inputs,
+recovery, isolation and redirect refusal. Exact commands, evidence, benchmark
+observations and limits: `conformance/MCP-QA.md`.
+
+Final gates exit 0: Rust format, Clippy, tests (143 passed, MCP 31), cargo-deny;
+conformance tests (156), lint, typecheck and coverage. Adapted MCP suite passes
+69/69 on Node and 69/69 on Rust; original Node MCP suite passes 35/35.
+Two consecutive Rust-MCP comparisons against the Node-MCP baseline report
+zero differences across all 30 recordings. Coverage remains MCP 88/88, HTTP
+111/796, WS 4/26 + 6/24. This is invocation coverage; eight embedding/media
+tools still exercise only disabled gates against the real backend.
+
+Proxy table unchanged: no contract route group native. Existing 2d-1/2d-2
+deviations and date-normalization follow-up `9469b78f` remain open. No baseline
+regeneration, reference-source changes, push or GitHub action. Both conformance
+and Rust-test container label listings are empty after verification; no arena
+container touched. Continue with the next bounded plan item; do not interpret
+zero scenario diff as proof that the documented deviations are resolved.
