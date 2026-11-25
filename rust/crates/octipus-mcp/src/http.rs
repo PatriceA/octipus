@@ -254,7 +254,7 @@ fn open_session(bridge: &Arc<Bridge>) -> Response {
         if let Ok(service) = server.clone().serve_with_ct((out_tx, in_rx), ct).await {
             server.run(service, first).await;
         } else {
-            first.abort();
+            first.read.abort();
             eprintln!("MCP HTTP session transport error");
         }
     });

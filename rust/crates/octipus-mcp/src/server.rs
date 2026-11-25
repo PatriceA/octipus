@@ -29,6 +29,21 @@ const MODULES_REFRESH: Duration = Duration::from_mins(1);
 pub const TOOL_DEADLINE: Duration = Duration::from_secs(30);
 const SEARCH_LIMIT: usize = 10;
 
+/// The first module read of a session and when the session opened, which
+/// anchors the periodic refresh as Node's `setInterval` in `createServer` does.
+pub struct FirstSync {
+    pub read: tokio::task::JoinHandle<bool>,
+    opened: tokio::time::Instant,
+}
+
+impl FirstSync {
+    /// Refresh ticks every [`MODULES_REFRESH`] from session open, however long
+    /// the first read or the handshake took.
+    fn refresh_ticks(&self) -> tokio::time::Interval {
+        tokio::time::interval_at(self.opened + MODULES_REFRESH, MODULES_REFRESH)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toolset {
     Full,
@@ -170,40 +185,41 @@ impl OctipusServer {
     /// Start the first module read as the session opens, before the client
     /// initializes, as Node's `createServer` does: a `tools/list` sent before it
     /// answers sees every gated tool hidden, one sent after sees the answer.
-    pub fn start_sync(&self) -> tokio::task::JoinHandle<bool> {
+    pub fn start_sync(&self) -> FirstSync {
         let server = self.clone();
-        tokio::spawn(async move { server.sync_modules().await })
+        FirstSync {
+            opened: tokio::time::Instant::now(),
+            read: tokio::spawn(async move { server.sync_modules().await }),
+        }
     }
 
     /// Keep the gating current for one connection and tell the client when its list changed.
-    async fn keep_modules_synced(
-        self,
-        peer: Peer<RoleServer>,
-        first: tokio::task::JoinHandle<bool>,
-    ) {
+    async fn keep_modules_synced(self, peer: Peer<RoleServer>, first: FirstSync) {
+        let mut tick = first.refresh_ticks();
+        let FirstSync { read, .. } = first;
         // Like Node, a first read that lands after the client connected is announced; one
         // that landed during the handshake is not, the client lists after it anyway.
-        if !first.is_finished() && first.await.unwrap_or(false) {
-            let _ = peer.notify_tool_list_changed().await;
-        }
-        let start = tokio::time::Instant::now() + MODULES_REFRESH;
-        let mut tick = tokio::time::interval_at(start, MODULES_REFRESH);
-        loop {
-            tick.tick().await;
-            if self.sync_modules().await {
-                // The client may be gone; the next list still answers correctly.
+        let announce_first = async {
+            if !read.is_finished() && read.await.unwrap_or(false) {
                 let _ = peer.notify_tool_list_changed().await;
             }
-        }
+        };
+        // Node's `setInterval` runs beside the first read, never after it.
+        let refresh = async {
+            loop {
+                tick.tick().await;
+                if self.sync_modules().await {
+                    // The client may be gone; the next list still answers correctly.
+                    let _ = peer.notify_tool_list_changed().await;
+                }
+            }
+        };
+        tokio::join!(announce_first, refresh);
     }
 
     /// Serve one connection until it closes, with the module refresh beside it.
     /// `first` is the read [`Self::start_sync`] began when the session opened.
-    pub async fn run(
-        self,
-        service: RunningService<RoleServer, Self>,
-        first: tokio::task::JoinHandle<bool>,
-    ) {
+    pub async fn run(self, service: RunningService<RoleServer, Self>, first: FirstSync) {
         let sync = tokio::spawn(self.keep_modules_synced(service.peer().clone(), first));
         let _ = service.waiting().await;
         sync.abort();
@@ -401,10 +417,10 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), ready.notified())
             .await
             .expect("read before handshake");
-        assert!(!first.is_finished());
+        assert!(!first.read.is_finished());
         assert!(!server.visible(entry));
         release.notify_one();
-        assert!(first.await.expect("initial read"));
+        assert!(first.read.await.expect("initial read"));
         assert!(server.visible(entry));
         assert!(
             !server.sync_modules().await,
@@ -428,6 +444,26 @@ mod tests {
         assert!(replies.lock().expect("fixture replies").is_empty());
         backend.abort();
         assert!(backend.await.expect_err("backend stopped").is_cancelled());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refresh_is_anchored_at_session_open_not_at_the_first_read() {
+        let server = OctipusServer::new(
+            Arc::new(crate::catalog::load().expect("catalog")),
+            Arc::new(OctiClient::new(
+                "http://127.0.0.1:9",
+                crate::auth::AuthConfig::default(),
+            )),
+            Toolset::Full,
+        );
+        let opened = tokio::time::Instant::now();
+        let first = server.start_sync();
+        // A slow first read and handshake: the refresh loop only starts now.
+        tokio::time::advance(Duration::from_secs(45)).await;
+        let mut tick = first.refresh_ticks();
+        assert_eq!(tick.tick().await, opened + MODULES_REFRESH);
+        assert_eq!(tick.tick().await, opened + 2 * MODULES_REFRESH);
+        first.read.abort();
     }
 
     #[test]

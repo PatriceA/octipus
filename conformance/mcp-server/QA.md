@@ -296,7 +296,13 @@ Fix: `OctipusServer::start_sync()` spawns the first read as the session is
 created (HTTP `open_session`, stdio before `serve`); `run()` receives that
 handle, announces `tools/list_changed` only if the read lands after the
 client connected (Node's `enable()` notifies only when connected), and the
-periodic refresh now first fires after 60 s like Node's `setInterval`.
+periodic refresh fires every 60 s counted from session creation, like
+Node's `setInterval` in `createServer`: it is not delayed by a slow first
+read or the handshake and runs beside a first read that is still pending.
+(Commit 53401716 started the clock after the first read landed; corrected
+after review, pinned by the unit test
+`refresh_is_anchored_at_session_open_not_at_the_first_read`, which fails
+with the old anchoring: first tick 45 s late.)
 
 Intended semantics, pinned for both targets by the new test *concurrent
 sessions list the same tools before and after a delayed /api/modules*: the
