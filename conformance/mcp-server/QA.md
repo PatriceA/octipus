@@ -64,15 +64,15 @@ skills and inline-ui cases remain for item 2d-2; this stage does not claim those
 unported handlers passed against Rust. No differential backend compare,
 full-stack E2E, live-model eval or root reference suite was rerun for this item.
 
-## Open deviation
+## Resolved deviation: malformed login JSON wording
 
-Malformed login JSON is rejected by both servers, with different text:
-Node: `Failed to get health: Unexpected token 'o', "not-json" is not valid JSON`.
-Rust: `Failed to get health: Login response is not valid JSON`.
-The test checks the shared rejection semantics for this case and exact error
-text for the other eight cases. It does not establish byte-identical errors.
-Pipeline follow-up `46f622d0-6979-41cb-81a2-f5c968dc1899` tracks exact wording or
-an explicitly accepted deviation before zero-diff MCP parity is claimed.
+Malformed login JSON used to be rejected by both servers with different text
+(Node: `Failed to get health: Unexpected token 'o', "not-json" is not valid JSON`;
+Rust: `Failed to get health: Login response is not valid JSON`). Pipeline item
+`46f622d0-6979-41cb-81a2-f5c968dc1899` resolved it: `octipus-mcp` now reports
+V8's `JSON.parse` message (`rust/crates/octipus-mcp/src/v8_json.rs`, unit test
+against 51 messages captured from Node v26.13.0). The shared test asserts exact
+text for three malformed bodies on both targets.
 
 Existing plan deviations remain open. Proxy table and coverage counts are
 unchanged. No push, GitHub action or changes to `src/`, `mcp-server/`, `web/`

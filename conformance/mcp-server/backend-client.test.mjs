@@ -84,8 +84,10 @@ test('creating tools send Idempotency-Key and name the key while the server is s
 
 test('malformed login responses fail without dispatching backend tools', { timeout: 15000 }, async t => {
   const cases = [
-    // Node exposes JSON.parse's SyntaxError; Rust reports its explicit parse error.
-    ['not-json', /^Failed to get health: .*not valid JSON$/],
+    // Both servers surface V8's JSON.parse SyntaxError text.
+    ['not-json', `Unexpected token 'o', "not-json" is not valid JSON`],
+    ['{"token":', 'Unexpected end of JSON input'],
+    ['{"token":"x" "expiresAt":1}', "Expected ',' or '}' after property value in JSON at position 13 (line 1 column 14)"],
     ['null', 'Login response is not an object'],
     ['{}', 'Login response missing token'],
     [JSON.stringify({ token: 'fixture-session' }), 'Login response missing expiresAt'],
@@ -108,8 +110,7 @@ test('malformed login responses fail without dispatching backend tools', { timeo
       const client = await connect(t, url, { OCTIPUS_USER: 'alice', OCTIPUS_PASSWORD: 'secret' });
       const result = await client.callTool({ name: 'octipus_health', arguments: {} });
       assert.equal(result.isError, true);
-      if (expected instanceof RegExp) assert.match(result.content[0].text, expected);
-      else assert.equal(result.content[0].text, `Failed to get health: ${expected}`);
+      assert.equal(result.content[0].text, `Failed to get health: ${expected}`);
       assert.ok(paths.length > 0);
       assert.ok(paths.every(path => path === '/api/auth/login-mobile'));
       assert.ok((await client.listTools()).tools.some(tool => tool.name === 'octipus_health'), 'invalid login must not terminate MCP server');

@@ -21,6 +21,7 @@ mod client;
 mod http;
 mod server;
 mod tools;
+mod v8_json;
 
 use std::process::ExitCode;
 use std::sync::Arc;

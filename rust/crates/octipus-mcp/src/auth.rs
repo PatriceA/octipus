@@ -152,7 +152,11 @@ impl AuthSession {
                 if totp { " (TOTP is required)" } else { "" }
             ));
         }
-        let data = payload.ok_or("Login response is not valid JSON")?;
+        // Node's `res.json()` throws V8's SyntaxError text; reproduce it.
+        let Some(data) = payload else {
+            return Err(crate::v8_json::parse_error(&text)
+                .unwrap_or_else(|| "Login response is not valid JSON".into()));
+        };
         if !(data.is_object() || data.is_array()) {
             return Err("Login response is not an object".into());
         }

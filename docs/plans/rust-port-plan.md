@@ -1224,3 +1224,36 @@ Node and 34/34 on Rust. All four Rust gates and conformance
 test/lint/typecheck/coverage exit 0. Proxy table and coverage are unchanged
 (HTTP 88/796, WS 4/26 and 6/24, MCP 15/88). The malformed-login wording
 deviation (follow-up `46f622d0-6979-41cb-81a2-f5c968dc1899`) remains open.
+
+## Phase 2d-1 malformed-login wording — 2026-11-25
+
+Item `46f622d0-6979-41cb-81a2-f5c968dc1899`. The Rust MCP server now reports
+the same text as Node when the login response is 2xx but not JSON. Node's
+`res.json()` throws V8's `JSON.parse` `SyntaxError`, so the new module
+`rust/crates/octipus-mcp/src/v8_json.rs` reproduces V8's error scanner:
+message kind, UTF-16 position, `(line L column C)` with V8's CR/LF counting,
+the 10-character context quoting and the special inputs (`undefined`, `NaN`,
+`Infinity`, `[object Object]`). `auth.rs` uses it only when `serde_json`
+rejects the body; the old text remains a fallback for input V8 accepts but
+`serde_json` does not (nesting deeper than 128, numbers beyond `f64`).
+A unit test checks 51 messages captured from Node v26.13.0 and 100 000-deep
+nesting without stack overflow. The wording is V8-version-specific: it is
+pinned to the Node major the conformance suite runs on.
+
+`conformance/mcp-server/backend-client.test.mjs` now asserts exact text for
+`not-json`, a truncated body and a missing comma, instead of a regex.
+
+| Directory | Command | Exit | Evidence |
+|---|---|---|---|
+| rust | `cargo fmt --check` | 0 | |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| rust | `cargo test` | 0 | octipus-mcp 23 passed; all crates 0 failed |
+| rust | `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| conformance | `npm run test:mcp-server` (Node) | 0 | tests 36, pass 36 |
+| conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | tests 36, pass 36 |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 | 153 passed; native groups none |
+
+Deviation 4 of the 2d-1 list (generic 2xx non-JSON in `client.rs`) is not
+changed by this item; `parse_error` can close it in item 2d-2. Proxy table and
+coverage unchanged (HTTP 88/796, WS 4/26 and 6/24, MCP 15/88). No containers
+created by this item; `src/`, `mcp-server/`, `web/` unchanged; no push.

@@ -1,0 +1,484 @@
+//! `JSON.parse` error wording of V8 (Node 26), so parse failures surface with
+//! the same text as the Node MCP server.
+//!
+//! The scanner mirrors V8's `JsonParser`: positions are UTF-16 code units, and
+//! each malformed input reports the same message and position V8 does. It only
+//! validates; values are still parsed with `serde_json`.
+
+/// Inputs V8 reports as `"<source>" is not valid JSON` without a token.
+const SPECIAL: [&str; 4] = ["[object Object]", "undefined", "Infinity", "NaN"];
+/// Context characters V8 quotes on each side of the unexpected token.
+const CONTEXT: usize = 10;
+
+enum Frame {
+    Array,
+    Object,
+}
+
+struct Scanner<'a> {
+    src: &'a [u16],
+    pos: usize,
+}
+
+type Scan = Result<(), String>;
+
+impl Scanner<'_> {
+    fn peek(&self) -> Option<u16> {
+        self.src.get(self.pos).copied()
+    }
+
+    fn skip_ws(&mut self) {
+        while matches!(self.peek(), Some(0x20 | 0x09 | 0x0a | 0x0d)) {
+            self.pos += 1;
+        }
+    }
+
+    fn is(&self, c: u8) -> bool {
+        self.peek() == Some(u16::from(c))
+    }
+
+    fn digit(&self) -> bool {
+        matches!(self.peek(), Some(c) if (0x30..=0x39).contains(&c))
+    }
+
+    fn digits(&mut self) {
+        while self.digit() {
+            self.pos += 1;
+        }
+    }
+
+    /// Message with `at position N (line L column C)` appended, as V8 formats it.
+    fn at(&self, what: &str) -> String {
+        let (mut line, mut start, mut i) = (1, 0, 0);
+        while i < self.pos {
+            let c = self.src[i];
+            if c == 0x0d && self.src.get(i + 1) == Some(&0x0a) {
+                i += 1;
+            }
+            if c == 0x0a || c == 0x0d {
+                line += 1;
+                start = i + 1;
+            }
+            i += 1;
+        }
+        format!(
+            "{what} at position {} (line {line} column {})",
+            self.pos,
+            self.pos - start + 1
+        )
+    }
+
+    /// V8's message for an unexpected character at the cursor (or end of input).
+    fn unexpected(&self) -> String {
+        let Some(c) = self.peek() else {
+            return "Unexpected end of JSON input".into();
+        };
+        if c == u16::from(b'"') {
+            return self.at("Unexpected string in JSON");
+        }
+        if c == u16::from(b'-') || (0x30..=0x39).contains(&c) {
+            return self.at("Unexpected number in JSON");
+        }
+        // ponytail: lossy UTF-16 decode; a lone surrogate prints U+FFFD where
+        // V8 prints the raw code unit. Irrelevant for real backend bodies.
+        let text = |s: &[u16]| String::from_utf16_lossy(s);
+        let whole = text(self.src);
+        if SPECIAL.contains(&whole.as_str()) {
+            return format!("\"{whole}\" is not valid JSON");
+        }
+        let (len, pos) = (self.src.len(), self.pos);
+        let quoted = if len <= 2 * CONTEXT {
+            format!("\"{whole}\"")
+        } else if pos < CONTEXT {
+            format!("\"{}\"...", text(&self.src[..pos + CONTEXT]))
+        } else if pos < len - CONTEXT {
+            format!(
+                "...\"{}\"...",
+                text(&self.src[pos - CONTEXT..pos + CONTEXT])
+            )
+        } else {
+            format!("...\"{}\"", text(&self.src[pos - CONTEXT..]))
+        };
+        format!(
+            "Unexpected token '{}', {quoted} is not valid JSON",
+            text(&[c])
+        )
+    }
+
+    /// Scans a string; the cursor is on the opening quote.
+    fn string(&mut self) -> Scan {
+        self.pos += 1;
+        loop {
+            let Some(c) = self.peek() else {
+                return Err(self.at("Unterminated string in JSON"));
+            };
+            match c {
+                0x22 => {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                0x5c => {
+                    self.pos += 1;
+                    match self.peek() {
+                        None => return Err(self.unexpected()),
+                        Some(0x75) => {
+                            self.pos += 1;
+                            for _ in 0..4 {
+                                if !matches!(self.peek(), Some(h) if char::from_u32(h.into()).is_some_and(|h| h.is_ascii_hexdigit()))
+                                {
+                                    return Err(self.at("Bad Unicode escape in JSON"));
+                                }
+                                self.pos += 1;
+                            }
+                        }
+                        Some(e) if b"\"\\/bfnrt".iter().any(|&v| u16::from(v) == e) => {
+                            self.pos += 1;
+                        }
+                        Some(_) => return Err(self.at("Bad escaped character in JSON")),
+                    }
+                }
+                c if c < 0x20 => {
+                    return Err(self.at("Bad control character in string literal in JSON"));
+                }
+                _ => self.pos += 1,
+            }
+        }
+    }
+
+    /// Scans a number; the cursor is on `-` or a digit.
+    fn number(&mut self) -> Scan {
+        if self.is(b'-') {
+            self.pos += 1;
+            if !self.digit() {
+                return Err(self.at("No number after minus sign in JSON"));
+            }
+        }
+        if self.is(b'0') {
+            self.pos += 1;
+            if self.digit() {
+                return Err(self.at("Unexpected number in JSON"));
+            }
+        } else {
+            self.digits();
+        }
+        if self.is(b'.') {
+            self.pos += 1;
+            if !self.digit() {
+                return Err(self.at("Unterminated fractional number in JSON"));
+            }
+            self.digits();
+        }
+        if self.is(b'e') || self.is(b'E') {
+            self.pos += 1;
+            if self.is(b'+') || self.is(b'-') {
+                self.pos += 1;
+            }
+            if !self.digit() {
+                return Err(self.at("Exponent part is missing a number in JSON"));
+            }
+            self.digits();
+        }
+        Ok(())
+    }
+
+    /// Scans `true`/`false`/`null`; the cursor is on the first letter.
+    fn literal(&mut self, word: &[u8]) -> Scan {
+        for &w in &word[1..] {
+            self.pos += 1;
+            if !self.is(w) {
+                return Err(self.unexpected());
+            }
+        }
+        self.pos += 1;
+        Ok(())
+    }
+
+    /// Scans an object key and its colon; the cursor is on the key's quote.
+    fn key(&mut self) -> Scan {
+        self.string()?;
+        self.skip_ws();
+        if !self.is(b':') {
+            return Err(self.at("Expected ':' after property name in JSON"));
+        }
+        self.pos += 1;
+        Ok(())
+    }
+
+    /// Validates the whole input. Iterative, so deep nesting cannot overflow.
+    fn run(&mut self) -> Scan {
+        let mut stack = Vec::new();
+        'value: loop {
+            self.skip_ws();
+            match self.peek().and_then(|c| u8::try_from(c).ok()) {
+                Some(b'"') => self.string()?,
+                Some(b'-' | b'0'..=b'9') => self.number()?,
+                Some(b't') => self.literal(b"true")?,
+                Some(b'f') => self.literal(b"false")?,
+                Some(b'n') => self.literal(b"null")?,
+                Some(b'[') => {
+                    self.pos += 1;
+                    self.skip_ws();
+                    if self.is(b']') {
+                        self.pos += 1;
+                    } else {
+                        stack.push(Frame::Array);
+                        continue 'value;
+                    }
+                }
+                Some(b'{') => {
+                    self.pos += 1;
+                    self.skip_ws();
+                    if self.is(b'}') {
+                        self.pos += 1;
+                    } else if self.is(b'"') {
+                        self.key()?;
+                        stack.push(Frame::Object);
+                        continue 'value;
+                    } else {
+                        return Err(self.at("Expected property name or '}' in JSON"));
+                    }
+                }
+                _ => return Err(self.unexpected()),
+            }
+            // A value is complete: close containers or move to the next element.
+            loop {
+                self.skip_ws();
+                match stack.last() {
+                    None if self.peek().is_none() => return Ok(()),
+                    None => return Err(self.at("Unexpected non-whitespace character after JSON")),
+                    Some(Frame::Array) if self.is(b',') => {
+                        self.pos += 1;
+                        continue 'value;
+                    }
+                    Some(Frame::Array) if self.is(b']') => {}
+                    Some(Frame::Array) => {
+                        return Err(self.at("Expected ',' or ']' after array element in JSON"));
+                    }
+                    Some(Frame::Object) if self.is(b',') => {
+                        self.pos += 1;
+                        self.skip_ws();
+                        if !self.is(b'"') {
+                            return Err(self.at("Expected double-quoted property name in JSON"));
+                        }
+                        self.key()?;
+                        continue 'value;
+                    }
+                    Some(Frame::Object) if self.is(b'}') => {}
+                    Some(Frame::Object) => {
+                        return Err(self.at("Expected ',' or '}' after property value in JSON"));
+                    }
+                }
+                self.pos += 1;
+                stack.pop();
+            }
+        }
+    }
+}
+
+/// The message V8's `JSON.parse(text)` throws, or `None` if `text` is valid JSON.
+pub(crate) fn parse_error(text: &str) -> Option<String> {
+    let src: Vec<u16> = text.encode_utf16().collect();
+    Scanner { src: &src, pos: 0 }.run().err()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_error;
+
+    /// Expected texts captured from Node v26.13.0 `JSON.parse`.
+    const CASES: &[(&str, &str)] = &[
+        (
+            "not-json",
+            "Unexpected token 'o', \"not-json\" is not valid JSON",
+        ),
+        ("", "Unexpected end of JSON input"),
+        ("   ", "Unexpected end of JSON input"),
+        (
+            "{",
+            "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+        ),
+        ("[1,", "Unexpected end of JSON input"),
+        (
+            "[1",
+            "Expected ',' or ']' after array element in JSON at position 2 (line 1 column 3)",
+        ),
+        ("[", "Unexpected end of JSON input"),
+        (
+            "{\"a\":1",
+            "Expected ',' or '}' after property value in JSON at position 6 (line 1 column 7)",
+        ),
+        (
+            "{\"a\" 1}",
+            "Expected ':' after property name in JSON at position 5 (line 1 column 6)",
+        ),
+        (
+            "{\"a\"",
+            "Expected ':' after property name in JSON at position 4 (line 1 column 5)",
+        ),
+        (
+            "{a:1}",
+            "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+        ),
+        (
+            "[1 2]",
+            "Expected ',' or ']' after array element in JSON at position 3 (line 1 column 4)",
+        ),
+        (
+            "\"abc",
+            "Unterminated string in JSON at position 4 (line 1 column 5)",
+        ),
+        (
+            "\"a\u{1}\"",
+            "Bad control character in string literal in JSON at position 2 (line 1 column 3)",
+        ),
+        (
+            "\"\\q\"",
+            "Bad escaped character in JSON at position 2 (line 1 column 3)",
+        ),
+        (
+            "{\"a\\q\":1}",
+            "Bad escaped character in JSON at position 4 (line 1 column 5)",
+        ),
+        (
+            "\"\\u12g4\"",
+            "Bad Unicode escape in JSON at position 5 (line 1 column 6)",
+        ),
+        (
+            "\"\\u12",
+            "Bad Unicode escape in JSON at position 5 (line 1 column 6)",
+        ),
+        ("\"\\", "Unexpected end of JSON input"),
+        (
+            "1.",
+            "Unterminated fractional number in JSON at position 2 (line 1 column 3)",
+        ),
+        (
+            "1.e",
+            "Unterminated fractional number in JSON at position 2 (line 1 column 3)",
+        ),
+        (
+            "-",
+            "No number after minus sign in JSON at position 1 (line 1 column 2)",
+        ),
+        (
+            "[-]",
+            "No number after minus sign in JSON at position 2 (line 1 column 3)",
+        ),
+        (
+            "1e",
+            "Exponent part is missing a number in JSON at position 2 (line 1 column 3)",
+        ),
+        (
+            "1e+",
+            "Exponent part is missing a number in JSON at position 3 (line 1 column 4)",
+        ),
+        (
+            "01",
+            "Unexpected number in JSON at position 1 (line 1 column 2)",
+        ),
+        (
+            "-01",
+            "Unexpected number in JSON at position 2 (line 1 column 3)",
+        ),
+        (
+            "t1",
+            "Unexpected number in JSON at position 1 (line 1 column 2)",
+        ),
+        (
+            "t\"",
+            "Unexpected string in JSON at position 1 (line 1 column 2)",
+        ),
+        ("tru", "Unexpected end of JSON input"),
+        ("nulx", "Unexpected token 'x', \"nulx\" is not valid JSON"),
+        (
+            "{\"a\":tru}",
+            "Unexpected token '}', \"{\"a\":tru}\" is not valid JSON",
+        ),
+        (
+            "[1]x",
+            "Unexpected non-whitespace character after JSON at position 3 (line 1 column 4)",
+        ),
+        (
+            "[1]\u{a0}",
+            "Unexpected non-whitespace character after JSON at position 3 (line 1 column 4)",
+        ),
+        (
+            "\"\u{1F600}\" x",
+            "Unexpected non-whitespace character after JSON at position 5 (line 1 column 6)",
+        ),
+        ("undefined", "\"undefined\" is not valid JSON"),
+        ("NaN", "\"NaN\" is not valid JSON"),
+        ("[object Object]", "\"[object Object]\" is not valid JSON"),
+        (
+            "{\"a\":1,}",
+            "Expected double-quoted property name in JSON at position 7 (line 1 column 8)",
+        ),
+        (
+            "{\"a\":1,",
+            "Expected double-quoted property name in JSON at position 7 (line 1 column 8)",
+        ),
+        ("[1,]", "Unexpected token ']', \"[1,]\" is not valid JSON"),
+        (
+            "ABCDEFGHIJKLMNOPQRST",
+            "Unexpected token 'A', \"ABCDEFGHIJKLMNOPQRST\" is not valid JSON",
+        ),
+        (
+            "ABCDEFGHIJKLMNOPQRSTU",
+            "Unexpected token 'A', \"ABCDEFGHIJ\"... is not valid JSON",
+        ),
+        (
+            "this is a rather long html body <html>",
+            "Unexpected token 'h', \"this is a r\"... is not valid JSON",
+        ),
+        (
+            "[1,2,3,4,5,6,7,8,9,10,11,]",
+            "Unexpected token ']', ...\"8,9,10,11,]\" is not valid JSON",
+        ),
+        (
+            "[1,1,1,1,1,1,,1,1,1,1,1,1,1,1]",
+            "Unexpected token ',', ...\"1,1,1,1,1,,1,1,1,1,1\"... is not valid JSON",
+        ),
+        (
+            "[\r\n1 2]",
+            "Expected ',' or ']' after array element in JSON at position 5 (line 2 column 3)",
+        ),
+        (
+            "[\r1 2]",
+            "Expected ',' or ']' after array element in JSON at position 4 (line 2 column 3)",
+        ),
+        (
+            "[\n\r1 2]",
+            "Expected ',' or ']' after array element in JSON at position 5 (line 3 column 3)",
+        ),
+        (
+            "1\n\n x",
+            "Unexpected non-whitespace character after JSON at position 4 (line 3 column 2)",
+        ),
+        (
+            "\u{a0}[1]",
+            "Unexpected token '\u{a0}', \"\u{a0}[1]\" is not valid JSON",
+        ),
+    ];
+
+    #[test]
+    fn matches_node_json_parse_messages() {
+        for &(input, expected) in CASES {
+            assert_eq!(
+                parse_error(input).as_deref(),
+                Some(expected),
+                "input {input:?}"
+            );
+        }
+        for valid in [
+            "{}",
+            " [1, -0.5e+3, \"\\u00aF\\n\", true, false, null] ",
+            "{\"a\":{\"b\":[]}}",
+        ] {
+            assert_eq!(parse_error(valid), None, "input {valid:?}");
+        }
+        assert_eq!(
+            parse_error(&"[".repeat(100_000)),
+            Some("Unexpected end of JSON input".into())
+        );
+    }
+}
