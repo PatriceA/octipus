@@ -15,7 +15,7 @@ export const RULES = {
   /** Exceptions to `redactKeys`: token COUNTS are data, not secrets. */
   keepKeys: /(tokens|Tokens|_tokens|token_?count|TokenCount|tokensUsed)$/,
   /** Keys holding wall-clock values (ISO strings or epoch numbers). */
-  timeKeys: /(At|_at|_on|Time|_time|time|timestamp|Timestamp|date|Date|expires|Expires|expiry|created|updated|lastSeen|last_seen|since|until|heartbeat|started|finished|completed|nextRun|next_run|lastRun|last_run|deadline)$/,
+  timeKeys: /(At|_at|_on|Time|_time|time|timestamp|Timestamp|date|Date|expires|Expires|expiry|created|updated|lastSeen|last_seen|since|until|heartbeat|started|finished|completed|nextRun|next_run|lastRun|last_run|deadline|sortOrder|sort_order)$/,
   /** Keys holding measured durations / counters of work done by the clock. */
   durationKeys: /(ms|Ms|_ms|duration|Duration|latency|Latency|elapsed|Elapsed|uptime|Uptime|took|Took|memory|Memory|rss|heapUsed|heapTotal|cpu|pid|loadavg|freeMem|totalMem)$/,
   /** Value patterns replaced wherever they occur inside a string, in order. */
@@ -40,6 +40,10 @@ export const RULES = {
     { name: 'mcp-channel', re: /\bmcp-[0-9a-z]{8}\b/g, as: 'mcp-<time36>' },
     // A quick capture appends `- HH:MM <text>` with the wall-clock time to the daily note (notes tool capture_note).
     { name: 'capture-time', re: /(^|\n)- \d{2}:\d{2} /g, as: '$1- <hh:mm> ' },
+    // A note line made a to-do ends in ` ^todo-<random anchor>` (src/shared/note-todos.ts).
+    // A fresh daily note moves the archived one aside to `daily/<date>-archived-<Date.now() base36>` (NoteService.startFreshDaily).
+    { name: 'archived-aside', re: /-archived-[0-9a-z]{8}\b/g, as: '-archived-<time36>' },
+    { name: 'todo-anchor', re: /\^todo-[a-z0-9]{6,16}\b/g, as: '^todo-<anchor>' },
     // The MCP chat tool's footer (`… | Latency: 47ms`, mcp-server/src/tools/chat.ts).
     { name: 'latency-ms', re: /\bLatency: \d+ms\b/g, as: 'Latency: <num>ms' },
     { name: 'attr-duration', re: /\b(\w*(?:Ms|_ms|[Dd]uration))="\d+"/g, as: '$1="<num>"' },
@@ -53,6 +57,9 @@ export const RULES = {
    */
   idKeys: /^(id|.*Id|.*_id|.*Ids|.*_ids)$/,
   idValue: /^(?=.*\d)[A-Za-z0-9_.:-]{8,}$/,
+  /** Keys holding a to-do's random line anchor (`TODO_ANCHOR`, src/shared/note-todos.ts): the value is masked. */
+  anchorKeys: /^(anchor|noteAnchor)$/,
+  anchorValue: /^[a-z0-9]{6,16}$/,
   /**
    * A string the app truncated (ends in `…` / `...`) was cut at a raw length; masking volatile parts before the
    * cut (a 2- vs 3-digit duration becomes `<num>`) shifts where the cut lands, so it is compared up to its raw
@@ -159,6 +166,7 @@ function normString(s: string, ctx: NormalizeContext): string {
 export function normalize(value: unknown, ctx: NormalizeContext, key = ''): unknown {
   if (value === null || value === undefined) return value ?? null;
   if (key && RULES.redactKeys.test(key) && !RULES.keepKeys.test(key) && (typeof value === 'string' || typeof value === 'number')) return value === '' ? '' : '<redacted>';
+  if (key && typeof value === 'string' && RULES.anchorKeys.test(key) && RULES.anchorValue.test(value)) return '<anchor>';
   if (key && RULES.timeKeys.test(key) && (typeof value === 'string' || typeof value === 'number')) return '<time>';
   if (key && RULES.durationKeys.test(key) && typeof value === 'number') return '<num>';
   // An id the string patterns already recognise (uuid, api-<time36>) keeps that more specific form.

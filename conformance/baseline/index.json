@@ -198,6 +198,12 @@
    "tests": 93,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "notes-native",
+   "tests": 215,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

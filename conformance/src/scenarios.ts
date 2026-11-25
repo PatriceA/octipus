@@ -94,4 +94,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: the full persona group incl. refusals and the non-admin's own profile (src/persona-scenario.ts).
   // After settings-native; last, so no earlier recording changes.
   { name: 'persona-native', load: async () => [(await import('./persona-scenario.ts')).testPersonaNative] },
+  // Conformance-owned: the full notes group incl. the space scope and the non-admin's isolation (src/notes-scenario.ts).
+  // After persona-native; last, so no earlier recording changes.
+  { name: 'notes-native', load: async () => [(await import('./notes-scenario.ts')).testNotesNative] },
 ];

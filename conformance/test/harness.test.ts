@@ -161,6 +161,8 @@ describe('normalize: every rule, positive and negative', () => {
     'api-agent': { masks: ['agent api-mi3k2x9a', 'agent api-<time36>'], keeps: 'agent api-short' },
     'mcp-channel': { masks: ['channel mcp-mwvnflca', 'channel mcp-<time36>'], keeps: 'channel mcp-short' },
     'capture-time': { masks: ['## Tasks\n- 04:52 milk', '## Tasks\n- <hh:mm> milk'], keeps: 'at - 04:52 milk' },
+    'archived-aside': { masks: ['daily/2026-03-06-archived-mwwkg6aa', 'daily/2026-03-06-archived-<time36>'], keeps: 'daily/2026-03-06-archived-old' },
+    'todo-anchor': { masks: ['- [ ] draft ^todo-tk2dduga', '- [ ] draft ^todo-<anchor>'], keeps: '- [ ] draft ^todo-…' },
     'latency-ms': { masks: ['Cached: no | Latency: 47ms', 'Cached: no | Latency: <num>ms'], keeps: 'Latency: 47s' },
     'attr-duration': { masks: ['<R durationMs="51">', '<R durationMs="<num>">'], keeps: '<R count="51">' },
     hex: { masks: [`sha ${'ab'.repeat(16)}`, 'sha <hex>'], keeps: `sha ${'ab'.repeat(15)}` },
@@ -187,7 +189,14 @@ describe('normalize: every rule, positive and negative', () => {
 
   it('timeKeys: clocks masked; booleans and objects under such keys are not', () => {
     assert.deepEqual(n({ updatedAt: 1, started: '2026-01-01', completed: true }), { completed: true, started: '<time>', updatedAt: '<time>' });
+    // A to-do's default sort order is derived from the clock (-Date.now()).
+    assert.deepEqual(n({ sortOrder: -1795637909332.656, sort_order: 3 }), { sortOrder: '<time>', sort_order: '<time>' });
     assert.notDeepEqual(n({ completed: true }), n({ completed: false }));
+  });
+
+  it('anchorKeys: to-do anchors masked, other values under the key kept', () => {
+    assert.deepEqual(n({ anchor: 'tk2dduga', noteAnchor: 'h3jq42nf', line: 'tk2dduga' }), { anchor: '<anchor>', line: 'tk2dduga', noteAnchor: '<anchor>' });
+    assert.deepEqual(n({ anchor: 'Not-An-Anchor' }), { anchor: 'Not-An-Anchor' });
   });
 
   it('durationKeys: numbers only', () => {
