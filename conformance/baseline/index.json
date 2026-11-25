@@ -192,6 +192,12 @@
    "tests": 76,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "persona-native",
+   "tests": 93,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

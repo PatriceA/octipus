@@ -91,4 +91,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: the full settings group incl. host-bound routes, non-admin refusals and two cross-group cases
   // (src/settings-scenario.ts). After notifications-tenancy (its non-admin user); last, so no earlier recording changes.
   { name: 'settings-native', load: async () => [(await import('./settings-scenario.ts')).testSettingsNative] },
+  // Conformance-owned: the full persona group incl. refusals and the non-admin's own profile (src/persona-scenario.ts).
+  // After settings-native; last, so no earlier recording changes.
+  { name: 'persona-native', load: async () => [(await import('./persona-scenario.ts')).testPersonaNative] },
 ];
