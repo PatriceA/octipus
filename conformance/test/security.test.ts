@@ -32,6 +32,7 @@ interface Artifacts {
   apiToken: { plaintext: string; sha256: string };
   apiShapes: Array<{ value: string; valid: boolean }>;
   protocols: Array<{ value: string; https: boolean }>;
+  base64: Array<{ value: string; bytes: number[] }>;
 }
 
 // The child keeps the ambient environment (cargo, rustup); this process
@@ -179,6 +180,13 @@ describe('Rust security artifacts verify in Node', () => {
     for (const { value, https } of rust.protocols) {
       const request = new Request('http://localhost/', { headers: { 'x-forwarded-proto': value } });
       assert.equal(https, requestIsHttps(request), JSON.stringify(value));
+    }
+  });
+
+  it('decodes non-ASCII base64 input to the bytes Buffer.from produces', () => {
+    assert.ok(rust.base64.length > 0);
+    for (const { value, bytes } of rust.base64) {
+      assert.deepEqual(bytes, [...Buffer.from(value, 'base64')], JSON.stringify(value));
     }
   });
 });

@@ -222,11 +222,13 @@ const LENIENT: GeneralPurpose = GeneralPurpose::new(
 
 /// `Buffer.from(s, 'base64')`: accepts both alphabets, skips characters
 /// outside them, stops at the first `=`, ignores a dangling sixth bit group.
-/// Never fails, like Node.
+/// Like Node, each UTF-16 code unit is read as its low byte, so `U+0147`
+/// counts as `G` and `U+013D` (or an emoji surrogate) as `=`. Never fails.
 #[must_use]
 pub fn node_base64_decode(s: &str) -> Vec<u8> {
     let mut clean: String = s
-        .chars()
+        .encode_utf16()
+        .map(|unit| char::from(unit.to_le_bytes()[0]))
         .take_while(|&c| c != '=')
         .filter_map(|c| match c {
             '-' => Some('+'),
@@ -266,6 +268,22 @@ mod tests {
         assert_eq!(node_base64_decode("-_8"), node_base64_decode("+/8"));
         assert_eq!(node_base64_decode("aGkx="), b"hi1");
         assert!(node_base64_decode("!!").is_empty());
+    }
+
+    #[test]
+    fn node_base64_reads_utf16_low_bytes() {
+        // Expected bytes captured from Node 26 `Buffer.from(s, 'base64')`.
+        for (input, node_hex) in [
+            ("a\u{147}k", "6869"),
+            ("aG\u{13D}k", "68"),
+            ("a\u{120}Gk", "6869"),
+            ("aG\u{1F600}k", "68"),
+            ("aGk\u{12B}", "68693e"),
+            ("\u{C1}aGk", "6869"),
+            ("aG\u{100}k", "6869"),
+        ] {
+            assert_eq!(hex(&node_base64_decode(input)), node_hex, "{input:?}");
+        }
     }
 
     #[test]

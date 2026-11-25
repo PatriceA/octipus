@@ -34,6 +34,24 @@ fn token_boundaries() -> (Vec<Value>, Vec<Value>) {
     (api_shapes, protocols)
 }
 
+fn base64_vectors() -> Vec<Value> {
+    [
+        "a\u{147}k",
+        "aG\u{13D}k",
+        "a\u{120}Gk",
+        "aG\u{1F600}k",
+        "aGk\u{12B}",
+        "\u{C1}aGk",
+        "aG\u{100}k",
+        "a\u{FF0B}Gk\u{2F}w",
+        "aGk\u{FF1D}x",
+        " -_8\n",
+    ]
+    .into_iter()
+    .map(|value| json!({ "value": value, "bytes": crypto::node_base64_decode(value) }))
+    .collect()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let env = |k: &str| std::env::var(k).map_err(|_| format!("{k} is not set"));
     let (master, jwt, token_secret) = (
@@ -132,6 +150,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "apiToken": { "plaintext": api, "sha256": tokens::hash_api_token(&api) },
         "apiShapes": api_shapes,
         "protocols": protocols,
+        "base64": base64_vectors(),
     });
     println!("{out}");
     Ok(())

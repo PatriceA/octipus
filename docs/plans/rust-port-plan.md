@@ -1560,3 +1560,30 @@ signed null payload, settings-secret integration branch). Node authenticates
 header bytes without parsing alg/typ; Rust preserves this, and alg=none still
 requires a valid HS256 MAC. This QA stage changes no decisions D1–D5 and does
 not act on any outward-action authorization recorded elsewhere in this file.
+
+### 2a-1 review fix: base64 decoding of non-ASCII input
+
+The review found that `crypto::node_base64_decode` dropped every non-ASCII
+character, while Node's `Buffer.from(s, 'base64')` reads each UTF-16 code unit
+as its low byte: `U+0147` counts as `G`, `U+0120` as a skipped space, and
+`U+013D` or an emoji surrogate (`0xD83D`) as `=`, which ends the input. So
+`"aŇk"` gave `6a` in Rust and `6869` in Node, and `"aGĽk"` gave `6869` in
+Rust and `68` in Node. The decoder now maps code units to their low byte
+before filtering, which closes the gap rather than recording a deviation.
+
+Regression tests: a Rust unit test with byte values captured from Node 26,
+and ten vectors (Latin-1, BMP, full-width, surrogate pair, URL alphabet)
+emitted by the `security_artifacts` example and compared against
+`Buffer.from` in `conformance/test/security.test.ts`.
+
+| cwd | command | exit |
+|---|---|---|
+| rust | `cargo fmt --check` | 0 |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 |
+| rust | `cargo test` | 0 |
+| rust | `cargo deny check` | 0 |
+| conformance | `npm test` | 0 (157 pass, 0 fail) |
+| conformance | `npm run lint` / `typecheck` / `coverage` | 0 / 0 / 0; native groups: none |
+
+Proxy table unchanged. The settings-secret integration coverage gap remains
+one of the four open deviations listed above.
