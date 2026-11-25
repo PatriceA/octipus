@@ -1143,4 +1143,44 @@ mod tests {
         assert!(!block.contains("{{name}}"));
         assert!(block.ends_with("\n\nADDITIONAL FACTS THE USER HAS SET ABOUT YOU:\n- be brief\n\n--- END PERSONA ---\n\n"));
     }
+    #[test]
+    fn string_validation_uses_utf16_and_distinguishes_absent_from_null() {
+        let valid = json!({"name": "🦀".repeat(20)});
+        let valid = valid.as_object().unwrap();
+        assert_eq!(
+            utf16_len(opt_string(valid, "name", 1, 40).unwrap().unwrap()),
+            40
+        );
+        assert_eq!(opt_string(valid, "absent", 1, 40).unwrap(), None);
+        for value in [
+            json!(null),
+            json!(false),
+            json!(40),
+            json!([]),
+            json!({}),
+            json!(""),
+            json!("🦀".repeat(21)),
+        ] {
+            let b = json!({"name": value});
+            assert!(opt_string(b.as_object().unwrap(), "name", 1, 40).is_err());
+        }
+        assert!(required_string(&Map::new(), "fact", 4, 280).is_err());
+        assert!(body(&Bytes::from_static(b"null")).is_err());
+        assert!(body(&Bytes::from_static(b"[]")).is_err());
+        assert!(body(&Bytes::from_static(b"{}")).is_ok());
+    }
+
+    #[test]
+    fn persona_words_follow_javascript_whitespace_boundaries() {
+        assert_eq!(
+            words("\u{feff}qa\u{a0}mentor\u{2028}off").collect::<Vec<_>>(),
+            ["qa", "mentor", "off"]
+        );
+        assert_eq!(
+            words("qa\u{85}mentor").collect::<Vec<_>>(),
+            ["qa\u{85}mentor"]
+        );
+        assert_eq!(given(Some("")), None);
+        assert_eq!(given(Some(" ")), Some(" "));
+    }
 }

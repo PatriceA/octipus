@@ -3115,3 +3115,34 @@ MCP 88/88. Container filters `label=octipus-rust-test=1` and
   millisecond precision.
 
 `src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.
+
+## Item 33 persona independent QA handoff — 2026-11-25
+
+Verified implementation `24fbcc67` on `rust-port`; added two persona unit
+tests and one isolated Postgres lifecycle test spanning all ten operations,
+authentication, persistence, tenant isolation, UTF-16 boundaries, invalid
+inputs, reset, and documented proxy handovers. A 32-read diagnostic benchmark
+has no timing assertion. Exact commands, exits, and evidence are in
+[qa-persona-native.md](qa-persona-native.md).
+
+Final Rust gates exit 0: fmt, Clippy with all targets/features and warnings
+denied, `cargo test -- --nocapture` (406 passed, 0 failed, 5 ignored), and deny.
+Conformance test/lint/typecheck/coverage exit 0; persona coverage 10/10,
+overall HTTP 134/796, WS 4/26 + 6/24, MCP 88/88. Both Node compares exit 0.
+Rust compare attempts exit 1, 0, 0: first reproduced the already tracked
+skills-snapshot shift in recordings 17/18 (item
+`2b5f441e-e79e-4731-a419-71f1d7f7c420`), then two clean zero-diff compares.
+Persona matched on every attempt. Baseline unchanged. Root reference suite
+exits 0 (15121 passed, 236 skipped); root typecheck/lint/catalog and contract
+check/test exit 0 (21 contract tests, two captures with 23 hashes unchanged).
+
+Proxy table delta for QA: none. Persona's ten operations remain native with
+the implementation handovers (custom roles, escaped paths, unsupported JSON
+requests); all other ownership stays as recorded above. Captured-preset and
+malformed-fact deviations remain open; no new persona deviation was found.
+The native registry still lists notifications, persona, settings. Full-stack
+web E2E and performance parity were not re-proven by this bounded QA stage.
+
+Final Rust-test and conformance container label listings are empty.
+`src/`, `mcp-server/`, `web/` unchanged. No push, GitHub action, or main
+checkout change.

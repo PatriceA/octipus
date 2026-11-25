@@ -1665,3 +1665,166 @@ async fn settings_rows(pool: &PgPool) -> Vec<(String, String, String)> {
         .await
         .unwrap()
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one isolated database, ordered persona lifecycle
+async fn persona_lifecycle_boundaries_and_isolation_against_postgres() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("persona-alice", ALICE, 3_600_000, 0).await;
+    w.session("persona-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer persona-alice")];
+    let bob = [("authorization", "Bearer persona-bob")];
+
+    for path in ["/api/persona", "/api/persona/arms", "/api/persona/presets"] {
+        let (status, _, kind, _) = w.call("GET", path, &[]).await;
+        assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
+    }
+    let (status, initial, kind, _) = w.call("GET", "/api/persona", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(initial["name"], "Octipus");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM profiles WHERE category = 'assistant'")
+            .await,
+        Some("0".into())
+    );
+    let (status, presets, _, _) = w.call("GET", "/api/persona/presets", &alice).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        presets["presets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "mentor")
+    );
+
+    // Diagnostic benchmark only: no wall-clock assertion that could make CI flaky.
+    let started = Instant::now();
+    for _ in 0..32 {
+        let (status, _, kind, _) = w.call("GET", "/api/persona", &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+    }
+    eprintln!(
+        "persona native GET benchmark: 32 requests in {:?} (debug build, isolated Postgres)",
+        started.elapsed()
+    );
+
+    // JS counts UTF-16 units: twenty emoji fit the 40-unit name limit.
+    let name = "🦀".repeat(20);
+    let (status, saved, kind) = w
+        .call_json(
+            "PATCH",
+            "/api/persona",
+            &alice,
+            &json!({"name": name, "tone": "terse", "narration": "minimal"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(saved["persona"]["name"], name);
+    for invalid in [
+        json!({"name": "🦀".repeat(21)}),
+        json!({"name": null}),
+        json!([]),
+    ] {
+        let (status, _, kind) = w.call_json("PATCH", "/api/persona", &alice, &invalid).await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    let (status, _, _) = w
+        .call_json("PATCH", "/api/persona", &alice, &json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, unchanged, _, _) = w.call("GET", "/api/persona", &alice).await;
+    assert_eq!(unchanged["name"], name);
+    assert_eq!(unchanged["tone"], "terse");
+
+    for (body, expected) in [
+        (json!({"form": "ink", "color": "coral"}), StatusCode::OK),
+        (
+            json!({"form": "ink", "color": "coral", "extra": true}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"form": "ink", "color": "toString"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, _, kind) = w
+            .call_json("PUT", "/api/persona/appearance", &alice, &body)
+            .await;
+        assert_eq!((status, kind), (expected, None));
+    }
+    let fact = "🦀".repeat(140);
+    for (value, expected) in [
+        (fact.clone(), StatusCode::OK),
+        ("🦀".repeat(141), StatusCode::UNPROCESSABLE_ENTITY),
+        ("abc".into(), StatusCode::UNPROCESSABLE_ENTITY),
+        ("    ".into(), StatusCode::BAD_REQUEST),
+    ] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                "/api/persona/facts",
+                &alice,
+                &json!({"fact": value}),
+            )
+            .await;
+        assert_eq!((status, kind), (expected, None));
+    }
+    let (status, _, kind) = w
+        .call_json(
+            "PUT",
+            "/api/persona/arms/qa",
+            &alice,
+            &json!({"presetId": "mentor"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let (_, arms, _, _) = w.call("GET", "/api/persona/arms", &alice).await;
+    assert_eq!(arms["arms"]["qa"], "mentor");
+    let (_, bob_persona, _, _) = w.call("GET", "/api/persona", &bob).await;
+    assert_eq!(bob_persona, initial);
+    let (_, bob_arms, _, _) = w.call("GET", "/api/persona/arms", &bob).await;
+    assert_eq!(bob_arms["arms"], json!({}));
+    let (status, _, _, _) = w.call("DELETE", "/api/persona/facts/0", &bob).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Native ownership proves these work with no Node server listening.
+    for (index, expected) in [
+        ("-1", StatusCode::BAD_REQUEST),
+        ("Infinity", StatusCode::BAD_REQUEST),
+        ("0.5", StatusCode::NOT_FOUND),
+        ("99", StatusCode::NOT_FOUND),
+    ] {
+        let (status, _, kind, _) = w
+            .call("DELETE", &format!("/api/persona/facts/{index}"), &alice)
+            .await;
+        assert_eq!((status, kind), (expected, None));
+    }
+    let (_, current, _, _) = w.call("GET", "/api/persona", &alice).await;
+    assert_eq!(current["userFacts"], json!([fact]));
+    assert_eq!(
+        current["appearance"],
+        json!({"form": "ink", "color": "coral"})
+    );
+    for path in ["/api/persona/facts/-0", "/api/persona/arms/qa"] {
+        let (status, _, kind, _) = w.call("DELETE", path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+    }
+    for path in [
+        "/api/persona/arms/custom-runtime-role",
+        "/api/persona/facts/%30",
+    ] {
+        let (status, _, kind, _) = w.call("DELETE", path, &alice).await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        );
+    }
+    let (status, _, kind, _) = w.call("POST", "/api/persona/reset", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let (_, reset, _, _) = w.call("GET", "/api/persona", &alice).await;
+    assert_eq!(reset, initial);
+    let (_, arms, _, _) = w.call("GET", "/api/persona/arms", &alice).await;
+    assert_eq!(arms["arms"], json!({}));
+}
