@@ -73,7 +73,18 @@ fn rust_matches_node() {
         serde_json::from_str(&std::fs::read_to_string(fixture_path()).unwrap()).unwrap();
     let node = node_results();
     let mut diffs = Vec::new();
+    // Comparisons that must be equal; declared deviations are counted apart.
     let mut compared = 0;
+
+    // A missing or extra Node result would otherwise be skipped by `zip`.
+    for section in ["tokens", "lines", "breaker", "cost", "families"] {
+        assert_eq!(
+            fx[section].as_array().unwrap().len(),
+            node[section].as_array().unwrap().len(),
+            "{section}: fixture cases vs Node results"
+        );
+    }
+    let issue16_declared = fx["rustDeviations"].get("16").is_some();
 
     // ── tokens ──
     let budgets: Vec<usize> = fx["budgets"]
@@ -91,6 +102,9 @@ fn rust_matches_node() {
     {
         let name = case["name"].as_str().unwrap();
         let text = build(&case["parts"]);
+        let has_special = ["<|endoftext|>", "<|endofprompt|>"]
+            .iter()
+            .any(|s| text.contains(s));
         compared += 1;
         if json!(estimate_tokens(&text)) != want["count"] {
             diffs.push(format!(
@@ -99,23 +113,38 @@ fn rust_matches_node() {
                 want["count"]
             ));
         }
-        for (&budget, want) in budgets.iter().zip(want["truncated"].as_array().unwrap()) {
-            compared += 1;
+        let truncated = want["truncated"].as_array().unwrap();
+        assert_eq!(
+            truncated.len(),
+            budgets.len(),
+            "{name}: one result per budget"
+        );
+        // Node returns '' for budget <= 0 before encoding, so no throw.
+        assert_eq!(truncate_to_tokens(&text, 0), "", "{name}: budget 0");
+        for (&budget, want) in budgets.iter().zip(truncated) {
             let got = truncate_to_tokens(&text, budget);
             if let Some(err) = want.get("error") {
-                // Known issue 16: Node throws; Rust takes the chars/4 path.
-                assert!(
-                    err.as_str().unwrap().contains("special token"),
-                    "{name}: unexpected Node error {err}"
-                );
+                // Known issue 16, declared in the fixture's `rustDeviations`:
+                // Node throws on a special token; Rust takes the chars/4 path.
+                // Any other Node error is a difference.
+                if !(issue16_declared
+                    && has_special
+                    && err.as_str().is_some_and(|e| e.contains("special token")))
+                {
+                    diffs.push(format!("truncate {name}/{budget}: Node error {err}"));
+                    continue;
+                }
                 let fits = text.encode_utf16().count().div_ceil(4) <= budget;
                 assert!(
                     fits == (got == text) && (fits || got.ends_with("\n…[truncated]")),
                     "{name}/{budget}: {got:?}"
                 );
                 deviations += 1;
-            } else if json!(got) != *want {
-                diffs.push(format!("truncate {name}/{budget}: {got:?} vs node {want}"));
+            } else {
+                compared += 1;
+                if json!(got) != *want {
+                    diffs.push(format!("truncate {name}/{budget}: {got:?} vs node {want}"));
+                }
             }
         }
     }
@@ -150,6 +179,11 @@ fn rust_matches_node() {
         .zip(node["breaker"].as_array().unwrap())
     {
         let name = case["name"].as_str().unwrap();
+        assert_eq!(
+            case["events"].as_array().unwrap().len(),
+            want.as_array().unwrap().len(),
+            "breaker {name}: one Node result per event"
+        );
         let now = Arc::new(AtomicI64::new(0));
         let clock = now.clone();
         let reg = BreakerRegistry::new(
@@ -286,9 +320,12 @@ fn rust_matches_node() {
 
     assert!(
         diffs.is_empty(),
-        "{} of {compared} differ:\n{}",
+        "{} differ ({compared} equality comparisons, {deviations} declared issue-16 deviations):\n{}",
         diffs.len(),
         diffs.join("\n")
     );
-    eprintln!("{compared} of {compared} match ({deviations} issue-16 deviations)");
+    eprintln!(
+        "{compared} equality comparisons equal; {deviations} declared issue-16 deviations checked ({} scenarios)",
+        compared + deviations
+    );
 }
