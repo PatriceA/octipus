@@ -275,8 +275,10 @@ impl Live {
     /// Wait until the listener has applied every settings change committed
     /// before this call. Node publishes a change before it answers, and
     /// Postgres delivers notifications in commit order, so the front's own
-    /// notification arriving proves the earlier ones arrived. Bounded: a
-    /// lost listener reloads instead (see `run`).
+    /// notification arriving proves the earlier ones arrived. Bounded as a
+    /// whole, pool acquisition and publication included: a saturated pool or
+    /// stalled database must not hold the request longer than `SETTLE_WAIT`.
+    /// A lost listener reloads instead (see `run`).
     pub(crate) async fn settle(&self) {
         let feed = self.feed();
         if !matches!(*feed.snapshot.borrow(), Snapshot::Ready(_)) {
@@ -284,16 +286,17 @@ impl Live {
         }
         let seq = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let barrier = json!({ "nonce": self.nonce, "seq": seq });
-        if let Err(err) = pubsub::publish(&self.db, BARRIER, &barrier).await {
-            tracing::debug!(%err, "Settings barrier not published");
-            return;
-        }
         let mut seen = feed.seen.clone();
-        if tokio::time::timeout(SETTLE_WAIT, seen.wait_for(|s| *s >= seq))
-            .await
-            .is_err()
-        {
-            tracing::warn!(seq, "Settings listener did not confirm a barrier in time");
+        let confirmed = async {
+            if let Err(err) = pubsub::publish(&self.db, BARRIER, &barrier).await {
+                tracing::debug!(%err, "Settings barrier not published");
+                return;
+            }
+            // A closed listener ends the wait; `run` reloads.
+            let _ = seen.wait_for(|s| *s >= seq).await;
+        };
+        if tokio::time::timeout(SETTLE_WAIT, confirmed).await.is_err() {
+            tracing::warn!(seq, "Settings barrier not confirmed in time");
         }
     }
 }
@@ -832,5 +835,37 @@ mod tests {
         let started = std::time::Instant::now();
         live.settle().await;
         assert!(started.elapsed() < SETTLE_WAIT);
+    }
+
+    /// Review 8474cc6c: a database that accepts but never answers stalls pool
+    /// acquisition and publication; the barrier still ends at `SETTLE_WAIT`.
+    #[tokio::test]
+    async fn stalled_publication_is_bounded_by_the_settle_deadline() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let hold = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = silent.accept().await {
+                held.push(sock);
+            }
+        });
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(30))
+            .connect_lazy(&format!("postgres://x@127.0.0.1:{port}/x"))
+            .unwrap();
+        let live = Live::new(db, Env::new());
+        // A served snapshot without a listener task: only the barrier runs.
+        let (_snapshot_tx, snapshot) = watch::channel(Snapshot::Ready(Arc::new(
+            Settings::resolve(&[], &Env::new()),
+        )));
+        let (_seen_tx, seen) = watch::channel(0);
+        assert!(live.feed.set(Feed { snapshot, seen }).is_ok());
+        let started = std::time::Instant::now();
+        live.settle().await;
+        let took = started.elapsed();
+        hold.abort();
+        assert!(took >= SETTLE_WAIT, "{took:?}");
+        assert!(took < SETTLE_WAIT + Duration::from_secs(1), "{took:?}");
     }
 }
