@@ -61,7 +61,8 @@ test('real SDK sessions dispatch tools independently and enforce HTTP boundaries
     calls.push({ path: req.url, authorization: req.headers.authorization });
     res.setHeader('Content-Type', 'application/json');
     // Distinct payloads and completion order expose response cross-routing.
-    const reply = () => res.end(JSON.stringify({ path: req.url }));
+    // Private-use/noncharacter text checks the SSE writer passes real code points through.
+    const reply = () => res.end(JSON.stringify({ path: req.url, text: '\u{10F800}\uFDD0' }));
     if (req.url === '/api/health/detailed') setTimeout(25).then(reply);
     else reply();
   });
@@ -97,8 +98,8 @@ test('real SDK sessions dispatch tools independently and enforce HTTP boundaries
     first.client.callTool({ name: 'octipus_health', arguments: {} }),
     second.client.callTool({ name: 'octipus_server_time', arguments: {} }),
   ]);
-  assert.deepEqual(JSON.parse(health.content[0].text), { path: '/api/health/detailed' });
-  assert.deepEqual(JSON.parse(time.content[0].text), { path: '/api/health/time' });
+  assert.deepEqual(JSON.parse(health.content[0].text), { path: '/api/health/detailed', text: '\u{10F800}\uFDD0' });
+  assert.deepEqual(JSON.parse(time.content[0].text), { path: '/api/health/time', text: '\u{10F800}\uFDD0' });
   // Each session also reads which modules are on (docs/MODULES.md).
   const toolCalls = calls.filter(call => call.path !== '/api/modules');
   assert.equal(toolCalls.length, 2);

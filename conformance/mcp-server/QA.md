@@ -145,3 +145,12 @@ pushes or GitHub actions.
 
 Both Unicode regressions pass after the coding fix: Node and Rust
 `test:mcp-server` each report tests 49, pass 49, fail 0 (exit 0).
+
+## Private-use carrier collision fix — 2026-11-25
+
+The `e3a91c66` carrier (U+10F800 + offset) rewrote real U+10F800 characters to
+`\ud800`. Lone surrogates are now carried as U+FDD0 + per-process nonce + hex
+unit, so real code points pass through. Added private-use/noncharacter oracle
+cases, a stdio tool-output test and private-use text in the HTTP+SSE session
+payloads. Old binary: 4 failures; fixed binary: Node and Rust each tests 53,
+pass 53, fail 0 (exit 0).

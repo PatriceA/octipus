@@ -277,41 +277,54 @@ impl Scanner<'_> {
 }
 
 /// Rust strings cannot hold the lone UTF-16 surrogates V8 diagnostics can
-/// quote (an astral character cut at the context edge or as the token). They
-/// are carried as `LONE_BASE + (unit - 0xD800)` and become `\udXXX` escapes
-/// again in the serialized JSON-RPC text, as `JSON.stringify` writes them.
-// ponytail: genuine U+10F800..=U+10FFFF (tail of Supplementary PUA-B) in tool
-// output would also leave as surrogate escapes; carry diagnostics out of band
-// if that range ever holds real data.
-const LONE_BASE: u32 = 0x10_F800;
+/// quote (an astral character cut at the context edge or as the token). Each
+/// one is carried as `MARK`, a per-process random 64-bit nonce and the unit in
+/// four hex digits, and becomes a `\udXXX` escape again in the serialized
+/// JSON-RPC text, as `JSON.stringify` writes it. Every real character,
+/// including private-use and noncharacter code points, passes through as is.
+// ponytail: text that reproduces MARK plus the nonce (2^-64 guess) would be
+// rewritten too; carry diagnostics out of band if that ever matters.
+const MARK: char = '\u{FDD0}';
 
-/// Decodes UTF-16, mapping each lone surrogate into the `LONE_BASE` range.
-fn utf16(src: &[u16]) -> String {
-    char::decode_utf16(src.iter().copied())
-        .map(|r| {
-            r.unwrap_or_else(|e| {
-                char::from_u32(LONE_BASE + u32::from(e.unpaired_surrogate()) - 0xD800)
-                    .unwrap_or(char::REPLACEMENT_CHARACTER)
-            })
-        })
-        .collect()
+/// `MARK` followed by this process's nonce in 16 hex digits.
+fn carrier() -> &'static str {
+    use std::hash::BuildHasher as _;
+    static CARRIER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CARRIER.get_or_init(|| {
+        let nonce = std::collections::hash_map::RandomState::new().hash_one(0_u8);
+        format!("{MARK}{nonce:016x}")
+    })
 }
 
-/// Turns carried lone surrogates in serialized JSON back into `\udXXX` escapes.
-/// They only occur inside JSON strings, where the escape is valid.
-pub(crate) fn escape_lone_surrogates(json: &str) -> Cow<'_, str> {
-    if !json.chars().any(|c| u32::from(c) >= LONE_BASE) {
-        return Cow::Borrowed(json);
-    }
-    let mut out = String::with_capacity(json.len() + 8);
-    for c in json.chars() {
-        let n = u32::from(c);
-        if n >= LONE_BASE {
-            let _ = write!(out, "\\u{:04x}", n - LONE_BASE + 0xD800);
-        } else {
-            out.push(c);
+/// Decodes UTF-16, replacing each lone surrogate with a carrier token.
+fn utf16(src: &[u16]) -> String {
+    let mut out = String::with_capacity(src.len());
+    for r in char::decode_utf16(src.iter().copied()) {
+        match r {
+            Ok(c) => out.push(c),
+            Err(e) => {
+                let _ = write!(out, "{}{:04x}", carrier(), e.unpaired_surrogate());
+            }
         }
     }
+    out
+}
+
+/// Turns carrier tokens in serialized JSON back into `\udXXX` escapes. They
+/// only occur inside JSON strings, where the escape is valid.
+pub(crate) fn escape_lone_surrogates(json: &str) -> Cow<'_, str> {
+    let carrier = carrier();
+    if !json.contains(carrier) {
+        return Cow::Borrowed(json);
+    }
+    let mut out = String::with_capacity(json.len());
+    let mut rest = json;
+    while let Some(at) = rest.find(carrier) {
+        out.push_str(&rest[..at]);
+        out.push_str("\\u");
+        rest = &rest[at + carrier.len()..];
+    }
+    out.push_str(rest);
     Cow::Owned(out)
 }
 
@@ -339,12 +352,34 @@ mod tests {
                 r#""Unexpected token 'A', \"AAAAAAAAA\ud83d\"... is not valid JSON""#,
             ),
         ];
-        for (input, expected) in cases {
+        let private_use = [
+            (
+                "\u{10F800}".to_owned(),
+                "\"Unexpected token '\\udbfe', \\\"\u{10F800}\\\" is not valid JSON\"",
+            ),
+            (
+                format!("{}\u{10F800}{}", "A".repeat(9), "A".repeat(12)),
+                r#""Unexpected token 'A', \"AAAAAAAAA\udbfe\"... is not valid JSON""#,
+            ),
+            (
+                "\u{FDD0}x".to_owned(),
+                "\"Unexpected token '\u{FDD0}', \\\"\u{FDD0}x\\\" is not valid JSON\"",
+            ),
+        ];
+        for (input, expected) in cases.into_iter().chain(private_use) {
             let message = parse_error(&input).unwrap_or_default();
             let json = serde_json::to_string(&message).unwrap_or_default();
-            assert_eq!(escape_lone_surrogates(&json), expected);
+            assert_eq!(escape_lone_surrogates(&json), expected, "input {input:?}");
         }
-        assert_eq!(escape_lone_surrogates(r#""😀 ok""#), r#""😀 ok""#);
+        // Real characters, including the old U+10F800.. carrier range and MARK
+        // itself, are never rewritten.
+        for real in [
+            r#""😀 ok""#,
+            "\"\u{10F800}\u{10FFFF}\u{FDD0}\"",
+            "\"\u{FDD0}0123\"",
+        ] {
+            assert_eq!(escape_lone_surrogates(real), real);
+        }
     }
 
     /// Expected texts captured from Node v26.13.0 `JSON.parse`.

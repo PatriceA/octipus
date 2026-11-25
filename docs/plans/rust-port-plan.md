@@ -1283,3 +1283,29 @@ deviation recorded.
 | conformance | `npm run test:mcp-server` (Node) | 0 | tests 49, pass 49 |
 | conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | tests 49, pass 49 |
 | conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 | |
+
+### Lone-surrogate carrier without code-point collision — 2026-11-25
+
+QA of `e3a91c66` showed that the U+10F800 carrier collided with real
+characters: a login body `"\u{10F800}"` and ordinary tool output containing
+U+10F800 left Rust as a lone `\ud800`, over stdio and HTTP+SSE, while Node
+kept the character. `v8_json.rs` now carries each lone surrogate as U+FDD0, a
+per-process random 64-bit nonce (std `RandomState`) and the unit in four hex
+digits; `escape_lone_surrogates` rewrites only that token. Every real code
+point, including private-use and noncharacter ones, passes through unchanged.
+Text would be rewritten only if it reproduced U+FDD0 followed by the nonce.
+New regressions: oracle cases `private-use astral token`, `private-use at
+context cut`, `noncharacter token`; stdio test `tool output keeps private-use
+and noncharacter code points verbatim`; HTTP+SSE session payloads carry
+U+10F800 U+FDD0. Against the `e3a91c66` binary 4 tests fail; with the fix
+both targets pass. Exact parity reached; no deviation recorded.
+
+| Directory | Command | Exit | Evidence |
+|---|---|---|---|
+| rust | `cargo fmt --check` | 0 | |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| rust | `cargo test` | 0 | four full runs, each exit 0, 136 passed, 0 failed |
+| rust | `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| conformance | `npm run test:mcp-server` (Node) | 0 | tests 53, pass 53 |
+| conformance | `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | tests 53, pass 53 |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 | |

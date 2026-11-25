@@ -129,6 +129,10 @@ test('login JSON errors match the running Node oracle and allow a later valid lo
     ['context length 20', 'A'.repeat(20)], ['context length 21', 'A'.repeat(21)],
     ['astral unexpected token', '😀'],
     ['astral at context cut', 'A'.repeat(9) + '😀' + 'A'.repeat(12)],
+    // Real private-use/noncharacter code points must not read as lone surrogates.
+    ['private-use astral token', '\u{10F800}'],
+    ['private-use at context cut', 'A'.repeat(9) + '\u{10F800}' + 'A'.repeat(12)],
+    ['noncharacter token', '\uFDD0x'],
   ];
   let body;
   let logins = 0;
@@ -169,6 +173,18 @@ test('login JSON errors match the running Node oracle and allow a later valid lo
     path: '/api/health/detailed', authorization: 'Bearer recovered-session',
   });
   assert.ok(dispatched.includes('/api/health/detailed'));
+});
+
+test('tool output keeps private-use and noncharacter code points verbatim', { timeout: 15000 }, async t => {
+  const text = '\u{10F800}\u{10FFFF}\uFDD0 \uFDD00123';
+  const url = await listen(t, (_req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ text }));
+  });
+  const client = await connect(t, url, { OCTIPUS_API_KEY: 'backend-test-token' });
+  const result = await client.callTool({ name: 'octipus_health', arguments: {} });
+  assert.notEqual(result.isError, true);
+  assert.deepEqual(JSON.parse(result.content[0].text), { text });
 });
 
 test('health dispatch benchmark preserves responses and cached authentication', { timeout: 15000 }, async t => {
