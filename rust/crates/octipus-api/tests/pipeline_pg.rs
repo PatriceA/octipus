@@ -1248,7 +1248,8 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
     for r in native_route_table() {
-        let path = r.path.replace(['{', '}'], "");
+        // A built-in role: the arm routes hand any other role to Node.
+        let path = r.path.replace("{role}", "review").replace(['{', '}'], "");
         let (status, _, kind) = w
             .call_json(r.method, &path, &[], &json!({"value": "x", "settings": {}}))
             .await;

@@ -3026,3 +3026,92 @@ New deviation: the update-path message carries Rust's clock for `updated_at`
 (Node's own `new Date()`), not reachable by a deterministic scenario. Storage
 failures of the old-value read, cache key or NOTIFY keep sqlx's message text
 (Node: driver/Drizzle text); infrastructure-only. Proxy delta: none.
+
+## Item #33 handoff: 2-g2 persona native — 2026-11-25
+
+### Completed scope
+
+Step 1 (commit `9a00cbfa`): the new conformance-owned scenario
+`persona-native` (`conformance/src/persona-scenario.ts`, recording
+`baseline/33-persona-native.json`) covers all 10 operations of the `persona`
+tag, none of which the e2e suite called: anonymous refusals (the API guard
+answers 401 before any route schema, including for an invalid body and for
+`GET /persona/presets`), the route schemas (name 1–40 UTF-16 units with an
+emoji at both edges, non-string members, array body, the closed appearance
+object, fact 4–280, arm `presetId` min 1), every command the routes run
+(`use`, `name`, `tone`, `narration`, `say`, `reset`, `arm`) with its refusal
+text, fact removal by index under JavaScript `Number` (`abc`, `-1`,
+`Infinity`, `1.5`, `99`, `0x0`, `-0`), the arm routes' 400 when the stored
+binding differs from the request (role or preset in capitals, extra words,
+`off`), roles outside the built-ins (`no-such-role`, `constructor`), and
+per-user isolation through the seeded non-admin `conformance_bob` (no profile,
+then his own; admin's reads unaffected). Baseline re-recorded additively
+(`index.json` + the new file; 00–32 byte-identical); two Node compares exited 0.
+
+Step 2, audit verdict (rust-port-consistency.md §4, NATIVE-SAFE): Node reads
+the `profiles` row on every call (`resolvePersonaForUser`, consumers in the
+agent service, gateway and rooms) and the preset registry is static files, so
+a native write needs no side effect beyond the row; no cross-group case is
+needed. One gap in the audit: `ROLE_CONFIGS`, which the arm command checks,
+is a Node in-process registry that gains and loses operator and plugin roles
+at runtime. Rust therefore answers the arm routes only for built-in roles
+(never unregistered) and hands every other role to Node.
+
+Step 3 (this commit): `rust/crates/octipus-api/src/routes/persona.rs`, route
+table flip in `lib.rs` (10 routes), hand-over in `routes/mod.rs` generalised
+from settings to persona. The preset registry (list order, each preset as the
+Zod schema returns it), the built-in role names and the companion appearance
+values are captured from Node as data: `contract/persona.json`, new capture
+step `persona` (`contract/scripts/persona.ts`); `counts.json` gains its
+counts. Writes reproduce `PersonaProfileRepository` (read-modify-write of the
+`facts` jsonb, `learnedAt`/`updated_at` as `new Date()` milliseconds,
+`ensureProfile` insert from the base preset); responses reproduce
+`resolvePersonaForUser` and `renderPromptBlock` (JavaScript `replaceAll`
+substitution patterns, ASCII `\bOctipus\b`). The `pipeline_pg` route-table
+test now uses a built-in role for `{role}`.
+
+Node keeps, decided before the pipeline (no counter moves, body intact): arm
+routes (`PUT`/`DELETE /api/persona/arms/{role}`) whose lowercased role is not
+a built-in, paths with percent escapes, and bodies of `PATCH /persona`,
+`PUT /persona/appearance`, `POST /persona/facts`, `PUT /persona/arms/{role}`
+that are not `application/json`, have no or a >1 MiB `Content-Length`, or do
+not parse as JSON.
+
+### Verification
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `CONFORMANCE_ONLY=health,auth,model-setup,notifications-tenancy,settings-native,persona-native npm run record -- runs/diag-<target>` (node, rust) | 0, 0 | all persona tests pass on both; subset diff only the known racy `vault.access_count` |
+| conformance | `npm run baseline` | 0 | `git status`: `index.json` modified, `33-persona-native.json` new |
+| conformance | `npm run compare` (Node, twice) | 0, 0 | "No differences from the baseline" |
+| conformance | `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0, 0 | "No differences from the baseline"; native 152×200, 12×400, 20×401, 1×403, 10×404, 16×422 |
+| conformance | `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | 166 + 14 passed; native groups `notifications, persona, settings`; persona 10/10 |
+| repo root | `npm run contract:check` / `npm run contract:test` | 0 / 0 | 21 passed |
+| rust | `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo test` / `cargo deny check` | 0 / 0 / 0 / 0 | 403 passed, 0 failed, 5 ignored (first `cargo test` exited 101 on the route-table test's `{role}` = `role`, a non-built-in handed to Node; fixed in the test) |
+
+Coverage: HTTP 134/796 (was 124), WS client→server 4/26, server→client 6/24,
+MCP 88/88. Container filters `label=octipus-rust-test=1` and
+`label=octipus-conformance=1` empty afterwards.
+
+### Proxy table delta
+
+| Route | Owner |
+|---|---|
+| `GET /api/persona`, `PATCH /api/persona`, `GET /api/persona/presets`, `PUT /api/persona/appearance`, `POST /api/persona/facts`, `DELETE /api/persona/facts/{idx}`, `POST /api/persona/reset`, `GET /api/persona/arms` | Rust, native (was Node), except the hand-overs above |
+| `PUT /api/persona/arms/{role}`, `DELETE /api/persona/arms/{role}` | Rust, native for the 16 built-in roles; Node, proxied for any other role |
+
+### Deviations (open)
+
+- Presets and built-in roles are captured data: a preset YAML or built-in
+  role added or edited without `npm run contract:capture -- persona` leaves
+  Rust on the old set. Node lists presets in `readdir` order of `personas/`,
+  which can differ per filesystem; Rust uses the captured order.
+- A profile fact whose `key` or `value` is not a string (only non-persona code
+  could write one) makes the native read answer 500; Node carries on.
+- A database error while writing answers 500 like Node's unhandled error; a
+  failed profile read during resolution falls back to the base persona like
+  Node's `catch`.
+- `learnedAt` and `updated_at` carry Rust's clock (Node's `new Date()`), same
+  millisecond precision.
+
+`src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.

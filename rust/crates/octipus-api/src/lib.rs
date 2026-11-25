@@ -31,7 +31,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, Uri};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{MethodRouter, get, post, put};
+use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use octipus_core::Secret;
 use prometheus::{HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder};
 use sqlx::PgPool;
@@ -210,6 +210,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     };
     let notifications = Some("notifications");
     let settings = Some("settings");
+    let persona = Some("persona");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -260,6 +261,46 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/settings/{key}/reset", settings),
             post(routes::settings::reset),
+        ),
+        (
+            route("GET", "/api/persona", persona),
+            get(routes::persona::get),
+        ),
+        (
+            route("PATCH", "/api/persona", persona),
+            patch(routes::persona::patch),
+        ),
+        (
+            route("PUT", "/api/persona/appearance", persona),
+            put(routes::persona::appearance),
+        ),
+        (
+            route("GET", "/api/persona/arms", persona),
+            get(routes::persona::list_arms),
+        ),
+        (
+            route("PUT", "/api/persona/arms/{role}", persona),
+            put(routes::persona::put_arm),
+        ),
+        (
+            route("DELETE", "/api/persona/arms/{role}", persona),
+            delete(routes::persona::delete_arm),
+        ),
+        (
+            route("POST", "/api/persona/facts", persona),
+            post(routes::persona::add_fact_route),
+        ),
+        (
+            route("DELETE", "/api/persona/facts/{idx}", persona),
+            delete(routes::persona::delete_fact),
+        ),
+        (
+            route("GET", "/api/persona/presets", persona),
+            get(routes::persona::presets),
+        ),
+        (
+            route("POST", "/api/persona/reset", persona),
+            post(routes::persona::reset),
         ),
     ]
 }

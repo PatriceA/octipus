@@ -28,6 +28,10 @@
     "unvalidated": 228,
     "validated": 568
   },
+  "persona": {
+    "builtinRoles": 16,
+    "presets": 6
+  },
   "seeds": {
     "assignments": 53,
     "presets": 3,

@@ -20,6 +20,7 @@ const STEPS: Record<string, string> = {
   fixtures: 'fixtures.ts',
   seeds: 'seeds.ts',
   settings: 'settings.ts',
+  persona: 'persona.ts',
 };
 
 const wanted = process.argv.slice(2);

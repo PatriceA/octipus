@@ -26,6 +26,7 @@ The capture is deterministic. Keys are sorted, no timestamps are written, the fi
 | `fixtures/*.json` | The backend's own crypto, token and manifest code with fixed inputs (`fixtures/settings-validation.json`: see `settings-registry.json`) | `scripts/fixtures.ts`, `scripts/settings.ts` |
 | `seeds.json` | What the boot seeds write (`src/db/seed-*.ts`): exported inputs (`PRESET_TEMPLATES`, built-in roles, `RETIRED_TOOL_IDS`) plus the rows the real seeds wrote on a throwaway migrated Postgres for the non-exported ones (skills, default skill-topic assignments); the Rust seeds replay it | `scripts/seeds.ts` |
 | `settings-registry.json` | `SETTINGS_REGISTRY` (`src/config/settings-registry.ts`) in registry order with `getFieldConstraints` and the part of the boot schema `SettingsService.set` checks, as data for the native `settings` group; `fixtures/settings-validation.json` holds 5 454 values run through the real `set` checks with their error text | `scripts/settings.ts` |
+| `persona.json` | The persona preset registry (`src/core/personas/registry.ts`) in list order as the Zod schema returns each preset, the built-in role names (`ROLE_CONFIGS` before runtime roles register) and the companion appearance values, as data for the native `persona` group | `scripts/persona.ts` |
 | `counts.json` | Counts reported by the steps of the last full run | `scripts/capture.ts` |
 
 ### Counts

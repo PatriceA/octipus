@@ -1,6 +1,7 @@
 {
   "groups": [
     "notifications",
+    "persona",
     "settings"
   ],
   "routes": [
@@ -73,6 +74,56 @@
       "method": "POST",
       "path": "/api/settings/{key}/reset",
       "group": "settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/persona",
+      "group": "persona"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/persona",
+      "group": "persona"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/persona/appearance",
+      "group": "persona"
+    },
+    {
+      "method": "GET",
+      "path": "/api/persona/arms",
+      "group": "persona"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/persona/arms/{role}",
+      "group": "persona"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/persona/arms/{role}",
+      "group": "persona"
+    },
+    {
+      "method": "POST",
+      "path": "/api/persona/facts",
+      "group": "persona"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/persona/facts/{idx}",
+      "group": "persona"
+    },
+    {
+      "method": "GET",
+      "path": "/api/persona/presets",
+      "group": "persona"
+    },
+    {
+      "method": "POST",
+      "path": "/api/persona/reset",
+      "group": "persona"
     }
   ]
 }
