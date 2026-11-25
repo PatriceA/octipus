@@ -135,7 +135,9 @@ fn array_index(k: &str) -> Option<u32> {
 }
 
 /// JavaScript's `Number.prototype.toString()` (`Number::toString(x)` in the
-/// spec) over the shortest round-trip digits Rust's `{:e}` gives.
+/// spec) over ryu's shortest round-trip digits. Rust's `{:e}` is not usable:
+/// on an exact tie between two shortest candidates it rounds half up, the
+/// spec (and ryu) pick the even digit (0.16704177856445312, not ...313).
 fn number_to_string(f: f64) -> String {
     if !f.is_finite() {
         return "null".into();
@@ -143,12 +145,9 @@ fn number_to_string(f: f64) -> String {
     if f == 0.0 {
         return "0".into();
     }
-    let sci = format!("{:e}", f.abs());
-    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
+    let mut buf = ryu::Buffer::new();
+    let (digits, n) = ryu_digits(buf.format_finite(f.abs()));
     let k = digits.len();
-    // The decimal point sits after `n` digits: value = 0.digits * 10^n.
-    let n = exp.parse::<i64>().unwrap_or(0) + 1;
     let zeros = |c: i64| "0".repeat(usize::try_from(c).unwrap_or(0));
     let body = match usize::try_from(n) {
         Ok(p) if k <= p && p <= 21 => digits + &zeros(n - i64::try_from(k).unwrap_or(0)),
@@ -163,6 +162,19 @@ fn number_to_string(f: f64) -> String {
         }
     };
     if f < 0.0 { format!("-{body}") } else { body }
+}
+
+/// Split ryu output (`123.0`, `0.001`, `1.5e-7`, `1e21`) into its significant
+/// digits and `n`, where value = 0.digits * 10^n.
+fn ryu_digits(s: &str) -> (String, i64) {
+    let (mant, exp) = s.split_once('e').unwrap_or((s, "0"));
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    let all = format!("{int}{frac}");
+    let lead = all.len() - all.trim_start_matches('0').len();
+    let digits = all.trim_matches('0').to_string();
+    let int_len = i64::try_from(int.len()).unwrap_or(0);
+    let lead = i64::try_from(lead).unwrap_or(0);
+    (digits, exp.parse::<i64>().unwrap_or(0) + int_len - lead)
 }
 
 #[cfg(test)]
@@ -196,6 +208,23 @@ mod tests {
             (-1.25e-10, "-1.25e-10"),
             (0.1 + 0.2, "0.30000000000000004"),
             (18_446_744_073_709_551_615.0, "18446744073709552000"),
+            // Exact ties between two shortest candidates: even digit wins.
+            (
+                f64::from_bits(4_595_186_334_624_120_832),
+                "0.16704177856445312",
+            ),
+            (
+                f64::from_bits(4_623_167_093_074_821_120),
+                "12.394485473632812",
+            ),
+            (
+                f64::from_bits(4_605_007_378_641_846_272),
+                "0.7585220336914062",
+            ),
+            (5e-324, "5e-324"),
+            (f64::MAX, "1.7976931348623157e+308"),
+            (123.0, "123"),
+            (0.001, "0.001"),
         ];
         for (f, js) in cases {
             assert_eq!(number_to_string(f), js, "{f:e}");

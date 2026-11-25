@@ -2471,3 +2471,28 @@ fix stashed, 28 of 81 cases differ; with it, all match.
 
 Known issues 13/14 deviations unchanged. Proxy table unchanged. No test
 containers remain (`docker ps -a --filter label=octipus-rust-test=1` empty).
+
+#### Item 2c-1b QA follow-up: shortest-digit tie rounding
+
+QA of 2bd4f70c found `number_to_string` taking digits from Rust's `{:e}`,
+which on an exact tie between two shortest round-trip candidates rounds half
+up, while ECMAScript `Number::toString` picks the even digit
+(`0.16704177856445312`, Rust gave `...313`); 35 of 106240 sampled doubles
+differed. Digits now come from `ryu` (round-half-even, already in the lockfile
+via serde_json, now a direct octipus-models dependency). A differential probe
+of 199977 doubles (random bit patterns incl. subnormals, decimal fractions,
+dyadic fractions) against Node `String(x)` gives 0 mismatches. Unit test
+`numbers_print_like_javascript` gains tie, `5e-324`, `f64::MAX` cases; the
+`jsNumbers` fixture gains tie values in object and string arguments.
+
+| cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust/ | `cargo fmt --check` | 0 | empty output |
+| rust/ | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | no diagnostics |
+| rust/ | `cargo test` | 0 | 344 passed, 0 failed, 4 ignored |
+| rust/ | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| rust/ | `cargo test -p octipus-models --test node_parity` | 0 | 81 of 81 match |
+| rust/ | same, `js.rs` + `Cargo.toml` fix stashed | 101 | 22 of 81 cases differ |
+| conformance/ | `npm test`, `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | |
+
+No test containers remain.

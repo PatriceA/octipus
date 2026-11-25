@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 octipus-core.workspace = true
 regex = "1"
+# Shortest digits with round-half-even ties, as ECMAScript Number::toString.
+ryu = "1"
 reqwest = { workspace = true, features = ["json"] }
 # Node keeps object keys in insertion order; tool-call `arguments` strings and
 # cached prompt prefixes must serialise byte-for-byte the same.
