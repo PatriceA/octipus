@@ -60,6 +60,49 @@ test('run-scoped stdio exposes only parent tools and preserves tool errors', { t
   assert.deepEqual(calls, [{ name: 'update_work_plan', arguments: { revision: 3 } }]);
 });
 
+test('run-scoped stdio does not follow a redirect off the parent endpoint', { timeout: 10000 }, async t => {
+  let leaked = false;
+  const other = createServer((req, res) => { leaked = true; res.end('{}'); });
+  await new Promise(resolve => other.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { other.close(resolve); other.closeAllConnections(); }));
+  const backend = createServer((req, res) => {
+    res.writeHead(307, { Location: `http://127.0.0.1:${other.address().port}${req.url}` });
+    res.end();
+  });
+  await new Promise(resolve => backend.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { backend.close(resolve); backend.closeAllConnections(); }));
+  const client = new Client({ name: 'agent-redirect', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({ ...serverCommand(),
+    env: { OCTIPUS_AGENT_URL: `http://127.0.0.1:${backend.address().port}`, OCTIPUS_AGENT_KEY: 'run-capability' }, stderr: 'pipe' }));
+  assert.equal((await client.callTool({ name: 'update_work_plan', arguments: { secret: 'x' } })).isError, true);
+  assert.equal(leaked, false, 'tool arguments reached the redirect target');
+});
+
+test('run-scoped stdio cancellation drops the pending backend call', { timeout: 10000 }, async t => {
+  let started;
+  const callStarted = new Promise(resolve => { started = resolve; });
+  let closed;
+  const callClosed = new Promise(resolve => { closed = resolve; });
+  const backend = createServer((req, res) => {
+    if (req.url !== '/call') return res.end('{"tools":[]}');
+    res.on('close', closed);
+    started();
+  });
+  await new Promise(resolve => backend.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { backend.close(resolve); backend.closeAllConnections(); }));
+  const client = new Client({ name: 'agent-cancel', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({ ...serverCommand(),
+    env: { OCTIPUS_AGENT_URL: `http://127.0.0.1:${backend.address().port}`, OCTIPUS_AGENT_KEY: 'run-capability' }, stderr: 'pipe' }));
+  const abort = new AbortController();
+  const call = client.callTool({ name: 'collect_children', arguments: {} }, undefined, { signal: abort.signal });
+  await callStarted;
+  abort.abort();
+  await assert.rejects(call);
+  await callClosed;
+});
+
 for (const env of [
   { OCTIPUS_AGENT_URL: 'http://127.0.0.1:1' },
   { OCTIPUS_AGENT_KEY: 'key' },

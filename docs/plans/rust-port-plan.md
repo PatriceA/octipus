@@ -1203,3 +1203,24 @@ tool dispatch and remain alive. Follow-up plan item
 MCP parity. Other implementation deviations remain open; 77 handlers and
 skills/inline-ui black-box equivalents remain item 2d-2. No push or GitHub action;
 reference `src/`, `mcp-server/` and `web/` unchanged.
+
+## Phase 2d-1 review fixes — 2026-11-25
+
+The review reproduced two agent-bridge defects in `octipus-mcp`, both fixed in
+`rust/crates/octipus-mcp/src/agent_bridge.rs`. The HTTP client now disables
+redirects (`redirect::Policy::none()`), matching `node:http`, so a 3xx from the
+parent endpoint can no longer carry the capability key and tool arguments to
+another listener. `call_tool` now races the `/call` request against the rmcp
+request cancellation token, because rmcp does not drop the handler future on
+`notifications/cancelled`. On cancellation the pending HTTP request and the
+progress heartbeat are dropped, so the backend sees the connection close, as with
+Node's `extra.signal`.
+
+Two shared black-box regressions were added to
+`conformance/mcp-server/stdio.test.mjs`: a 307 redirect to a second listener and
+a client cancellation of a hanging `/call`. Both fail against the pre-fix Rust
+binary and pass against Node and the fixed binary. Shared MCP suite: 34/34 on
+Node and 34/34 on Rust. All four Rust gates and conformance
+test/lint/typecheck/coverage exit 0. Proxy table and coverage are unchanged
+(HTTP 88/796, WS 4/26 and 6/24, MCP 15/88). The malformed-login wording
+deviation (follow-up `46f622d0-6979-41cb-81a2-f5c968dc1899`) remains open.

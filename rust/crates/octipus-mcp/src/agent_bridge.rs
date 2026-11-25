@@ -41,12 +41,14 @@ impl AgentBridge {
         }
         let key = env("OCTIPUS_AGENT_KEY").ok_or("Missing agent bridge capability")?;
         // No response timeout: the CLI's own tool timeout bounds the call, and
-        // its cancellation drops this request.
-        Ok(Self {
-            url,
-            key,
-            http: reqwest::Client::new(),
-        })
+        // its cancellation drops this request. No redirects: node:http does
+        // not follow them, and following one would send the capability and
+        // tool arguments past the validated loopback endpoint.
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Self { url, key, http })
     }
 
     async fn request(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
@@ -118,9 +120,13 @@ impl ServerHandler for AgentBridge {
         });
         let body =
             json!({ "name": request.name, "arguments": request.arguments.unwrap_or_default() });
-        let result = self
-            .request("/call", Some(body))
-            .await
+        // Pass cancellation through so the backend sees the drop and keeps the
+        // result; rmcp does not drop this future on notifications/cancelled.
+        let call = tokio::select! {
+            r = self.request("/call", Some(body)) => r,
+            () = context.ct.cancelled() => Err("This operation was aborted".to_owned()),
+        };
+        let result = call
             .and_then(|r| serde_json::from_value::<CallToolResult>(r).map_err(|e| e.to_string()))
             .unwrap_or_else(error);
         Ok(result.into())
