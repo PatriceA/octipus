@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use octipus_models::{
-    ClassifiedError, Completion, Dialect, FailoverReason as F, Message, Provider,
+    ClassifiedError, Completion, Dialect, FailoverReason as F, Message, OllamaOptions, Provider,
     RecoveryAction as R, Request, ToolChoice, ToolSpec, collect,
 };
 use serde_json::{Value, json};
@@ -79,8 +79,16 @@ fn req() -> Request {
     }
 }
 
+/// Ollama pinned to native `/api/chat` (a context window set); `/v1` is the `OpenAI` dialect.
+fn native_ollama(p: Provider) -> Provider {
+    p.with_ollama(OllamaOptions {
+        context_length: Some(1_000_000),
+        ..OllamaOptions::default()
+    })
+}
+
 fn provider(url: &str, dialect: Dialect) -> Provider {
-    Provider::new("p", dialect, url, None).unwrap()
+    native_ollama(Provider::new("p", dialect, url, None).unwrap())
 }
 
 async fn streamed(url: &str, dialect: Dialect) -> Result<Completion, ClassifiedError> {
@@ -548,7 +556,7 @@ async fn stream_error_body_is_bounded_by_the_request_timeout() {
 /// The body a provider named `openai` sends for `r` in `dialect`.
 async fn sent(dialect: Dialect, r: &Request) -> Value {
     let (url, rx) = serve(200, SSE, vec![]).await;
-    let p = Provider::new("openai", dialect, url, Some("k".into())).unwrap();
+    let p = native_ollama(Provider::new("openai", dialect, url, Some("k".into())).unwrap());
     let _ = p.stream(r).await;
     rx.await.unwrap()
 }
@@ -559,6 +567,7 @@ async fn request_bodies_per_dialect() {
         name: "t".into(),
         description: "d".into(),
         parameters: json!({ "type": "object" }),
+        strict: false,
     };
     let call = octipus_models::ToolCall {
         id: "c1".into(),
@@ -578,6 +587,7 @@ async fn request_bodies_per_dialect() {
         tool_choice: Some(ToolChoice::Required),
         max_tokens: Some(9),
         temperature: Some(0.2),
+        ..Request::default()
     };
     let o = sent(Dialect::OpenAi, &r).await;
     assert_eq!(o["max_completion_tokens"], 9);
@@ -603,10 +613,16 @@ async fn request_bodies_per_dialect() {
         json!({ "role": "tool", "content": "r", "tool_call_id": "c1" })
     );
 
+    // An Anthropic-shaped endpoint serving a non-Claude model (Node's
+    // custom-anthropic): cached system, history breakpoint, forced choice and
+    // sampling kept, no tool breakpoint.
     let a = sent(Dialect::Anthropic, &r).await;
-    assert_eq!(a["system"], "one\n\ntwo");
-    assert_eq!(a["tool_choice"], json!({ "type": "auto" }));
-    assert!(a.get("temperature").is_none());
+    assert_eq!(
+        a["system"],
+        json!([{ "type": "text", "text": "one\n\ntwo", "cache_control": { "type": "ephemeral" } }])
+    );
+    assert_eq!(a["tool_choice"], json!({ "type": "any" }));
+    assert_eq!(a["temperature"], 0.2);
     assert_eq!(
         a["tools"][0],
         json!({ "name": "t", "description": "d", "input_schema": { "type": "object" } })
@@ -615,7 +631,7 @@ async fn request_bodies_per_dialect() {
         a["messages"],
         json!([
             { "role": "user", "content": [{ "type": "text", "text": "q" }] },
-            { "role": "assistant", "content": [{ "type": "tool_use", "id": "c1", "name": "t", "input": { "a": 1 } }] },
+            { "role": "assistant", "content": [{ "type": "tool_use", "id": "c1", "name": "t", "input": { "a": 1 }, "cache_control": { "type": "ephemeral" } }] },
             { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "c1", "content": "r" }] },
         ])
     );
@@ -623,7 +639,7 @@ async fn request_bodies_per_dialect() {
     let l = sent(Dialect::Ollama, &r).await;
     assert_eq!(
         l["options"],
-        json!({ "temperature": 0.2, "num_predict": 9 })
+        json!({ "temperature": 0.2, "num_predict": 9, "num_ctx": 1_000_000 })
     );
     assert_eq!(
         l["messages"][3]["tool_calls"],

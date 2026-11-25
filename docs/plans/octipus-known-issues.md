@@ -20,6 +20,8 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 | 10 | API: a short id leaks the SQL query in the error | open | Phase 2 (repositories) / 3 |
 | 11 | Approvals: a question without options can only be approved or declined | open | Phase 3 (pipelines) + web |
 | 12 | Pipeline: a model provider's safety refusal fails the whole run | open | Phase 3 (pipelines, model routing) |
+| 13 | Models: a streamed zero-argument Claude tool call throws | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
+| 14 | Models: streamed Ollama reasoning is cut to its last piece | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -114,3 +116,17 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
   - Only if every eligible provider refuses does the item, not the whole run, pause with the refusal text quoted. Other items continue.
 
   Test: a stage whose first provider returns a refusal completes on the fallback provider, and the run never enters `failed`.
+
+## 13. A streamed zero-argument Claude tool call throws
+
+- **Symptom:** collecting an Anthropic Messages stream whose tool call has no arguments fails with a bare `SyntaxError: Unexpected end of JSON input` instead of returning the call. The error is not a `ClassifiedError`, so failover sees an unclassified failure.
+- **Evidence:** the differential case `anthropic stream zero-argument call` in `rust/crates/octipus-models/tests/fixtures/provider-parity.json`, run through `AnthropicProvider.stream` + `collectStream` by `tests/provider-peer.ts` on 2026-11-25: the Node result is `{ reason: null, message: "Unexpected end of JSON input" }`. The stream is the one the API sends for a tool without input: `content_block_start` (`input: {}`), one `input_json_delta` with `partial_json: ""`, `content_block_stop`.
+- **Root cause:** `src/models/providers/custom/anthropic-compat-provider.ts`, `parseAnthropicSseStream`, `content_block_stop`: `rawBlocks[data.index].input = JSON.parse(toolJson.get(data.index)!)` runs on the empty accumulated input. The same path throws on any input that does not parse, although the tool-call arguments themselves go through `parseToolCallArguments` (empty is `{}`, truncation repaired).
+- **Required in Rust:** the replayable block's `input` is parsed like the tool-call arguments: empty is `{}`, a cut-off input is repaired, anything else is `TOOL_CALL_INVALID`. Implemented in `octipus-models` (`wire.rs`, `AnthropicStream::event`). Test: the parity case above, declared as `rustDeviation` (issue 13). It expects the call `get_time {}` with `anthropicContent` input `{}` and asserts that Node still fails.
+
+## 14. Streamed Ollama reasoning is cut to its last piece
+
+- **Symptom:** the `reasoningContent` of a streamed Ollama completion holds only the last thinking delta, not the whole reasoning.
+- **Evidence:** the differential case `ollama v1 stream reasoning` (deltas `"one "`, `"two"`) collects to `reasoningContent: "two"` in Node. The chunk-level case `collect reasoning concatenated, providerRaw merged` (`"first"`, `"second"`) collects to `"second"`.
+- **Root cause:** `src/models/stream-collect.ts`, `collectStream`: `if (chunk.reasoningContent) reasoningContent = chunk.reasoningContent;` keeps the last chunk. Ollama's `/v1` (`delta.reasoning`) and native (`message.thinking`) streams yield one chunk per delta (`src/models/providers/ollama-provider.ts`). The providers that report reasoning once, with the finish chunk (DeepSeek, Moonshot, ZAI, Meta), are not affected.
+- **Required in Rust:** `collect` concatenates reasoning chunks. Implemented in `octipus-models` (`client.rs`, `collect`). Test: both parity cases above are declared as `rustDeviation` (issue 14) with the concatenated text, and they assert that Node still truncates.

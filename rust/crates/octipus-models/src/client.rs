@@ -1,17 +1,20 @@
 //! HTTP transport: one [`Provider`] per configured endpoint, whole and
 //! streamed completions, error mapping, and [`collect`].
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use octipus_core::classification::parse_retry_after;
-use octipus_core::{ClassifiedError, RawError, classify};
-use serde_json::Value;
+use octipus_core::{ClassifiedError, FailoverReason, RawError, RecoveryAction, classify};
+use serde_json::{Map, Value};
 
 use crate::args::parse_tool_call_arguments;
+use crate::body::{self, Built, OllamaOptions, Settings};
+use crate::leak::{is_deepseek_template_leak, parse_dsml_tool_calls, strip_json_thinking_leak};
 pub use crate::wire::Dialect;
 use crate::wire::{self, Decoder, fail};
-use crate::{Completion, Request, StreamChunk, ToolCall, Usage};
+use crate::{Completion, Request, StreamChunk, ToolCall, ToolCallDelta, Usage};
 
 /// Node's `ANTHROPIC_VERSION`.
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -20,6 +23,48 @@ const REQUEST_TIMEOUT: Duration = Duration::from_mins(2);
 const IDLE_TIMEOUT: Duration = Duration::from_mins(3);
 /// Node keeps the first 500 characters of an error body.
 const ERROR_BODY_CHARS: usize = 500;
+
+/// `OpenAI` models that rejected an extended prompt-cache lifetime: sent
+/// without it from then on (Node's `noExtendedRetention`).
+static NO_EXTENDED_RETENTION: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+const RETENTION_FIELDS: [&str; 2] = ["prompt_cache_retention", "prompt_cache_options"];
+
+fn has_retention(body: &Value) -> bool {
+    RETENTION_FIELDS
+        .iter()
+        .any(|f| body.get(f).is_some_and(|v| !v.is_null()))
+}
+
+fn strip_retention(body: &mut Value) {
+    if let Some(o) = body.as_object_mut() {
+        for f in RETENTION_FIELDS {
+            o.shift_remove(f);
+        }
+    }
+}
+
+/// Node's `isUnsupportedRetentionError`: a 400 naming a cache-lifetime field.
+fn unsupported_retention(err: &ClassifiedError) -> bool {
+    let lower = err.message.to_lowercase();
+    err.status == Some(400)
+        && (lower.contains("prompt_cache_retention") || lower.contains("prompt_cache_options"))
+}
+
+/// Node's `anthropicNativeMessagesEnabled`.
+fn anthropic_native_from_env() -> bool {
+    std::env::var("ANTHROPIC_NATIVE_MESSAGES").map_or(true, |v| v != "0" && v != "false")
+}
+
+/// A request as it would be sent, without credentials (for diagnostics and
+/// the Node differential tests).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedRequest {
+    pub url: String,
+    /// Non-auth headers a provider adds (`anthropic-beta`, `x-grok-conv-id`).
+    pub headers: Vec<(String, String)>,
+    pub body: Value,
+}
 
 /// One model endpoint. Holds its API key, so it deliberately has no `Debug`.
 #[allow(missing_debug_implementations)]
@@ -32,6 +77,7 @@ pub struct Provider {
     http: reqwest::Client,
     request_timeout: Duration,
     idle_timeout: Duration,
+    settings: Settings,
 }
 
 impl Provider {
@@ -83,6 +129,46 @@ impl Provider {
             http,
             request_timeout: REQUEST_TIMEOUT,
             idle_timeout: IDLE_TIMEOUT,
+            settings: Settings {
+                ollama: OllamaOptions::default(),
+                anthropic_native: anthropic_native_from_env(),
+            },
+        })
+    }
+
+    /// Ollama's keep-alive and pinned context window (Node's `config.ollama`).
+    #[must_use]
+    pub fn with_ollama(mut self, options: OllamaOptions) -> Self {
+        self.settings.ollama = options;
+        self
+    }
+
+    /// Native Anthropic Messages (default, from `ANTHROPIC_NATIVE_MESSAGES`)
+    /// or the OpenAI-compatible fallback; applies to the `anthropic` provider.
+    #[must_use]
+    pub const fn with_anthropic_native(mut self, native: bool) -> Self {
+        self.settings.anthropic_native = native;
+        self
+    }
+
+    fn build(&self, req: &Request, stream: bool) -> Result<Built, ClassifiedError> {
+        body::build(&self.name, self.dialect, req, stream, &self.settings)
+    }
+
+    /// The URL, extra headers and JSON body `req` would be sent with.
+    ///
+    /// # Errors
+    /// The request cannot be built (an Ollama prompt over the pinned context window).
+    pub fn prepare(&self, req: &Request, stream: bool) -> Result<PreparedRequest, ClassifiedError> {
+        let built = self.build(req, stream)?;
+        Ok(PreparedRequest {
+            url: format!("{}{}", self.base_url, built.path),
+            headers: built
+                .headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+            body: built.body,
         })
     }
 
@@ -106,32 +192,36 @@ impl Provider {
 
     async fn send(
         &self,
-        req: &Request,
+        built: &Built,
         stream: bool,
     ) -> Result<reqwest::Response, ClassifiedError> {
-        let url = format!("{}{}", self.base_url, self.dialect.path());
-        let mut rb = self
-            .http
-            .post(url)
-            .json(&wire::body(self.dialect, &self.name, req, stream));
+        let url = format!("{}{}", self.base_url, built.path);
+        let mut rb = self.http.post(url).json(&built.body);
         if !stream {
             rb = rb.timeout(self.request_timeout);
         }
-        if let Some(key) = &self.api_key {
-            rb = match self.dialect {
+        let key = self.api_key.as_deref().or_else(|| {
+            // Node's Ollama `/v1` client authenticates with the placeholder key `ollama`.
+            (self.dialect == Dialect::Ollama && built.wire == Dialect::OpenAi).then_some("ollama")
+        });
+        if let Some(key) = key {
+            rb = match built.wire {
                 Dialect::Anthropic => rb.header("x-api-key", key),
                 Dialect::OpenAi | Dialect::Ollama => rb.bearer_auth(key),
             };
         }
-        if self.dialect == Dialect::Anthropic {
+        if built.wire == Dialect::Anthropic {
             rb = rb.header("anthropic-version", ANTHROPIC_VERSION);
+        }
+        for (name, value) in &built.headers {
+            rb = rb.header(*name, value);
         }
         let answer = async {
             let resp = rb.send().await.map_err(|e| transport(&e, &self.name))?;
             if resp.status().is_success() {
                 return Ok(resp);
             }
-            Err(self.http_error(resp).await)
+            Err(self.http_error(resp, built.wire).await)
         };
         if !stream {
             // reqwest's per-request timeout already covers headers and body.
@@ -158,7 +248,7 @@ impl Provider {
 
     /// A non-2xx answer, worded like the Node client of the dialect (the
     /// `OpenAI` SDK's `"{status} {error.message}"`, the raw body otherwise).
-    async fn http_error(&self, resp: reqwest::Response) -> ClassifiedError {
+    async fn http_error(&self, resp: reqwest::Response, wire: Dialect) -> ClassifiedError {
         let status = resp.status().as_u16();
         let retry_after_ms = resp
             .headers()
@@ -172,7 +262,7 @@ impl Provider {
             .and_then(|e| e["code"].as_str())
             .unwrap_or_default()
             .to_owned();
-        let message = match self.dialect {
+        let message = match wire {
             Dialect::OpenAi => match err.and_then(|e| e["message"].as_str()) {
                 Some(m) => format!("{status} {m}"),
                 None if text.is_empty() => format!("{status} status code (no body)"),
@@ -182,7 +272,7 @@ impl Provider {
                 let head: String = text.chars().take(ERROR_BODY_CHARS).collect();
                 if !head.is_empty() {
                     head
-                } else if self.dialect == Dialect::Anthropic {
+                } else if wire == Dialect::Anthropic {
                     format!("HTTP {status}")
                 } else {
                     "Ollama native API error".to_owned()
@@ -200,6 +290,38 @@ impl Provider {
         )
     }
 
+    /// Send a built request; an `openai` request whose model rejects an
+    /// extended cache lifetime is retried once without it (Node's
+    /// `createWithRetentionFallback`).
+    async fn send_built(
+        &self,
+        mut built: Built,
+        model: &str,
+        stream: bool,
+    ) -> Result<(Built, reqwest::Response), ClassifiedError> {
+        let retention = self.name == "openai" && has_retention(&built.body);
+        if retention
+            && NO_EXTENDED_RETENTION
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(model)
+        {
+            strip_retention(&mut built.body);
+        }
+        match self.send(&built, stream).await {
+            Err(e) if retention && has_retention(&built.body) && unsupported_retention(&e) => {
+                NO_EXTENDED_RETENTION
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(model.to_owned());
+                strip_retention(&mut built.body);
+                let resp = self.send(&built, stream).await?;
+                Ok((built, resp))
+            }
+            other => other.map(|resp| (built, resp)),
+        }
+    }
+
     /// One whole completion.
     ///
     /// # Errors
@@ -207,11 +329,13 @@ impl Provider {
     /// each classified.
     pub async fn complete(&self, req: &Request) -> Result<Completion, ClassifiedError> {
         let start = Instant::now();
-        let resp = self.send(req, false).await?;
+        let (built, resp) = self
+            .send_built(self.build(req, false)?, &req.model, false)
+            .await?;
         let text = resp.text().await.map_err(|e| transport(&e, &self.name))?;
         let data: Value = serde_json::from_str(&text)
             .map_err(|e| fail(format!("Provider returned invalid JSON: {e}"), &self.name))?;
-        wire::completion(self.dialect, &self.name, req, &data, elapsed_ms(start))
+        wire::completion(built.wire, &self.name, req, &data, elapsed_ms(start))
     }
 
     /// A streamed completion; read it with [`ChunkStream::next`] or [`collect`].
@@ -219,24 +343,64 @@ impl Provider {
     /// # Errors
     /// Transport failure or non-2xx answer before the first byte, classified.
     pub async fn stream(&self, req: &Request) -> Result<ChunkStream, ClassifiedError> {
-        let response = self.send(req, true).await?;
+        if self.dialect == Dialect::Ollama && body::ollama_native_requested(req) {
+            // Node answers a native-mode stream with one whole native call.
+            let c = self.complete(req).await?;
+            return Ok(ChunkStream::replay(&self.name, replay_chunks(c)));
+        }
+        let (built, response) = self
+            .send_built(self.build(req, true)?, &req.model, true)
+            .await?;
         Ok(ChunkStream {
             provider: self.name.clone(),
-            sse: self.dialect != Dialect::Ollama,
+            sse: built.wire != Dialect::Ollama,
             // Node's Anthropic parser joins `data:` lines without a separator; SSE (OpenAI SDK) with `\n`.
-            data_sep: if self.dialect == Dialect::Anthropic {
+            data_sep: if built.wire == Dialect::Anthropic {
                 ""
             } else {
                 "\n"
             },
-            decoder: Decoder::new(self.dialect),
-            response,
+            decoder: Decoder::new(built.wire, &self.name, req),
+            response: Some(response),
             idle: self.idle_timeout,
             buf: Vec::new(),
             pending: VecDeque::new(),
             ended: false,
         })
     }
+}
+
+/// The chunks Node's Ollama provider yields for a whole native answer.
+fn replay_chunks(c: Completion) -> Vec<StreamChunk> {
+    let mut out = Vec::new();
+    if !c.content.is_empty() {
+        out.push(StreamChunk {
+            content: Some(c.content),
+            ..StreamChunk::default()
+        });
+    }
+    for tc in c.tool_calls {
+        let arguments = tc
+            .arguments
+            .as_str()
+            .map_or_else(|| tc.arguments.to_string(), str::to_owned);
+        out.push(StreamChunk {
+            tool_call_delta: Some(ToolCallDelta {
+                id: tc.id,
+                name: Some(tc.name),
+                arguments: Some(arguments),
+            }),
+            ..StreamChunk::default()
+        });
+    }
+    out.push(StreamChunk {
+        finish_reason: Some(c.finish_reason),
+        usage: Some(c.usage),
+        model: Some(c.model),
+        request_id: c.request_id,
+        ..StreamChunk::default()
+    });
+    out
 }
 
 /// Follow redirects only within the origin of the request: the API key rides
@@ -311,7 +475,8 @@ pub struct ChunkStream {
     sse: bool,
     data_sep: &'static str,
     decoder: Decoder,
-    response: reqwest::Response,
+    /// `None` for a replayed stream (all chunks already pending).
+    response: Option<reqwest::Response>,
     idle: Duration,
     buf: Vec<u8>,
     pending: VecDeque<StreamChunk>,
@@ -319,6 +484,23 @@ pub struct ChunkStream {
 }
 
 impl ChunkStream {
+    /// A finished stream of `chunks` (Node yields these from a whole answer;
+    /// tests feed [`collect`] with it).
+    #[must_use]
+    pub fn replay(provider: &str, chunks: Vec<StreamChunk>) -> Self {
+        Self {
+            provider: provider.to_owned(),
+            sse: false,
+            data_sep: "",
+            decoder: Decoder::new(Dialect::Ollama, provider, &Request::default()),
+            response: None,
+            idle: IDLE_TIMEOUT,
+            buf: Vec::new(),
+            pending: chunks.into(),
+            ended: true,
+        }
+    }
+
     /// The next chunk; `None` once the stream ended. After an error the stream
     /// is over. A body that stops without its terminal marker simply ends, as
     /// in Node: what arrived is what the caller gets.
@@ -339,7 +521,11 @@ impl ChunkStream {
                 }
                 continue;
             }
-            match tokio::time::timeout(self.idle, self.response.chunk()).await {
+            let Some(response) = self.response.as_mut() else {
+                self.ended = true;
+                continue;
+            };
+            match tokio::time::timeout(self.idle, response.chunk()).await {
                 Ok(Ok(Some(bytes))) => self.buf.extend(bytes.iter().filter(|&&b| b != b'\r')),
                 Ok(Ok(None)) => {
                     let rest = String::from_utf8_lossy(&std::mem::take(&mut self.buf)).into_owned();
@@ -406,11 +592,16 @@ fn sse_data(event: &str, sep: &str) -> String {
 
 /// Drain a stream into the [`Completion`] `complete` would return (Node's
 /// `collectStream`): text concatenated, tool calls assembled from fragments
-/// and their arguments parsed, last usage/model/finish reason kept.
-/// `on_delta` sees each text fragment as it arrives.
+/// and their arguments parsed, last usage/model/finish reason kept, reasoning
+/// concatenated,
+/// `provider_raw` shallow-merged. Then, like Node: a JSON thinking leak is
+/// stripped (unless JSON mode was asked for), and with no tool calls a
+/// `DeepSeek` template leak in the text is recovered as calls or fails
+/// `TOOL_CALL_INVALID`. `on_delta` sees each text fragment as it arrives.
 ///
 /// # Errors
-/// The stream failed, or an assembled tool call's arguments are not JSON.
+/// The stream failed, an assembled tool call's arguments are not JSON, or an
+/// unrecoverable template leak.
 pub async fn collect(
     stream: &mut ChunkStream,
     req: &Request,
@@ -422,6 +613,8 @@ pub async fn collect(
     let mut usage = Usage::default();
     let mut model = req.model.clone();
     let mut request_id = None;
+    let mut reasoning_content = None;
+    let mut provider_raw: Option<Map<String, Value>> = None;
     // (key, name, arguments) in first-seen order. Fragments without an id go to
     // a new call when they carry a name, else to the most recent call.
     let mut calls: Vec<(String, String, String)> = Vec::new();
@@ -434,7 +627,7 @@ pub async fn collect(
         }
         if let Some(d) = chunk.tool_call_delta {
             let key = if d.id.is_empty() {
-                match (&d.name, &last_key) {
+                match (d.name.as_deref().filter(|n| !n.is_empty()), &last_key) {
                     (None, Some(last)) => last.clone(),
                     _ => format!("call_{}", calls.len()),
                 }
@@ -462,33 +655,76 @@ pub async fn collect(
         if let Some(m) = chunk.model.filter(|m| !m.is_empty()) {
             model = m;
         }
-        if let Some(id) = chunk.request_id {
+        if let Some(id) = chunk.request_id.filter(|id| !id.is_empty()) {
             request_id = Some(id);
         }
-        if let Some(reason) = chunk.finish_reason {
+        if let Some(reason) = chunk.finish_reason.filter(|r| !r.is_empty()) {
             finish_reason = Some(reason);
         }
+        // Node keeps only the last reasoning chunk, which truncates Ollama's
+        // per-delta thinking to its final piece (known issue 14). Concatenated
+        // here; the providers that report reasoning once send one chunk.
+        if let Some(r) = chunk.reasoning_content.filter(|r| !r.is_empty()) {
+            reasoning_content
+                .get_or_insert_with(String::new)
+                .push_str(&r);
+        }
+        if let Some(raw) = chunk.provider_raw {
+            provider_raw.get_or_insert_with(Map::new).extend(raw);
+        }
     }
-    let tool_calls = calls
-        .into_iter()
-        .map(|(id, name, args)| {
-            let arguments = parse_tool_call_arguments(&args, &name, &stream.provider)?;
-            Ok(ToolCall {
-                id,
-                name,
-                arguments,
-            })
-        })
-        .collect::<Result<_, ClassifiedError>>()?;
-    Ok(Completion {
+    if req.response_type() != Some("json_object") {
+        content = strip_json_thinking_leak(&content);
+    }
+    let result = Completion {
         content,
-        tool_calls,
+        tool_calls: Vec::new(),
         finish_reason: finish_reason.unwrap_or_else(|| "stop".into()),
         usage,
         model,
         request_id,
         latency_ms: elapsed_ms(start),
-    })
+        reasoning_content,
+        provider_raw,
+    };
+    finish_collected(result, calls, &stream.provider)
+}
+
+/// The end of Node's `collectStream`: parse assembled calls, or recover a
+/// `DeepSeek` template leak from the text when there are none.
+fn finish_collected(
+    mut result: Completion,
+    calls: Vec<(String, String, String)>,
+    provider: &str,
+) -> Result<Completion, ClassifiedError> {
+    if !calls.is_empty() {
+        result.tool_calls = calls
+            .into_iter()
+            .map(|(id, name, args)| {
+                let arguments = parse_tool_call_arguments(&args, &name, provider)?;
+                Ok(ToolCall {
+                    id,
+                    name,
+                    arguments,
+                })
+            })
+            .collect::<Result<_, ClassifiedError>>()?;
+        return Ok(result);
+    }
+    if is_deepseek_template_leak(&result.content) {
+        let recovered = parse_dsml_tool_calls(&result.content);
+        if recovered.is_empty() {
+            return Err(ClassifiedError::new(
+                FailoverReason::ToolCallInvalid,
+                RecoveryAction::RetryNow,
+                "DeepSeek chat-template leak in streamed content, unrecoverable",
+            )
+            .with_provider(provider));
+        }
+        result.tool_calls = recovered;
+        result.content = String::new();
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

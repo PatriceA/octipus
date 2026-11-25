@@ -9,8 +9,8 @@ use std::path::Path;
 use std::process::Stdio;
 
 use octipus_models::{
-    ClassifiedError, Completion, Dialect, FailoverReason as F, Message, Provider, Request,
-    ToolCall, ToolSpec, collect,
+    ClassifiedError, Completion, Dialect, FailoverReason as F, Message, OllamaOptions, Provider,
+    Request, ToolCall, ToolSpec, collect,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -109,6 +109,7 @@ fn tools() -> Vec<ToolSpec> {
             name: (*name).into(),
             description: format!("{name} tool"),
             parameters: json!({ "type": "object", "properties": {} }),
+            strict: false,
         })
         .collect()
 }
@@ -164,7 +165,7 @@ fn assert_id(p: &Provider, call: &ToolCall) {
 }
 
 /// HTTP errors, classified the same way whole or streamed.
-async fn assert_errors(p: &Provider, stream: bool) {
+async fn assert_errors(p: &Provider, wire: Dialect, stream: bool) {
     let ctx = format!("{} stream={stream}", p.name());
     for (status, error, reason) in ERRORS {
         let err = run(
@@ -180,7 +181,7 @@ async fn assert_errors(p: &Provider, stream: bool) {
             "{ctx}: {err:?}"
         );
         assert_eq!(err.provider_hint.as_deref(), Some(p.name()));
-        let expected = match p.dialect() {
+        let expected = match wire {
             Dialect::OpenAi => format!("{status} {error}"),
             Dialect::Anthropic | Dialect::Ollama => {
                 format!(r#"{{"error":{{"type":"scripted_error","message":"{error}"}}}}"#)
@@ -191,13 +192,30 @@ async fn assert_errors(p: &Provider, stream: bool) {
 }
 
 async fn matrix(name: &str, dialect: Dialect) {
+    matrix_on(name, dialect, dialect).await;
+}
+
+fn provider_on(name: &str, dialect: Dialect, wire: Dialect, base: String) -> Provider {
+    let p = Provider::new(name, dialect, base, Some("test-key".into())).unwrap();
+    if dialect == Dialect::Ollama && wire == Dialect::Ollama {
+        return p.with_ollama(OllamaOptions {
+            context_length: Some(1_000_000),
+            ..OllamaOptions::default()
+        });
+    }
+    p
+}
+
+/// `wire` is the dialect actually spoken: Ollama answers on `/v1` (`OpenAI`)
+/// unless a pinned context window sends it to native `/api/chat`.
+async fn matrix_on(name: &str, dialect: Dialect, wire: Dialect) {
     let fake = Fake::start().await;
     let base = match dialect {
         Dialect::Ollama => fake.url.clone(),
         Dialect::OpenAi | Dialect::Anthropic => format!("{}/v1", fake.url),
     };
-    let p = Provider::new(name, dialect, base, Some("test-key".into())).unwrap();
-    let tool_finish = if dialect == Dialect::Ollama {
+    let p = provider_on(name, dialect, wire, base);
+    let tool_finish = if wire == Dialect::Ollama {
         "stop"
     } else {
         "tool_calls"
@@ -281,15 +299,15 @@ async fn matrix(name: &str, dialect: Dialect) {
             "{ctx}"
         );
 
-        assert_errors(&p, stream).await;
+        assert_errors(&p, wire, stream).await;
     }
     // Fake call ids derive from content: whole and streamed calls agree (Ollama sends none; ids are ours).
-    if dialect != Dialect::Ollama {
+    if wire != Dialect::Ollama {
         assert_eq!(ids[0], ids[1], "{name}");
     }
 
     let report = fake.finish().await;
-    let api = match dialect {
+    let api = match wire {
         Dialect::OpenAi => "openai",
         Dialect::Anthropic => "anthropic",
         Dialect::Ollama => "ollama",
@@ -332,5 +350,10 @@ async fn anthropic() {
 
 #[tokio::test]
 async fn ollama() {
-    matrix("ollama", Dialect::Ollama).await;
+    matrix_on("ollama", Dialect::Ollama, Dialect::OpenAi).await;
+}
+
+#[tokio::test]
+async fn ollama_native_with_pinned_context() {
+    matrix_on("ollama", Dialect::Ollama, Dialect::Ollama).await;
 }

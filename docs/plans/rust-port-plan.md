@@ -2203,3 +2203,141 @@ in `conformance/`, `npm test`, `lint`, `typecheck` and `coverage` exit 0.
 Deviation: Node's fetch-based clients follow cross-origin redirects; the Rust
 client deliberately does not. Proxy table unchanged. Fidelity gaps remain
 under `2c-1b`.
+
+## Item 2c-1b handoff: octipus-models request/response fidelity — 2026-11-25
+
+Scope: `rust/crates/octipus-models` only. No route group moved native, so the
+proxy table is unchanged: health/metrics and notifications are native, and
+every other backend group is proxied. src/, mcp-server/ and web/ are unchanged.
+
+Ported from the Node providers:
+
+- **History repair (`transform.rs`).** `transformMessagesForProvider`: tool-call
+  ids normalised (a hash for long ids or ids that are all invalid
+  characters), `<think>`/`<thinking>`/`<reasoning>` blocks stripped from
+  assistant text, and pairing enforced both ways (orphan results dropped,
+  placeholder results added). Gemini uses `sanitizeGeminiHistory` instead.
+- **Request bodies (`body.rs`).** One builder per Node provider class:
+  `openai`, `deepseek`, `mistral`, `grok`, `moonshot`, `zai`, `meta`,
+  `openrouter`, `gemini`, `ollama` (`/v1` and native `/api/chat`), and
+  `anthropic` (native Messages, plus the OpenAI-compatible fallback under
+  `ANTHROPIC_NATIVE_MESSAGES=0`). Any other name on the Anthropic dialect is
+  built as `custom-anthropic`. The builders cover:
+  - Media parts: OpenAI `image_url` and `input_audio`, Anthropic image
+    blocks, Ollama `images`.
+  - Per-provider quirks:
+    - `DeepSeek`: forced tool choice coerced to `auto` on reasoning models,
+      and `reasoning_content` echoed back (`" "` when empty).
+    - Mistral: 9-character tool ids, Magistral reasoning echo, and the
+      `prompt_cache_key` affinity key.
+    - Grok: the `x-grok-conv-id` header.
+    - Moonshot, ZAI and Meta: reasoning echo.
+    - `OpenRouter`: Claude rules, the `user` affinity key, provider routing
+      with the sticky pin and `require_parameters`, reasoning echo per model,
+      and OpenAI-shape `cache_control`.
+    - Gemini: schema sanitising and verbatim replay of signed tool calls.
+    - `OpenAI`: o-series and gpt-5 token and temperature rules.
+  - JSON mode per dialect. Several Node classes omit `response_format` when
+    streaming, and so does Rust. Ollama native uses `format: "json"`.
+    Anthropic uses `output_config` for a JSON Schema, or a system
+    instruction for JSON-object mode.
+  - Prompt-cache markers (`prompt_cache.rs`): the volatile split, the install
+    tier `sharedEnd` as a UTF-16 offset, TTLs per policy and pacing, history
+    and tool breakpoints, tool search with `defer_loading`, the replayed
+    thinking binding with its beta header, and the OpenAI retention fallback.
+    The fallback retries once without `prompt_cache_retention` or
+    `prompt_cache_options` after a 400 and remembers the model.
+  - Ollama routing. `/v1` is the default, with `keep_alive` and the
+    placeholder key `ollama`. Native `/api/chat` is used for `think: false`,
+    JSON mode, or a pinned `context_length`. Native requests carry `num_ctx`,
+    and a prompt that does not fit is refused before sending. A native-mode
+    stream is answered by one whole call, replayed as chunks.
+- **Responses and streams (`wire.rs`).** Reasoning is surfaced as follows:
+  - `DeepSeek` and Mistral: `reasoning_content`.
+  - Moonshot, ZAI and Meta: streamed reasoning arrives with the finish chunk.
+  - Ollama: `/v1` `reasoning`, and native `thinking` when streaming. Node's
+    whole native path drops thinking, and so does Rust.
+  - Anthropic: thinking and signature blocks are kept in
+    `providerRaw.anthropicContent`, both whole and streamed.
+  - `OpenRouter`: `reasoning_details` are merged per index or id and kept
+    with `reasoning` in `providerRaw`. The upstream provider is pinned.
+  - Gemini: the `thought_signature` tool calls go into `providerRaw`.
+
+  `DeepSeek` template leaks are recovered in `complete` and at the stream
+  finish. Provider-specific "no choices" messages are kept.
+- **Collect (`client.rs`).** `stripJsonThinkingLeak` is skipped in JSON-object
+  mode. `DeepSeek` template-leak recovery runs when the stream made no calls;
+  when nothing can be recovered the result is `TOOL_CALL_INVALID`.
+  `provider_raw` is shallow-merged. `leak.rs` ports `stripJsonThinkingLeak`
+  and `deepseek-template-recovery.ts`.
+- **Other ports.** `thinking.rs` ports `adjustMaxTokensForThinking` and
+  `supportsThinking`. `prompt_cache.rs` also ports `CacheKeyPartitioner`,
+  `promptCacheKey` and `cacheAffinityKey`.
+- **Serialisation.** `serde_json` now has `preserve_order`, so tool-call
+  `arguments` strings and cached prefixes serialise in Node's key order.
+  Integral sampling numbers serialise as `1`, not `1.0`.
+
+Evidence:
+
+- `tests/node_parity.rs` together with `tests/provider-peer.ts` and the shared
+  `tests/fixtures/provider-parity.json`.
+  - 29 body cases. Each runs whole and streamed, so 58 requests. The cases
+    cover every provider above, including the Anthropic compat fallback,
+    custom Anthropic with Claude and non-Claude models, Ollama in its four
+    routes, cache policies and pacing, deferred tools, replayed thinking,
+    media, and orphan or missing tool results.
+  - Each request's URL, provider headers and body are compared with the
+    request Node sends for the same `CompletionOptions`, with `fetch`
+    stubbed in Node. The JSON comparison is key-order-insensitive; strings
+    are compared exactly.
+  - 21 response cases cover whole and streamed replies, reasoning,
+    `providerRaw`, leak recovery and errors.
+  - 16 collect cases replay Node's own `stripJsonThinkingLeak` and
+    `parseDsmlToolCalls` test vectors through `collectStream`, plus the
+    reasoning and `providerRaw` merges and id-less fragments.
+  - Result: all 66 cases match Node, except three declared deviations (below).
+- `openai_retention_is_dropped_after_a_400`: one retry without the field, and
+  the field is not sent again.
+- Unit tests port Node's vectors for leaks, the tool-choice guard, thinking
+  budgets and the prompt-cache key partitioner.
+- `fake_provider.rs` runs the Ollama matrix on both routes (`/v1` and native).
+  The `stream_edges.rs` native-Ollama cases now pin a context window.
+
+Verified (rust/): `cargo fmt --check`, `cargo clippy --all-targets
+--all-features -- -D warnings`, `cargo test` and `cargo deny check` all exit 0.
+In conformance/, `npm test`, `npm run lint`, `npm run typecheck` and
+`npm run coverage` exit 0. Coverage is unchanged: HTTP 112/796, WS client
+4/26, WS server 6/24, MCP 88/88.
+
+Deliberate deviations. Known issues 13 and 14 are fixed in Rust and declared
+as `rustDeviation` in the fixture; the test also asserts that Node still
+differs:
+
+- 13: a zero-argument Claude tool call streams an empty input. Node throws
+  `SyntaxError` on it; Rust parses it as `{}`.
+- 14: Node's `collectStream` keeps only the last reasoning chunk; Rust
+  concatenates the chunks.
+
+Open deviations, recorded but not fixed:
+
+- Error wording differs from Node in these cases (classification is the same,
+  because it is driven by status):
+  - Gemini whole: Node keeps `error.message` without the status prefix.
+  - custom-anthropic: Node's `extractErrorMessage`.
+  - `OpenRouter` 429 and 402: Node rewords them as "OpenRouter rate limit
+    (upstream: …)" and "credit exhausted".
+  - Rust keeps the 2c-1 wording in these cases.
+- Not ported in this item:
+  - `applyProviderSettings`, the registry-side settings: reasoning effort,
+    Anthropic thinking budgets, Gemini `cachedContent`, `strictSchema`, and
+    the call site for `prompt_cache_key`. These belong with the registry
+    (2c-2). `adjust_max_tokens_for_thinking` and `prompt_cache_key` are
+    ported, but nothing calls them yet.
+  - Custom-provider row config: `auth` header or query, `pathOverride` and
+    `extraHeaders`. The Rust custom Anthropic provider uses `base + /messages`
+    and `x-api-key`.
+  - The `litellm`, `custom-openai` and `custom-gemini` providers.
+  - The per-request `options.endpoint` override.
+  - Log-only paths: `detectTruncation` and `reportInputTransformations`.
+  - `stripSignedReasoning`, which belongs to the agent loop.
+  - 429 retry and SDK `maxRetries`, which belong to 2c-2.

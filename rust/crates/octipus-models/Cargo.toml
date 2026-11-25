@@ -9,8 +9,12 @@ publish.workspace = true
 
 [dependencies]
 octipus-core.workspace = true
+regex = "1"
 reqwest = { workspace = true, features = ["json"] }
-serde_json.workspace = true
+# Node keeps object keys in insertion order; tool-call `arguments` strings and
+# cached prompt prefixes must serialise byte-for-byte the same.
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
