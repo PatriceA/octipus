@@ -91,6 +91,102 @@ async fn streamed(url: &str, dialect: Dialect) -> Result<Completion, ClassifiedE
 const SSE: &str = "content-type: text/event-stream\r\n";
 const NDJSON: &str = "content-type: application/x-ndjson\r\n";
 
+/// Informational local throughput sample; correctness is deterministic and
+/// timing has no pass/fail threshold. Run explicitly with --ignored --nocapture.
+#[tokio::test]
+#[ignore = "informational stream collection benchmark"]
+async fn benchmark_collect_coalesced_frames() {
+    let frame = "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n";
+    let payload = format!("{}data: [DONE]\n\n", frame.repeat(1024));
+    let (url, _) = serve(200, SSE, vec![payload.into_bytes()]).await;
+    let start = std::time::Instant::now();
+    let c = streamed(&url, Dialect::OpenAi).await.unwrap();
+    assert_eq!(c.content, "x".repeat(1024));
+    assert!(c.tool_calls.is_empty());
+    println!("collect 1024 coalesced SSE frames: {:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn openai_interleaved_tool_indices_keep_arguments_and_usage_separate() {
+    let frames = [
+        json!({"choices":[{"delta":{"tool_calls":[
+            {"index":3,"id":"a","function":{"name":"first","arguments":"{\"x\":"}},
+            {"index":8,"id":"b","function":{"name":"second","arguments":"{\"y\":"}}
+        ]}}]}),
+        json!({"choices":[{"delta":{"tool_calls":[
+            {"index":8,"function":{"arguments":"2}"}},
+            {"index":3,"function":{"arguments":"1}"}}
+        ]},"finish_reason":"tool_calls"}]}),
+        json!({"id":"request-1","model":"actual-model","choices":[],
+            "usage":{"prompt_tokens":0,"completion_tokens":0}}),
+    ];
+    let strings: Vec<_> = frames.iter().map(Value::to_string).collect();
+    let refs: Vec<_> = strings.iter().map(String::as_str).collect();
+    let (url, _) = serve(200, SSE, sse(&refs)).await;
+    let c = streamed(&url, Dialect::OpenAi).await.unwrap();
+    let calls: Vec<_> = c
+        .tool_calls
+        .iter()
+        .map(|t| (t.id.as_str(), t.name.as_str(), t.arguments.clone()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("a", "first", json!({"x":1})),
+            ("b", "second", json!({"y":2}))
+        ]
+    );
+    assert_eq!(c.finish_reason, "tool_calls");
+    assert_eq!(
+        (c.model.as_str(), c.request_id.as_deref()),
+        ("actual-model", Some("request-1"))
+    );
+    assert!(c.usage.available);
+    assert_eq!(c.usage.total_tokens, 0);
+}
+
+#[tokio::test]
+async fn openai_multiline_data_and_comments_preserve_text() {
+    let (url, _) = serve(200, SSE, vec![
+        b": heartbeat\r\nevent: message\r\ndata: {\"choices\":\r\ndata: [{\"delta\":{\"content\":\"ok\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n".to_vec(),
+    ]).await;
+    let c = streamed(&url, Dialect::OpenAi).await.unwrap();
+    assert_eq!(c.content, "ok");
+    assert!(!c.usage.available);
+}
+
+#[tokio::test]
+async fn invalid_whole_response_is_classified_for_every_dialect() {
+    for dialect in [Dialect::OpenAi, Dialect::Anthropic, Dialect::Ollama] {
+        let (url, _) = serve(
+            200,
+            "content-type: application/json\r\n",
+            vec![b"{broken".to_vec()],
+        )
+        .await;
+        let e = provider(&url, dialect).complete(&req()).await.unwrap_err();
+        assert_eq!((e.reason, e.recovery), (F::InvalidResponse, R::RetryNow));
+        assert_eq!(e.provider_hint.as_deref(), Some("p"));
+        assert!(e.message.starts_with("Provider returned invalid JSON:"));
+    }
+}
+
+#[tokio::test]
+async fn native_error_body_truncates_unicode_at_character_boundary() {
+    let text = "é".repeat(501);
+    for dialect in [Dialect::Anthropic, Dialect::Ollama] {
+        let (url, _) = serve(
+            503,
+            "content-type: text/plain\r\n",
+            vec![text.as_bytes().to_vec()],
+        )
+        .await;
+        let e = provider(&url, dialect).complete(&req()).await.unwrap_err();
+        assert_eq!((e.reason, e.status), (F::ProviderDown, Some(503)));
+        assert_eq!(e.message, "é".repeat(500));
+    }
+}
+
 #[tokio::test]
 async fn openai_stream_cut_mid_arguments_is_repaired() {
     let (url, _) = serve(200, SSE, sse(&[

@@ -318,6 +318,14 @@ async fn deepseek_openai_compatible() {
 }
 
 #[tokio::test]
+async fn remaining_openai_compatible_presets() {
+    for name in ["mistral", "grok", "openrouter", "moonshot", "zai", "meta"] {
+        assert_eq!(Provider::preset(name).unwrap().0, Dialect::OpenAi);
+        matrix(name, Dialect::OpenAi).await;
+    }
+}
+
+#[tokio::test]
 async fn anthropic() {
     matrix("anthropic", Dialect::Anthropic).await;
 }

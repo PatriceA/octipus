@@ -2116,3 +2116,60 @@ Open deviations, recorded but not fixed in this item:
   Retry and failover belong to the registry and circuit breaker (item 2c-2).
 - API keys are passed in by the caller. Env and vault key resolution
   belongs to the registry (item 2c-2).
+
+## Item 2c-1 QA handoff — 2026-11-25
+
+Tested implementation `bf283429` on `rust-port`. Added seven regression tests
+and one opt-in benchmark; no production behavior changed:
+
+- `octipus-models/src/usage.rs`: zero versus absent/invalid usage, null alias
+  fallback, cache subset lower bounds, reasoning counters and negative cost.
+- `octipus-models/tests/stream_edges.rs`: interleaved sparse tool indices,
+  trailing usage-only events with zero counts, multiline SSE with comments,
+  invalid whole-response JSON in all three dialects, and the 500-character
+  Unicode error-body boundary. Local sockets use ephemeral ports.
+- `octipus-models/tests/fake_provider.rs`: extend the complete/stream matrix
+  to Mistral, Grok, OpenRouter, Moonshot, ZAI and Meta. Together with the
+  original cases, 11 provider presets exercise text, calls, tool round trips,
+  parallel calls, system text plus a call and eight HTTP error statuses.
+  Each provider asserts all 26 requests matched its isolated fake script.
+
+Verification commands and actual exits (all 0):
+
+| cwd | Command | Evidence |
+| --- | --- | --- |
+| `rust/` | `cargo test` before test additions | 302 passed, 0 failed, 2 ignored |
+| `rust/` | `cargo test -p octipus-core --test classification` | 3 passed, including 52-row Node differential mapping |
+| `rust/` | `cargo test -p octipus-models` before additions | 25 passed, 0 failed |
+| `rust/` | `cargo test -p octipus-models` after additions | 32 passed, 0 failed, 1 ignored |
+| `rust/` | `cargo fmt --check` | No output |
+| `rust/` | `cargo clippy --all-targets --all-features -- -D warnings` | Finished dev profile |
+| `rust/` | `cargo test` after additions | 309 passed, 0 failed, 3 ignored |
+| `rust/` | `cargo deny check` | advisories ok, bans ok, licenses ok, sources ok |
+| `rust/` | `cargo test -p octipus-models --test stream_edges benchmark_collect_coalesced_frames -- --ignored --nocapture` | 1 passed; 1024 frames in 17.592623 ms |
+| `conformance/` | `npm test` | 160 passed plus 14 security peer tests, 0 failed |
+| `conformance/` | `npm run lint` | Checked 39 files; no fixes |
+| `conformance/` | `npm run typecheck` | No diagnostics |
+| `conformance/` | `npm run coverage` | HTTP 112/796, WS client 4/26, WS server 6/24, MCP 88/88; native notifications gate passes |
+| repo root | `git diff --exit-code 9bbccc50 -- src mcp-server web` | Empty output |
+| repo root | `git diff --check` | Empty output |
+| repo root | `docker ps -a --filter label=octipus-rust-test=1 --format "{{.ID}} {{.Names}}"` | Empty output after full suite |
+
+Full workspace tests ran through the host background runner so the earlier
+60-second foreground timeout did not truncate them. Exit markers and complete
+logs are local ignored files `rust/target/qa-2c1-{baseline,final}.{exit,log}`.
+The benchmark is observational, includes local HTTP transport, has no timing
+assertion and makes no Node-relative performance claim. Three ignored tests
+are manual benchmarks; the new model benchmark was run explicitly above.
+Rust line/branch coverage was not measured. The conformance coverage report
+is contract coverage, not Rust code coverage. npm emitted its existing warning:
+`Unknown env config "store-dir"`.
+
+No new failing behavior found. Existing fidelity gaps in the implementation
+handoff remain open under item `2c-1b` (`eb0f0891`); registry/key/retry work
+remains `2c-2`. These tests do not establish full Node provider parity.
+No differential recording/compare or full-stack web run was performed in this
+provider-only QA item. Proxy table unchanged: health/metrics and notifications
+are native; other backend groups remain proxied. No reference directories,
+store checkouts, upstream branches or PRs changed. Test containers were removed
+by their harnesses; no arena containers were touched.

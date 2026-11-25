@@ -152,6 +152,41 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn zero_usage_is_available_but_missing_or_invalid_counts_are_not() {
+        for raw in [
+            json!({}),
+            json!({"prompt_tokens": -1}),
+            json!({"total_tokens": "5"}),
+        ] {
+            let u = normalize(Some(&raw));
+            assert!(!u.available, "{raw}");
+            assert_eq!((u.input_tokens, u.output_tokens, u.total_tokens), (0, 0, 0));
+        }
+        let zero = normalize(Some(&json!({"prompt_tokens": 0, "completion_tokens": 0})));
+        assert!(zero.available);
+        assert_eq!(zero.total_tokens, 0);
+        assert!(!ollama(&json!({"prompt_eval_count": 0})).available);
+        assert!(ollama(&json!({"prompt_eval_count": 0, "eval_count": 0})).available);
+    }
+
+    #[test]
+    fn cache_subsets_bound_input_and_null_fields_use_alternate_names() {
+        let u = normalize(Some(&json!({
+            "prompt_tokens": null, "input_tokens": 2,
+            "completion_tokens": null, "output_tokens": 3,
+            "input_tokens_details": {"cached_tokens": 7, "cache_write_tokens": 4},
+            "output_tokens_details": {"reasoning_tokens": 2}, "cost": -1
+        })));
+        assert_eq!(
+            (u.input_tokens, u.output_tokens, u.total_tokens),
+            (11, 3, 14)
+        );
+        assert_eq!((u.cache_read_tokens, u.cache_creation_tokens), (Some(7), 4));
+        assert_eq!(u.reasoning_tokens, 2);
+        assert_eq!(u.reported_cost, None);
+    }
+
+    #[test]
     fn folds_cache_counters_by_field_convention() {
         // OpenAI: cached tokens are already part of prompt_tokens.
         let u = normalize(Some(
