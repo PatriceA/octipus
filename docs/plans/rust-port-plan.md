@@ -3444,3 +3444,101 @@ Cleanup checks through registered shell (no dedicated Docker listing tool was
 exposed): `docker ps -a --filter label=octipus-conformance=1 --format
 "{{.Names}}"` and `docker ps -a --filter name=octipus-rust --format
 "{{.Names}}"`, both exit 0 with empty output. No push or GitHub action.
+
+## Item #35 handoff: 2-g4 tasks + recurring-tasks native — 2026-11-26
+
+### Completed scope
+
+- Scenario `tasks-native` (conformance/src/tasks-scenario.ts, commit
+  62341331) covers all 27 contract operations of the two groups (tasks 21/21,
+  recurring-tasks 6/6): anonymous refusals, every route schema, the personal
+  task flows, list pages and filters, one task and its comments under the
+  workspace rule and the admin's by-id reach, lists, my work across a space,
+  my day, quick-add parse, role agents (turned off only: turning one on starts
+  the heartbeat), the space scope through the seeded conf-team space, the
+  non-admin conformance_bob, and recurring tasks with each cron form
+  (fixed, `*/N` minutes, `*/N` hours, hourly, interval fallback, minute
+  overflow), a refused notify target, updates, pause/resume, executions with
+  paging and deletes. Baseline changed additively (index.json,
+  35-tasks-native.json; 00-34 byte-identical).
+- Consistency-audit verdict honoured (rust-port-consistency.md §4): task
+  reads and recurring-tasks CRUD only. Every task write stays with Node
+  (`tasks.changed`, notification push and task wakeups go through Node's
+  in-process gateway; MOVE-WITH-3j/3k). Rust writes no task row, so the §2.1
+  obligations (notification rows, `markRoleHeartbeatDue`, NOTIFY
+  `octipus_task_wakeups`) do not arise yet; Node's own writes still NOTIFY
+  its listeners unchanged.
+- Native in octipus-api: `routes/tasks.rs` (GET /api/tasks, /api/tasks/lists,
+  /api/tasks/{id}, /api/tasks/{id}/comments, /api/me/work) and
+  `routes/recurring_tasks.rs` (all six recurring-task operations, with a port
+  of `getNextCronDate` checked against Node's output for 19 expressions).
+  The hook cache in Node's HookManager is not refreshed by a Rust write; it
+  only serves event fan-out (`trigger()`), and schedule hooks are fired by the
+  cron loop from fresh rows with `claimedRow`, so a stale cache entry cannot
+  run or skip a recurring task.
+- Tests: unit tests in both route modules; Postgres scenario
+  `tasks_reads_and_recurring_tasks_native_writes_stay_with_node` in
+  tests/pipeline_pg.rs (native ownership, withState/lease/linkedNotes shape,
+  ICU list order, isolation, hand-over boundaries, server-owned trigger keys
+  kept on PATCH, negative limit/offset behaviour).
+
+### Verification
+
+| Command (cwd) | Exit | Evidence |
+|---|---:|---|
+| `npm run baseline` (conformance) | 0 | only index.json and 35-tasks-native.json changed; failing list = the documented Node assertions |
+| `npm run compare` (conformance, twice) | 0, 0 | "No differences from the baseline" |
+| `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0, 0 | "No differences from the baseline"; native 200 = 320 |
+| `npm run coverage` (with the new registry) | 0 | tasks 21/21, recurring-tasks 6/6; native groups notes, notifications, persona, recurring-tasks, settings, tasks |
+| `npm test` / `npm run lint` / `npm run typecheck` (conformance) | 0 / 0 / 0 | 180 + 14 passed, 0 failed |
+| `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` (rust) | 0 / 0 | clean |
+| `cargo test` (rust) | 0 | 426 passed, 0 failed |
+| `cargo deny check` (rust) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+
+Contract coverage: HTTP 178/796 (was 156), WS client-to-server 4/26,
+server-to-client 6/24, MCP 88/88. No test container left
+(`docker ps -a --filter label=octipus-rust-test=1` and
+`label=octipus-conformance=1` empty); no arena container touched; no push,
+no GitHub action.
+
+### Proxy table delta
+
+| Route | Before | After |
+|---|---|---|
+| GET /api/tasks (personal scope; not `view`, `due=today`, non-empty `tz`, repeated keys) | proxied | native |
+| GET /api/tasks/lists, /api/tasks/{id}, /api/tasks/{id}/comments (personal scope) | proxied | native |
+| GET /api/me/work | proxied | native |
+| GET, POST, GET {id}, PATCH {id}, DELETE {id}, GET {id}/executions of /api/recurring-tasks | proxied | native |
+| Every task write; GET /api/tasks/my-day, /role-agents; POST /api/tasks/parse; task requests in a space | proxied | proxied (unchanged) |
+
+### Deviations (open)
+
+- Kept with Node besides the writes: `/tasks/my-day` and `?view=next`
+  (ranking, src/core/tasks/my-day.ts and next.ts), `?due=today`, any
+  non-empty `?tz=` (it remembers the device zone, a settings write),
+  `/tasks/parse` (quick-add parser) and `/tasks/role-agents` (role registry,
+  item 3a). Follow-up plan item added.
+- POST /recurring-tasks stays with Node when `actionConfig` is absent or null
+  or names `toolId`, `notifyChannels`, `channelType` or `channelId`
+  (`notifyTargetsError` reads module switches and linked chats), or when the
+  cron's next run is an invalid date in Node (500 there); PATCH with a cron
+  change stays with Node when the hook has `scheduledAt` or the next run is
+  invalid.
+- List and group names are ordered by Postgres ICU root collation
+  (`und-x-icu`) for `localeCompare`; strings equal under ICU but different in
+  bytes are ordered by bytes in Rust and kept in insertion order by Node.
+  Needs an ICU-enabled Postgres (same as the notes tag order).
+- `getNextCronDate` uses the local offset at "now" for the whole computation;
+  across a DST change Node re-reads the offset per setter (an hour apart at
+  most; equal under TZ=UTC as in conformance).
+- Linked notes with equal millisecond link times are ordered physically;
+  Node keeps its unordered read's order.
+- A recurring task's trigger config that is not a JSON object is read as `{}`
+  on PATCH (Node spreads a string's characters); only other code could store
+  one.
+- Recorded Node bug, not fixed (src/ frozen): GET /api/tasks?due=today always
+  answers 500 — tasks.ts passes a `Date` into a raw `sql` fragment
+  (scoped.ts `listFilters` `dueBefore`) and postgres-js sends
+  `Date.toString()`. The baseline records the 500; the request stays with
+  Node. Upstream patch tracked as a plan item (decision needed before any
+  outward action).

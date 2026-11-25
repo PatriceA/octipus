@@ -214,6 +214,8 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let settings = Some("settings");
     let persona = Some("persona");
     let notes = Some("notes");
+    let tasks = Some("tasks");
+    let recurring = Some("recurring-tasks");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -337,6 +339,47 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("PATCH", "/api/notes/{id}/pin", notes),
             patch(routes::notes::pin),
+        ),
+        (route("GET", "/api/tasks", tasks), get(routes::tasks::list)),
+        (
+            route("GET", "/api/tasks/lists", tasks),
+            get(routes::tasks::lists),
+        ),
+        (
+            route("GET", "/api/tasks/{id}", tasks),
+            get(routes::tasks::one),
+        ),
+        (
+            route("GET", "/api/tasks/{id}/comments", tasks),
+            get(routes::tasks::comments),
+        ),
+        (
+            route("GET", "/api/me/work", tasks),
+            get(routes::tasks::my_work),
+        ),
+        (
+            route("GET", "/api/recurring-tasks", recurring),
+            get(routes::recurring_tasks::list),
+        ),
+        (
+            route("POST", "/api/recurring-tasks", recurring),
+            post(routes::recurring_tasks::create),
+        ),
+        (
+            route("GET", "/api/recurring-tasks/{id}", recurring),
+            get(routes::recurring_tasks::get),
+        ),
+        (
+            route("PATCH", "/api/recurring-tasks/{id}", recurring),
+            patch(routes::recurring_tasks::update),
+        ),
+        (
+            route("DELETE", "/api/recurring-tasks/{id}", recurring),
+            delete(routes::recurring_tasks::delete),
+        ),
+        (
+            route("GET", "/api/recurring-tasks/{id}/executions", recurring),
+            get(routes::recurring_tasks::executions),
         ),
     ]
 }

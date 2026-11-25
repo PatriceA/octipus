@@ -73,7 +73,7 @@ pub(crate) fn to_node(
 }
 
 /// Every `%` starts a two-digit hex escape and the escapes decode to UTF-8.
-fn escapes_ok(q: &str) -> bool {
+pub(crate) fn escapes_ok(q: &str) -> bool {
     let b = q.as_bytes();
     let mut i = 0;
     while let Some(off) = b[i..].iter().position(|&c| c == b'%') {
@@ -142,7 +142,7 @@ macro_rules! scope_or_reply {
     };
 }
 
-fn rows(texts: &[String]) -> Result<Vec<Value>, Failure> {
+pub(crate) fn rows(texts: &[String]) -> Result<Vec<Value>, Failure> {
     texts
         .iter()
         .map(|r| {
@@ -154,7 +154,7 @@ fn rows(texts: &[String]) -> Result<Vec<Value>, Failure> {
 }
 
 /// JavaScript `\s` (Rust's `White_Space` plus U+FEFF, minus U+0085).
-fn js_ws(c: char) -> bool {
+pub(crate) fn js_ws(c: char) -> bool {
     c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{0085}')
 }
 
@@ -179,12 +179,12 @@ fn search_words(search: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-fn utf16_len(s: &str) -> usize {
+pub(crate) fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
 /// The body as an object (JSON checked by [`to_node`]); else the route schema's 422.
-fn body_object(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
+pub(crate) fn body_object(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
     match serde_json::from_slice(bytes).map(js::normalize) {
         Ok(Value::Object(m)) => Ok(m),
         _ => Err(Failure::Validation("body".into())),
@@ -192,7 +192,10 @@ fn body_object(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
 }
 
 /// An optional `t.String()` member.
-fn opt_str<'a>(b: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, Failure> {
+pub(crate) fn opt_str<'a>(
+    b: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a str>, Failure> {
     match b.get(key) {
         None => Ok(None),
         Some(Value::String(s)) => Ok(Some(s)),

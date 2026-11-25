@@ -3,7 +3,9 @@
     "notes",
     "notifications",
     "persona",
-    "settings"
+    "recurring-tasks",
+    "settings",
+    "tasks"
   ],
   "routes": [
     {
@@ -170,6 +172,61 @@
       "method": "PATCH",
       "path": "/api/notes/{id}/pin",
       "group": "notes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tasks",
+      "group": "tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tasks/lists",
+      "group": "tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tasks/{id}",
+      "group": "tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tasks/{id}/comments",
+      "group": "tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/work",
+      "group": "tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/recurring-tasks",
+      "group": "recurring-tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/recurring-tasks",
+      "group": "recurring-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/recurring-tasks/{id}",
+      "group": "recurring-tasks"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/recurring-tasks/{id}",
+      "group": "recurring-tasks"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/recurring-tasks/{id}",
+      "group": "recurring-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/recurring-tasks/{id}/executions",
+      "group": "recurring-tasks"
     }
   ]
 }

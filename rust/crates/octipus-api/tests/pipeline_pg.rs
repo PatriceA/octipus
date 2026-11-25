@@ -1250,9 +1250,9 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
     for r in native_route_table() {
         // A built-in role: the arm routes hand any other role to Node.
         let path = r.path.replace("{role}", "review").replace(['{', '}'], "");
-        let (status, _, kind) = w
-            .call_json(r.method, &path, &[], &json!({"value": "x", "settings": {}}))
-            .await;
+        // `actionConfig`: a recurring task created without one is Node's.
+        let body = json!({"value": "x", "settings": {}, "actionConfig": {}});
+        let (status, _, kind) = w.call_json(r.method, &path, &[], &body).await;
         assert_ne!(status, StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
         assert_eq!(kind, None, "{r:?}");
     }
@@ -2134,4 +2134,241 @@ async fn notes_validation_archive_and_delegation_boundaries() {
         assert_eq!(!body["note"].is_null(), found);
     }
     assert_eq!(w.scalar(snapshot_sql).await, before);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one container, one ordered scenario
+async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    let t = [
+        "e1e1e1e1-e1e1-41e1-81e1-e1e1e1e1e1e1",
+        "e2e2e2e2-e2e2-42e2-82e2-e2e2e2e2e2e2",
+        "e3e3e3e3-e3e3-43e3-83e3-e3e3e3e3e3e3",
+        "e4e4e4e4-e4e4-44e4-84e4-e4e4e4e4e4e4",
+        "e5e5e5e5-e5e5-45e5-85e5-e5e5e5e5e5e5",
+        "e6e6e6e6-e6e6-46e6-86e6-e6e6e6e6e6e6",
+    ];
+    let hook = "f1f1f1f1-f1f1-41f1-81f1-f1f1f1f1f1f1";
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, workspace_id, title, status, category, priority, created_at, updated_at, checked_out_by, checked_out_at) VALUES
+           ('{}', '{ALICE}', '{WS_A}', 'open low', 'open', 'zeta', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', NULL, NULL),
+           ('{}', '{ALICE}', NULL, 'in progress', 'in_progress', 'Äpfel', 2, '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z', 'agent', '2026-01-02T00:00:00.123456Z'),
+           ('{}', '{ALICE}', '{WS_A}', 'done', 'done', NULL, 0, '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z', NULL, NULL),
+           ('{}', '{ALICE}', '{WS_A2}', 'side', 'open', 'side', 0, '2026-01-04T00:00:00Z', '2026-01-04T00:00:00Z', NULL, NULL),
+           ('{}', '{BOB}', NULL, 'bobs', 'open', 'b', 0, '2026-01-05T00:00:00Z', '2026-01-05T00:00:00Z', NULL, NULL),
+           ('{}', '{ALICE}', '{SPACE}', 'space', 'open', 's', 0, '2026-01-06T00:00:00Z', '2026-01-06T00:00:00Z', NULL, NULL);
+         INSERT INTO task_user_state (task_id, user_id, important, my_day_on, sort_order) VALUES ('{}', '{ALICE}', true, '2026-01-01', 7);
+         INSERT INTO task_comments (task_id, user_id, author_kind, author_ref, body) VALUES ('{}', '{ALICE}', 'user', '{ALICE}', 'hi');
+         INSERT INTO task_lists (user_id, workspace_id, name) VALUES ('{ALICE}', '{WS_A}', 'apples'), ('{ALICE}', '{WS_A}', 'ZETA');
+         INSERT INTO hooks (id, user_id, name, trigger, trigger_config, action, action_config) VALUES
+           ('{hook}', '{ALICE}', 'daily', 'schedule', '{{\"cronExpression\": \"0 9 * * *\", \"timezone\": \"Europe/Berlin\", \"watchState\": {{\"k\": 1}}}}', 'spawn_agent', '{{}}');",
+        t[0], t[1], t[2], t[3], t[4], t[5], t[0], t[0]
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let titles = |v: &Value| -> Vec<String> {
+        v["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let (status, body, kind, _) = w.call("GET", "/api/tasks", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(titles(&body), ["in progress", "open low", "done"]);
+    assert_eq!(
+        body["done"],
+        json!({"total": 1, "offset": 0, "limit": 50, "hasMore": false})
+    );
+    let first = &body["tasks"][1];
+    assert_eq!(
+        (&first["important"], &first["myDayOn"], &first["sortOrder"]),
+        (&json!(true), &json!("2026-01-01"), &json!(7))
+    );
+    // The lease ends 30 minutes after the millisecond the driver read.
+    assert_eq!(
+        body["tasks"][0]["leaseExpiresAt"],
+        "2026-01-02T00:30:00.123Z"
+    );
+    let (_, body, _, _) = w
+        .call("GET", "/api/tasks?status=open&limit=1&offset=0", &alice)
+        .await;
+    assert_eq!(
+        body["page"],
+        json!({"total": 1, "offset": 0, "limit": 1, "hasMore": false})
+    );
+    let (status, _, _, _) = w.call("GET", "/api/tasks?status=bogus", &alice).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, body, _, _) = w.call("GET", "/api/tasks?category=none", &alice).await;
+    assert_eq!(titles(&body), ["done"]);
+    let (_, body, _, _) = w.call("GET", "/api/tasks/lists", &alice).await;
+    assert_eq!(
+        body["lists"],
+        json!([
+            {"name": "Äpfel", "open": 1}, {"name": "apples", "open": 0}, {"name": "zeta", "open": 1}
+        ])
+    );
+    let (status, body, kind, _) = w.call("GET", &format!("/api/tasks/{}", t[4]), &alice).await;
+    assert_eq!(
+        (status, kind, body),
+        (
+            StatusCode::NOT_FOUND,
+            None,
+            json!({"error": "Task not found"})
+        )
+    );
+    for id in [t[3], t[5], "nope"] {
+        let (status, _, _, _) = w.call("GET", &format!("/api/tasks/{id}"), &alice).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+    }
+    let (_, body, _, _) = w
+        .call(
+            "GET",
+            &format!("/api/tasks/{}", t[0].to_uppercase()),
+            &alice,
+        )
+        .await;
+    assert_eq!(
+        (&body["title"], &body["linkedNotes"]),
+        (&json!("open low"), &json!([]))
+    );
+    let (_, body, _, _) = w
+        .call("GET", &format!("/api/tasks/{}/comments", t[0]), &alice)
+        .await;
+    assert_eq!(
+        (&body["comments"][0]["body"], &body["truncated"]),
+        (&json!("hi"), &json!(false))
+    );
+    let (_, body, _, _) = w
+        .call("GET", "/api/tasks", &[("authorization", "Bearer tok-bob")])
+        .await;
+    assert_eq!(titles(&body), ["bobs"]);
+    let (status, body, kind, _) = w.call("GET", "/api/me/work", &alice).await;
+    assert_eq!(
+        (status, kind, body),
+        (StatusCode::OK, None, json!({"groups": []}))
+    );
+
+    // Node's: task writes, the space scope, reads that run Node logic, escaped ids.
+    let (_, _, kind) = w
+        .call_json("POST", "/api/tasks", &alice, &json!({"title": "x"}))
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    for path in [
+        "/api/tasks/my-day",
+        "/api/tasks/role-agents",
+        "/api/tasks?view=next",
+        "/api/tasks?due=today",
+        "/api/tasks?tz=UTC",
+        "/api/tasks?status=open&status=done",
+        "/api/tasks/a%2Fb",
+    ] {
+        let (_, _, kind, _) = w.call("GET", path, &alice).await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{path}");
+    }
+    let (_, _, kind, _) = w
+        .call(
+            "GET",
+            "/api/tasks",
+            &[alice[0], ("x-octipus-workspace", SPACE)],
+        )
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+
+    // Recurring tasks: native CRUD; a delivery target or a bad cron stays with Node.
+    let (status, body, kind, _) = w.call("GET", "/api/recurring-tasks", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        (
+            &body["tasks"][0]["cronExpression"],
+            &body["tasks"][0]["status"]
+        ),
+        (&json!("0 9 * * *"), &json!("active"))
+    );
+    let (status, body, kind) = w.call_json("POST", "/api/recurring-tasks", &alice,
+        &json!({"name": "q", "cronExpression": "*/15 * * * *", "actionType": "other", "actionConfig": {"prompt": "p"}})).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(
+        (&body["task"]["actionType"], &body["task"]["timezone"]),
+        (&json!("spawn_agent"), &json!("UTC"))
+    );
+    assert!(
+        body["task"]["nextRunAt"]
+            .as_str()
+            .unwrap()
+            .ends_with(":00.000Z")
+    );
+    for config in [json!({"notifyChannels": ["telegram:1"]}), json!(null)] {
+        let (_, _, kind) = w.call_json("POST", "/api/recurring-tasks", &alice,
+            &json!({"name": "n", "cronExpression": "0 8 * * *", "actionType": "spawn_agent", "actionConfig": config})).await;
+        assert_eq!(kind, Some(RouteKind::Proxied));
+    }
+    let (_, _, kind) = w.call_json("POST", "/api/recurring-tasks", &alice,
+        &json!({"name": "n", "cronExpression": "*/0 * * * *", "actionType": "spawn_agent", "actionConfig": {}})).await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (status, body, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/recurring-tasks/{hook}"),
+            &alice,
+            &json!({"cronExpression": "30 6 * * *", "isEnabled": false}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(
+        (&body["task"]["timezone"], &body["task"]["status"]),
+        (&json!("Europe/Berlin"), &json!("paused"))
+    );
+    let kept: String =
+        sqlx::query_scalar("SELECT trigger_config::text FROM hooks WHERE id = $1::uuid")
+            .bind(hook)
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    let kept: Value = serde_json::from_str(&kept).unwrap();
+    assert_eq!(
+        kept["watchState"],
+        json!({"k": 1}),
+        "server-owned keys stay"
+    );
+    let (status, body, _, _) = w
+        .call(
+            "GET",
+            &format!("/api/recurring-tasks/{hook}"),
+            &[("authorization", "Bearer tok-bob")],
+        )
+        .await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({"error": "Task not found"}))
+    );
+    let (_, body, _, _) = w
+        .call(
+            "GET",
+            &format!("/api/recurring-tasks/{hook}/executions?limit=-1"),
+            &alice,
+        )
+        .await;
+    assert_eq!(body, json!({"executions": [], "total": 0}));
+    let (status, _, _, _) = w
+        .call(
+            "GET",
+            &format!("/api/recurring-tasks/{hook}/executions?offset=-1"),
+            &alice,
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let (status, body, kind, _) = w
+        .call("DELETE", &format!("/api/recurring-tasks/{hook}"), &alice)
+        .await;
+    assert_eq!(
+        (status, kind, body),
+        (StatusCode::OK, None, json!({"deleted": true}))
+    );
 }
