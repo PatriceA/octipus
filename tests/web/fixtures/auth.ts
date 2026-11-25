@@ -1,4 +1,4 @@
-import { type BrowserContext, expect, type Page, test as base } from '@playwright/test';
+import { type Browser, type BrowserContext, expect, type Page, test as base } from '@playwright/test';
 import { stubAllDefaults } from './api-stubs';
 
 /**
@@ -57,6 +57,29 @@ export function disableBackendStubs(target: Page | BrowserContext): void {
   const noopWs: Page['routeWebSocket'] = (...args) => (isBackendUrl(args[0]) ? Promise.resolve() : routeWebSocket(...args));
   target.route = noop;
   target.routeWebSocket = noopWs;
+  // Pages a spec opens from a context it holds are covered as well.
+  if ('newPage' in target) {
+    const newPage = target.newPage.bind(target);
+    target.newPage = async () => {
+      const page = await newPage();
+      disableBackendStubs(page);
+      return page;
+    };
+  }
+}
+
+/**
+ * Cover every context and page created through `browser` — the `page` and
+ * `context` fixtures and the contexts specs open themselves (auth-totp, rooms, …).
+ */
+export function disableBrowserStubs(browser: Browser): void {
+  // browser.newPage goes through this.newContext, so it is covered too.
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...args) => {
+    const ctx = await newContext(...args);
+    disableBackendStubs(ctx);
+    return ctx;
+  };
 }
 
 type AuthFixtures = {
@@ -66,14 +89,14 @@ type AuthFixtures = {
   contextWithStorage: BrowserContext;
 };
 
-export const test = base.extend<AuthFixtures>({
-  page: async ({ page }, use) => {
-    if (FULLSTACK) {
-      disableBackendStubs(page.context());
-      disableBackendStubs(page);
-    }
-    await use(page);
-  },
+export const test = base.extend<AuthFixtures, { browser: Browser }>({
+  browser: [
+    async ({ browser }, use) => {
+      if (FULLSTACK) disableBrowserStubs(browser);
+      await use(browser);
+    },
+    { scope: 'worker' },
+  ],
 
   consoleErrors: async ({}, use) => {
     const errors: string[] = [];
@@ -82,7 +105,6 @@ export const test = base.extend<AuthFixtures>({
 
   contextWithStorage: async ({ browser }, use) => {
     const ctx = await browser.newContext();
-    if (FULLSTACK) disableBackendStubs(ctx);
     await use(ctx);
     await ctx.close();
   },
@@ -107,8 +129,6 @@ export const test = base.extend<AuthFixtures>({
     );
 
     if (FULLSTACK) {
-      disableBackendStubs(ctx);
-      disableBackendStubs(page);
       installConsoleWatchdog(page, consoleErrors);
       await use(page);
       await ctx.close();
@@ -143,10 +163,6 @@ export const test = base.extend<AuthFixtures>({
   unauthenticatedPage: async ({ browser, consoleErrors }, use) => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    if (FULLSTACK) {
-      disableBackendStubs(ctx);
-      disableBackendStubs(page);
-    }
 
     // Catch-all 401 registered FIRST so specific routes can override.
     await page.route('**/api/**', (route) =>

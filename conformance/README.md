@@ -248,9 +248,11 @@ stubs against a real backend:
 4. `tests/web/fixtures/auth.ts` seeds the real token and user, skips the
    default stubs and makes every `page.route`/`context.route`/
    `routeWebSocket` call on a backend URL (`/api/`, `/gateway`, `/a/`,
-   `__artifacts__`) a no-op, for the `authenticatedPage`,
-   `unauthenticatedPage`, `contextWithStorage` and `page` fixtures. Stubs of
-   other origins keep working. Without the variables the stubbed `chromium`
+   `__artifacts__`) a no-op. It does so at the root: the worker `browser`
+   fixture's `newContext` is wrapped, and each wrapped context wraps its
+   `newPage`, so the fixtures and every context or page a spec opens itself
+   (`browser.newContext()`, `browser.newPage()`, `context.newPage()`) are
+   covered. Stubs of other origins keep working. Without the variables the stubbed `chromium`
    project is unchanged.
 5. The stack, Playwright and its web server are stopped on exit and on
    SIGINT/SIGTERM; the database container carries the usual
@@ -287,7 +289,7 @@ Reasons:
 | `agent-pulse.spec.ts` | 2 tests | A |
 | `agent-timeline.spec.ts` | 1 test | A |
 | `artifact-entry.spec.ts` | whole spec | D |
-| `auth-totp.spec.ts` | 1 test | A |
+| `auth-totp.spec.ts` | 2 tests | A, F |
 | `business.spec.ts` | 4 tests | A |
 | `button-contrast.spec.ts` | whole spec | A |
 | `calendar.spec.ts` | whole spec | A |
@@ -315,7 +317,7 @@ Reasons:
 | `execution-environments.spec.ts` | whole spec | A |
 | `gateway.spec.ts` | whole spec | C |
 | `group-channels.spec.ts` | whole spec | A |
-| `guests.spec.ts` | 3 tests | A |
+| `guests.spec.ts` | 4 tests | A |
 | `heartbeat-settings.spec.ts` | whole spec | A |
 | `hook-project.spec.ts` | whole spec | A |
 | `identity.spec.ts` | whole spec | C |
@@ -326,6 +328,8 @@ Reasons:
 | `inline-ui.spec.ts` | whole spec | C |
 | `knowledge.spec.ts` | 1 test | B |
 | `learning.spec.ts` | whole spec | A |
+| `live-notes-reconnect.spec.ts` | whole spec | C |
+| `live-notes.spec.ts` | whole spec | C |
 | `llama-monitor-failures.spec.ts` | whole spec | A |
 | `llama-monitor.spec.ts` | whole spec | A |
 | `login-contrast.spec.ts` | whole spec | F |
@@ -362,6 +366,7 @@ Reasons:
 | `recall.spec.ts` | whole spec | A |
 | `release-reconcile.spec.ts` | whole spec | A |
 | `research-plugin.spec.ts` | whole spec | A |
+| `rooms.spec.ts` | whole spec | C |
 | `roster.spec.ts` | 2 tests | A |
 | `run-detail.spec.ts` | whole spec | A |
 | `secrets.spec.ts` | 8 tests | A |
@@ -377,7 +382,7 @@ Reasons:
 | `smoke.spec.ts` | 1 test | B |
 | `space-bridge.spec.ts` | whole spec | A |
 | `space-funding.spec.ts` | 3 tests | A |
-| `spaces.spec.ts` | 9 tests | C |
+| `spaces.spec.ts` | 10 tests | A, C |
 | `spend-budgets.spec.ts` | 10 tests | C |
 | `swarm-tree.spec.ts` | 4 tests | C |
 | `tasks-board.spec.ts` | 18 tests | A, E |
@@ -390,7 +395,7 @@ Reasons:
 | `work-flow.spec.ts` | whole spec | C |
 | `work-plan.spec.ts` | whole spec | A |
 
-Totals: 75 whole specs and 155 tests in 33 further specs excluded; the `fullstack` project runs 102 tests in 42 spec files.
+Totals: 78 whole specs and 158 tests in 33 further specs excluded; the `fullstack` project runs 83 tests in 39 spec files.
 
 ### Stub drift
 

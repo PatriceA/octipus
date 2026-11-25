@@ -33,6 +33,8 @@
   "inline-ui-view.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "inline-ui.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "learning.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "live-notes-reconnect.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "live-notes.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "llama-monitor-failures.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "llama-monitor.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "login-contrast.spec.ts": "simulates auth server answers (TOTP, passkey, setup) through /api stubs; the fresh stack has no such account state",
@@ -61,6 +63,7 @@
   "recall.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "release-reconcile.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "research-plugin.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "rooms.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "run-detail.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "session-model-controls.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "session-usage.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
@@ -92,7 +95,8 @@
    "agent timeline agent detail loads every durable event page and distinguishes turns from tool calls": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
   },
   "auth-totp.spec.ts": {
-   "TOTP sign-in a foreign returnTo is not sent, and sign-in lands on /": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+   "TOTP sign-in a foreign returnTo is not sent, and sign-in lands on /": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "TOTP sign-in asks for the code, resubmits with it, and returns to returnTo": "simulates auth server answers (TOTP, passkey, setup) through /api stubs; the fresh stack has no such account state"
   },
   "business.spec.ts": {
    "cases, contacts and records a case shows what is linked to it and adds a follow-up": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
@@ -128,6 +132,7 @@
   "guests.spec.ts": {
    "guest invites and access an owner invites a guest to chosen rooms and folders, and edits a guest's access": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "registration modes closed: no register tab, even from the register link": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "registration modes invite_only from an invite link: registering sends the token and lands in the joined space": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "registration modes invite_only without an invite: \"invite required\", no form": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
   },
   "knowledge.spec.ts": {
@@ -155,6 +160,7 @@
    "a note of 5,000 lines opens and keeps up with typing": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
   },
   "notes-notepad.spec.ts": {
+   "N starts a new note with the caret in the text, / searches, and Escape lets go of the text": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state",
    "Today opens the day’s note by the user’s own date, T does too, and a captured line goes into it": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "a click on a [[link]] opens the note, and a link to a moved note’s old slug still finds it; back and forward follow": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "a commenter in a space sees a note’s tasks as boxes they cannot tick": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
@@ -163,8 +169,7 @@
    "a note moves by \"Move to…\" or by dragging it onto a folder, keeping its name": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "a note opens straight into its editor, and its tasks tick the text from the editor and the reading view": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "a space note’s boxes cannot be ticked in the reading view before its live text has arrived": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
-   "the list is Recent first with a line of each note; A–Z sorts by title; daily notes come newest day first": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
-   "N starts a new note with the caret in the text, / searches, and Escape lets go of the text": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state"
+   "the list is Recent first with a line of each note; A–Z sorts by title; daily notes come newest day first": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
   },
   "notifications.spec.ts": {
    "notifications inbox \"all\" reveals read rows; marking one read removes it from unread": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
@@ -221,6 +226,7 @@
   },
   "spaces.spec.ts": {
    "a removed member is switched back to the default workspace and told why": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "join page a signed-out visitor previews the invite, signs in, comes back and joins": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "picker lists my workspaces and shared spaces with role badges, and creates a space": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "role-aware pages a commenter comments on tasks but does not edit them": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "role-aware pages a viewer reads notes without an editor and sees the board without create, drag or comments": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
@@ -274,12 +280,12 @@
    "Today after midnight the page writes into the new day's note, never yesterday's": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "Today an archived note for today stays archived until the user restores it or starts a fresh one": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "Today archiving today's note then typing does not bring the archived one back": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+   "Today at phone width the page is one column: to-dos, then the calendar, then the note; nothing scrolls sideways": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state",
    "Today capture adds to My Day; ticking one off moves it to Done today; yesterday's picks are offered again": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "Today is in the sidebar near the top, and shows overdue, due today and My Day once each": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "Today today's events from the connected calendars, and what shows without one": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "Today today's note is not made by opening the page; the first keystroke makes it, with what was typed": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
-   "Today without a connected calendar it says so and links to connecting one": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state",
-   "Today at phone width the page is one column: to-dos, then the calendar, then the note; nothing scrolls sideways": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state"
+   "Today without a connected calendar it says so and links to connecting one": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state"
   },
   "todos.spec.ts": {
    "to-dos Alt+Up and Alt+Down move a to-do from the keyboard; its row reads its due date and state": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",

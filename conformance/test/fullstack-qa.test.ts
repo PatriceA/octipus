@@ -165,3 +165,38 @@ test('stub shape benchmark covers 1000 nested rows without timing-dependent asse
   for (const row of rows) assert.deepEqual(shapeDrift(shapeOf(row), shapeOf({ ...row, extra: 1 })), []);
   t.diagnostic(`1000 nested stub comparisons: ${(performance.now() - started).toFixed(2)} ms (observational)`);
 });
+
+test('exitCode turns a Playwright spawn failure into exit 1 instead of an uncaught error', async () => {
+  const { spawn } = await import('node:child_process');
+  const { exitCode } = await import('../src/fullstack.ts');
+  assert.equal(await exitCode(spawn('/nonexistent/playwright', ['test'])), 1);
+  assert.equal(await exitCode(spawn(process.execPath, ['-e', 'process.exit(3)'])), 3);
+});
+
+test('full-stack browser wrapper suppresses HTTP stubs in every context and page a spec creates', async () => {
+  const { chromium } = await import('@playwright/test');
+  const { disableBrowserStubs } = await import(new URL('../../tests/web/fixtures/auth.ts', import.meta.url).href) as {
+    disableBrowserStubs: (browser: import('@playwright/test').Browser) => void;
+  };
+  await withServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(req.url === '/' ? '<html></html>' : '{"real":true}');
+  }, async (origin) => {
+    const browser = await chromium.launch();
+    try {
+      disableBrowserStubs(browser);
+      const ctx = await browser.newContext();
+      const pages = [await ctx.newPage(), await browser.newPage()];
+      pages.push(await pages[0].context().newPage());
+      for (const target of [ctx, ...pages]) {
+        await target.route('**/api/**', (route) => route.fulfill({ status: 418, body: '{"stub":true}' }));
+      }
+      for (const page of pages) {
+        await page.goto(origin);
+        assert.equal(await page.evaluate(() => fetch('/api/auth/me').then((r) => r.text())), '{"real":true}');
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+});

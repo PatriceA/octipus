@@ -844,3 +844,42 @@ coverage unchanged (HTTP 88/796, WS 4/26 + 6/24, MCP 15/88). No instrumented
 code coverage or new differential comparison is claimed in this QA stage.
 Continue with `d4e38f02` (eval:decisions against both backends); decisions
 D1–D7 unchanged. Refreshing drifted web stubs remains outside this item.
+
+## Full-stack web E2E review fixes — 2026-11-25
+
+The review of `818803b6` found that stub suppression covered only the
+fixture-created contexts. Specs that open their own context with
+`browser.newContext()` (auth-totp, guests, spaces, rooms, live-notes,
+live-notes-reconnect) still ran on their own `/api` and `/gateway` stubs, so
+19 of the 102 passing tests were not full-stack evidence. Suppression now sits
+at the root in `tests/web/fixtures/auth.ts`: the worker `browser` fixture's
+`newContext` is wrapped and every wrapped context wraps `newPage`, which also
+covers `browser.newPage()` and the built-in `page`/`context` fixtures. A
+browser-backed regression in `conformance/test/fullstack-qa.test.ts` launches
+Chromium against a local server and checks that a stub registered on a
+spec-created context and on three kinds of page never answers.
+
+With real suppression those 19 tests failed against Node, every one on
+stub-served data or relayed socket events. They are now excluded with reasons:
+`rooms.spec.ts`, `live-notes.spec.ts` and `live-notes-reconnect.spec.ts` as whole
+specs (C: they relay the stubbed `/gateway` socket between two contexts), one
+more TOTP test (F), one guests invite test and one spaces join test (A, fixed
+invite data). Totals: 78 whole specs and 158 tests in 33 further specs
+excluded; the project runs 83 tests in 39 spec files.
+
+`conformance/src/fullstack.ts` no longer leaves a Playwright spawn failure
+(e.g. ENOENT) uncaught: `exitCode()` reports the error and resolves 1, so the
+`finally` that tears down the stack runs. Covered by a regression test.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `npm test` (`conformance/`) | 0 | 122 passed, 0 failed |
+| `npm run lint` / `npm run typecheck` (`conformance/`) | 0 / 0 | no findings |
+| `BACKEND=node npm run fullstack -- --reporter=dot --workers=12` (before new exclusions) | 1 | 83 passed, 19 failed |
+| `BACKEND=node npm run fullstack -- --reporter=dot --workers=12` | 0 | 83 passed |
+| `BACKEND=rust npm run fullstack -- --reporter=dot --workers=12` | 0 | 83 passed |
+| `docker ps -a --filter label=octipus-conformance=1` | 0 | empty |
+
+`rust/` unchanged by this fix; Rust gates from the previous QA (`818803b6`)
+still apply. Proxy table, baseline and stub-drift report unchanged. D1–D7
+unchanged.

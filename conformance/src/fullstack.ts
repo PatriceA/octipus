@@ -43,6 +43,17 @@ export async function registerUser(origin: string): Promise<{ token: string; use
   return { token, user: (await me.json()) as Record<string, unknown> };
 }
 
+/** Exit code of `child`; a spawn failure (e.g. ENOENT) is reported and counts as 1, so the caller still cleans up. */
+export function exitCode(child: ChildProcess): Promise<number> {
+  return new Promise<number>((r) => {
+    child.once('error', (err) => {
+      console.error(`playwright: ${err.message}`);
+      r(1);
+    });
+    child.once('exit', (code, signal) => r(code ?? (signal ? 1 : 0)));
+  });
+}
+
 async function main(): Promise<number> {
   const { startStack } = await import('./run.ts');
   const stack = await startStack('fullstack');
@@ -76,8 +87,7 @@ async function main(): Promise<number> {
         E2E_FULLSTACK_USER: JSON.stringify(user),
       },
     });
-    const running = child;
-    return await new Promise<number>((r) => running.once('exit', (code, signal) => r(code ?? (signal ? 1 : 0))));
+    return await exitCode(child);
   } finally {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
