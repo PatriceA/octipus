@@ -1049,3 +1049,42 @@ back. It failed against `abf161a3`'s audit (`oauth.ts:120` not cited, exit 1)
 and passes with the fix. Other tags whose routes reach `getValidToken`
 (`calendar`, `email`, `mail`, `spaces`, `heartbeat`, `channels`) already move
 with 4f-2 or later, so their verdicts are unchanged.
+
+### Consistency audit follow-up QA — 2026-11-25
+
+Verified `5e840eb6`. Added an independent route/contract wiring check for all
+six OAuth operations: callback, accounts read, set-default and disconnect
+must appear in the audit's side-effect column; authorize and status retain
+the explicit NATIVE-SAFE split. Added HTTP fixture integration cases proving
+the cross-group template rejects a dependent read's 503 even with matching
+body data, and preserves evidence/recording after a final predicate throws.
+These checks supplement the existing transitive publisher guard; they do not
+prove OAuth warm-cache behavior against a live backend.
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `npm test` (baseline) | 0 | 150 passed, 0 failed |
+| conformance | `npm test` (discarded compiler-API helper experiment) | 1 | TypeError: Cannot read properties of undefined (reading 'Latest') |
+| conformance | `npm run typecheck` (same discarded experiment) | 1 | TS2339: Property 'createSourceFile' does not exist on TypeScript 7's version-only default export |
+| conformance | `npm test` (final) | 0 | 153 passed, 0 failed |
+| conformance | `npm run lint` | 0 | 25 files checked; no fixes |
+| conformance | `npm run typecheck` | 0 | no diagnostics |
+| conformance | `npm run coverage` | 0 | HTTP 88/796; WS client 4/26, server 6/24; MCP 15/88; ratchet passed |
+| rust | `cargo fmt --check` | 0 | unchanged Rust source |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | no diagnostics |
+| rust | `cargo test` | 0 | includes 20 PostgreSQL migration integration tests; 0 failures |
+| rust | `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| root | `npm run typecheck` | 0 | no diagnostics |
+| root | `npm run lint` | 0 | 2008 files checked; no fixes |
+| root | `npm run catalog:check` | 0 | Catalog is current. |
+| root | `docker ps -a --filter label=octipus-rust-test=1 --format "{{.Names}}"` | 0 | empty; no Rust test containers left |
+
+Inventory guard passes for all 75 contract tags, their operation counts,
+resolvable evidence and all eight Phase 2 verdicts. Scheduler ownership and
+D8 remain unchanged. Native route registry still contains only `/health`
+and `/metrics` (no native groups); all application routes remain proxied.
+No Node/Rust differential or full-stack browser run was performed for this
+test-only follow-up. Warm-cache behavior with a fake OAuth provider remains
+part of 4f-2. Coordinator must add the accounts-read holdback to item 2a,
+then close audit item 20a34fbe and proceed to 2d-1; this QA stage does not
+start that next item or change the visible plan.

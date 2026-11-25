@@ -88,3 +88,35 @@ test('OAuth account changes that warm-invalidate the Node calendar cache keep th
   assert.doesNotMatch(auth[6], /accounts reads?: NATIVE-SAFE|accounts reads? stay|status\/accounts/);
   assert.doesNotMatch(auth[6], /^NATIVE-SAFE/);
 });
+
+test('OAuth split names exact contract operations, including the side-effecting GET accounts read', () => {
+  const routes = readFileSync(resolve(root, 'src/api/routes/oauth.ts'), 'utf8');
+  const auth = rows.find(([tag]) => tag === '`auth`');
+  assert.ok(auth);
+  const deferred = [
+    ['get', '/:provider/callback', 'exchangeCode'],
+    ['get', '/:provider/accounts', 'listAccounts'],
+    ['post', '/:provider/accounts/default', 'setDefaultAccount'],
+    ['post', '/:provider/disconnect', 'revokeToken'],
+  ];
+  const safe = [
+    ['get', '/:provider/authorize', 'generateAuthorizationUrl'],
+    ['get', '/:provider/status', 'getConnectionStatus'],
+  ];
+  // Check route-to-manager-to-contract wiring independently of line references.
+  const handlers = [...routes.matchAll(/\.(get|post)\(\s*'([^']+)',([\s\S]*?)(?=\n  \)\s*(?:\n|;))/g)];
+  assert.equal(handlers.length, deferred.length + safe.length);
+  for (const [method, path, manager] of [...deferred, ...safe]) {
+    const handler = handlers.find(([, verb, route]) => verb === method && route === path);
+    assert.ok(handler, `${method} ${path}`);
+    assert.ok(handler[3].includes(`.${manager}(`), manager);
+    const operation = contract.paths[`/api/auth/oauth${path.replace(':provider', '{provider}')}`]?.[method];
+    assert.ok(operation, `${method} ${path} missing in contract`);
+    assert.deepEqual(operation.tags, ['auth']);
+  }
+  for (const [method, path] of deferred) {
+    assert.ok(auth[3].includes(`${method.toUpperCase()} /auth/oauth${path}`), `${method} ${path} omitted from side effects`);
+  }
+  assert.match(auth[6], /OAuth authorize and status: NATIVE-SAFE/);
+  assert.match(auth[6], /OAuth callback, accounts read, set-default and disconnect: MOVE-WITH-4f-2/);
+});

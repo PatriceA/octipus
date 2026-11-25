@@ -11,7 +11,8 @@ import { beginRecording, endRecording, installRecorder, unrecorded } from '../sr
 let reads = 0;
 const server = createServer((req, res) => {
   res.setHeader('content-type', 'application/json');
-  if (req.method === 'POST') res.end('{"ok":true}');
+  if (req.url === '/unavailable') { res.statusCode = 503; res.end('{"value":"new"}'); }
+  else if (req.method === 'POST') res.end('{"ok":true}');
   else res.end(JSON.stringify({ value: ++reads >= 3 ? 'new' : 'old' }));
 });
 const realFetch = globalThis.fetch;
@@ -94,6 +95,36 @@ describe('cross-group template', () => {
     assert.match(runner.results[0].error ?? '', /did not observe the write/);
     assert.equal(reads, 2);
     assert.deepEqual(rec.http.map((p) => p.path), ['/w', '/r']);
+  });
+
+  it('rejects an error response even when its body contains the expected value', async () => {
+    const rec = beginRecording();
+    const runner = new TestRunner();
+    await crossGroupSuite({
+      name: 'read unavailable', write: { method: 'POST', path: '/w', expectStatus: 200 },
+      read: { method: 'GET', path: '/unavailable' }, observed: shows('new'), timeoutMs: 0,
+    })(runner, client);
+    assert.equal(runner.results[0].passed, false);
+    assert.match(runner.results[0].error ?? '', /503/);
+    assert.deepEqual(rec.http.map((p) => [p.path, p.status]), [['/w', 200], ['/unavailable', 503]]);
+    await client.request('POST', '/after');
+    assert.equal(rec.http.at(-1)?.path, '/after');
+  });
+
+  it('retains final read evidence and restores recording when the final predicate throws', async () => {
+    const rec = beginRecording();
+    const runner = new TestRunner();
+    let observations = 0;
+    await crossGroupSuite({
+      name: 'final predicate failure', write: { method: 'POST', path: '/w', expectStatus: 200 },
+      read: { method: 'GET', path: '/r' },
+      observed: () => { if (++observations === 2) throw new Error('final predicate failed'); return true; },
+    })(runner, client);
+    assert.equal(runner.results[0].passed, false);
+    assert.equal(runner.results[0].error, 'final predicate failed');
+    assert.equal(observations, 2);
+    await client.request('POST', '/after');
+    assert.deepEqual(rec.http.map((p) => p.path), ['/w', '/r', '/after']);
   });
 
   it('zero timeout makes one poll and one recorded read without sleeping', async () => {
