@@ -88,4 +88,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: non-admin refusals of the notifications group (second, seeded user). Own recording, after
   // notifications-native, so that recording stays as it is.
   { name: 'notifications-tenancy', load: async () => [(await import('./notifications-scenario.ts')).testNotificationsTenancy] },
+  // Conformance-owned: the full settings group incl. host-bound routes, non-admin refusals and two cross-group cases
+  // (src/settings-scenario.ts). After notifications-tenancy (its non-admin user); last, so no earlier recording changes.
+  { name: 'settings-native', load: async () => [(await import('./settings-scenario.ts')).testSettingsNative] },
 ];

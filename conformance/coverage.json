@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 796,
-  "covered": 112,
+  "covered": 124,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -56,8 +56,6 @@
    "DELETE /api/roles/{role}",
    "DELETE /api/scan-folders/{id}",
    "DELETE /api/scim/v2/Users/{id}",
-   "DELETE /api/settings/cli-tools/{name}",
-   "DELETE /api/settings/execution-environments/{id}",
    "DELETE /api/skills/topics/{id}",
    "DELETE /api/spaces/{id}",
    "DELETE /api/spaces/{id}/file-leases",
@@ -317,10 +315,6 @@
    "GET /api/sessions/{id}/model-controls/catalog",
    "GET /api/sessions/{id}/monitors",
    "GET /api/sessions/{id}/plan",
-   "GET /api/settings/cli-tools",
-   "GET /api/settings/companion-maintenance",
-   "GET /api/settings/egress",
-   "GET /api/settings/execution-environments",
    "GET /api/skills/exchange/export",
    "GET /api/skills/exchange/registry",
    "GET /api/skills/export",
@@ -586,8 +580,6 @@
    "POST /api/sessions/{id}/monitors/events",
    "POST /api/sessions/{id}/monitors/{monitorId}/control",
    "POST /api/sessions/{id}/plan/feedback",
-   "POST /api/settings/companion-maintenance/test",
-   "POST /api/settings/execution-environments/{id}/test",
    "POST /api/skills/exchange/install",
    "POST /api/skills/exchange/preview",
    "POST /api/skills/proposals/bulk-reject",
@@ -670,10 +662,6 @@
    "PUT /api/sessions/{id}/execution-environment",
    "PUT /api/sessions/{id}/files",
    "PUT /api/sessions/{id}/model-controls",
-   "PUT /api/settings/cli-tools-kubeconfig",
-   "PUT /api/settings/cli-tools/{name}",
-   "PUT /api/settings/companion-maintenance",
-   "PUT /api/settings/execution-environments/{id}",
    "PUT /api/spaces/{id}/agent-edit-mode",
    "PUT /api/spaces/{id}/budget",
    "PUT /api/spaces/{id}/funding",
@@ -696,6 +684,8 @@
    "DELETE /api/pipelines/templates/{id}",
    "DELETE /api/recurring-tasks/{id}",
    "DELETE /api/sessions/{id}",
+   "DELETE /api/settings/cli-tools/{name}",
+   "DELETE /api/settings/execution-environments/{id}",
    "DELETE /api/skills/{id}",
    "DELETE /api/vault/{id}",
    "GET /api/admin/audit",
@@ -748,6 +738,10 @@
    "GET /api/sessions/{id}/messages",
    "GET /api/settings",
    "GET /api/settings/category/{category}",
+   "GET /api/settings/cli-tools",
+   "GET /api/settings/companion-maintenance",
+   "GET /api/settings/egress",
+   "GET /api/settings/execution-environments",
    "GET /api/settings/registry",
    "GET /api/settings/setup-status",
    "GET /api/settings/{key}",
@@ -791,6 +785,8 @@
    "POST /api/recurring-tasks",
    "POST /api/sessions",
    "POST /api/sessions/{id}/complete",
+   "POST /api/settings/companion-maintenance/test",
+   "POST /api/settings/execution-environments/{id}/test",
    "POST /api/settings/setup-complete",
    "POST /api/settings/{key}/reset",
    "POST /api/skills",
@@ -800,6 +796,10 @@
    "PUT /api/modules/{id}",
    "PUT /api/pipelines/templates/{id}",
    "PUT /api/settings/batch",
+   "PUT /api/settings/cli-tools-kubeconfig",
+   "PUT /api/settings/cli-tools/{name}",
+   "PUT /api/settings/companion-maintenance",
+   "PUT /api/settings/execution-environments/{id}",
    "PUT /api/settings/{key}"
   ]
  },
@@ -1207,7 +1207,7 @@
   },
   "settings": {
    "total": 21,
-   "covered": 9
+   "covered": 21
   },
   "skills": {
    "total": 26,

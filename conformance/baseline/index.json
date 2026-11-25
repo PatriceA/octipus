@@ -186,6 +186,12 @@
    "tests": 5,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "settings-native",
+   "tests": 74,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }
