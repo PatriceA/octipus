@@ -1178,3 +1178,28 @@ an unknown tool through `octipus_call_tool`, a connection failure
    `agent-bridge-client` shell fallback (`tools | call`), both plan item 2d-2.
 
 No containers were created. `src/`, `mcp-server/` and `web/` are unchanged.
+
+## Phase 2d-1 QA handoff — 2026-11-25
+
+Added malformed-login, expiry-refresh-boundary and cached-health benchmark
+tests. Fixed a reproduced panic on Unicode expiry timezone text and rejected
+invalid timezone offsets and signed time fields. Exact commands, failure
+evidence and final results are in `conformance/mcp-server/QA.md`.
+
+Final verification: original Node MCP suite 35/35; shared black-box MCP suite
+32/32 on Node and 32/32 on Rust; Rust workspace 133 passed (21 MCP), no failures;
+all four Rust gates and conformance test/lint/typecheck/coverage gates exit 0.
+Server-derived refresh at equality is now tested without sleeping.
+
+Proxy table unchanged; no route groups moved native. Coverage unchanged:
+HTTP 88/796, WS 4/26 and 6/24, MCP 15/88. No differential backend compare or
+full-stack E2E rerun in this bounded item. Disposable Rust test PostgreSQL
+containers were cleaned; filtered `docker ps -a` returned empty stdout.
+
+New observed deviation: malformed login JSON exposes Node's JSON.parse
+SyntaxError text versus Rust's explicit parse-error text. Both reject before
+tool dispatch and remain alive. Follow-up plan item
+`46f622d0-6979-41cb-81a2-f5c968dc1899` records resolution before claiming zero-diff
+MCP parity. Other implementation deviations remain open; 77 handlers and
+skills/inline-ui black-box equivalents remain item 2d-2. No push or GitHub action;
+reference `src/`, `mcp-server/` and `web/` unchanged.

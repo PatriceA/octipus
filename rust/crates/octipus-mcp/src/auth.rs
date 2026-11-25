@@ -74,6 +74,10 @@ impl AuthSession {
 
     /// The `Authorization` header value, if any.
     pub async fn header(&self, base_url: &str) -> Result<Option<String>, String> {
+        self.header_at(base_url, None).await
+    }
+
+    async fn header_at(&self, base_url: &str, now: Option<f64>) -> Result<Option<String>, String> {
         if let Some(key) = &self.config.api_key {
             return Ok(Some(bearer(key)));
         }
@@ -89,7 +93,7 @@ impl AuthSession {
         };
         let mut cached = self.cached.lock().await;
         if let Some(token) = &cached.token
-            && now_ms() < cached.refresh_at_ms
+            && now.unwrap_or_else(now_ms) < cached.refresh_at_ms
         {
             return Ok(Some(bearer(token)));
         }
@@ -178,7 +182,13 @@ impl AuthSession {
 // ponytail: ISO 8601 date-times only, not every format `new Date()` accepts; add a date crate if another format shows up.
 #[allow(clippy::many_single_char_names)] // the date-algorithm names
 fn parse_iso_ms(s: &str) -> Option<f64> {
-    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let num = |r: std::ops::Range<usize>| {
+        let digits = s.get(r)?;
+        digits
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| digits.parse::<i64>().ok())?
+    };
     let b = s.as_bytes();
     if b.len() < 20
         || b[4] != b'-'
@@ -209,9 +219,24 @@ fn parse_iso_ms(s: &str) -> Option<f64> {
     }
     let offset_min = match rest {
         "Z" | "z" => 0,
-        _ if rest.len() == 6 && matches!(&rest[..1], "+" | "-") && &rest[3..4] == ":" => {
-            let m =
-                rest.get(1..3)?.parse::<i64>().ok()? * 60 + rest.get(4..6)?.parse::<i64>().ok()?;
+        _ if rest.len() == 6
+            && matches!(rest.as_bytes()[0], b'+' | b'-')
+            && rest.as_bytes()[3] == b':' =>
+        {
+            let hours = rest.get(1..3)?;
+            let minutes = rest.get(4..6)?;
+            if !hours
+                .bytes()
+                .chain(minutes.bytes())
+                .all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            let (hours, minutes) = (hours.parse::<i64>().ok()?, minutes.parse::<i64>().ok()?);
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let m = hours * 60 + minutes;
             if rest.starts_with('-') { -m } else { m }
         }
         _ => return None,
@@ -233,6 +258,59 @@ fn parse_iso_ms(s: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn server_expiry_refreshes_at_the_boundary_without_sleeping() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let logins = Arc::new(AtomicUsize::new(0));
+        let seen = logins.clone();
+        let app = axum::Router::new().route(
+            "/api/auth/login-mobile",
+            axum::routing::post(move || {
+                let n = seen.fetch_add(1, Ordering::SeqCst) + 1;
+                async move {
+                    axum::Json(json!({
+                        "token": format!("fixture-session-{n}"),
+                        "expiresAt": "2099-01-01T00:00:00Z"
+                    }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("address"));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+        let auth = AuthSession::new(
+            AuthConfig {
+                username: Some("alice".into()),
+                password: Some("secret".into()),
+                ..AuthConfig::default()
+            },
+            reqwest::Client::new(),
+        );
+        assert_eq!(
+            auth.header(&url).await,
+            Ok(Some("Bearer fixture-session-1".into()))
+        );
+        let refresh_at = auth.cached.lock().await.refresh_at_ms;
+        let expected = parse_iso_ms("2099-01-01T00:00:00Z").expect("expiry") - 30_000.0;
+        assert!((refresh_at - expected).abs() < f64::EPSILON);
+        assert_eq!(
+            auth.header_at(&url, Some(refresh_at - 1.0)).await,
+            Ok(Some("Bearer fixture-session-1".into()))
+        );
+        assert_eq!(logins.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            auth.header_at(&url, Some(refresh_at)).await,
+            Ok(Some("Bearer fixture-session-2".into()))
+        );
+        assert_eq!(logins.load(Ordering::SeqCst), 2);
+        server.abort();
+        assert!(server.await.expect_err("cancelled").is_cancelled());
+    }
+
     #[test]
     fn iso_dates_parse_like_date_parse() {
         assert_eq!(parse_iso_ms("1970-01-01T00:00:00.000Z"), Some(0.0));
@@ -250,6 +328,20 @@ mod tests {
         );
         assert_eq!(parse_iso_ms("not a date"), None);
         assert_eq!(parse_iso_ms("2026-13-01T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn malformed_expiry_is_rejected_without_panicking() {
+        for expiry in [
+            "2099-01-01T00:00:00é0000",
+            "2099-01-01T00:00:00+24:00",
+            "2099-01-01T00:00:00+00:60",
+            "2099-01-01T-1:00:00Z",
+            "2099-01-01T00:-1:00Z",
+            "2099-01-01T00:00:-1Z",
+        ] {
+            assert_eq!(parse_iso_ms(expiry), None, "{expiry}");
+        }
     }
 
     #[tokio::test]

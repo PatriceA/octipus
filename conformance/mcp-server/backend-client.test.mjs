@@ -3,6 +3,7 @@
 // in rust/crates/octipus-mcp). Run against Node or Rust (entry.mjs).
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { performance } from 'node:perf_hooks';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { listen, serverCommand } from './entry.mjs';
@@ -79,4 +80,63 @@ test('creating tools send Idempotency-Key and name the key while the server is s
     { path: '/api/agents', key: 'k1' },
     { path: '/api/chat', key: 'k2' },
   ]);
+});
+
+test('malformed login responses fail without dispatching backend tools', { timeout: 15000 }, async t => {
+  const cases = [
+    // Node exposes JSON.parse's SyntaxError; Rust reports its explicit parse error.
+    ['not-json', /^Failed to get health: .*not valid JSON$/],
+    ['null', 'Login response is not an object'],
+    ['{}', 'Login response missing token'],
+    [JSON.stringify({ token: 'fixture-session' }), 'Login response missing expiresAt'],
+    ...[
+      '2000-01-01T00:00:00Z',
+      '2099-01-01T00:00:00é0000',
+      '2099-01-01T00:00:00+24:00',
+      '2099-01-01T00:00:00+00:60',
+      '2099-01-01T-1:00:00Z',
+    ].map(expiresAt => [JSON.stringify({ token: 'fixture-session', expiresAt }), 'Login response has invalid or expired expiresAt']),
+  ];
+  for (const [body, expected] of cases) {
+    await t.test(expected + ': ' + body, async t => {
+      const paths = [];
+      const url = await listen(t, (req, res) => {
+        paths.push(req.url);
+        res.setHeader('Content-Type', 'application/json');
+        res.end(body);
+      });
+      const client = await connect(t, url, { OCTIPUS_USER: 'alice', OCTIPUS_PASSWORD: 'secret' });
+      const result = await client.callTool({ name: 'octipus_health', arguments: {} });
+      assert.equal(result.isError, true);
+      if (expected instanceof RegExp) assert.match(result.content[0].text, expected);
+      else assert.equal(result.content[0].text, `Failed to get health: ${expected}`);
+      assert.ok(paths.length > 0);
+      assert.ok(paths.every(path => path === '/api/auth/login-mobile'));
+      assert.ok((await client.listTools()).tools.some(tool => tool.name === 'octipus_health'), 'invalid login must not terminate MCP server');
+    });
+  }
+});
+
+test('health dispatch benchmark preserves responses and cached authentication', { timeout: 15000 }, async t => {
+  let logins = 0;
+  let calls = 0;
+  const url = await listen(t, (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/auth/login-mobile') {
+      logins++;
+      return res.end(JSON.stringify({ token: 'fixture-session', expiresAt: '2099-01-01T00:00:00Z' }));
+    }
+    if (req.url === '/api/health/detailed') calls++;
+    res.end(JSON.stringify({ path: req.url, authorization: req.headers.authorization }));
+  });
+  const client = await connect(t, url, { OCTIPUS_USER: 'alice', OCTIPUS_PASSWORD: 'secret' });
+  const start = performance.now();
+  for (let i = 0; i < 32; i++) {
+    const result = await client.callTool({ name: 'octipus_health', arguments: {} });
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(JSON.parse(result.content[0].text), { path: '/api/health/detailed', authorization: 'Bearer fixture-session' });
+  }
+  t.diagnostic(`32 sequential health calls: ${(performance.now() - start).toFixed(2)}ms (diagnostic only; no timing threshold)`);
+  assert.equal(calls, 32);
+  assert.equal(logins, 1);
 });
