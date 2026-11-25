@@ -475,6 +475,76 @@ async fn idle_stream_times_out() {
     assert!(s.next().await.is_none());
 }
 
+#[tokio::test]
+async fn cross_origin_redirect_does_not_forward_the_key() {
+    let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let location = format!(
+        "location: http://{}/v1/messages\r\n",
+        other.local_addr().unwrap()
+    );
+    let (url, _) = serve(307, &location, vec![]).await;
+    let p = Provider::new("p", Dialect::Anthropic, &url, Some("secret".into())).unwrap();
+    let err = p.complete(&req()).await.unwrap_err();
+    assert_eq!(err.status, Some(307), "{err:?}");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), other.accept())
+            .await
+            .is_err(),
+        "redirect target was contacted"
+    );
+}
+
+/// Accept one connection, read the request, never answer.
+async fn silent() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 8192];
+        while sock.read(&mut buf).await.unwrap_or(0) > 0 {}
+    });
+    url
+}
+
+#[tokio::test]
+async fn stream_headers_are_bounded_by_the_request_timeout() {
+    let p = provider(&silent().await, Dialect::OpenAi)
+        .with_timeouts(Duration::from_millis(200), Duration::from_mins(1));
+    let start = std::time::Instant::now();
+    let err = p.stream(&req()).await.err().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(
+        (err.reason, err.recovery, err.code.as_deref()),
+        (F::NetworkTimeout, R::RetryBackoff, Some("ETIMEDOUT")),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn stream_error_body_is_bounded_by_the_request_timeout() {
+    // 500 promising 100 bytes, then sends 7 and stalls.
+    let (url, _) = serve(
+        500,
+        "content-length: 100\r\n",
+        vec![b"partial".to_vec(), Vec::new()],
+    )
+    .await;
+    let p = provider(&url, Dialect::Anthropic)
+        .with_timeouts(Duration::from_millis(200), Duration::from_mins(1));
+    let start = std::time::Instant::now();
+    let err = p.stream(&req()).await.err().unwrap();
+    assert!(
+        start.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        (err.reason, err.recovery),
+        (F::NetworkTimeout, R::RetryBackoff),
+        "{err:?}"
+    );
+}
+
 /// The body a provider named `openai` sends for `r` in `dialect`.
 async fn sent(dialect: Dialect, r: &Request) -> Value {
     let (url, rx) = serve(200, SSE, vec![]).await;

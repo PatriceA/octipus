@@ -72,6 +72,7 @@ impl Provider {
         let name = name.into();
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(30))
+            .redirect(same_origin_redirects())
             .build()
             .map_err(|e| transport(&e, &name))?;
         Ok(Self {
@@ -125,11 +126,34 @@ impl Provider {
         if self.dialect == Dialect::Anthropic {
             rb = rb.header("anthropic-version", ANTHROPIC_VERSION);
         }
-        let resp = rb.send().await.map_err(|e| transport(&e, &self.name))?;
-        if resp.status().is_success() {
-            return Ok(resp);
+        let answer = async {
+            let resp = rb.send().await.map_err(|e| transport(&e, &self.name))?;
+            if resp.status().is_success() {
+                return Ok(resp);
+            }
+            Err(self.http_error(resp).await)
+        };
+        if !stream {
+            // reqwest's per-request timeout already covers headers and body.
+            return answer.await;
         }
-        Err(self.http_error(resp).await)
+        // A stream has no whole-request timeout, but headers and an error body
+        // must still arrive within it; the idle timeout takes over afterwards.
+        tokio::time::timeout(self.request_timeout, answer)
+            .await
+            .unwrap_or_else(|_| {
+                Err(classify(
+                    &RawError {
+                        message: format!(
+                            "Request timed out after {}s",
+                            self.request_timeout.as_secs()
+                        ),
+                        code: "ETIMEDOUT".to_owned(),
+                        ..RawError::default()
+                    },
+                    Some(&self.name),
+                ))
+            })
     }
 
     /// A non-2xx answer, worded like the Node client of the dialect (the
@@ -213,6 +237,26 @@ impl Provider {
             ended: false,
         })
     }
+}
+
+/// Follow redirects only within the origin of the request: the API key rides
+/// in `x-api-key` / `Authorization`, and reqwest strips only the latter when a
+/// redirect leaves the host. A cross-origin redirect stops and surfaces as the
+/// 3xx error.
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| first.origin() == attempt.url().origin());
+        if !same {
+            attempt.stop()
+        } else if attempt.previous().len() > 10 {
+            attempt.error("too many redirects")
+        } else {
+            attempt.follow()
+        }
+    })
 }
 
 fn elapsed_ms(start: Instant) -> u64 {

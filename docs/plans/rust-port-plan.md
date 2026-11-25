@@ -2173,3 +2173,33 @@ provider-only QA item. Proxy table unchanged: health/metrics and notifications
 are native; other backend groups remain proxied. No reference directories,
 store checkouts, upstream branches or PRs changed. Test containers were removed
 by their harnesses; no arena containers were touched.
+
+## Item 2c-1 review fixes — 2026-11-25
+
+Review of `bf283429`/`1aebc484` found two defects, both reproduced and now fixed
+in `rust/crates/octipus-models/src/client.rs`:
+
+- Redirects: reqwest's default policy follows cross-origin redirects and strips
+  only `Authorization`, so the Anthropic `x-api-key` reached the redirect target.
+  The provider client now follows redirects only within the origin of the
+  request (at most 10); a cross-origin redirect stops and surfaces as the 3xx
+  error, classified like any other non-2xx answer.
+- Streaming: a streamed request had no bound before the first byte, so a
+  server that never sent headers, or sent an error status with a stalled body,
+  held the caller forever. Headers and the error body of a stream are now
+  bounded by the request timeout (120 s by default) and fail as `ETIMEDOUT`
+  (`network_timeout`, `retry_backoff`); the idle timeout still governs the
+  body of a successful stream.
+
+Regression tests in `tests/stream_edges.rs`:
+`cross_origin_redirect_does_not_forward_the_key`,
+`stream_headers_are_bounded_by_the_request_timeout`,
+`stream_error_body_is_bounded_by_the_request_timeout`. Against the previous
+`client.rs` the first two hang past 60 s, so they discriminate.
+
+Gates: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`,
+`cargo test` (312 passed, 0 failed, 3 ignored) and `cargo deny check` exit 0;
+in `conformance/`, `npm test`, `lint`, `typecheck` and `coverage` exit 0.
+Deviation: Node's fetch-based clients follow cross-origin redirects; the Rust
+client deliberately does not. Proxy table unchanged. Fidelity gaps remain
+under `2c-1b`.
