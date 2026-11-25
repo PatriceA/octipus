@@ -3251,3 +3251,78 @@ afterwards.
   running the query.
 
 `src/`, `mcp-server/`, `web/` unchanged. No push, no GitHub action.
+
+## Item #34 notes native — independent QA handoff (2026-11-25)
+
+Started on rust-port at 594695ba with a clean working tree. Only item #34
+was tested and extended. Production behavior, contract, baseline, native
+registry, Node reference, frontend and MCP source are unchanged.
+
+### Added tests
+
+- rust/crates/octipus-api/src/routes/notes.rs: five unit tests cover malformed
+  percent/UTF-8 query escapes, escaped paths and JSON handover, JavaScript
+  whitespace, literal SQL wildcard escaping, eight-word search cap, century
+  and leap-day/date-shape boundaries, UTF-16 lengths and complete
+  astral-character preview truncation, plus an observational benchmark.
+- rust/crates/octipus-api/tests/pipeline_pg.rs: one isolated Postgres scenario
+  covers 200/201 UTF-16-unit query limits (including 100/101 emoji), auth
+  before validation, invalid query/pin bodies, missing-body delegation,
+  denied-space pin refusal with every note column unchanged, all nine
+  registered notes routes delegated in shared scope, archive visibility
+  across list/index/tags/property query, and read-only daily lookups.
+
+### Verification
+
+Rust commands ran in rust/; npm commands in conformance/.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| npm test (baseline and final) | 0, 0 | 169 outer tests passed, 0 failed; security subprocess 14 passed, 0 failed |
+| cargo fmt --check (baseline and final) | 0, 0 | clean |
+| cargo clippy --all-targets --all-features -- -D warnings (baseline and final) | 0, 0 | no diagnostics |
+| cargo test (baseline and final) | 0, 0 | final aggregate: 418 passed, 0 failed, 5 ignored |
+| cargo deny check (baseline and final) | 0, 0 | advisories ok, bans ok, licenses ok, sources ok |
+| cargo test -p octipus-api notes -- --nocapture | 0 | 10 unit tests and 2 Postgres scenarios passed, 0 failed |
+| npm run compare (Node, twice) | 0, 0 | all 35 recordings match; "No differences from the baseline" |
+| CONFORMANCE_TARGET=rust npm run compare (twice) | 0, 0 | all 35 recordings match; "No differences from the baseline" |
+| npm run lint | 0 | Checked 43 files. No fixes applied. |
+| npm run typecheck | 0 | no diagnostics |
+| npm run coverage (twice) | 0, 0 | notes 22/22; native groups notes, notifications, persona, settings |
+| git diff --check | 0 | clean |
+
+cargo fmt also exited 0. Targeted debug-build benchmark:
+"notes preview: 1000 long Markdown bodies in 622.462129ms".
+Timing is observational, without a flaky threshold; this does not establish
+Node/Rust latency parity.
+
+Contract coverage remains HTTP 156/796, WS client-to-server 4/26,
+server-to-client 6/24, MCP 88/88. This is operation coverage, not Rust
+line/branch coverage (not measured). Coverage and baselines are unchanged.
+
+### Proxy table and deviations
+
+Implementation handoff contains the proxy delta: nine personal-scope notes
+routes registered native; shared-scope notes, personal writes, GET-by-id and
+suggestions remain with Node. No additional route flipped during QA.
+Personal writes, GET-by-id and suggestions wait for 2c-3 (follow-up
+0987b669); shared scope waits for 4e + 3j.
+
+No new failure found. Retain implementation's open deviations: ICU collation
+required for tag ordering; U+FFFD instead of a lone surrogate when preview
+slices through a UTF-16 pair (new test covers a complete pair, not this known
+deviation); database-clock pin timestamps; fractional property-query limits
+return 500 without executing the query. Zero diff proves recorded scenarios,
+not all possible input payloads.
+
+npm emitted the existing warning:
+"npm warn Unknown env config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options."
+Documented failing reference assertions remain reproduced by both backends;
+comparison success does not claim those assertions pass.
+
+After all runs, both commands exited 0 with empty stdout:
+docker ps -a --filter label=octipus-rust-test=1 --format "{{.Names}}"
+docker ps -a --filter label=octipus-conformance=1 --format "{{.Names}}"
+No test container remains. No arena container touched. Dedicated Docker
+listing tools were not exposed, so registered shell performed these read-only
+checks. No push or GitHub action.

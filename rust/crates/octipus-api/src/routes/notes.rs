@@ -797,4 +797,126 @@ mod tests {
         assert!(!escapes_ok("q=%FF"));
         assert!(escapes_ok("q=%C3%BC"));
     }
+    #[test]
+    fn notes_handover_preserves_parser_boundaries() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "content-type",
+            "application/json; charset=utf-8".parse().unwrap(),
+        );
+        for (method, path, body) in [
+            (Method::POST, "/query", br#"{"limit":1}"#.as_slice()),
+            (Method::PATCH, "/id/pin", br#"{"pinned":true}"#.as_slice()),
+        ] {
+            assert!(!to_node(
+                &method,
+                path,
+                Some("q=%F0%9F%98%80"),
+                &headers,
+                body
+            ));
+            assert!(to_node(&method, path, None, &HeaderMap::new(), body));
+            assert!(to_node(&method, path, None, &headers, b"{"));
+            // Valid JSON with wrong shape belongs to native schema validation.
+            assert!(!to_node(&method, path, None, &headers, b"null"));
+        }
+        for query in ["q=%", "q=%1", "q=%GG", "q=%C3", "q=%ED%A0%80", "q=%C0%AF"] {
+            assert!(
+                to_node(&Method::GET, "", Some(query), &headers, b""),
+                "{query}"
+            );
+        }
+        for query in ["q=%00", "q=%25", "q=%C3%BC", "q=a+b&q=c", "q=%F0%9F%98%80"] {
+            assert!(
+                !to_node(&Method::GET, "", Some(query), &headers, b""),
+                "{query}"
+            );
+        }
+        assert!(to_node(
+            &Method::GET,
+            "/a%2Fb/revisions",
+            None,
+            &headers,
+            b""
+        ));
+        assert!(!reads_body(&Method::GET, "/query"));
+        assert!(!reads_body(&Method::POST, "/capture"));
+        assert!(!reads_body(&Method::PATCH, "/id"));
+    }
+
+    #[test]
+    fn search_words_use_javascript_whitespace_and_literal_sql_patterns() {
+        assert!(search_words(None).is_empty());
+        assert!(search_words(Some("\u{FEFF}\u{A0}\u{2028}")).is_empty());
+        assert_eq!(
+            search_words(Some("a\u{FEFF}b\u{0085}c")),
+            ["%a%", "%b\u{0085}c%"]
+        );
+        assert_eq!(search_words(Some(r"\%_")), [r"%\\\%\_%"]);
+        assert_eq!(
+            search_words(Some("1 2 3 4 5 6 7 8 ignored")),
+            (1..=8).map(|n| format!("%{n}%")).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn daily_calendar_century_and_shape_boundaries() {
+        for day in ["2000-02-29", "2400-02-29", "0100-01-01", "9999-12-31"] {
+            assert!(day_shape(day) && day_exists(day), "{day}");
+        }
+        for day in [
+            "0000-01-01",
+            "0099-12-31",
+            "1900-02-29",
+            "2100-02-29",
+            "2026-00-01",
+            "2026-01-00",
+            "2026-12-32",
+        ] {
+            assert!(day_shape(day) && !day_exists(day), "{day}");
+        }
+        for day in [
+            "2026-1-01",
+            "2026-01-01\n",
+            "2026/01/01",
+            "２０２６-01-01",
+            "",
+        ] {
+            assert!(!day_shape(day), "{day:?}");
+        }
+    }
+
+    #[test]
+    fn preview_counts_utf16_and_keeps_complete_astral_characters() {
+        let body = format!("{}😀tail", "x".repeat(137));
+        assert_eq!(preview(&body, "Other"), format!("{}😀…", "x".repeat(137)));
+        assert_eq!(utf16_len(&"😀".repeat(100)), 200);
+        assert_eq!(
+            preview("\u{FEFF}---\na: 1\n---\n# TITLE\n\nBody", " title "),
+            "Body"
+        );
+        assert_eq!(preview("# Title\n\n", "Title"), "");
+    }
+
+    #[test]
+    fn benchmark_notes_preview_without_timing_threshold() {
+        let re = regexes().unwrap();
+        let body = format!(
+            "# Title\n{}\n- [ ] task ^todo-abc123",
+            "[[topic|label]] **word** ".repeat(1000)
+        );
+        let expected = body_preview(re, Some(&body), "Title", 140);
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            assert_eq!(
+                body_preview(re, Some(std::hint::black_box(&body)), "Title", 140),
+                expected
+            );
+        }
+        eprintln!(
+            "notes preview: 1000 long Markdown bodies in {:?}",
+            start.elapsed()
+        );
+        assert_eq!(expected.encode_utf16().count(), 140);
+    }
 }

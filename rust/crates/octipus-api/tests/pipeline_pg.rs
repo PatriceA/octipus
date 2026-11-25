@@ -2005,3 +2005,133 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     let (_, _, kind, _) = w.call("GET", "/api/notes?q=%ZZ", &alice).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one isolated database, ordered boundary checks
+async fn notes_validation_archive_and_delegation_boundaries() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let id = "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1";
+    w.exec(&format!(
+        "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256, tags)
+         VALUES ('{id}', '{ALICE}', '{WS_A}', 'daily/2026-03-04', 'Boundary', 'Body', 'x', '{{boundary}}');"
+    )).await;
+
+    // Length uses JS UTF-16 units, not Rust bytes or Unicode scalars.
+    for (word, count, expected) in [
+        ("a", 200, StatusCode::OK),
+        ("a", 201, StatusCode::UNPROCESSABLE_ENTITY),
+        ("%F0%9F%98%80", 100, StatusCode::OK),
+        ("%F0%9F%98%80", 101, StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let path = format!("/api/notes?q={}", word.repeat(count));
+        let (status, _, kind, _) = w.call("GET", &path, &alice).await;
+        assert_eq!((status, kind), (expected, None), "{path}");
+    }
+    let (status, _, _, _) = w.call("GET", "/api/notes?archived=bad", &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for body in [
+        json!(null),
+        json!([]),
+        json!({"limit": "1"}),
+        json!({"frontmatter": []}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", "/api/notes/query", &alice, &body).await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::UNPROCESSABLE_ENTITY, None),
+            "{body}"
+        );
+    }
+    let (_, _, kind, _) = w.call("POST", "/api/notes/query", &alice).await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+
+    // Refused pin writes must preserve every note column, including updated_at.
+    let snapshot_sql = "SELECT jsonb_agg(to_jsonb(n) ORDER BY id)::text FROM notes n";
+    let before = w.scalar(snapshot_sql).await;
+    for body in [json!({}), json!({"pinned": 1}), json!({"pinned": null})] {
+        let (status, _, kind) = w
+            .call_json("PATCH", &format!("/api/notes/{id}/pin"), &alice, &body)
+            .await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    let denied = [
+        ("authorization", "Bearer tok-bob"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let (status, body, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/notes/{id}/pin"),
+            &denied,
+            &json!({"pinned": true}),
+        )
+        .await;
+    assert_eq!(
+        (status, body, kind),
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error": "Space not found", "code": "workspace_denied"}),
+            None
+        )
+    );
+    assert_eq!(w.scalar(snapshot_sql).await, before);
+
+    // Every registered notes route delegates when workspace resolution finds a space.
+    let space = [alice[0], ("x-octipus-workspace", SPACE)];
+    for route in native_route_table()
+        .into_iter()
+        .filter(|r| r.group == Some("notes"))
+    {
+        let path = route.path.replace("{id}", id).replace("{revisionId}", id);
+        let body = if route.method == "PATCH" {
+            json!({"pinned": true})
+        } else {
+            json!({})
+        };
+        let (_, _, kind) = w.call_json(route.method, &path, &space, &body).await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{} {path}", route.method);
+    }
+    assert_eq!(w.scalar(snapshot_sql).await, before);
+
+    // Archive affects all active-only reads; daily lookup remains read-only.
+    w.exec(&format!(
+        "UPDATE notes SET archived_at = '2026-03-05T00:00:00Z' WHERE id = '{id}'"
+    ))
+    .await;
+    for path in ["/api/notes", "/api/notes/index", "/api/notes/tags"] {
+        let (status, body, kind, _) = w.call("GET", path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        let key = if path.ends_with("/tags") {
+            "tags"
+        } else {
+            "notes"
+        };
+        assert_eq!(body[key], json!([]), "{path}");
+    }
+    let (status, body, _) = w
+        .call_json("POST", "/api/notes/query", &alice, &json!({}))
+        .await;
+    assert_eq!((status, body["total"].clone()), (StatusCode::OK, json!(0)));
+    for path in [
+        "/api/notes?archived=only",
+        "/api/notes?includeArchived=true",
+    ] {
+        let (_, body, _, _) = w.call("GET", path, &alice).await;
+        assert_eq!(body["notes"][0]["id"], id);
+        assert_eq!(body["total"], 1);
+    }
+    let before = w.scalar(snapshot_sql).await;
+    for (day, found) in [("2026-03-04", true), ("2026-03-06", false)] {
+        let (status, body, kind, _) = w
+            .call("GET", &format!("/api/notes/daily?date={day}"), &alice)
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(!body["note"].is_null(), found);
+    }
+    assert_eq!(w.scalar(snapshot_sql).await, before);
+}
