@@ -2817,3 +2817,51 @@ natively by Rust (6×404).
 
 None new. `src/`, `mcp-server/`, `web/` and Rust code unchanged. No push, no
 GitHub action.
+
+## Item #31 independent QA handoff — 2026-11-25
+
+Verified implementation commit `e4291f0d` on `rust-port`. Added six deterministic
+regression tests in `conformance/test/notifications-tenancy.test.ts` that protect
+the recorded evidence: non-admin identity, no membership in the denied shared
+workspace, cross-tenant silent false targeting the other user's row, all six
+refusals, matching final API read-backs, and both DB rows remaining unread.
+Negative cases deliberately corrupt identity, membership, refusal count/status,
+success and API/DB state; the evidence assertions must reject each corruption.
+These tests protect the baseline, while the live differential runs below exercise
+the real endpoints against isolated throwaway databases.
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| conformance | `npm test` (before additions) | 0 | 160 outer tests passed; nested security runner: 14 passed; zero failures |
+| conformance | `npm test` (after first four additions) | 0 | 164 outer tests passed; nested security runner: 14 passed; zero failures |
+| conformance | `npm test` (final six additions) | 0 | `tests 166`, `pass 166`, `fail 0`; nested security runner: 14 passed, zero failures |
+| conformance | `npm run lint` (twice) | 0, 0 | 40 files checked, no fixes |
+| conformance | `npm run typecheck` (twice) | 0, 0 | no TypeScript errors |
+| conformance | `npm run coverage` | 0 | HTTP 112/796; WS client→server 4/26; server→client 6/24; MCP 88/88; native notifications gate passed |
+| conformance | `npm run compare` (two foreground live Node runs) | 0, 0 | all 32 recordings match, including 5/5 tenancy checks; "No differences from the baseline" |
+| conformance | `npm run compare -- runs/node` | 0 | independently checked the intervening background Node recording; zero diff |
+| conformance | `CONFORMANCE_TARGET=rust npm run compare` (two live runs) | 0, 0 | all 32 recordings match; each run reports native 26×200, 1×400, 4×401, 6×404, 1×422 |
+| rust | `cargo fmt --check` | 0 | no formatting differences |
+| rust | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | dev profile finished |
+| rust | `cargo test` | 0 | unit, integration and doc-test groups completed without failures |
+| rust | `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+
+An extra background `npm run compare` launch returned a PID without a terminal
+exit status. It is not counted toward the two foreground live-run gates; its
+completed recording was separately compared with the command above.
+Existing observational benchmarks also ran: 1000 normalization/diff records
+took 23.20 ms in the final suite (no timing threshold).
+
+`git diff-tree --no-commit-id --name-status -r e4291f0d -- conformance/baseline`
+reports only the new `31-notifications-tenancy.json` and modified `index.json`.
+QA did not re-record or modify any baseline or coverage file. Both Docker label
+filters (`octipus-conformance=1`, `octipus-rust-test=1`) returned empty stdout
+with exit 0 after testing; no arena container was touched.
+
+No new runtime defect found. The documented Node baseline assertion failures
+(including legacy `/expert` commands) remain visible and reproduce with zero
+diff; they are not passing endpoint assertions. npm emits the existing
+`Unknown env config "store-dir"` warning. Proxy table unchanged: `/health`,
+`/metrics` and notifications native; other backend traffic proxied. No new
+deviations. Reference backend, MCP server and web source unchanged. No push or
+GitHub action.
