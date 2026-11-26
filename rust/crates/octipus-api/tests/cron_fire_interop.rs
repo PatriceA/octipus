@@ -29,6 +29,7 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use common::{Node, PublicNet, start_pg};
+use futures_util::StreamExt;
 use octipus_api::schedule_fire::Outcome;
 use octipus_api::{cron, ssrf};
 use octipus_core::config::Env;
@@ -94,6 +95,19 @@ async fn test_server(ip: IpAddr) -> (SocketAddr, Seen) {
                     "/redirect-ok" => {
                         (StatusCode::FOUND, [(header::LOCATION, "/ok?hop=2")]).into_response()
                     }
+                    // A redirect whose body never ends: only a client that
+                    // drops the hop unread gets to follow it.
+                    "/redirect-stream" => (
+                        StatusCode::FOUND,
+                        [(header::LOCATION, "/ok?hop=stream")],
+                        axum::body::Body::from_stream(
+                            futures_util::stream::once(async {
+                                Ok::<_, std::convert::Infallible>(Bytes::from_static(b"partial"))
+                            })
+                            .chain(futures_util::stream::pending()),
+                        ),
+                    )
+                        .into_response(),
                     "/redirect-loopback" => (
                         StatusCode::FOUND,
                         [(header::LOCATION, "http://127.0.0.1:9/never")],
@@ -556,7 +570,8 @@ async fn node_and_rust(
         .await
         .unwrap()
     {
-        outcomes.push(h.await.unwrap());
+        let fired = tokio::time::timeout(Duration::from_mins(1), h).await;
+        outcomes.push(fired.expect("a Rust hook did not finish").unwrap());
     }
     assert_eq!(outcomes.len(), seeds.len());
     let rust_snap = snapshot(&db).await;
@@ -734,22 +749,32 @@ async fn n8n_workflows_match_node() {
 }
 
 /// Redirect budget counts hops, and every followed hop must pass the guard.
-/// Compare both the persisted outcomes and the exact requests against Node.
+/// A redirect with an endless body is followed without reading it, and an
+/// exact-case `Content-Type` header replaces the default like an object
+/// spread. Compare both the persisted outcomes and the exact requests
+/// against Node.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn outbound_redirect_boundaries_match_node() {
     let net = PublicNet::create(36);
     let (server, seen) = test_server(net.gateway).await;
+    let url = |path: &str| format!("http://{server}{path}");
     let seeds: Vec<Seed> = [
-        (1, "five-redirects", "/redirect-chain/5"),
-        (2, "six-redirects", "/redirect-chain/6"),
-        (3, "redirect-loopback", "/redirect-loopback"),
-        (4, "redirect-link-local", "/redirect-link-local"),
+        (1, "five-redirects", json!({"webhookUrl": url("/redirect-chain/5")})),
+        (2, "six-redirects", json!({"webhookUrl": url("/redirect-chain/6")})),
+        (3, "redirect-loopback", json!({"webhookUrl": url("/redirect-loopback")})),
+        (4, "redirect-link-local", json!({"webhookUrl": url("/redirect-link-local")})),
+        (5, "redirect-streaming-body", json!({"webhookUrl": url("/redirect-stream")})),
+        (
+            6,
+            "content-type-override",
+            json!({"webhookUrl": url("/ok"), "webhookBody": "plain", "webhookHeaders": {"Content-Type": "text/plain"}}),
+        ),
     ]
     .into_iter()
-    .map(|(n, name, path)| Seed {
+    .map(|(n, name, config)| Seed {
         n,
         name,
-        action_config: leak(json!({"webhookUrl": format!("http://{server}{path}")}).to_string()),
+        action_config: leak(config.to_string()),
         ..BASE
     })
     .collect();
@@ -759,7 +784,7 @@ async fn outbound_redirect_boundaries_match_node() {
     assert_eq!(rust_seen, node_seen, "Rust sent other requests than Node");
     assert_eq!(
         outcomes.iter().filter(|o| **o == Outcome::Success).count(),
-        1
+        3
     );
     assert_eq!(
         outcomes.iter().filter(|o| **o == Outcome::Failed).count(),
@@ -769,6 +794,17 @@ async fn outbound_redirect_boundaries_match_node() {
     let exec = |n: u8| execs.iter().find(|e| e[0] == id(n)).unwrap();
     assert_eq!(exec(1)[5], json!({"status": 200, "body": "chain complete"}));
     assert_eq!(exec(2)[5], json!({"status": 302, "body": ""}));
+    assert_eq!(exec(5)[5], json!({"status": 200, "body": "received"}));
+    let plain: Vec<_> = rust_seen.iter().filter(|r| r["body"] == "plain").collect();
+    assert_eq!(plain.len(), 1);
+    assert_eq!(
+        plain[0]["contentType"], "text/plain",
+        "replaced, not appended"
+    );
+    assert!(
+        rust_seen.iter().any(|r| r["uri"] == "/ok?hop=stream"),
+        "the streaming redirect was followed"
+    );
     let hooks = rust_snap["hooks"].as_array().unwrap();
     for (n, ip) in [(3, "127.0.0.1"), (4, "169.254.1.1")] {
         let hook = hooks.iter().find(|h| h[0] == id(n)).unwrap();
@@ -791,7 +827,7 @@ async fn outbound_redirect_boundaries_match_node() {
     }
     assert_eq!(
         rust_seen.len(),
-        14,
+        17,
         "no request reaches refused redirect targets"
     );
 }

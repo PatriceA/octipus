@@ -227,7 +227,15 @@ async fn webhook(config: &Value, ctx: &Value, now: DateTime<Utc>) -> ActionResul
     };
     let mut headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
     if let Some(Value::Object(h)) = config.get("webhookHeaders") {
-        headers.extend(h.iter().map(|(k, v)| (k.clone(), js_str(v))));
+        // `{'Content-Type': ..., ...headers}`: a same-name key replaces the
+        // value in place; only a different-case name reaches `Headers` twice.
+        for (k, v) in h {
+            let v = js_str(v);
+            match headers.iter_mut().find(|(n, _)| n == k) {
+                Some(slot) => slot.1 = v,
+                None => headers.push((k.clone(), v)),
+            }
+        }
     }
     let req = ssrf::Request {
         body: (method != "GET").then(|| body.into_bytes()),

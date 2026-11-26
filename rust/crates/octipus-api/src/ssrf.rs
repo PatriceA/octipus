@@ -260,14 +260,24 @@ fn io_kind(err: &reqwest::Error) -> Option<io::ErrorKind> {
     None
 }
 
+/// The message Node throws for a failed hop: undici's `fetch` (no `pin`)
+/// says "fetch failed" for every network error; `node:http` names it.
+fn network_error(url: &Url, pin: Option<IpAddr>, e: &reqwest::Error) -> String {
+    match (pin, io_kind(e)) {
+        (None, _) => "fetch failed".into(),
+        (Some(ip), Some(io::ErrorKind::ConnectionRefused)) => format!(
+            "connect ECONNREFUSED {ip}:{}",
+            url.port_or_known_default().unwrap_or_default()
+        ),
+        // ponytail: other node:http errors (TLS, resets) keep reqwest's text.
+        (Some(_), _) => e.to_string(),
+    }
+}
+
 /// One hop. `pin` is the vetted address (a DNS-name host): the `node:http`
 /// path of `fetchPinned`. Without one (an IP literal) it is undici's
-/// `fetch`, whose network errors all read "fetch failed".
-async fn hop(
-    url: &Url,
-    pin: Option<IpAddr>,
-    req: &Request,
-) -> Result<(Response, Option<String>), String> {
+/// `fetch`. The body is left unread: a followed redirect drops it.
+async fn hop(url: &Url, pin: Option<IpAddr>, req: &Request) -> Result<reqwest::Response, String> {
     let mut builder = reqwest::Client::builder()
         .redirect(Policy::none())
         .no_proxy();
@@ -301,38 +311,14 @@ async fn hop(
     if let Some(body) = &req.body {
         rb = rb.body(body.clone());
     }
-    let network = |e: &reqwest::Error| -> String {
-        match (pin, io_kind(e)) {
-            (None, _) => "fetch failed".into(),
-            (Some(ip), Some(io::ErrorKind::ConnectionRefused)) => format!(
-                "connect ECONNREFUSED {ip}:{}",
-                url.port_or_known_default().unwrap_or_default()
-            ),
-            // ponytail: other node:http errors (TLS, resets) keep reqwest's text.
-            (Some(_), _) => e.to_string(),
-        }
-    };
-    let res = rb.send().await.map_err(|e| network(&e))?;
-    let status = res.status().as_u16();
-    let location = res
-        .headers()
-        .get(LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let bytes = res.bytes().await.map_err(|e| network(&e))?;
-    Ok((
-        Response {
-            status,
-            body: body_text(&bytes),
-        },
-        location,
-    ))
+    rb.send().await.map_err(|e| network_error(url, pin, &e))
 }
 
 /// `fetchGuarded(url, init)` with `redirect` left at its default: each hop
 /// validated and pinned, a redirect followed only after its target passes
 /// the guard, at most `max_redirects` times (Node: 5). The method and body
-/// stay the same on every hop, as in Node.
+/// stay the same on every hop, as in Node. A followed hop's body is never
+/// read (Node cancels it), so an endless redirect body cannot stall it.
 ///
 /// # Errors
 /// The message of what Node throws: `URL blocked (SSRF guard): <reason>`,
@@ -354,17 +340,31 @@ where
             .await
             .map_err(|reason| format!("URL blocked (SSRF guard): {reason}"))?;
         let parsed = Url::parse(&url).map_err(|_| "Invalid URL".to_owned())?;
-        let (res, location) = hop(&parsed, addresses.first().copied(), req).await?;
-        match location {
-            Some(loc) if (300..400).contains(&res.status) && left > 0 => {
-                url = parsed
-                    .join(&loc)
-                    .map_err(|_| "Invalid URL".to_owned())?
-                    .to_string();
-                left -= 1;
-            }
-            _ => return Ok(res),
+        let pin = addresses.first().copied();
+        let res = hop(&parsed, pin, req).await?;
+        let status = res.status().as_u16();
+        let location = res
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            // An empty `Location` is falsy in Node: the 3xx is the answer.
+            .filter(|l| !l.is_empty() && (300..400).contains(&status) && left > 0);
+        if let Some(loc) = location {
+            url = parsed
+                .join(loc)
+                .map_err(|_| "Invalid URL".to_owned())?
+                .to_string();
+            left -= 1;
+            continue; // `res` dropped unread: the connection is closed.
         }
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| network_error(&parsed, pin, &e))?;
+        return Ok(Response {
+            status,
+            body: body_text(&bytes),
+        });
     }
 }
 

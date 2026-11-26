@@ -5444,3 +5444,34 @@ by `label=octipus-rust-test=1`, `name=octipus-rust-db-test-` and
 `label=octipus-conformance=1`, plus `docker network ls` filtered by
 `label=octipus-rust-test=1`, each exited 0 with empty stdout.
 `git diff --check` exited 0. No user decision required for this QA item.
+
+### Item #48 review fixes — 2026-11-26
+
+The code review of 2e636523 reproduced two parity defects; both are fixed.
+
+- Header merge (`schedule_fire.rs`, `webhook`): Node builds the headers as
+  `{'Content-Type': 'application/json', ...webhookHeaders}`, so a hook header
+  named exactly `Content-Type` replaces the default, and only a different-case
+  name reaches `Headers` twice (joined with `, `). Rust appended every hook
+  header, which sent `application/json, text/plain` for an exact-case
+  override. Rust now replaces a same-name entry in place.
+- Redirect bodies (`ssrf.rs`, `fetch_guarded`): Rust read each hop's body
+  whole before deciding whether to follow, so a 3xx with an endless body
+  stalled the hook. Node cancels the abandoned hop's body. `hop` now returns
+  the unread response; a followed redirect drops it, and only the final
+  response is read. An empty `Location` is no longer followed (falsy in Node).
+
+Regression: `outbound_redirect_boundaries_match_node` gained the seeds
+`redirect-streaming-body` (302 whose body never ends) and
+`content-type-override`; the Rust tick per hook is bounded by a one-minute
+timeout. Against the pre-fix sources the test failed (stream: `a Rust hook
+did not finish: Elapsed(())`; header-only revert: request diff
+`application/json, text/plain` vs Node's `text/plain`); with the fix it
+passes, rows and received requests equal to Node.
+
+Gates: `cargo fmt --check` 0, `cargo clippy --all-targets --all-features --
+-D warnings` 0, `cargo test` 0 (563 passed, 0 failed, 8 ignored),
+`cargo deny check` 0; conformance `npm test` 0 (205 + 14 pass), `lint` 0,
+`typecheck` 0, `coverage` 0. Proxy table unchanged. No containers or test
+networks left (`docker ps -a` / `docker network ls` filtered by
+`label=octipus-rust-test=1` empty). No push or GitHub action.
