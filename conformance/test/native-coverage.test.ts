@@ -72,6 +72,32 @@ describe('native coverage boundaries', () => {
     assert.deepEqual(gate(['nope:/api/admin/audit']), ['nope:/api/admin/audit: no operation of tag nope at or below /api/admin/audit']);
   });
 
+  it('requires every method and descendant operation of an audit sub-group', () => {
+    const api = { paths: {
+      '/api/admin/audit': { get: { tags: ['admin'] }, post: { tags: ['admin'] } },
+      '/api/admin/audit/{id}': { get: { tags: ['admin'] } },
+      '/api/admin/auditors': { get: { tags: ['admin'] } },
+      '/api/admin/audit/{id}/foreign': { get: { tags: ['settings'] } },
+    } };
+    const obs = observed();
+    const group = 'admin:/api/admin/audit';
+    const gate = () => nativeGateFailures(api, mcp, computeCoverage(api, ws, mcp, obs), {
+      groups: [group], routes: [{ method: 'GET', path: '/api/admin/audit/{entry}', group }],
+    });
+    obs.covers.add('GET /api/admin/audit');
+    assert.deepEqual(gate(), [
+      `${group}: uncovered POST /api/admin/audit`,
+      `${group}: uncovered GET /api/admin/audit/{id}`,
+    ]);
+    obs.covers.add('POST /api/admin/audit');
+    obs.covers.add('GET /api/admin/audit/{id}');
+    assert.deepEqual(gate(), [], 'uncovered sibling and foreign tag stay outside this sub-group');
+    const wrongRoute = nativeGateFailures(api, mcp, computeCoverage(api, ws, mcp, obs), {
+      groups: [group], routes: [{ method: 'GET', path: '/api/admin/audit/{entry}/foreign', group }],
+    });
+    assert.ok(wrongRoute.some((failure) => failure.includes('contract tags: settings')));
+  });
+
   it('treats plain mcp as the HTTP tag of /api/mcp, not the MCP tool set', () => {
     const api = { paths: { ...openapi.paths, '/api/mcp/circuit': { get: { tags: ['mcp'] } } } };
     const obs = observed();

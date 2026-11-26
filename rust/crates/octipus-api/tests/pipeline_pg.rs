@@ -3118,3 +3118,83 @@ async fn audit_log_read_is_native_for_admins_and_hands_node_its_error_answers() 
         );
     }
 }
+
+#[tokio::test]
+async fn audit_log_caps_real_rows_preserves_filter_precedence_and_proxies_other_methods() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO audit_log (user_id, action, details, created_at)
+         SELECT '{ALICE}', 'hook_triggered', jsonb_build_object('n', i),
+                timestamptz '2099-01-01T00:00:00Z' + i * interval '1 second'
+         FROM generate_series(1, 1005) AS i;
+         INSERT INTO audit_log (user_id, action, details, created_at)
+         VALUES ('{BOB}', 'logout', '{{\"n\":1006}}', '2099-01-02T00:00:00Z');"
+    ))
+    .await;
+    w.session("audit-qa-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer audit-qa-admin")];
+    for (query, count, newest) in [
+        (format!("?userId={ALICE}&limit=999"), 999, 1005),
+        (format!("?userId={ALICE}&limit=1000"), 1000, 1005),
+        (format!("?userId={ALICE}&limit=1001"), 1000, 1005),
+        ("?action=hook_triggered&limit=5000".to_owned(), 1000, 1005),
+        ("?limit=5000".to_owned(), 1000, 1006),
+        (format!("?userId={ALICE}&action=bogus&limit=1"), 1, 1005),
+        ("?userId=&action=hook_triggered&limit=1".to_owned(), 1, 1005),
+        (format!("?userId={ALICE}&limit=-0.9"), 100, 1005),
+        (format!("?userId={ALICE}&limit=0x10"), 100, 1005),
+        (format!("?userId={ALICE}&limit=%2B001"), 1, 1005),
+    ] {
+        let (status, body, kind, _) = w
+            .call("GET", &format!("/api/admin/audit{query}"), &admin)
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{query}");
+        let entries = body["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), count, "{query}");
+        assert_eq!(entries[0]["details"]["n"], newest, "{query}");
+        assert_eq!(
+            entries.last().unwrap()["details"]["n"],
+            newest - count + 1,
+            "rows must stay newest first: {query}"
+        );
+    }
+    // A present user filter suppresses action validation, even with no matching rows.
+    let (status, body, kind, _) = w
+        .call(
+            "GET",
+            "/api/admin/audit?userId=missing&action=bogus",
+            &admin,
+        )
+        .await;
+    assert_eq!(
+        (status, kind, body),
+        (StatusCode::OK, None, json!({"entries": []}))
+    );
+    for method in ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+        let (status, _, kind, _) = w.call(method, "/api/admin/audit", &admin).await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{method} must remain delegated"
+        );
+    }
+    // Diagnostic only: fixed request count and isolated fixtures; no timing threshold.
+    let began = Instant::now();
+    for _ in 0..32 {
+        let (status, body, kind, _) = w
+            .call(
+                "GET",
+                "/api/admin/audit?action=hook_triggered&limit=1",
+                &admin,
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["entries"][0]["details"]["n"], 1005);
+    }
+    eprintln!(
+        "audit native read benchmark: 32 authenticated reads over 1006 rows in {:?}",
+        began.elapsed()
+    );
+}

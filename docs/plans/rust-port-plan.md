@@ -4146,3 +4146,75 @@ no GitHub action. Local, git-ignored logs: `conformance/runs/a38-*.log`.
   backends; it compared clean twice.
 - Impersonated requests stay with Node (pipeline `Derived::Impersonating`),
   as for every native group.
+
+## Item 38 QA handoff: audit native boundaries, 2026-11-26
+
+QA started at `1e6f3153` on `rust-port` with a clean working tree. Existing
+conformance tests passed (204 plus 14 security checks); existing `cargo test`
+passed (445 passed, 0 failed, 5 ignored) before adding tests.
+
+### Added tests
+
+- `rust/crates/octipus-api/src/routes/audit.rs`: two unit tests cover the
+  999/1000/1001 cap boundaries, JavaScript numeric prefixes and overflow,
+  Unicode whitespace, decoded duplicate keys, malformed escapes, NUL,
+  negative limits, and values that must not be decoded twice.
+- `rust/crates/octipus-api/tests/pipeline_pg.rs`: one isolated Postgres
+  integration test seeds 1006 rows to prove the cap for all three reads,
+  descending order, user-filter precedence over an invalid action, empty
+  results, empty-user fallthrough, and delegation of HEAD/POST/PUT/PATCH/
+  DELETE/OPTIONS. It also benchmarks 32 authenticated audit reads without a
+  timing assertion: 861.30672 ms in the focused debug run, observational
+  only (not a Node/Rust performance comparison).
+- `conformance/test/native-coverage.test.ts`: one unit test requires every
+  HTTP method and descendant operation in a tag/path sub-group, keeps
+  siblings and foreign tags outside its coverage scope, and rejects a
+  native route claiming a foreign-tag descendant.
+
+### Verification
+
+All commands below used the repository's local toolchains. PostgreSQL-backed
+checks ran on the selected host: the generic Python/Node test-container
+runner does not provide arbitrary PostgreSQL services or a Rust image.
+
+| Command (cwd) | Exit | Evidence |
+|---|---:|---|
+| `npm test` (conformance, before / after tests) | 0 / 0 | 204 + 14 before; 205 + 14 after; 0 failed |
+| `cargo test` (rust, before / after tests) | 0 / 0 | 445 before; 448 after; 0 failed, 5 ignored in each run |
+| `cargo test -p octipus-api audit -- --nocapture` (rust) | 0 | 8 unit + 3 integration tests passed; includes the audit benchmark |
+| `npm run compare` (conformance, twice) | 0 / 0 | all 39 recordings match; "No differences from the baseline" both times |
+| `cargo build --release --bin octipus` (rust) | 0 | rebuilt before Rust comparisons |
+| `CONFORMANCE_TARGET=rust npm run compare` (conformance, twice) | 0 / 0 | all 39 recordings match; "No differences from the baseline" both times |
+| `npm run coverage` (conformance) | 0 | native audit operation covered, 1/1; HTTP 207/796; WS 4/26 and 6/24; MCP 88/88 |
+| `npm run lint` / `npm run typecheck` (conformance) | 0 / 0 | no lint or type errors |
+| `cargo fmt --check` (rust, final) | 0 | initial check exited 1 for a new assertion's wrapping; `cargo fmt` fixed it (exit 0) |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust) | 0 | no warnings |
+| `cargo deny check` (rust) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+
+`git diff --exit-code c8357e67^ HEAD -- "conformance/baseline/0*.json"
+"conformance/baseline/1*.json" "conformance/baseline/2*.json"
+"conformance/baseline/3[0-7]*.json"` exited 0 with no output: baseline
+files 00-37 are unchanged. No baseline or normalization rule changed in QA.
+The registry still lists `GET /api/admin/audit` under
+`admin:/api/admin/audit`; the full admin tag remains 1/41 covered, while
+this native sub-group is 1/1. Coverage is contract-operation coverage;
+instrumented Rust line/branch coverage was not measured.
+
+The 17 recorded assertion failures in the Node reference remain part of the
+baseline and reproduce in comparisons; audit-native has 33 checks and zero
+failures. npm reports `Unknown env config "store-dir"`; it does not fail
+the checks. No new runtime bug or deviation found.
+
+### Proxy table and cleanup
+
+No QA proxy-table delta. Normal admin `GET /api/admin/audit` stays native;
+the documented query-shape/error/impersonation handovers and every other
+admin operation stay with Node. Cross-cutting audit-shadow middleware is
+unchanged.
+
+Both `docker ps -a --filter label=octipus-conformance=1 --format
+"{{.ID}} {{.Names}}"` and the same command with
+`label=octipus-rust-test=1` exited 0 with empty stdout after all checks.
+No arena container touched. No push or GitHub action. Local ignored logs:
+`conformance/runs/a38-qa-*.log`; background command exit codes are also saved
+as `a38-qa-*.exit`.

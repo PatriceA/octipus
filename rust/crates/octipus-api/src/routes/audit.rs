@@ -149,4 +149,54 @@ mod tests {
         assert!(shape_to_node("", Some("limit=-1")));
         assert!(!shape_to_node("", Some("limit=-0")));
     }
+
+    #[test]
+    fn limit_handles_cap_boundaries_and_javascript_numeric_prefixes() {
+        for (raw, want) in [
+            ("999", 999.0),
+            ("1000", 1000.0),
+            ("1001", 1000.0),
+            ("+001", 1.0),
+            ("0x10", 100.0),
+            ("-0x10", 100.0),
+            ("-0.9", 100.0),
+            (".9", 100.0),
+            ("Infinity", 100.0),
+            ("\u{feff}7rest", 7.0),
+        ] {
+            assert!(
+                (limit(Some(&raw.to_owned())) - want).abs() < f64::EPSILON,
+                "{raw:?}"
+            );
+        }
+        assert!((limit(Some(&"9".repeat(400))) - 1000.0).abs() < f64::EPSILON);
+        assert!(shape_to_node(
+            "",
+            Some(&format!("limit=-{}", "9".repeat(400)))
+        ));
+    }
+
+    #[test]
+    fn shape_checks_decoded_keys_without_double_decoding_values() {
+        for query in [
+            "limit=1&%6cimit=2",
+            "unused=x&unused=y",
+            "unused=%00",
+            "limit=%",
+            "limit=%2",
+            "limit=-1suffix",
+        ] {
+            assert!(shape_to_node("", Some(query)), "{query}");
+        }
+        for query in [
+            "limit=-0.9",
+            "limit=-0x10",
+            "limit=%2B001",
+            "userId=%2500",
+            "unused=%2525",
+            "limit=1&userId=1",
+        ] {
+            assert!(!shape_to_node("", Some(query)), "{query}");
+        }
+    }
 }
