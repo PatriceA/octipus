@@ -4063,3 +4063,86 @@ lint and typecheck exit 0; `cargo fmt --check`, `cargo clippy --all-targets
 --all-features -- -D warnings`, `cargo test` (442 passed, 0 failed) and
 `cargo deny check` exit 0. Local, git-ignored logs:
 `conformance/runs/rv37-*.log`.
+
+## Item #38 handoff: 2-g7 audit native — 2026-11-26
+
+### Completed scope
+
+- Group located via the contract: `GET /api/admin/audit` is the only audit
+  operation and carries the `admin` tag (41 operations; src/api/routes/admin.ts).
+  No other admin operation is audit-specific, so the item moves this one
+  operation. The coverage gate only knew whole tags; `conformance/src/coverage.ts`
+  now accepts a registry group `<tag>:<path>` that gates the tag's operations
+  at or below that path (whole segments), and a native route of such a
+  sub-group must serve one of those operations (tests in
+  `conformance/test/native-coverage.test.ts`). The registry lists
+  `admin:/api/admin/audit`; the admin tag as a whole stays ungated and proxied.
+- Scenario `audit-native` (conformance/src/audit-scenario.ts, 33 tests):
+  anonymous 401, non-admin 403 (also with filters and with an unknown
+  action), `listRecent` with the limit arithmetic (default, 0, -0, empty,
+  non-number, fraction, leading space, exponent, unknown key, space header),
+  `findByUser` (wins over `action`, limit, member UUID, unknown, default
+  limit 100, cap 1000), `findByAction`, the empty-string fall-throughs, every
+  column (inet host/netmask/IPv6/mapped, jsonb details incl. `2.0`, session
+  and workspace ids, sub-millisecond timestamp), and Node's own answers
+  (negative limit, unknown action, NUL user and action, repeated key, bad
+  escape). Seeded rows are dated 2099/2100, after every row the run writes,
+  so no recording depends on the order of background audit-shadow inserts;
+  the member-UUID and negative-limit steps are narrowed to seeded rows for
+  the same reason (the first recording showed the member's own shadow rows
+  and, for `limit=-1`, all 908 rows). Baseline change additive
+  (index.json, 38-audit-native.json; 00–37 unchanged).
+- Consistency-audit verdict honoured (rust-port-consistency.md §4, audit
+  2-g7: NATIVE-SAFE, a pure read). The cross-cutting audit-shadow middleware
+  the verdict also assigns to this group already exists in
+  `rust/crates/octipus-api/src/pipeline/audit.rs` (landed with 2a-3 before
+  the first native write group); unchanged here.
+- Native in octipus-api (`routes/audit.rs`): `requireAdmin` (401/403
+  bodies via `guards::admin_denied`), `Math.min(parseInt(limit||'100')||100,
+  1000)`, the three repository queries with Drizzle's row shape
+  (`json_build_object`, inet in its output form, `js::normalize` on jsonb).
+  Hand-overs to Node: negative limit (Drizzle binds it as is and PostgreSQL
+  answers every row; a huge one is Node's bigint error), an `action` outside
+  the `audit_action` enum (checked with `enum_range`, unknown answer hands
+  over), decoded NUL in a key or value, repeated keys, bad escapes, escaped
+  paths.
+- Tests: unit tests for the limit arithmetic and the shape hand-overs;
+  Postgres integration test
+  `audit_log_read_is_native_for_admins_and_hands_node_its_error_answers`
+  (native answers, inet/jsonb/timestamp rendering, hand-overs proxied).
+
+### Verification
+
+| Command (cwd) | Exit | Evidence |
+|---|---:|---|
+| `npm run baseline` (conformance) | 0 | only index.json and 38-audit-native.json changed; failing list = the documented pre-existing set (audit-native not in it) |
+| `npm run compare` (conformance, twice, before the Rust change) | 0, 0 | "No differences from the baseline" |
+| `CONFORMANCE_TARGET=rust npm run compare` (twice, with the native route) | 0, 0 | "No differences from the baseline" |
+| `npm run coverage` | 0 | native groups admin:/api/admin/audit, knowledge, notes, notifications, persona, recurring-tasks, settings, skills, tasks; HTTP 207/796, WS 4/26 and 6/24, MCP 88/88 |
+| `npm test` / `npm run lint` / `npm run typecheck` (conformance) | 0 / 0 / 0 | 204 + 14 passed, 0 failed |
+| `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` (rust) | 0 / 0 | clean |
+| `cargo test` (rust) | 0 | 445 passed, 0 failed, 5 ignored |
+| `cargo deny check` (rust) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+
+HTTP coverage is unchanged at 207/796: `GET /api/admin/audit` was already
+reached by the mcp-tools scenario (`?limit=50`); this item adds the
+group-level scenario behind it. No test container left
+(`docker ps -a --filter label=octipus-conformance=1` and
+`label=octipus-rust-test=1` empty); no arena container touched; no push,
+no GitHub action. Local, git-ignored logs: `conformance/runs/a38-*.log`.
+
+### Proxy table delta
+
+| Route | Before | After |
+|---|---|---|
+| GET /api/admin/audit (admin, non-negative limit, known or no action, no NUL / repeated key / bad escape) | proxied | native |
+| GET /api/admin/audit with the shapes above; every other /api/admin/* operation | proxied | proxied (unchanged) |
+
+### Deviations (open)
+
+- None new. The mcp-tools recording's `GET /api/admin/audit?limit=50` (now
+  native on the Rust target) lists rows the run itself wrote, ordered by
+  `created_at` with physical order on ties, the same query in both
+  backends; it compared clean twice.
+- Impersonated requests stay with Node (pipeline `Derived::Impersonating`),
+  as for every native group.
