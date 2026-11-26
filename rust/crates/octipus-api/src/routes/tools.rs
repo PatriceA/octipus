@@ -5,9 +5,11 @@
 //!
 //! Requests Node answers instead (decided before the pipeline): an
 //! `Idempotency-Key` (the replay store is Node's), a body that is not plain
-//! JSON, a percent escape in the path, and any install with execution
+//! JSON, a percent escape in the path, any install with execution
 //! environments configured (they change the workspace root, the approval
-//! route and the handlers; not ported).
+//! route and the handlers; not ported), and any install where Node may run
+//! `tool:before`/`tool:after` subscribers besides the run log (their deny,
+//! rewrite and redaction are not ported; see [`node_hooks`]).
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -57,11 +59,40 @@ pub(crate) async fn to_node(
     if keyed || rest.contains('%') || json_body(headers, body).is_none() {
         return true;
     }
-    native.settings().current().await.is_none_or(|s| {
-        s.service
-            .get("security.executionEnvironments")
-            .is_some_and(|e| e.as_array().is_none_or(|a| !a.is_empty()))
-    })
+    let Some(settings) = native.settings().current().await else {
+        return true;
+    };
+    settings
+        .service
+        .get("security.executionEnvironments")
+        .is_some_and(|e| e.as_array().is_none_or(|a| !a.is_empty()))
+        || node_hooks(native, &settings.service).await
+}
+
+/// Whether Node may hold extension hooks on the tool dispatch: a trusted
+/// extension (`extensions.trusted`, `OCTIPUS_TRUSTED_EXTENSIONS`; only a
+/// trusted one may `octi.hook`) or an enabled in-process plugin. A failed
+/// lookup counts as hooked.
+// ponytail: any trusted path or enabled in-process row hands the route to
+// Node, hook or not; read the hook registry once hooks run natively (32fc2637).
+async fn node_hooks(native: &Native, service: &std::collections::HashMap<String, Value>) -> bool {
+    let trusted_setting = service
+        .get("extensions.trusted")
+        .is_some_and(|t| t.as_array().is_none_or(|a| !a.is_empty()));
+    let trusted_env = native
+        .settings()
+        .env()
+        .get("OCTIPUS_TRUSTED_EXTENSIONS")
+        .is_some_and(|v| v.split(',').any(|s| !s.trim().is_empty()));
+    if trusted_setting || trusted_env {
+        return true;
+    }
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM plugin_packages WHERE enabled AND manifest->>'runtime' = 'in-process')",
+    )
+    .fetch_one(&native.db)
+    .await
+    .unwrap_or(true)
 }
 
 /// `workspace.*` of the runtime config.

@@ -113,16 +113,36 @@ const DEFAULT_DENY: &[&str] = &[
 ];
 const DEFAULT_ASK: &[&str] = &["shell(sudo:*)", "shell(docker:*)", "shell(systemctl:*)"];
 
-/// `String.prototype.trim` (Unicode white space and the BOM).
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+use octipus_models::js::trim as js_trim;
+
+/// A flagless JavaScript `RegExp`: ECMAScript syntax, pattern and subject
+/// read as UTF-16 code units (`.`, `\w`, `\d`, `\s`, `\b` and quantifiers
+/// over astral characters behave as in Node, not as in Rust's Unicode
+/// classes). A pattern this engine refuses fails closed.
+struct JsRegex(regress::Regex);
+
+impl JsRegex {
+    fn new(pattern: &str) -> Option<Self> {
+        regress::Regex::from_unicode(
+            pattern.encode_utf16().map(u32::from),
+            regress::Flags::default(),
+        )
+        .ok()
+        .map(Self)
+    }
+
+    /// `RegExp.prototype.test`.
+    fn test(&self, subject: &str) -> bool {
+        let units: Vec<u16> = subject.encode_utf16().collect();
+        self.0.find_from_ucs2(&units, 0).next().is_some()
+    }
 }
 
 /// `parseRule`.
 fn parse_rule(pattern: &str, decision: Decision) -> Option<Rule> {
     static SHAPE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
     let shape = SHAPE
-        .get_or_init(|| Regex::new(r"^([^(]+?)(?:\((.*)\))?$").ok())
+        .get_or_init(|| Regex::new(r"^([^(]+?)(?:\(([^\n\r\x{2028}\x{2029}]*)\))?$").ok())
         .as_ref()?;
     let caps = shape.captures(pattern).ok().flatten()?;
     let tool_id = js_trim(caps.get(1)?.as_str()).to_owned();
@@ -255,23 +275,20 @@ struct Policy {
 }
 
 /// `safeRegExp`: `None` for a pattern too long, too complex or invalid.
-fn safe_regexp(pattern: &str) -> Option<Regex> {
-    static GUARDS: std::sync::OnceLock<Option<(Regex, Regex)>> = std::sync::OnceLock::new();
+fn safe_regexp(pattern: &str) -> Option<JsRegex> {
+    static GUARDS: std::sync::OnceLock<Option<(JsRegex, JsRegex)>> = std::sync::OnceLock::new();
     let (dots, nested) = GUARDS
         .get_or_init(|| {
             Some((
-                Regex::new(r"(\.\*){3,}").ok()?,
-                Regex::new(r"(\([^)]*\+[^)]*\))\1*\+").ok()?,
+                JsRegex::new(r"(\.\*){3,}")?,
+                JsRegex::new(r"(\([^)]*\+[^)]*\))\1*\+")?,
             ))
         })
         .as_ref()?;
-    if pattern.encode_utf16().count() > 200
-        || dots.is_match(pattern).unwrap_or(true)
-        || nested.is_match(pattern).unwrap_or(true)
-    {
+    if pattern.encode_utf16().count() > 200 || dots.test(pattern) || nested.test(pattern) {
         return None;
     }
-    Regex::new(pattern).ok()
+    JsRegex::new(pattern)
 }
 
 /// `String(value)` for the primitives and arrays a condition may test.
@@ -296,9 +313,25 @@ fn js_string(v: &Value) -> String {
     }
 }
 
-/// A JS number for a comparison: `undefined`/non-numbers compare false (`NaN`).
+/// `Number.isFinite`'s view of a value: only a number is a number (`NaN`
+/// otherwise).
 fn js_num(v: Option<&Value>) -> f64 {
     v.and_then(Value::as_f64).unwrap_or(f64::NAN)
+}
+
+/// `ToNumber`, as `hour < value` coerces its right side: `undefined` and
+/// objects are `NaN`, `null` 0, booleans 0/1, strings `Number(s)`, arrays
+/// `Number(String(a))`.
+fn js_to_number(v: Option<&Value>) -> f64 {
+    match v {
+        None | Some(Value::Object(_)) => f64::NAN,
+        Some(Value::Null) => 0.0,
+        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
+        Some(v @ (Value::String(_) | Value::Array(_))) => {
+            octipus_models::js::string_to_number(&js_string(v)).unwrap_or(f64::NAN)
+        }
+    }
 }
 
 /// `checkConditions`.
@@ -310,7 +343,7 @@ async fn check_conditions(
     identity: (&str, &str, &str),
     scope: &Scope,
     revalidate: bool,
-) -> Result<Option<String>, sqlx::Error> {
+) -> Result<Option<String>, String> {
     let fail = |r: &str| Ok(Some(r.to_owned()));
     for condition in conditions {
         let value = condition.get("value");
@@ -344,7 +377,7 @@ async fn check_conditions(
                     return fail("Required path scope is missing");
                 };
                 match safe_regexp(pattern) {
-                    Some(re) if paths.iter().all(|p| re.is_match(p).unwrap_or(false)) => {}
+                    Some(re) if paths.iter().all(|p| re.test(p)) => {}
                     _ => return fail("A path is outside the permitted pattern"),
                 }
             }
@@ -360,27 +393,34 @@ async fn check_conditions(
                 let Some(re) = safe_regexp(pattern) else {
                     return fail("Invalid or too complex command pattern");
                 };
-                if !re.is_match(&command).unwrap_or(false) {
+                if !re.test(&command) {
                     return Ok(Some(format!("Command does not match pattern: {pattern}")));
                 }
             }
             Some("time_window") => {
+                // `window.startHour` of a null or absent value throws.
+                let window = value
+                    .filter(|v| !v.is_null())
+                    .ok_or("Cannot read properties of null (reading 'startHour')")?;
                 // `new Date().getHours()`: the process's local time zone.
                 let now = chrono::Local::now();
                 let hour = f64::from(now.hour());
-                if hour < js_num(value.and_then(|v| v.get("startHour")))
-                    || hour >= js_num(value.and_then(|v| v.get("endHour")))
+                if hour < js_to_number(window.get("startHour"))
+                    || hour >= js_to_number(window.get("endHour"))
                 {
                     return fail("Outside allowed time window");
                 }
-                let day = f64::from(now.weekday().num_days_from_sunday());
-                if let Some(days) = value
-                    .and_then(|v| v.get("daysOfWeek"))
-                    .filter(|d| crate::truthy(Some(d)))
-                    && !days
-                        .as_array()
-                        .is_some_and(|a| a.iter().any(|d| d.as_f64() == Some(day)))
-                {
+                let day = now.weekday().num_days_from_sunday();
+                let included = match window.get("daysOfWeek") {
+                    Some(d) if !crate::truthy(Some(d)) => true,
+                    None => true,
+                    // `Array.prototype.includes`: SameValueZero, no coercion.
+                    Some(Value::Array(a)) => a.iter().any(|d| d.as_f64() == Some(f64::from(day))),
+                    // `String.prototype.includes` coerces the day to a string.
+                    Some(Value::String(s)) => s.contains(&day.to_string()),
+                    Some(_) => return Err("window.daysOfWeek.includes is not a function".into()),
+                };
+                if !included {
                     return fail("Outside allowed days");
                 }
             }
@@ -397,15 +437,23 @@ async fn check_conditions(
                 let key = format!("ratecount:perm:rl:{user}:{tool}:{action}");
                 #[allow(clippy::cast_possible_truncation)]
                 let window_secs = (window / 1000.0).ceil().max(1.0) as i64;
-                let count = octipus_db::kv::increment(db, &key, 1).await?;
+                let count = octipus_db::kv::increment(db, &key, 1)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 if count == 1 {
-                    octipus_db::kv::expire(db, &key, window_secs).await?;
+                    octipus_db::kv::expire(db, &key, window_secs)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 }
                 #[allow(clippy::cast_precision_loss)]
                 if count as f64 > max {
-                    let mut ttl = octipus_db::kv::ttl(db, &key).await?;
+                    let mut ttl = octipus_db::kv::ttl(db, &key)
+                        .await
+                        .map_err(|e| e.to_string())?;
                     if ttl == -1 {
-                        octipus_db::kv::expire(db, &key, window_secs).await?;
+                        octipus_db::kv::expire(db, &key, window_secs)
+                            .await
+                            .map_err(|e| e.to_string())?;
                         ttl = window_secs;
                     }
                     let mut reason = String::new();
@@ -548,8 +596,7 @@ pub async fn check(
                 scope,
                 revalidate,
             )
-            .await
-            .map_err(|e| e.to_string())?
+            .await?
         {
             return Ok(Check::new(Level::Ask, None, Some(reason)));
         }

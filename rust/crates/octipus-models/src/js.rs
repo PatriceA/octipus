@@ -21,7 +21,8 @@ const fn js_space(c: char) -> bool {
 }
 
 /// JavaScript's `s.trim()`.
-pub(crate) fn trim(s: &str) -> &str {
+#[must_use]
+pub fn trim(s: &str) -> &str {
     s.trim_matches(js_space)
 }
 
@@ -41,6 +42,46 @@ pub(crate) fn utf16_to_byte(s: &str, n: usize) -> usize {
         units += c.len_utf16();
     }
     s.len()
+}
+
+/// JS `Number(text)` (`StringToNumber`): trimmed, empty is 0, `Infinity`
+/// with an optional sign, unsigned `0x`/`0o`/`0b` literals, else a decimal
+/// literal (too large is ±Infinity). `None` is `NaN`.
+#[must_use]
+pub fn string_to_number(text: &str) -> Option<f64> {
+    let t = trim(text);
+    match t {
+        "" => return Some(0.0),
+        "Infinity" | "+Infinity" => return Some(f64::INFINITY),
+        "-Infinity" => return Some(f64::NEG_INFINITY),
+        _ => {}
+    }
+    let radix = match t.get(..2) {
+        Some("0x" | "0X") => 16,
+        Some("0o" | "0O") => 8,
+        Some("0b" | "0B") => 2,
+        _ => 10,
+    };
+    if radix != 10 {
+        let digits = &t[2..];
+        if digits.is_empty() {
+            return None;
+        }
+        // ponytail: folding rounds at every digit past 2^53 where JS rounds
+        // once; exact for every value a setting holds. Big-int parse if not.
+        return digits.chars().try_fold(0.0_f64, |acc, c| {
+            c.to_digit(radix)
+                .map(|d| acc * f64::from(radix) + f64::from(d))
+        });
+    }
+    // Rust's float grammar adds only `inf`/`nan` spellings, excluded here.
+    if !t
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'))
+    {
+        return None;
+    }
+    t.parse::<f64>().ok()
 }
 
 /// A JavaScript number as JSON: integral values are the integers JavaScript

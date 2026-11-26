@@ -536,6 +536,105 @@ async fn permission_condition_edges_match_node() {
     );
 }
 
+/// Review findings of item 3e-2: Node's flagless `RegExp` reads UTF-16 code
+/// units with ASCII `\\w`/`\\d` and rejects Rust-only syntax; `hour < bound`
+/// coerces non-number bounds (`null` is 0, strings parse) instead of turning
+/// them into `NaN`; a string `daysOfWeek` is searched as text; a null window
+/// throws. Each case once let Rust allow what Node refused, or the reverse.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pattern_and_coercion_edges_match_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let world = World::new();
+    world.reset();
+    // `Some(allowed)`: the Rust check's verdict; `None`: Node throws.
+    for (condition, path, allowed) in [
+        (
+            json!({"type": "path_pattern", "value": "^[\\w.]+$"}),
+            "a.txt",
+            Some(true),
+        ),
+        (
+            json!({"type": "path_pattern", "value": "^[\\w.]+$"}),
+            "\u{e9}.txt",
+            Some(false),
+        ),
+        (
+            json!({"type": "path_pattern", "value": "^.\\.txt$"}),
+            "\u{1f600}.txt",
+            Some(false),
+        ),
+        (
+            json!({"type": "path_pattern", "value": "^\\d\\.txt$"}),
+            "\u{663}.txt",
+            Some(false),
+        ),
+        (
+            json!({"type": "path_pattern", "value": "(?i)^A"}),
+            "a.txt",
+            Some(false),
+        ),
+        (
+            json!({"type": "time_window", "value": {"startHour": 0, "endHour": null}}),
+            "a.txt",
+            Some(false),
+        ),
+        (
+            json!({"type": "time_window", "value": {"startHour": "24", "endHour": 24}}),
+            "a.txt",
+            Some(false),
+        ),
+        (
+            json!({"type": "time_window", "value": {"startHour": 0, "endHour": []}}),
+            "a.txt",
+            Some(false),
+        ),
+        (
+            json!({"type": "time_window", "value": {"startHour": " 0 ", "endHour": "24", "daysOfWeek": "0123456"}}),
+            "a.txt",
+            Some(true),
+        ),
+        (json!({"type": "time_window", "value": null}), "a.txt", None),
+    ] {
+        for db in [&node_db, &rust_db] {
+            sqlx::query("INSERT INTO skill_permissions (id, user_id, skill_id, action, level, conditions) VALUES ('99999999-9999-4999-8999-999999999999', $1::uuid, 'filesystem', 'read', 'ALLOW', $2::jsonb) ON CONFLICT (user_id, skill_id, action) DO UPDATE SET conditions = EXCLUDED.conditions")
+                .bind(U2).bind(json!([condition]).to_string()).execute(db).await.unwrap();
+        }
+        let ops = vec![json!({"ctx": {"userId": U2}, "tool": "read_file", "args": {"path": path}})];
+        let check = octipus_tools::permissions::check(
+            &rust_db,
+            &Rules::defaults(),
+            &octipus_tools::permissions::Scope {
+                user_id: U2.into(),
+                ..Default::default()
+            },
+            "filesystem",
+            "read",
+            ops[0]["args"].as_object().unwrap(),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(
+            check
+                .as_ref()
+                .ok()
+                .map(|c| c.level == octipus_tools::permissions::Level::Allow),
+            allowed,
+            "condition {condition} on {path}: {check:?}"
+        );
+        let expected = node(&world, &node_url, &ops);
+        let actual = rust(&world, &rust_db, &ops).await;
+        assert_eq!(actual, expected, "condition {condition} on {path}");
+        if allowed != Some(true) {
+            assert!(actual[0].get("result").is_none(), "{actual:?}");
+        }
+    }
+    assert_eq!(rows(&rust_db).await, rows(&node_db).await);
+}
+
 /// The write recheck must not spend a second rate token. A failed condition
 /// must block before audit, recovery and filesystem side effects.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

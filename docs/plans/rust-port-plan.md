@@ -5936,7 +5936,7 @@ runs, were left untouched). No push, no GitHub action.
 
 | Route | Native | Stays with Node |
 |---|---|---|
-| `POST /api/tools/filesystem/tools/{name}/execute` | yes | `Idempotency-Key`/`X-Idempotency-Key` sent; body not plain JSON; `%` in the path; any `security.executionEnvironments` entry; settings snapshot unavailable |
+| `POST /api/tools/filesystem/tools/{name}/execute` | yes | `Idempotency-Key`/`X-Idempotency-Key` sent; body not plain JSON; `%` in the path; any `security.executionEnvironments` entry; settings snapshot unavailable; a trusted extension (`extensions.trusted`/`OCTIPUS_TRUSTED_EXTENSIONS`) or an enabled in-process plugin (added by the review-fix stage) |
 | every other `/api/tools…` route and tool id | no | all |
 
 ### Deviations (open)
@@ -6013,3 +6013,61 @@ wrapper-timeout recovery, stdout excerpts and coverage limits are recorded in
 `conformance/runs/i51-qa/` directory. No QA-created container remains. The six
 old `octipus-rust-db-test-1131902-*` containers remain untouched; no arena
 container was touched. No push or GitHub action.
+
+## Item #51 review-fix handoff — 2026-11-26
+
+The code review of `78e48a88` confirmed three security findings. All three
+are fixed on local `rust-port`; no push or GitHub action was performed.
+
+1. Permission patterns used Rust regex semantics. `path_pattern` and
+   `command_pattern` conditions compiled through `fancy_regex`, whose `\w`,
+   `\d` and `.` are Unicode-aware and which accepts Rust-only syntax such as
+   `(?i)`. Node's `safeRegExp` builds a flagless JavaScript `RegExp` over
+   UTF-16 code units, so `^[\w.]+$` refused `é.txt` in Node and allowed it in
+   Rust. `permissions.rs` now compiles patterns (and the `safeRegExp`
+   complexity guards) with `regress`, the ECMAScript engine, reading pattern
+   and subject as UTF-16 code units (`find_from_ucs2`). A pattern `regress`
+   refuses fails closed. The rule parser's `.` now excludes all JavaScript
+   line terminators and its trim uses the shared JavaScript `trim`.
+2. Native execution bypassed Node's `tool:before`/`tool:after` extension
+   hooks, which may deny, rewrite or redact a call. Until hooks run natively
+   (`32fc2637`), the route hands every install that may hold one to Node:
+   any trusted extension path (`extensions.trusted` setting or
+   `OCTIPUS_TRUSTED_EXTENSIONS`; only trusted extensions may `octi.hook`) or
+   any enabled `plugin_packages` row with `runtime: "in-process"`. A failed
+   lookup also goes to Node. The guard is deliberately coarse (approval state
+   and actual hook registration are not checked).
+3. `time_window` bounds that were not JSON numbers became `NaN`, so every
+   comparison was false and the call was allowed. Node's `hour < bound`
+   coerces with `ToNumber`: `null` is 0, strings parse, arrays go through
+   `String`. Rust now applies the same coercion (`js_to_number`, using
+   `octipus_models::js::string_to_number`, moved from the settings pipeline).
+   A null or absent window value throws as in Node; a string `daysOfWeek` is
+   searched as text (`String.prototype.includes`); another truthy non-array
+   throws.
+
+Regressions: `executor_parity::pattern_and_coercion_edges_match_node`
+compares ten Node-peer cases (answers and DB rows equal; Rust check verdict
+asserted); it fails on the old `permissions.rs` at the `é.txt` case.
+`pipeline_pg::filesystem_execute_goes_to_node_when_extension_hooks_may_run`
+covers the trusted-extension env, a disabled in-process plugin and a
+package-runtime plugin (still native) and an enabled in-process plugin
+(proxied).
+
+Verification (logs in git-ignored `conformance/runs/i51-fix/`): `cargo fmt
+--check` 0; `cargo clippy --all-targets --all-features -- -D warnings` 0;
+`cargo test` 0 (618 passed, 0 failed, 9 ignored); `cargo deny check` 0.
+Conformance `npm test`, `npm run lint`, `npm run typecheck`, `npm run
+coverage` all exit 0. `CONFORMANCE_TARGET=rust npm run compare` twice: exit
+1 both times with `✓ 08-tools.json`. Run 2 shows the same 22 stale-baseline
+recordings as the QA run (`0a133e1c`). Run 1 additionally showed
+`39-vault-native.json` with 274 instead of 30 differences, caused by a
+credential list tie-order swap. Vault code was not changed; this is tracked
+as a flake item. Baseline not re-recorded.
+
+Open deviations added: none beyond the coarse hook guard above.
+Follow-ups added to the plan: JS RegExp semantics for the filesystem
+search tool (`filesystem.rs` still uses `fancy_regex`) and the vault
+tie-order flake. Six orphaned `octipus-rust-db-test-1131902-*` containers
+(owner process gone, about four hours old) were removed; no arena container
+was touched.

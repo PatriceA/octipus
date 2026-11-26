@@ -20,7 +20,8 @@
 //!   ASK is refused with [`DispatchError::Failed`] until the WS gateway is
 //!   native;
 //! - extension hooks (`tool:before`/`tool:after` subscribers other than the
-//!   run log), module and capability gates (no wave-1 group has either),
+//!   run log; the native route hands every install that may hold one to
+//!   Node), module and capability gates (no wave-1 group has either),
 //!   egress coverage (no wave-1 group is in `UNJUDGED_EGRESS`) and metrics.
 
 use std::sync::Arc;

@@ -410,6 +410,38 @@ async fn filesystem_execute_native_errors_and_proxy_boundaries() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
 }
 
+/// Node's `tool:before`/`tool:after` extension hooks may deny or redact a
+/// call; until they run natively, an install that may hold one stays with Node.
+#[tokio::test]
+async fn filesystem_execute_goes_to_node_when_extension_hooks_may_run() {
+    let (_pg, pool) = start().await;
+    let root = tempfile::tempdir().unwrap();
+    let ws = root.path().to_str().unwrap();
+    let w = World::new(pool.clone(), &[("WORKSPACE_PATH", ws)]);
+    seed(&w).await;
+    w.session("executor-alice", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer executor-alice")];
+    let path = "/api/tools/filesystem/tools/write_file/execute";
+    let args = json!({"args": {"path": "hooks.txt", "content": "x"}});
+    let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
+    let trusted = World::new(
+        pool.clone(),
+        &[
+            ("WORKSPACE_PATH", ws),
+            ("OCTIPUS_TRUSTED_EXTENSIONS", " /ext/a "),
+        ],
+    );
+    let (status, _, kind) = trusted.call_json("POST", path, &auth, &args).await;
+    assert_eq!((status, kind), proxied, "trusted extension");
+    // A disabled one, or another runtime, runs no hook in the server.
+    w.exec("INSERT INTO plugin_packages (name, version, manifest, enabled) VALUES ('off', '1', '{\"runtime\": \"in-process\"}', false), ('pkg', '1', '{\"runtime\": \"package\"}', true)").await;
+    let (status, body, kind) = w.call_json("POST", path, &auth, &args).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    w.exec("INSERT INTO plugin_packages (name, version, manifest, enabled) VALUES ('hook', '1', '{\"runtime\": \"in-process\"}', true)").await;
+    let (status, _, kind) = w.call_json("POST", path, &auth, &args).await;
+    assert_eq!((status, kind), proxied, "in-process plugin");
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // isolated database, ordered read-only assertions
 async fn knowledge_read_isolation_audit_and_boundaries() {
