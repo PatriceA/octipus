@@ -4404,3 +4404,138 @@ Both `docker ps -a --filter label=octipus-conformance=1 --format
 No arena containers touched, no push and no GitHub action. Continue with
 the next coordinator-selected item; the remaining Node-only vault features
 still require their later port before vault becomes wholly native.
+
+## Phase 2 gate handoff (item #40) — 2026-11-26
+
+Phase 2 is closed at `28f23b81`. The gate passed: the full conformance suite
+shows zero differences from the committed baseline twice against Node and
+twice through the Rust front with every Phase 2 native group served by Rust.
+The full-stack web E2E project and `eval:decisions` are green on the Rust
+target, and every Rust and conformance quality gate exits 0. The gate itself
+changed no code, baseline, normalisation rule or registry entry.
+
+### Completed scope
+
+- 2a security (`octipus-security`): vault seal/open byte-compatible with
+  Node, JWT, session cookies, password hashes, TOTP, passkeys, SAML; the
+  native-route framework with its first group (notifications).
+- 2b repositories and seeds: shared storage foundation, repositories added
+  per route group as each went native.
+- 2c models (`octipus-models`): provider clients with request/response
+  fidelity, token counting, circuit breaker, cost, capabilities.
+- 2d `octipus-mcp`: all 88 MCP tools, compact toolset, stdio and HTTP
+  transports, auth, deadline/retry key and the agent bridge client; the
+  black-box copy of `mcp-server/test` passes against the Rust binary.
+- Phase 2 exit groups native (items #32–#39): settings, persona, notes,
+  tasks + recurring-tasks, skills, knowledge (read), audit, vault. Section 5
+  names "profiles": the contract has no `/api/profiles`; the user profile
+  surface is the `persona` tag, which is what 2-g2 made native.
+
+### Verification
+
+Run on `28f23b81` with a clean tree. Commands from `conformance/` unless
+marked `rust/`. Local, git-ignored logs: `conformance/runs/g40-*.log`, exit
+codes in `g40-*.exit`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `npm test` | 0 | 205 + 14 passed, 0 failed |
+| `npm run lint` | 0 | |
+| `npm run typecheck` | 0 | |
+| `npm run coverage` | 0 | every registered native group fully covered (table below) |
+| `npm run compare` (run 1, run 2) | 0, 0 | 40/40 recordings match; "No differences from the baseline" |
+| `CONFORMANCE_TARGET=rust npm run compare` (run 1, run 2) | 0, 0 | 40/40 recordings match; "No differences from the baseline"; front counters native 671 requests (200: 440), proxied 640 |
+| `BACKEND=rust npm run fullstack -- --reporter=dot --workers=12` | 0 | 83 passed (current project size since the stub-suppression fix) |
+| `BACKEND=node npm run decisions` | 0 | companion-authority 30/31 correct, equals baseline |
+| `BACKEND=rust npm run decisions` | 0 | companion-authority 30/31 correct, equals baseline |
+| `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | 70 tests, 70 pass |
+| `npm run test:mcp-server` (Node build) | 0 | 70 tests, 70 pass |
+| `cargo fmt --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo test` (rust/) | 0 | 456 passed, 0 failed, 5 ignored |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+
+The baseline's pre-existing failing suite assertions (health, tools,
+experts, skills, messaging, channels, gateway, expert-routing-flow,
+expert-registry-parity) reproduce identically on both targets. After the
+runs, `docker ps -a --filter label=octipus-conformance=1` and
+`--filter label=octipus-rust-test=1` are empty; no `octipus-arena-*`
+container was touched. No push, no GitHub action.
+
+### Coverage
+
+Contract operations with at least one scenario: HTTP 212/796 (26.6 %),
+WebSocket client-to-server 4/26, server-to-client 6/24, MCP tools 88/88.
+
+| Native group | Covered / total |
+|---|---|
+| notifications | 3/3 |
+| settings | 21/21 |
+| persona | 10/10 |
+| notes | 22/22 |
+| tasks | 21/21 |
+| recurring-tasks | 6/6 |
+| skills | 26/26 |
+| knowledge | 9/9 |
+| vault | 8/8 |
+| admin (only `GET /api/admin/audit` registered native) | 1/41, the registered operation covered |
+
+### Proxy table (state at the Phase 2 gate)
+
+`native-routes.json` registers 61 operations: 59 in ten groups plus the
+top-level `/health` and `/metrics`. Each native operation hands specific
+request shapes back to Node, as listed in the per-item handoffs.
+
+| Route | Owner |
+|---|---|
+| `/health`, `/metrics`; static web dist | Rust, native |
+| notifications (3 ops) | Rust, native |
+| settings: 9 core ops | Rust, native; host-bound ops (egress, execution-environments, companion-maintenance, cli-tools, kubeconfig) proxied until Phase 3 |
+| persona (10 ops) | Rust, native; arms for non-built-in roles proxied |
+| notes: personal-scope reads, query, index, tags, daily, pin; personal revisions/proposals 404 | Rust, native; note writes, `GET /notes/{id}`, suggestions and every space request proxied |
+| tasks: personal list, lists, `{id}`, comments, `/me/work`; recurring-tasks CRUD + executions | Rust, native; every task write, my-day, `view=next`, `due=today`, `tz`, parse, role-agents proxied |
+| skills: exports (non-markdown), topic PATCH/DELETE, bulk topics | Rust, native; registry-dependent reads/writes, POST/PATCH skill, exchange, proposals, markdown exports proxied |
+| knowledge: list, `{id}`, cleanup-history; readiness, stats, search with the embedding capability off | Rust, native; capability-on, space, delete, cleanup, index proxied |
+| `GET /api/admin/audit` | Rust, native; every other `/api/admin/*` proxied |
+| vault: list, create, update, rotate, delete | Rust, native; Logins, API connections, certificates, telephony names, `expiresAt` proxied |
+| everything else under `/api`, `/v1`, `/a`, `/__artifacts__`, `/gateway`, `/federation`, `/ws` | Node, proxied |
+
+### Groups and operations the audit forced to wait
+
+From `docs/plans/rust-port-consistency.md` and the item handoffs:
+
+- **Task writes** — MOVE-WITH-3j: Node's handlers publish `tasks.changed`
+  on the in-process gateway hub, which has no cross-process relay.
+- **Space notes and note writes** — space writes wait for 4e + 3j (in-memory
+  Yjs DocHub); personal writes, `GET /notes/{id}` and suggestions wait for
+  embeddings (2c-3).
+- **`POST /skills/reload-mounted`** and registry-dependent skill routes —
+  in-process skill registry, until 3a brings the Rust skill snapshot.
+- **Knowledge with an embedding model bound** — waits for the 2c embedding
+  follow-up (no scenario reaches it while the harness binds none).
+- **Vault telephony secrets** — Node resets telephony clients in process;
+  forwarded until 4d.
+- **Settings host-bound groups** — shell/sandbox, Phase 3.
+- **Scheduler and queue consumers** — Node cannot disable them (D8 patch,
+  PR #591); claim-based, so Phase 2 is unaffected; single ownership moves in
+  item 3d.
+
+### Deviations (open)
+
+No new deviation from the gate. The per-item deviations recorded in the
+handoffs of items #32–#39 remain open, in summary: settings hot-reload runs
+once on a Rust write and twice on a Node write, NOTIFY-delayed visibility in
+Node, and a DB error answering 500 where Node answers 200 `{error}`; persona
+presets and built-in roles are captured data; ICU (`und-x-icu`) collation
+for notes tags and task lists where Node uses `localeCompare`; UTF-16 preview
+cuts through a surrogate pair give U+FFFD; Rust/Postgres clocks for
+`updated_at`/`learnedAt`; knowledge capability read per request vs Node's
+snapshot; skills portable-array and principal-kind hand-overs; impersonated
+requests stay with Node for every native group; Node bug `GET
+/api/tasks?due=today` 500 recorded in the baseline (upstream PR #596 under
+D9). Companion decisions are checked against the Rust-migrated schema, not a
+native check, until Companion goes native in Phase 3.
+
+Next: Phase 3 per section 5, with the per-group protocol unchanged
+(scenarios recorded against Node, audit verdict, native, Rust compare zero
+diff twice, coverage gate, handoff).
