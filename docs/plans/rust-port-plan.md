@@ -6390,3 +6390,104 @@ filesystem-only.
   `fileURLToPath`'s `TypeError`, Rust fails with `Invalid file URL: …`.
 - Non-string `message`/`path` values: Node hands them to `spawn` (which
   throws); Rust stringifies the message and ignores a non-string path.
+
+## Item #53 independent QA: git boundaries and quoted receivers — 2026-11-27
+
+### Completed scope
+
+QA of implementation `11c2f35d` on `rust-port`:
+
+- Added `tests/git_boundaries.rs`: seven deterministic tests for config
+  scopes/subsection case/deduplication, operator helper and filter precedence,
+  count boundaries and JS coercion, every ASCII control character, invalid
+  refs, longest-prefix push rewrites, remote transports/ports, and per-call
+  branch/stash permissions. These tests neither access the network nor mutate
+  process-wide environment or shared configuration.
+- Extended `git_parity.rs` from 68 to 93 operations: stash save/list/pop/drop
+  and default action, soft/hard reset, count/depth limits, malformed add
+  inputs, control characters, option injection, and four additional policy
+  refusals. Live Node/Rust answers and repository trees agree. Extended only
+  the Node-recorded git tool fixture; its original 68 entries are unchanged.
+  No HTTP conformance baseline was re-recorded.
+- Added `quoted_local_receivers_are_hardened_or_refused`: three local pushes
+  in a private directory containing spaces and an apostrophe must retain
+  the ordinary-path fixture's safe success/refusals and leave no program
+  markers. It failed before the fix (all three pushes succeeded) and passes
+  afterwards. The Node peer also exhibited this guard bypass when the whole
+  parity world was placed under that quoted directory.
+- Fixed Rust `local_receive_pack`: git's local-path classification is
+  separate from the egress parser's conservative whitespace refusal.
+  Receiving-repository checks and hardened receive-pack now apply to these
+  valid local paths. Egress classification/refusals are unchanged.
+- Recorded high-severity known issue 22 and saved the proposed Node fix/test
+  as `docs/plans/upstream/git-local-receiver-whitespace.patch`. The patch
+  applies cleanly in a dry run; it is not applied, and its Node test has not
+  been executed. Decision item `0f600298-4dae-4f39-baa6-3e72538781bf` requires
+  the owner's answer before any upstream submission. No project branch was
+  pushed and no GitHub action occurred.
+
+### Verification
+
+Final workspace log and actual cargo exit status (git-ignored):
+`conformance/runs/i53-qa-final-rust.log` and
+`conformance/runs/i53-qa-final-rust.exit`. Conformance test log:
+`conformance/runs/i53-qa-conformance-test.log`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --all --check` | rust/ | 0 final | formatting drift exited 1 before `cargo fmt --all`; corrected |
+| `cargo clippy --all-targets --all-features -- -D warnings` | rust/ | 0 | all targets/features checked |
+| `cargo test` | rust/ | 0 final | 648 passed, 0 failed, 12 ignored |
+| `cargo deny check` | rust/ | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test -p octipus-tools --test git_boundaries` | rust/ | 0 | 7 passed |
+| `cargo test -p octipus-tools --test git_parity` | rust/ | 0 baseline | 2 passed, 1 ignored before QA edits; final workspace run: 3 passed, 2 ignored |
+| `RECORD_GIT_FIXTURE=1 cargo test -p octipus-tools --test git_parity rust_matches_node -- --exact` | rust/ | 0 | 1 passed; comparison succeeds before writing Node fixture |
+| `cargo test -p octipus-tools --test git_parity quoted_local_receivers_are_hardened_or_refused -- --exact` | rust/ | 101 → 0 | 1 failed before fix, 1 passed afterwards |
+| `cargo test -p octipus-tools --test git_parity benchmark_local_reads -- --exact --ignored --nocapture` | rust/ | 0 | 1 passed; one explicit diagnostic run |
+| `npm test` | conformance/ | 0 | 205 passed, 0 failed |
+| `npm run lint` | conformance/ | 0 | 53 files checked |
+| `npm run typecheck` | conformance/ | 0 | no diagnostics |
+| `npm run coverage` | conformance/ | 0 | HTTP 212/796; WS 4/26 + 6/24; MCP 88/88 |
+| `git apply --check docs/plans/upstream/git-local-receiver-whitespace.patch` | repo root | 0 | shape/application check only |
+| `git diff --check` | repo root | 0 | no whitespace errors |
+
+The temporary whole-world quoted-path `cargo test -p octipus-tools --test
+git_parity` run exited 101 (2 failed, 2 ignored): live Node/Rust still agreed,
+but both violated the ordinary-path fixture. It led to the permanent targeted
+regression and Rust fix above, not a relaxed fixture. The first full workspace
+run also exited 101 in `git_parity`: QA extended the runtime-read fixture
+before that already-running baseline reached it. Its wrapper reported
+`Error: Execution timed out after 300000 ms`; durable `get_agent_activity`
+records the actual exit 101. That invalidated baseline is superseded by the
+settled-tree full run, whose saved actual exit code is 0.
+
+The optional benchmark ran once: 30 local status/diff/log reads, including
+peer process startup, measured Node 896.438905 ms and Rust 131.238520 ms.
+Answers and trees matched. No wall-clock assertion, production latency claim,
+or memory measurement. No Rust line/branch coverage percentage was collected;
+the coverage figures above are contract-operation coverage. npm emitted the
+non-blocking warning `Unknown env config "store-dir"`.
+
+After the final suite, `docker ps -a` filtered by `octipus-rust-test=1` and
+`octipus-conformance=1` both exited 0 with empty output. No test container
+remains; no `octipus-arena-*` container was touched.
+
+### Acceptance and proxy table
+
+- Scripted Node-peer answers and resulting repositories: met, 93 operations.
+- Egress refusals equal Node: met for the existing and added policy corpus.
+- Four Rust gates exit 0: met on the final tree; conformance gates also pass.
+- Proxy table unchanged. Git is a library group, not a native API group;
+  tool execute remains filesystem-only. Thus the Node quoted-path defect
+  remains reachable through proxied git calls until its upstream fix lands.
+
+### Open deviations
+
+The implementation handoff's execution-environment/tool-home, older-git,
+non-string, malformed-file-URL and egress-evaluator limitations remain.
+New explicit deviation: Rust safely handles quoted local receivers where
+the frozen Node reference skips their guards (known issue 22). Do not undo
+the Rust protection to reproduce that Node defect. Resolve decision item
+`0f600298-4dae-4f39-baa6-3e72538781bf` before any outward patch action; the
+current task's no-push/no-GitHub rule remains binding. Coordinator should
+still order existing evaluator item `6345a944` before shell item `a53b156f`.

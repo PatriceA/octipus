@@ -682,6 +682,18 @@ fn named_remote(remote: &str) -> bool {
         && git_remote_target(remote) == RemoteTarget::Local
 }
 
+/// Git's local-path classification, independent of the egress parser's
+/// conservative refusal of whitespace. A local receiver with spaces must
+/// still get hooks disabled and its repository configuration checked.
+fn local_push_url(remote: &str) -> bool {
+    if let Some(scheme) = scheme_before(remote, "://") {
+        return scheme.eq_ignore_ascii_case("file");
+    }
+    remote
+        .find(':')
+        .is_none_or(|colon| remote.find('/').is_some_and(|slash| slash < colon))
+}
+
 fn lines(out: &str) -> Vec<String> {
     out.split('\n')
         .map(js::trim)
@@ -1385,16 +1397,15 @@ impl Call<'_> {
         } else {
             vec![remote.to_owned()]
         };
-        let local: Vec<&String> = urls
-            .iter()
-            .filter(|u| git_remote_target(u) == RemoteTarget::Local)
-            .collect();
+        let local: Vec<&String> = urls.iter().filter(|u| local_push_url(u)).collect();
         if local.is_empty() {
             return Ok(None);
         }
         let mut neutralize = Vec::new();
         for url in local {
-            let path = if url.starts_with("file://") {
+            let path = if scheme_before(url, "://")
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file"))
+            {
                 url::Url::parse(url)
                     .ok()
                     .and_then(|u| u.to_file_path().ok())

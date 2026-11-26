@@ -701,5 +701,182 @@
   {
     "action": "write",
     "error": "Network access to denied.example:2222 (ssh) is denied by the operator's egress policy for tool git — global rule 1 (deny denied.example). Do not retry this host; use an allowed source or ask the user."
+  },
+  {
+    "action": "read",
+    "result": [
+      {
+        "hash": "<hash>",
+        "author": "t",
+        "email": "t@e",
+        "date": "<time>",
+        "subject": "rest"
+      },
+      {
+        "hash": "<hash>",
+        "author": "t",
+        "email": "t@e",
+        "date": "<time>",
+        "subject": "change"
+      },
+      {
+        "hash": "<hash>",
+        "author": "t",
+        "email": "t@e",
+        "date": "<time>",
+        "subject": "first"
+      }
+    ]
+  },
+  {
+    "action": "read",
+    "notExecuted": "The count must be a positive integer"
+  },
+  {
+    "action": "read",
+    "result": [
+      {
+        "hash": "<hash>",
+        "author": "t",
+        "email": "t@e",
+        "date": "<time>",
+        "subject": "rest"
+      }
+    ]
+  },
+  {
+    "action": "read",
+    "notExecuted": "The count must be a positive integer"
+  },
+  {
+    "action": "write",
+    "notExecuted": "The depth must be a positive integer"
+  },
+  {
+    "action": "write",
+    "notExecuted": "The target contains a control character"
+  },
+  {
+    "action": "write",
+    "notExecuted": "The branch must not start with \"-\" (it would be read as a git option)"
+  },
+  {
+    "action": "push",
+    "notExecuted": "The branch must not start with \"-\" (it would be read as a git option)"
+  },
+  {
+    "action": "write",
+    "error": "git add: `files` must be a non-empty list of paths (quote paths with spaces; no shell metacharacters)"
+  },
+  {
+    "action": "write",
+    "error": "git add: `files` must be a non-empty list of paths (quote paths with spaces; no shell metacharacters)"
+  },
+  {
+    "action": "write",
+    "notExecuted": "The branch name contains a control character"
+  },
+  {
+    "action": "read",
+    "result": [
+      {
+        "name": "feature",
+        "current": false
+      },
+      {
+        "name": "main",
+        "current": true
+      },
+      {
+        "name": "side",
+        "current": false
+      },
+      {
+        "name": "remotes/origin/copy",
+        "current": false
+      },
+      {
+        "name": "remotes/origin/main",
+        "current": false
+      }
+    ]
+  },
+  {
+    "action": "write",
+    "error": "No stash entries found.\n"
+  },
+  {
+    "action": "write",
+    "result": {
+      "mode": "soft",
+      "target": "HEAD~1",
+      "output": ""
+    }
+  },
+  {
+    "action": "write",
+    "result": {
+      "action": "save",
+      "output": "Saved working directory and index state On main: QA 'quoted' stash"
+    }
+  },
+  {
+    "action": "read",
+    "result": {
+      "action": "list",
+      "output": "stash@{0}: On main: QA 'quoted' stash"
+    }
+  },
+  {
+    "action": "write",
+    "result": {
+      "action": "pop",
+      "output": "On branch main\nYour branch is behind 'origin/copy' by 1 commit, and can be fast-forwarded.\n  (use \"git pull\" to update your local branch)\n\nChanges to be committed:\n  (use \"git restore --staged <file>...\" to unstage)\n\tnew file:   new.txt\n\nDropped refs/stash@{0} (<hash>)"
+    }
+  },
+  {
+    "action": "write",
+    "result": {
+      "action": "save",
+      "output": "Saved working directory and index state WIP on main: <hash> change"
+    }
+  },
+  {
+    "action": "write",
+    "result": {
+      "action": "drop",
+      "output": "Dropped refs/stash@{0} (<hash>)"
+    }
+  },
+  {
+    "action": "read",
+    "result": {
+      "action": "list",
+      "output": ""
+    }
+  },
+  {
+    "action": "write",
+    "result": {
+      "mode": "hard",
+      "target": "HEAD",
+      "output": "HEAD is now at <hash> change"
+    }
+  },
+  {
+    "action": "write",
+    "error": "Network access to denied.example:65535 (ssh) is denied by the operator's egress policy for tool git — default (deny). Do not retry this host; use an allowed source or ask the user."
+  },
+  {
+    "action": "write",
+    "error": "Network access to ssh://denied.example:65536/r:0 (ssh) is denied by the operator's egress policy for tool git — a git transport the egress policy cannot judge. Do not retry this host; use an allowed source or ask the user."
+  },
+  {
+    "action": "write",
+    "error": "Network access to ext::helper:0 (ssh) is denied by the operator's egress policy for tool git — a git transport the egress policy cannot judge. Do not retry this host; use an allowed source or ask the user."
+  },
+  {
+    "action": "write",
+    "error": "Network access to host:x@other:repo:0 (ssh) is denied by the operator's egress policy for tool git — a git transport the egress policy cannot judge. Do not retry this host; use an allowed source or ask the user."
   }
 ]

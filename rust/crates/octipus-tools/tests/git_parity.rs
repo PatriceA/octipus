@@ -58,7 +58,11 @@ struct World {
 
 impl World {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::with_prefix("octipus-git-")
+    }
+
+    fn with_prefix(prefix: &str) -> Self {
+        let dir = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
         let d = std::fs::canonicalize(dir.path()).unwrap();
         Self { _dir: dir, d }
     }
@@ -387,7 +391,7 @@ fn ops() -> Vec<Value> {
     let deny_default =
         json!({ "default": "deny", "rules": [{ "action": "allow", "host": "allowed.example" }] });
     let deny_host = json!({ "rules": [{ "action": "deny", "host": "denied.example" }] });
-    vec![
+    let mut ops = vec![
         op("#manifest", json!({})),
         op("status", json!({ "path": w })),
         op("diff", json!({ "path": w })),
@@ -553,7 +557,65 @@ fn ops() -> Vec<Value> {
             json!({ "path": w, "remote": "[user@denied.example:2222]:r" }),
             &deny_host,
         ),
-    ]
+    ];
+    // QA: boundary refusals must agree before git can interpret any input.
+    for (tool, args) in [
+        ("log", json!({"path": w, "count": 1_000_000})),
+        ("log", json!({"path": w, "count": 1_000_001})),
+        ("log", json!({"path": w, "count": "0x1"})),
+        ("log", json!({"path": w, "count": false})),
+        (
+            "clone",
+            json!({"url": "<D>/origin.git", "path": "<D>/too-deep", "depth": 1_000_001}),
+        ),
+        ("checkout", json!({"path": w, "target": "main\n--help"})),
+        (
+            "pull",
+            json!({"path": w, "remote": "origin", "branch": "--upload-pack=x"}),
+        ),
+        (
+            "push",
+            json!({"path": w, "remote": "origin", "branch": "--receive-pack=x"}),
+        ),
+        ("add", json!({"path": w, "files": []})),
+        ("add", json!({"path": w, "files": "\"unterminated"})),
+        ("branch", json!({"path": w, "name": "topic\u{7f}name"})),
+        ("branch", json!({"path": w, "name": ""})),
+        ("stash", json!({"path": w, "action": "drop"})),
+        // Exercise the mutation lifecycle, not just stash listing/refusal.
+        (
+            "reset",
+            json!({"path": w, "mode": "soft", "target": "HEAD~1"}),
+        ),
+        (
+            "stash",
+            json!({"path": w, "action": "save", "message": "QA 'quoted' stash"}),
+        ),
+        ("stash", json!({"path": w, "action": "list"})),
+        ("stash", json!({"path": w, "action": "pop"})),
+        ("stash", json!({"path": w})),
+        ("stash", json!({"path": w, "action": "drop"})),
+        ("stash", json!({"path": w, "action": "list"})),
+        (
+            "reset",
+            json!({"path": w, "mode": "hard", "target": "HEAD"}),
+        ),
+    ] {
+        ops.push(op(tool, args));
+    }
+    for remote in [
+        "ssh://denied.example:65535/r",
+        "ssh://denied.example:65536/r",
+        "ext::helper",
+        "host:x@other:repo",
+    ] {
+        ops.push(with_policy(
+            "pull",
+            json!({"path": w, "remote": remote, "branch": "main"}),
+            &deny_default,
+        ));
+    }
+    ops
 }
 
 fn node(world: &World, ops: &[Value]) -> Vec<Value> {
@@ -765,4 +827,60 @@ fn rust_matches_the_recorded_fixture() {
         .filter(|k| k.starts_with("marker") || k.as_str() == "pwned")
         .collect();
     assert!(markers.is_empty(), "programs ran: {markers:?}");
+}
+
+/// The policy parser refuses whitespace in remotes, but git accepts it in
+/// local paths. Even without a policy those receivers need their own guards.
+#[test]
+fn quoted_local_receivers_are_hardened_or_refused() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::with_prefix("octipus git 'qa ");
+    let ops = ops()[55..58].to_vec();
+    let (answers, tree) = run(&world, rust, &ops);
+    assert_eq!(answers, recorded()[55..58]);
+    let markers: Vec<_> = tree
+        .keys()
+        .filter(|key| key.starts_with("marker"))
+        .collect();
+    assert!(markers.is_empty(), "receiving programs ran: {markers:?}");
+}
+
+/// Diagnostic benchmark, run explicitly once. No wall-clock assertion: host
+/// load must not turn a semantic test into a flaky latency gate. This measures
+/// a batch including peer startup, not production API latency.
+#[test]
+#[ignore = "explicit Node/Rust local-read benchmark"]
+fn benchmark_local_reads() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let ops: Vec<Value> = (0..10)
+        .flat_map(|_| {
+            [
+                op("status", json!({"path": "<D>/work"})),
+                op("diff", json!({"path": "<D>/work"})),
+                op("log", json!({"path": "<D>/work", "count": 1})),
+            ]
+        })
+        .collect();
+    world.reset();
+    let start = std::time::Instant::now();
+    let mut from_node = node(&world, &ops);
+    let node_elapsed = start.elapsed();
+    let node_tree = world.tree();
+    world.reset();
+    let start = std::time::Instant::now();
+    let mut from_rust = rust(&world, &ops);
+    let rust_elapsed = start.elapsed();
+    for answer in from_node.iter_mut().chain(from_rust.iter_mut()) {
+        world.normalise(answer);
+    }
+    assert_eq!(from_rust, from_node);
+    assert_eq!(world.tree(), node_tree);
+    eprintln!(
+        "30 local reads including peer startup: Node {node_elapsed:?}; Rust {rust_elapsed:?}"
+    );
 }

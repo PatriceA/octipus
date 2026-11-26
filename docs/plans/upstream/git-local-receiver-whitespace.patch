@@ -1,0 +1,40 @@
+--- a/src/tools/git/index.ts
++++ b/src/tools/git/index.ts
+@@ -343,11 +343,19 @@
+     const urls = named
+       ? (await this.git(['remote', 'get-url', '--push', '--all', '--', remote], cwd).catch(() => remote)).split('\n').map((u) => u.trim()).filter(Boolean)
+       : [remote];
+-    const local = urls.filter((url) => gitRemoteTarget(url) === null);
++    // The egress parser refuses whitespace, but git accepts local paths
++    // containing it. Such receivers still need their own config guards.
++    const local = urls.filter((url) => {
++      const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]?.toLowerCase();
++      if (scheme) return scheme === 'file';
++      const colon = url.indexOf(':');
++      const slash = url.indexOf('/');
++      return colon < 0 || (slash >= 0 && slash < colon);
++    });
+     if (!local.length) return null;
+     const neutralize: string[] = [];
+     for (const url of local) {
+-      const path = url.startsWith('file://') ? fileURLToPath(url) : resolve(cwd, url);
++      const path = /^file:\/\//i.test(url) ? fileURLToPath(url) : resolve(cwd, url);
+       const entries = await this.repoConfig(path).catch((err: unknown) => {
+         toolLogger.debug({ err: (err as Error).message, path }, 'The receiving repository\'s config could not be read; hooks stay off');
+         return [] as ConfigEntry[];
+--- a/src/tools/git/git-egress.test.ts
++++ b/src/tools/git/git-egress.test.ts
+@@ -370,3 +370,13 @@
+     expect(gitRemoteTarget('ssh://-oProxyCommand=x/r')).toBe('unjudgeable');
+   });
+ });
++
++
++test('local receiving paths with spaces and quotes retain repository-config refusals', async () => {
++  const { bare, work } = repoPair("quoted 'receiver");
++  git(bare, 'config', 'core.gitProxy', 'repository-program');
++  const push = await handler('push');
++  for (const remote of [bare, `file://${bare}`]) {
++    await expect(push.execute({ path: work, remote, branch: 'main' }, context)).rejects.toThrow(/The repository this pushes into sets core\.gitproxy/);
++  }
++}, 30_000);
