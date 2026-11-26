@@ -393,3 +393,150 @@ fn fixture_is_not_degenerate() {
         "{capped:?}"
     );
 }
+
+/// Exercise boundary inputs against the real Node implementation without
+/// changing the accepted ranking fixture. Each test owns its database.
+#[tokio::test]
+async fn boundary_searches_match_node() {
+    let (pg, db) = seeded().await;
+    let mut cases = Vec::new();
+    for function in ["vector", "fts", "hybrid", "anyTerm"] {
+        cases.push(json!({"fn": function, "knowledge": personal(None),
+            "query": "invoice payment", "vector": [1, 0, 0, 0], "limit": 0}));
+        cases.push(json!({"fn": function, "knowledge": personal(None),
+            "query": "invoice payment", "vector": [1, 0, 0, 0], "limit": 10,
+            "purposes": ["unknown-purpose"]}));
+    }
+    for query in ["", "!!!", "nonexistentlexeme"] {
+        cases.push(json!({"fn": "hybrid", "knowledge": personal(None),
+            "query": query, "vector": null, "error": "offline", "limit": 10}));
+    }
+    cases.push(json!({"fn": "vector", "knowledge": personal(None),
+        "query": "invoice", "vector": [1, 0, 0, 0], "limit": 10,
+        "minSimilarity": 1.01}));
+    cases.push(json!({"fn": "hybrid", "knowledge": {"kind": "space",
+        "workspaceId": W_SPACE, "guest": {"folders": [], "filesRoot": FILES_ROOT}},
+        "query": "invoice payment", "vector": [1, 0, 0, 0], "limit": 10}));
+    for cap in [0.0, 1.9] {
+        cases.push(json!({"fn": "anyTerm", "knowledge": personal(None),
+            "query": "invoice payment", "vector": [1, 0, 0, 0], "limit": 10,
+            "perSource": cap}));
+    }
+    let mut expected = Value::Array(node(&pg, &cases));
+    normalise(&mut expected, false);
+    for (i, op) in cases.iter().enumerate() {
+        let mut got = rust(&db, op).await;
+        normalise(&mut got, false);
+        assert_eq!(got, expected[i], "boundary case {i}: {op}");
+        let rows = got.get("candidates").unwrap_or(&got).as_array().unwrap();
+        match i {
+            0..=11 => assert!(rows.is_empty(), "boundary case {i} must be empty"),
+            12 => {
+                // No guest folders grants no private rows, but global docs remain readable.
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0]["sourceId"], "docs/billing.md");
+            }
+            _ => {
+                let sources: Vec<_> = rows.iter().map(|r| r["sourceId"].clone()).collect();
+                assert!(!sources.is_empty());
+                for source in &sources {
+                    assert_eq!(sources.iter().filter(|s| *s == source).count(), 1);
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn invalid_vectors_fail_without_poisoning_the_connection() {
+    let (_pg, db) = seeded().await;
+    let scope = SearchScope {
+        skip_access: true,
+        ..SearchScope::default()
+    };
+    for vector in [
+        vec![],
+        vec![f64::NAN],
+        vec![f64::INFINITY],
+        vec![f64::NEG_INFINITY],
+    ] {
+        let result =
+            vector_search(&db, &KnowledgeScope::Install, &vector, 5, &[], 0.0, &scope).await;
+        assert!(
+            matches!(result, Err(octipus_rag::Error::InvalidVector(_))),
+            "{result:?}"
+        );
+    }
+    // Finite vectors with the wrong dimension are rejected by pgvector.
+    let result = vector_search(
+        &db,
+        &KnowledgeScope::Install,
+        &[1.0, 0.0],
+        5,
+        &[],
+        0.0,
+        &scope,
+    )
+    .await;
+    assert!(
+        matches!(result, Err(octipus_rag::Error::Db(_))),
+        "{result:?}"
+    );
+    let rows = vector_search(
+        &db,
+        &KnowledgeScope::Install,
+        &[1.0, 0.0, 0.0, 0.0],
+        1,
+        &[],
+        0.0,
+        &scope,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+}
+
+#[test]
+fn keyword_budget_deduplicates_before_truncation_and_uses_unicode_numbers() {
+    use octipus_rag::{MAX_KEYWORD_LEXEMES, keyword_leg_lexemes};
+    let mut words = vec!["duplicate".to_owned(); 30];
+    words.extend((0..20).map(|i| format!("id{i:02}")));
+    let expected: Vec<_> = (0..MAX_KEYWORD_LEXEMES)
+        .map(|i| format!("id{i:02}"))
+        .collect();
+    assert_eq!(keyword_leg_lexemes(&words), expected);
+    assert!(keyword_leg_lexemes(&[]).is_empty());
+    assert_eq!(
+        keyword_leg_lexemes(&["lengthy".into(), "x²".into(), "x٣".into()]),
+        ["x²", "x٣", "lengthy"]
+    );
+}
+
+/// Diagnostic benchmark: isolate setup and warm-up from measured SQL work.
+/// No wall-clock pass threshold; correctness remains deterministic on busy hosts.
+#[tokio::test]
+async fn benchmark_hybrid_retrieval_on_fixed_corpus() {
+    let (_pg, db) = seeded().await;
+    let op = ops().remove(0);
+    let ids = |v: Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let expected = ids(rust(&db, &op).await);
+    assert!(!expected.is_empty());
+    let mut samples = Vec::new();
+    for _ in 0..20 {
+        let start = std::time::Instant::now();
+        let result = rust(&db, &op).await;
+        samples.push(start.elapsed());
+        assert_eq!(ids(result), expected);
+    }
+    samples.sort_unstable();
+    println!(
+        "RAG hybrid benchmark: 14 rows, 20 warm queries; p50={:?}, p95={:?}",
+        samples[9], samples[18]
+    );
+}

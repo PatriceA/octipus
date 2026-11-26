@@ -4909,3 +4909,22 @@ Unchanged (no route went native in this item).
   the fields Node does not select.
 - `tests/rag-peer.ts` and the live comparison are deleted with `src/` in
   Phase 6; the recorded-fixture test stays.
+
+## Item #42 independent QA handoff — 2026-11-26
+
+Added four tests in `rust/crates/octipus-rag/tests/rag_parity.rs`: 15 live
+Node/Rust boundary comparisons (zero limits, empty/no-match queries, missing
+purposes, guest denial and source-cap rounding), invalid-vector recovery,
+Unicode keyword-budget boundaries, and a fixed-corpus retrieval benchmark.
+Original ranking fixture unchanged; both live Node and recorded-fixture
+checks pass. Final `cargo test`: exit 0, 510 passed, 0 failed, 6 ignored;
+RAG integration 7/7. Fmt, clippy, deny and all four conformance gates exit 0.
+Initial new-test clippy comparison-chain error was fixed before final gates.
+Exact commands, coverage limits and benchmark: `rust/QA-item42-rag.md`.
+
+Proxy table unchanged; no routes moved native. Contract coverage unchanged:
+HTTP 212/796, WS 4/26 + 6/24, MCP 88/88. Rust code coverage not measured;
+full-stack E2E/backend compare not rerun for this library item. Labelled
+test/conformance container listings empty after tests. No implementation
+defect found in exercised paths; prior deviations and split-off items remain.
+No push, GitHub action, or change to Node reference directories.
