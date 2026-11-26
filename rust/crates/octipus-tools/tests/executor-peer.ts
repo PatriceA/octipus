@@ -16,6 +16,7 @@
  * does when `permissions.rules` is unset. Deleted with src/ in phase 6.
  */
 import { closeDb, initializeDb } from '@/db/postgres';
+import { closeStorage, initializeStorage } from '@/db/storage';
 import { RecoveryReviewRequiredError } from '@/core/action-recovery';
 import { installRunLogHooks } from '@/core/run-log';
 import { ToolNotExecutedError } from '@/core/tool-execution-error';
@@ -29,6 +30,7 @@ type Ctx = { userId: string; sessionId?: string; workspaceId?: string | null };
 type Op = { tool?: string; args?: Record<string, unknown>; spill?: string; id?: string; ctx: Ctx };
 
 await initializeDb();
+initializeStorage({ mode: 'external' });
 getPermissionRuleEngine().load(DEFAULT_PERMISSION_RULES);
 installRunLogHooks();
 const tool = new FilesystemTool();
@@ -63,6 +65,7 @@ try {
   // The run log writes fire-and-forget; let them land before the pool closes.
   await new Promise((done) => setTimeout(done, 500));
 } finally {
+  await closeStorage();
   await closeDb();
 }
 console.log(JSON.stringify(answers));

@@ -13,6 +13,50 @@ use serde_json::{Map, Value, json};
 
 const USER: &str = "11111111-1111-4111-8111-111111111111";
 
+#[test]
+fn spill_uses_utf16_threshold_and_private_workspace_files() {
+    use octipus_tools::spill::{SPILL_DIR, THRESHOLD, spill_tool_output};
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig {
+        root_path: dir.path().to_string_lossy().into_owned(),
+        additional_paths: Vec::new(),
+        session_folders: false,
+    };
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..Default::default()
+    };
+    let fs = WorkspaceFs::for_agent(&config, &ctx).unwrap();
+    let exact = "😀".repeat(THRESHOLD / 2);
+    assert_eq!(spill_tool_output(&exact, "boundary", &fs), None);
+    let spill_dir = fs.resolve(SPILL_DIR).unwrap();
+    assert!(!std::path::Path::new(&spill_dir).exists());
+    let text = format!("{exact}x");
+    let preview = spill_tool_output(&text, "../call/1", &fs).unwrap();
+    let file = fs.resolve(&format!("{SPILL_DIR}/call1.txt")).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    assert!(preview.contains(&file));
+    assert!(preview.contains("of 50001 characters omitted"));
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::metadata(&spill_dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+
+    // An untrusted pre-existing output directory must not redirect spills.
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(&spill_dir).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &spill_dir).unwrap();
+    assert_eq!(spill_tool_output(&text, "escape", &fs), None);
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
 struct CountingGroup {
     handlers: Vec<Handler>,
     calls: AtomicUsize,

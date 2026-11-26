@@ -430,3 +430,160 @@ fn fixture_is_not_degenerate() {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
 }
+
+/// Whole-day/empty windows avoid dependence on the clock or local timezone.
+/// Malformed rate policies must block even with filesystem(*) in the rules.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn permission_condition_edges_match_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let world = World::new();
+    world.reset();
+    let ops = vec![json!({"ctx": {"userId": U2}, "tool": "read_file", "args": {"path": "a.txt"}})];
+    for (condition, allowed, reason) in [
+        (
+            json!({"type": "time_window", "value": {"startHour": 0, "endHour": 24, "daysOfWeek": [0,1,2,3,4,5,6]}}),
+            true,
+            "",
+        ),
+        (
+            json!({"type": "time_window", "value": {"startHour": 24, "endHour": 24}}),
+            false,
+            "Outside allowed time window",
+        ),
+        (
+            json!({"type": "time_window", "value": {"startHour": 0, "endHour": 24, "daysOfWeek": []}}),
+            false,
+            "Outside allowed days",
+        ),
+        (
+            json!({"type": "rate_limit", "value": null}),
+            false,
+            "Invalid rate_limit condition",
+        ),
+        (
+            json!({"type": "rate_limit", "value": {"maxRequests": 0, "windowMs": 1000}}),
+            false,
+            "Invalid rate_limit condition",
+        ),
+        (
+            json!({"type": "rate_limit", "value": {"maxRequests": 1, "windowMs": -1}}),
+            false,
+            "Invalid rate_limit condition",
+        ),
+        (
+            json!({"type": "rate_limit", "value": {"maxRequests": "1", "windowMs": 1000}}),
+            false,
+            "Invalid rate_limit condition",
+        ),
+        (
+            json!({"type": "unknown", "value": true}),
+            false,
+            "Unsupported permission condition: unknown",
+        ),
+    ] {
+        for db in [&node_db, &rust_db] {
+            sqlx::query("INSERT INTO skill_permissions (id, user_id, skill_id, action, level, conditions) VALUES ('99999999-9999-4999-8999-999999999999', $1::uuid, 'filesystem', 'read', 'ALLOW', $2::jsonb) ON CONFLICT (user_id, skill_id, action) DO UPDATE SET conditions = EXCLUDED.conditions")
+                .bind(U2).bind(json!([condition]).to_string()).execute(db).await.unwrap();
+        }
+        let check = octipus_tools::permissions::check(
+            &rust_db,
+            &Rules::defaults(),
+            &octipus_tools::permissions::Scope {
+                user_id: U2.into(),
+                ..Default::default()
+            },
+            "filesystem",
+            "read",
+            ops[0]["args"].as_object().unwrap(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            check.level == octipus_tools::permissions::Level::Allow,
+            allowed
+        );
+        if !allowed {
+            assert!(
+                check.reason.as_deref().unwrap().starts_with(reason),
+                "{check:?}"
+            );
+        }
+        let expected = node(&world, &node_url, &ops);
+        let actual = rust(&world, &rust_db, &ops).await;
+        assert_eq!(actual, expected, "condition {condition}");
+        assert_eq!(actual[0].get("result").is_some(), allowed, "{actual:?}");
+        if !allowed {
+            assert!(
+                actual[0]["blocked"].as_str().unwrap().contains(reason),
+                "{reason}: {actual:?}"
+            );
+        }
+    }
+    assert_eq!(rows(&rust_db).await, rows(&node_db).await);
+    let actions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM tool_actions WHERE agent_id = 'agent-1'")
+            .fetch_one(&rust_db)
+            .await
+            .unwrap();
+    assert_eq!(
+        actions, 0,
+        "reads and refusals must not start recovery actions"
+    );
+}
+
+/// The write recheck must not spend a second rate token. A failed condition
+/// must block before audit, recovery and filesystem side effects.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rate_limit_boundary_and_revalidation_match_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    for db in [&node_db, &rust_db] {
+        sqlx::query("UPDATE skill_permissions SET conditions = $1::jsonb WHERE user_id = $2::uuid AND skill_id = 'filesystem' AND action = 'write'")
+            .bind(json!([{"type": "rate_limit", "value": {"maxRequests": 1, "windowMs": 3_600_000}}]).to_string())
+            .bind(U2).execute(db).await.unwrap();
+    }
+    let world = World::new();
+    let ops = vec![
+        json!({"ctx": {"userId": U2}, "tool": "write_file", "args": {"path": "rate.txt", "content": "first"}}),
+        json!({"ctx": {"userId": U2}, "tool": "write_file", "args": {"path": "rate.txt", "content": "blocked"}}),
+    ];
+    world.reset();
+    let expected = node(&world, &node_url, &ops);
+    let expected_tree = world.tree();
+    world.reset();
+    let actual = rust(&world, &rust_db, &ops).await;
+    // TTL is a live countdown; compare the contract and bounds, not which
+    // second each independent database happened to be read in.
+    let stable = |answers: &[Value]| {
+        let mut answers = answers.to_vec();
+        let message = answers[1]["blocked"].as_str().unwrap();
+        let (prefix, retry) = message.split_once("; retry in ").unwrap();
+        assert_eq!(prefix, "filesystem.write: Rate limit exceeded (1/3600s)");
+        assert!((1..=3600).contains(&retry.strip_suffix('s').unwrap().parse::<i64>().unwrap()));
+        answers[1]["blocked"] = Value::from(prefix);
+        answers
+    };
+    assert_eq!(stable(&actual), stable(&expected));
+    assert!(actual[0].get("result").is_some(), "{actual:?}");
+    assert!(actual[1].get("blocked").is_some(), "{actual:?}");
+    assert_eq!(world.tree(), expected_tree);
+    assert_eq!(rows(&rust_db).await, rows(&node_db).await);
+    let key = format!("ratecount:perm:rl:{U2}:filesystem:write");
+    for db in [&node_db, &rust_db] {
+        let count = octipus_db::kv::get(db, &key).await.unwrap();
+        assert_eq!(
+            count.as_deref(),
+            Some("2"),
+            "initial check and refused call only"
+        );
+        let ttl = octipus_db::kv::ttl(db, &key).await.unwrap();
+        assert!((1..=3600).contains(&ttl), "rate window must expire: {ttl}");
+    }
+}

@@ -5972,3 +5972,44 @@ runs, were left untouched). No push, no GitHub action.
   surrogate pair gives U+FFFD where Node keeps a lone surrogate.
 - The workspace segment comes from the `workspaces` row; Node throws for a
   workspace its process has not loaded.
+
+## Item #51 independent QA handoff — 2026-11-26
+
+Tested implementation `b13d8426` on local `rust-port`. Added four regression
+tests: Node-peer policy-condition edges; the rate-limit threshold and mutation
+revalidation without double charging; full HTTP native execution, refusal side
+effects and proxy boundaries; and UTF-16 spill threshold, private file modes
+and symlink escape refusal. The Node test peer now initializes/closes its
+PostgreSQL storage provider so real rate-limit conditions can execute. No
+production code or baseline fixture changed. The earlier handoff's
+`time_window`/`rate_limit` parity-coverage gap is now covered.
+
+All four Rust gates exit 0. Final `cargo test`: 616 passed, 0 failed, 9 ignored.
+Conformance `npm test`, `npm run lint`, `npm run typecheck` and
+`npm run coverage` exit 0 (205 main-runner tests plus 14 nested security tests;
+HTTP 212/796, WS 4/26 + 6/24, MCP 88/88). Native-group coverage passes.
+Focused executor parity: 5 passed; executor edges: 11 passed; new full HTTP
+pipeline regression: 1 passed. The existing observational benchmark measured
+1000 workspace reads in 50.840102 ms; it does not establish middleware/HTTP
+latency parity or a comparison with Node.
+
+Two Rust comparisons and one Node comparison each exit 1 with exactly 22
+recordings differing from the stale baseline; all three print
+`✓ 08-tools.json`. The existing `compareDirs` comparator finds zero differences
+between all 40 current Node and Rust recordings (exit 0), without normalization
+changes. Node behind the Rust front logs zero filesystem calls; the Node
+reference logs two. Baseline not re-recorded; maintenance stays in `0a133e1c`.
+
+Proxy table unchanged: filesystem execute only is native under its existing
+guards; keyed/non-JSON/escaped requests, installs with execution environments
+or unavailable settings, and every other tool id stay with Node. Remaining
+executor requirements/deviations stay in `32fc2637` (3e-2b); this QA does not
+claim those are complete. Full-stack web E2E and live-provider evals were not
+run for this bounded item.
+
+Exact commands, intermediate harness/assertion failures and corrections,
+wrapper-timeout recovery, stdout excerpts and coverage limits are recorded in
+`rust/QA-item51.md`. Gate logs/exit files are in the git-ignored
+`conformance/runs/i51-qa/` directory. No QA-created container remains. The six
+old `octipus-rust-db-test-1131902-*` containers remain untouched; no arena
+container was touched. No push or GitHub action.

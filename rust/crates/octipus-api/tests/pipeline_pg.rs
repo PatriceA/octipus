@@ -318,6 +318,99 @@ const N_A1: &str = "a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1";
 const N_B1: &str = "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1";
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // one isolated database and workspace, full HTTP pipeline
+async fn filesystem_execute_native_errors_and_proxy_boundaries() {
+    let (_pg, pool) = start().await;
+    let root = tempfile::tempdir().unwrap();
+    let w = World::new(
+        pool.clone(),
+        &[("WORKSPACE_PATH", root.path().to_str().unwrap())],
+    );
+    seed(&w).await;
+    w.session("executor-alice", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer executor-alice")];
+    let path = "/api/tools/filesystem/tools/write_file/execute";
+    let args = json!({"args": {"path": "qa.txt", "content": "original"}});
+    let (status, _, kind) = w.call_json("POST", path, &[], &args).await;
+    assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
+    let (status, body, kind) = w.call_json("POST", path, &auth, &args).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    let file = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files/qa.txt"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    for invalid in [
+        json!({"args": []}),
+        json!({"args": null}),
+        json!({"args": "text"}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", path, &auth, &invalid).await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    let (status, body, kind) = w
+        .call_json("POST", path, &auth, &json!({"args": {"path": "qa.txt"}}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert!(
+        body["result"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("content")
+    );
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/tools/filesystem/tools/delete_file/execute",
+            &auth,
+            &json!({"args": {"path": "qa.txt"}}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+    assert_eq!(body["code"], "approval_required");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM tool_actions")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM audit_log WHERE action = 'permission_granted'")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    // A dead upstream makes fallback observable without starting Node or
+    // accidentally passing because both implementations answered alike.
+    for (route, headers) in [
+        (path, vec![("idempotency-key", "qa-replay")]),
+        (path, vec![("x-idempotency-key", "qa-replay")]),
+        ("/api/tools/filesystem/tools/%77rite_file/execute", vec![]),
+        ("/api/tools/shell/tools/run/execute", vec![]),
+    ] {
+        let (status, _, kind) = w.call_json("POST", route, &headers, &args).await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{route}"
+        );
+    }
+    let (status, _, kind, _) = w.call("POST", path, &auth).await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    w.exec("INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', '[{}]', 'json', 'security')").await;
+    let other = World::new(pool, &[("WORKSPACE_PATH", root.path().to_str().unwrap())]);
+    let (status, _, kind) = other.call_json("POST", path, &auth, &args).await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // isolated database, ordered read-only assertions
 async fn knowledge_read_isolation_audit_and_boundaries() {
     let (_pg, pool) = start().await;
