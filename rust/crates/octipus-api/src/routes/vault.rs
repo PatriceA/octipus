@@ -356,7 +356,7 @@ struct Stored {
 /// (`None` for no row, a Login or an expired row), with `readEntry`'s side
 /// effects — a legacy row re-encrypted, the access counted and audited.
 /// A row no key decrypts is Node's 500.
-async fn get_by_name(
+pub(crate) async fn get_by_name(
     db: &PgPool,
     keys: &VaultKeys,
     owner: &str,

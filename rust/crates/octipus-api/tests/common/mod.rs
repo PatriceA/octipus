@@ -115,6 +115,11 @@ pub struct Node {
 
 impl Node {
     pub fn start(url: &str, workers: Option<&str>) -> Self {
+        Self::start_with(url, workers, &[])
+    }
+
+    /// [`Node::start`] with extra environment variables.
+    pub fn start_with(url: &str, workers: Option<&str>, extra: &[(&str, &str)]) -> Self {
         let work = tempfile::tempdir().unwrap();
         for d in ["home", "workspace", "data", "documents"] {
             std::fs::create_dir_all(work.path().join(d)).unwrap();
@@ -168,6 +173,7 @@ impl Node {
         if let Some(v) = workers {
             cmd.env("OCTIPUS_BACKGROUND_WORKERS", v);
         }
+        cmd.envs(extra.iter().copied());
         let mut node = Self {
             child: cmd.spawn().unwrap(),
             port,
@@ -219,5 +225,43 @@ impl Drop for Node {
         }
         let _ = Command::new("kill").args(["-KILL", "--", &group]).output();
         let _ = self.child.wait();
+    }
+}
+
+/// A Docker bridge on a public (not `isPrivateIP`) /24, so the host holds an
+/// address both backends' SSRF guards let through: the gateway, here
+/// `11.222.<octet>.1`. No container joins it; removed on drop.
+pub struct PublicNet {
+    pub name: String,
+    pub gateway: std::net::IpAddr,
+}
+
+impl PublicNet {
+    pub fn create(octet: u8) -> Self {
+        let name = format!("octipus-rust-test-net-{octet}-{}", std::process::id());
+        let gateway = format!("11.222.{octet}.1");
+        docker(&[
+            "network",
+            "create",
+            "--label",
+            "octipus-rust-test=1",
+            "--subnet",
+            &format!("11.222.{octet}.0/24"),
+            "--gateway",
+            &gateway,
+            &name,
+        ]);
+        Self {
+            name,
+            gateway: gateway.parse().unwrap(),
+        }
+    }
+}
+
+impl Drop for PublicNet {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["network", "rm", &self.name])
+            .output();
     }
 }

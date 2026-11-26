@@ -3,6 +3,10 @@
 //! - Parity: the same seeded hooks fired by Node's own cron tick (workers on)
 //!   and by [`cron::tick`] on a second database leave the same `hooks`,
 //!   `hook_executions` and `notifications` rows, after normalising times.
+//! - Outbound actions: webhook and n8n hooks against a local test server on
+//!   a public-range bridge address (both SSRF guards refuse loopback) leave
+//!   the same rows and send the same requests; SSRF refusals carry Node's
+//!   text; a DNS answer is pinned for the connect.
 //! - Ownership: Node with `OCTIPUS_BACKGROUND_WORKERS=off` beside three Rust
 //!   cron loops gives exactly one execution per due slot.
 //!
@@ -16,18 +20,109 @@
 
 mod common;
 
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use common::{Node, start_pg};
-use octipus_api::cron;
+use common::{Node, PublicNet, start_pg};
 use octipus_api::schedule_fire::Outcome;
+use octipus_api::{cron, ssrf};
+use octipus_core::config::Env;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 const ACTIVE: &str = "00000000-0000-4000-8000-0000000d2a01";
 const INACTIVE: &str = "00000000-0000-4000-8000-0000000d2a02";
 const DAILY: &str = r#"{"cronExpression":"30 9 * * *","timezone":"UTC"}"#;
+
+fn no_env() -> Arc<Env> {
+    Arc::new(Env::new())
+}
+
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// The requests the test server saw, in arrival order.
+type Seen = Arc<Mutex<Vec<Value>>>;
+
+/// The receiving end of webhooks and n8n calls, bound to `ip`.
+async fn test_server(ip: IpAddr) -> (SocketAddr, Seen) {
+    let seen: Seen = Arc::default();
+    let rec = Arc::clone(&seen);
+    let app = axum::Router::new().fallback(
+        move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
+            let rec = Arc::clone(&rec);
+            async move {
+                let h = |n: &str| {
+                    headers
+                        .get(n)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned)
+                };
+                let text = String::from_utf8_lossy(&body).into_owned();
+                rec.lock().unwrap().push(json!({
+                    "method": method.as_str(),
+                    "uri": uri.to_string(),
+                    "host": h("host"),
+                    "contentType": h("content-type"),
+                    "contentLength": h("content-length"),
+                    "apiKey": h("x-n8n-api-key"),
+                    "xTest": h("x-test"),
+                    "body": serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+                }));
+                let json = |s: StatusCode, v: Value| {
+                    (
+                        s,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        v.to_string(),
+                    )
+                        .into_response()
+                };
+                let r: Response = match uri.path() {
+                    "/ok" => (StatusCode::OK, "received").into_response(),
+                    "/fail" => (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response(),
+                    "/redirect-private" => (
+                        StatusCode::FOUND,
+                        [(header::LOCATION, "http://169.254.169.254/latest/meta-data")],
+                    )
+                        .into_response(),
+                    "/redirect-ok" => {
+                        (StatusCode::FOUND, [(header::LOCATION, "/ok?hop=2")]).into_response()
+                    }
+                    "/api/v1/workflows/w-ok/execute" => {
+                        json(StatusCode::OK, json!({"executionId": "e1", "data": [1, 2]}))
+                    }
+                    "/api/v1/workflows/w-fail/execute" => {
+                        json(StatusCode::NOT_FOUND, json!({"message": "not found"}))
+                    }
+                    "/api/v1/workflows/w-text/execute" => {
+                        (StatusCode::BAD_GATEWAY, "Bad Gateway").into_response()
+                    }
+                    _ => StatusCode::NOT_FOUND.into_response(),
+                };
+                r
+            }
+        },
+    );
+    let listener = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (addr, seen)
+}
+
+/// The server's requests so far, cleared, times normalised, in a stable order
+/// (hooks fire concurrently).
+fn drain(seen: &Seen) -> Vec<Value> {
+    let mut v: Vec<Value> = std::mem::take(&mut *seen.lock().unwrap());
+    v.iter_mut().for_each(normalise);
+    v.sort_by_key(Value::to_string);
+    v
+}
 
 async fn seed_users(db: &PgPool) {
     sqlx::query(
@@ -76,7 +171,9 @@ fn id(n: u8) -> String {
     format!("00000000-0000-4000-8000-000000d2b0{n:02}")
 }
 
-fn parity_seeds() -> Vec<Seed> {
+fn parity_seeds(server: SocketAddr) -> Vec<Seed> {
+    let at = |path: &str| format!("http://{server}{path}");
+    let hook = |url: String| leak(json!({ "webhookUrl": url }).to_string());
     vec![
         Seed {
             n: 1,
@@ -167,6 +264,106 @@ fn parity_seeds() -> Vec<Seed> {
             trigger: r#"{"cronExpression":"30 9 * * *","scheduledAt":"2026-11-26T09:00:00.000Z"}"#,
             ..BASE
         },
+        // Outbound webhooks (item 3d-4).
+        Seed {
+            n: 13,
+            name: "webhook-template",
+            action_config: leak(
+                json!({
+                    "webhookUrl": at("/ok"),
+                    "webhookBody": "Hook {{schedule.hookName}} at {{ schedule.cronExpression }} {{schedule.missing}} {{schedule}} {{schedule.constructor}}",
+                    "webhookHeaders": {"X-Test": 1, "content-type": "text/plain"},
+                })
+                .to_string(),
+            ),
+            ..BASE
+        },
+        Seed {
+            n: 14,
+            name: "webhook-put-context",
+            action_config: leak(json!({"webhookUrl": at("/ok"), "webhookMethod": "PUT"}).to_string()),
+            ..BASE
+        },
+        Seed {
+            n: 15,
+            name: "webhook-500",
+            action_config: hook(at("/fail")),
+            ..BASE
+        },
+        Seed {
+            n: 16,
+            name: "webhook-loopback",
+            action_config: hook("http://127.0.0.1:9/x".into()),
+            ..BASE
+        },
+        Seed {
+            n: 17,
+            name: "webhook-localhost",
+            action_config: hook("http://localhost:9/".into()),
+            ..BASE
+        },
+        Seed {
+            n: 18,
+            name: "webhook-redirect-metadata",
+            action_config: hook(at("/redirect-private")),
+            ..BASE
+        },
+        Seed {
+            n: 19,
+            name: "webhook-redirect-ok",
+            action_config: hook(at("/redirect-ok")),
+            ..BASE
+        },
+        Seed {
+            n: 20,
+            name: "n8n-unconfigured",
+            action: "n8n_workflow",
+            action_config: r#"{"workflowId":"w-ok"}"#,
+            ..BASE
+        },
+        Seed {
+            n: 21,
+            name: "webhook-link-local-v6",
+            action_config: hook("http://[fe80::1]/".into()),
+            ..BASE
+        },
+        Seed {
+            n: 22,
+            name: "webhook-scheme",
+            action_config: hook("ftp://files.example/".into()),
+            ..BASE
+        },
+        Seed {
+            n: 23,
+            name: "webhook-integer-host",
+            action_config: hook("http://2852039166/latest".into()),
+            ..BASE
+        },
+    ]
+}
+
+fn n8n_seeds() -> Vec<Seed> {
+    let n8n = |n: u8, name: &'static str, config: Value| Seed {
+        n,
+        name,
+        action: "n8n_workflow",
+        action_config: leak(config.to_string()),
+        ..BASE
+    };
+    vec![
+        n8n(
+            1,
+            "n8n-ok",
+            json!({"workflowId": "w-ok", "workflowData": {"a": 1, "triggerContext": "overridden"}}),
+        ),
+        n8n(2, "n8n-no-id", json!({"workflowData": {"a": 1}})),
+        n8n(3, "n8n-404", json!({"workflowId": "w-fail"})),
+        n8n(4, "n8n-text", json!({"workflowId": "w-text"})),
+        n8n(
+            5,
+            "n8n-numeric-id",
+            json!({"workflowId": 42, "workflowData": "ab"}),
+        ),
     ]
 }
 
@@ -284,15 +481,20 @@ async fn snapshot(db: &PgPool) -> Value {
     snap
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn rust_fires_claimed_hooks_with_the_rows_node_writes() {
-    let seeds = parity_seeds();
-
+/// Fire `seeds` once by Node's boot tick and once by [`cron::tick`] on a
+/// second database: both row snapshots, what the server saw each time, and
+/// the Rust outcomes.
+async fn node_and_rust(
+    seeds: &[Seed],
+    node_env: &[(&str, &str)],
+    rust_env: Env,
+    seen: &Seen,
+) -> (Value, Value, Vec<Value>, Vec<Value>, Vec<Outcome>) {
     // Node: its boot tick claims and fires every due hook.
     let (_pg_node, url, node_db) = start_pg().await;
     seed_users(&node_db).await;
-    seed(&node_db, &seeds).await;
-    let node = Node::start(&url, None);
+    seed(&node_db, seeds).await;
+    let node = Node::start_with(&url, None, node_env);
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut last = Value::Null;
     let mut stable_since = Instant::now();
@@ -317,46 +519,62 @@ async fn rust_fires_claimed_hooks_with_the_rows_node_writes() {
     }
     drop(node);
     let node_snap = snapshot(&node_db).await;
+    let node_seen = drain(seen);
 
     // Rust: one tick on a database seeded the same way, no Node at all.
     let (_pg_rust, _url, db) = start_pg().await;
     seed_users(&db).await;
-    seed(&db, &seeds).await;
+    seed(&db, seeds).await;
     let mut outcomes = Vec::new();
-    for h in cron::tick(&db, Utc::now()).await.unwrap() {
+    for h in cron::tick(&db, &Arc::new(rust_env), Utc::now())
+        .await
+        .unwrap()
+    {
         outcomes.push(h.await.unwrap());
     }
     assert_eq!(outcomes.len(), seeds.len());
     let rust_snap = snapshot(&db).await;
+    (node_snap, rust_snap, node_seen, drain(seen), outcomes)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rust_fires_claimed_hooks_with_the_rows_node_writes() {
+    let net = PublicNet::create(33);
+    let (server, seen) = test_server(net.gateway).await;
+    let seeds = parity_seeds(server);
+    let (node_snap, rust_snap, node_seen, rust_seen, outcomes) =
+        node_and_rust(&seeds, &[], Env::new(), &seen).await;
 
     assert_eq!(
         serde_json::to_string_pretty(&rust_snap).unwrap(),
         serde_json::to_string_pretty(&node_snap).unwrap(),
         "Rust rows differ from Node's"
     );
+    assert_eq!(
+        serde_json::to_string_pretty(&rust_seen).unwrap(),
+        serde_json::to_string_pretty(&node_seen).unwrap(),
+        "Rust sent other requests than Node"
+    );
 
     // What the shared rows must say, so an empty pair cannot pass.
-    assert_eq!(
-        outcomes.iter().filter(|o| **o == Outcome::NotRun).count(),
-        6
-    );
-    assert_eq!(
-        outcomes.iter().filter(|o| **o == Outcome::Failed).count(),
-        6
-    );
+    let count = |o: Outcome| outcomes.iter().filter(|x| **x == o).count();
+    assert_eq!(count(Outcome::NotRun), 6);
+    assert_eq!(count(Outcome::Success), 3);
+    assert_eq!(count(Outcome::Failed), 14);
     let notes = rust_snap["notifications"].as_array().unwrap();
     let titles: Vec<&str> = notes.iter().map(|n| n[3].as_str().unwrap()).collect();
-    assert_eq!(
-        titles,
-        [
-            "Scheduled task \"after-not-started\" failed",
-            "Scheduled task \"both\" failed",
-            "Scheduled task \"conditions-met\" failed",
-            "Scheduled task \"one-shot\" failed",
-            "Scheduled task \"Täglich 😀 \"report\"\" failed",
-        ],
-        "first failures of a streak only (not \"again\")"
+    assert_eq!(titles.len(), 13, "{titles:?}");
+    assert!(
+        !titles.contains(&"Scheduled task \"again\" failed"),
+        "first failures of a streak only"
     );
+    for ok in [
+        "webhook-template",
+        "webhook-put-context",
+        "webhook-redirect-ok",
+    ] {
+        assert!(!titles.contains(&format!("Scheduled task \"{ok}\" failed").as_str()));
+    }
     let execs = rust_snap["executions"].as_array().unwrap();
     let skipped: Vec<(&str, &str)> = execs
         .iter()
@@ -371,6 +589,11 @@ async fn rust_fires_claimed_hooks_with_the_rows_node_writes() {
             (id(10).as_str(), "cooldown"),
         ]
     );
+    let exec = |n: u8| execs.iter().find(|e| e[0] == id(n).as_str()).unwrap();
+    assert_eq!(exec(13)[2], "success");
+    assert_eq!(exec(13)[5], json!({"status": 200, "body": "received"}));
+    assert_eq!(exec(15)[2], "error");
+    assert_eq!(exec(15)[5], json!({"status": 500, "body": "boom"}));
     let hooks = rust_snap["hooks"].as_array().unwrap();
     let h = |n: u8| hooks.iter().find(|r| r[0] == id(n).as_str()).unwrap();
     assert_eq!(h(4)[1], false, "one-shot disabled");
@@ -378,6 +601,163 @@ async fn rust_fires_claimed_hooks_with_the_rows_node_writes() {
     assert_eq!(h(2)[6], "Webhook URL not configured");
     assert_eq!(h(5)[6], Value::Null, "a declined run clears lastError");
     assert_eq!(h(7)[6], Value::Null);
+    let blocked = "Webhook URL blocked: URL blocked (SSRF guard): ";
+    for (n, reason) in [
+        (16, "IP 127.0.0.1 is in a private/reserved range"),
+        (17, "Localhost URLs are not allowed"),
+        (18, "IP 169.254.169.254 is in a private/reserved range"),
+        (21, "IP fe80::1 is in a private/reserved range"),
+        (22, "Disallowed scheme: ftp:"),
+        (23, "IP 169.254.169.254 is in a private/reserved range"),
+    ] {
+        assert_eq!(h(n)[6], format!("{blocked}{reason}"), "hook {n}");
+    }
+    assert_eq!(h(15)[6], "The action did not succeed");
+    assert_eq!(h(20)[6], "N8N not configured");
+
+    // The requests: template rendered, headers joined, context as the
+    // default body, the redirect followed with method and body kept, and
+    // nothing sent towards the metadata address.
+    let uris: Vec<&str> = rust_seen
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        uris.iter().filter(|u| **u == "/redirect-private").count(),
+        1
+    );
+    assert!(uris.contains(&"/ok?hop=2"), "{uris:?}");
+    let template = rust_seen
+        .iter()
+        .find(|r| r["body"].as_str().is_some_and(|b| b.starts_with("Hook ")))
+        .unwrap();
+    assert_eq!(
+        template["body"],
+        "Hook webhook-template at 30 9 * * * {{schedule.missing}} [object Object] function Object() { [native code] }"
+    );
+    assert_eq!(template["contentType"], "application/json, text/plain");
+    assert_eq!(template["xTest"], "1");
+    let put = rust_seen.iter().find(|r| r["method"] == "PUT").unwrap();
+    assert_eq!(
+        put["body"],
+        json!({"schedule": {"cronExpression": "30 9 * * *", "scheduledTime": "<time>", "hookName": "webhook-put-context"}})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn n8n_workflows_match_node() {
+    let net = PublicNet::create(34);
+    let (server, seen) = test_server(net.gateway).await;
+    let n8n_url = format!("http://{server}");
+    let seeds = n8n_seeds();
+    let vars = [
+        ("N8N_URL", n8n_url.as_str()),
+        ("N8N_API_KEY", "test-only-n8n-key"),
+    ];
+    let env: Env = vars
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    let (node_snap, rust_snap, node_seen, rust_seen, outcomes) =
+        node_and_rust(&seeds, &vars, env, &seen).await;
+
+    assert_eq!(
+        serde_json::to_string_pretty(&rust_snap).unwrap(),
+        serde_json::to_string_pretty(&node_snap).unwrap(),
+        "Rust rows differ from Node's"
+    );
+    assert_eq!(
+        serde_json::to_string_pretty(&rust_seen).unwrap(),
+        serde_json::to_string_pretty(&node_seen).unwrap(),
+        "Rust sent other requests than Node"
+    );
+    assert_eq!(
+        outcomes.iter().filter(|o| **o == Outcome::Success).count(),
+        1
+    );
+    let hooks = rust_snap["hooks"].as_array().unwrap();
+    let h = |n: u8| hooks.iter().find(|r| r[0] == id(n).as_str()).unwrap();
+    assert_eq!(h(1)[6], Value::Null);
+    assert_eq!(h(2)[6], "Workflow ID not specified");
+    assert_eq!(h(3)[6], "The action did not succeed");
+    assert_eq!(
+        h(4)[6],
+        "Unexpected token 'B', \"Bad Gateway\" is not valid JSON"
+    );
+    assert_eq!(h(5)[6], "Unexpected end of JSON input");
+    let execs = rust_snap["executions"].as_array().unwrap();
+    let exec = |n: u8| execs.iter().find(|e| e[0] == id(n).as_str()).unwrap();
+    assert_eq!(exec(1)[5], json!({"executionId": "e1", "data": [1, 2]}));
+    assert_eq!(exec(3)[5], json!({"message": "not found"}));
+    let ok = rust_seen
+        .iter()
+        .find(|r| r["uri"] == "/api/v1/workflows/w-ok/execute")
+        .unwrap();
+    assert_eq!(ok["method"], "POST");
+    assert_eq!(ok["apiKey"], "test-only-n8n-key");
+    assert_eq!(
+        ok["body"],
+        json!({"a": 1, "triggerContext": {"schedule": {"cronExpression": "30 9 * * *", "scheduledTime": "<time>", "hookName": "n8n-ok"}}})
+    );
+    let numeric = rust_seen
+        .iter()
+        .find(|r| r["uri"] == "/api/v1/workflows/42/execute")
+        .unwrap();
+    assert_eq!(numeric["body"]["0"], "a");
+    assert_eq!(numeric["body"]["1"], "b");
+}
+
+/// `fetchGuarded` on a DNS name: the connect goes to the vetted address (the
+/// name resolves nowhere else), Host keeps the name, and a resolver that
+/// answers with a private address anywhere in its list is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guarded_fetch_pins_the_vetted_address() {
+    let net = PublicNet::create(35);
+    let (server, seen) = test_server(net.gateway).await;
+    let gateway = net.gateway;
+    let pinned = move |_: String| async move { Ok(vec![gateway]) };
+    let req = ssrf::Request {
+        method: "post".into(),
+        headers: vec![
+            ("Content-Type".into(), "application/json".into()),
+            ("Accept-Encoding".into(), "gzip".into()),
+        ],
+        body: Some(b"{}".to_vec()),
+    };
+    let url = format!("http://pinned.invalid:{}/redirect-ok", server.port());
+    let res = ssrf::fetch_guarded(&url, &req, 5, &pinned).await.unwrap();
+    assert_eq!(
+        res,
+        ssrf::Response {
+            status: 200,
+            body: "received".into()
+        }
+    );
+    let hops = drain(&seen);
+    assert_eq!(hops.len(), 2, "{hops:?}");
+    for r in &hops {
+        assert_eq!(r["host"], format!("pinned.invalid:{}", server.port()));
+        assert_eq!(r["method"], "POST");
+        assert_eq!(r["contentLength"], "2");
+    }
+
+    // No redirects left: the 3xx itself is the answer.
+    let res = ssrf::fetch_guarded(&url, &req, 0, &pinned).await.unwrap();
+    assert_eq!(res.status, 302);
+    drain(&seen);
+
+    let rebinding = move |_: String| async move { Ok(vec![gateway, "10.1.2.3".parse().unwrap()]) };
+    assert_eq!(
+        ssrf::fetch_guarded(&url, &req, 5, &rebinding).await,
+        Err("URL blocked (SSRF guard): IP 10.1.2.3 is in a private/reserved range".into())
+    );
+    assert!(drain(&seen).is_empty(), "nothing sent to a refused name");
+
+    // Nothing listens on port 9 of the pinned address.
+    let refused = ssrf::fetch_guarded("http://pinned.invalid:9/", &req, 5, &pinned).await;
+    assert_eq!(refused, Err(format!("connect ECONNREFUSED {gateway}:9")));
+    let literal = ssrf::fetch_guarded(&format!("http://{gateway}:9/"), &req, 5, &pinned).await;
+    assert_eq!(literal, Err("fetch failed".into()));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -410,6 +790,7 @@ async fn rust_loops_own_the_topic_beside_node_with_workers_off() {
         let pool = PgPool::connect(&url).await.unwrap();
         loops.push(tokio::spawn(cron::run_loop(
             pool,
+            no_env(),
             Duration::from_millis(200),
         )));
     }
@@ -493,7 +874,7 @@ async fn ownership_guard_ignores_disabled_and_non_schedule_hooks() {
         .await
         .unwrap();
     assert!(cron::non_native_hooks(&db).await.unwrap().is_empty());
-    let outcomes = cron::tick(&db, Utc::now()).await.unwrap();
+    let outcomes = cron::tick(&db, &no_env(), Utc::now()).await.unwrap();
     assert_eq!(outcomes.len(), 1);
     for outcome in outcomes {
         assert_eq!(outcome.await.unwrap(), Outcome::Failed);
@@ -503,7 +884,12 @@ async fn ownership_guard_ignores_disabled_and_non_schedule_hooks() {
         .await
         .unwrap();
     assert_eq!(counts, [0, 0, 1]);
-    assert!(cron::tick(&db, Utc::now()).await.unwrap().is_empty());
+    assert!(
+        cron::tick(&db, &no_env(), Utc::now())
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// Local timing signal; correctness is asserted without a machine-dependent
@@ -528,7 +914,7 @@ async fn benchmark_claim_and_fire_batch() {
         .await
         .unwrap();
     let started = Instant::now();
-    let outcomes = cron::tick(&db, Utc::now()).await.unwrap();
+    let outcomes = cron::tick(&db, &no_env(), Utc::now()).await.unwrap();
     assert_eq!(outcomes.len(), seeds.len());
     for outcome in outcomes {
         assert_eq!(outcome.await.unwrap(), Outcome::Failed);
@@ -539,6 +925,11 @@ async fn benchmark_claim_and_fire_batch() {
         .await
         .unwrap();
     assert_eq!(count - before, 32);
-    assert!(cron::tick(&db, Utc::now()).await.unwrap().is_empty());
+    assert!(
+        cron::tick(&db, &no_env(), Utc::now())
+            .await
+            .unwrap()
+            .is_empty()
+    );
     eprintln!("cron claim+fire: {} hooks in {elapsed:?}", count - before);
 }

@@ -141,7 +141,7 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
         let pool = octipus_db::connect(url, &config.database).await?;
         if cron_owner == CronOwner::Rust {
             check_cron(&pool).await?;
-            cron_pool = Some(pool.clone());
+            cron_pool = Some((pool.clone(), std::sync::Arc::new(env.clone())));
         }
         state = state.with_native(octipus_api::pipeline::Native::new(pool, env));
     } else {
@@ -200,12 +200,13 @@ async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
 }
 
 /// Take the cron topic; call only once the listener is bound.
-fn start_cron(pool: sqlx::PgPool) -> tokio::task::JoinHandle<()> {
+fn start_cron((pool, env): (sqlx::PgPool, std::sync::Arc<Env>)) -> tokio::task::JoinHandle<()> {
     tracing::warn!(
         "OCTIPUS_CRON_OWNER=rust: this process runs the schedule hooks; the Node backend must run with OCTIPUS_BACKGROUND_WORKERS=off"
     );
     tokio::spawn(octipus_api::cron::run_loop(
         pool,
+        env,
         std::time::Duration::from_mins(1),
     ))
 }

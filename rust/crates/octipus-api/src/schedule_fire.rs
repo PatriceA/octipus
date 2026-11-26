@@ -8,11 +8,11 @@
 //! reservation, the `hook_executions` row, `lastError` and the once-per-streak
 //! `schedule_failed` notification.
 //!
-//! Actions: only the outcomes Rust can decide without a subsystem that is
-//! still Node's run natively ([`native_action`]): a `webhook` without a URL
-//! and a `notify` without any channel. Every other action (delivery to
-//! channels, outbound webhooks, n8n, agent turns, tools) is not run: the run
-//! is logged as an error naming the action, and the owner is told. The cron
+//! Actions run natively ([`is_native`]): `webhook` (`executeWebhook` through
+//! the SSRF guard of [`crate::ssrf`]), `n8n_workflow` (`executeN8NWorkflow`),
+//! and a `notify` without any channel (its configuration error). Every other
+//! action (delivery to channels, agent turns, tools) is not run: the run is
+//! logged as an error naming the action, and the owner is told. The cron
 //! owner switch refuses to start while an enabled schedule hook needs such an
 //! action ([`crate::cron::non_native_hooks`]). A schedule `watch` (only valid
 //! on an orchestrated `spawn_agent`), `notStarted` with
@@ -20,10 +20,14 @@
 //! run, so they come with that action (plan item 3k).
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use octipus_core::config::Env;
+use octipus_models::js;
+use octipus_security::vault::VaultKeys;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::cron::{Claimed, DueHook, truthy};
+use crate::ssrf;
 
 /// `NOT_STARTED_PREFIX` (src/core/cron-runner.ts).
 pub const NOT_STARTED_PREFIX: &str = "Not started: ";
@@ -82,12 +86,329 @@ pub fn native_action(action: &str, config: &Value) -> Option<ActionResult> {
     }
 }
 
-fn execute_action(action: &str, config: &Value) -> ActionResult {
-    native_action(action, config).unwrap_or_else(|| {
-        failed(&format!(
+/// Whether Rust runs this action: [`native_action`]'s configuration errors,
+/// `webhook` and `n8n_workflow`. A module automation never (the module
+/// registry is not ported).
+#[must_use]
+pub fn is_native(action: &str, config: &Value) -> bool {
+    let Value::Object(c) = config else {
+        return false;
+    };
+    if c.get("module").is_some_and(Value::is_string) {
+        return false;
+    }
+    native_action(action, config).is_some() || matches!(action, "webhook" | "n8n_workflow")
+}
+
+async fn execute_action(
+    db: &PgPool,
+    env: &Env,
+    action: &str,
+    config: &Value,
+    ctx: &Value,
+    now: DateTime<Utc>,
+) -> ActionResult {
+    if let Some(r) = native_action(action, config) {
+        return r;
+    }
+    if !is_native(action, config) {
+        return failed(&format!(
             "The {action} action does not run in the Rust backend yet (docs/plans/rust-port-plan.md, item 3d-2)"
-        ))
+        ));
+    }
+    if action == "webhook" {
+        webhook(config, ctx, now).await
+    } else {
+        n8n_workflow(db, env, config, ctx).await
+    }
+}
+
+/// `String(value)` for a JSON value.
+fn js_str(v: &Value) -> String {
+    match v {
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => js::number_to_string(n.as_f64().unwrap_or(f64::NAN)),
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a
+            .iter()
+            .map(|x| {
+                if x.is_null() {
+                    String::new()
+                } else {
+                    js_str(x)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".into(),
+    }
+}
+
+/// `String(date)` of the schedule's `scheduledTime`.
+// ponytail: always UTC in English; Node prints the process time zone and an
+// ICU zone name in the process locale (equal under TZ=UTC, LANG=C).
+fn js_date_string(t: DateTime<Utc>) -> String {
+    t.format("%a %b %d %Y %H:%M:%S GMT+0000 (Coordinated Universal Time)")
+        .to_string()
+}
+
+/// `getNestedValue(context, path)` rendered with `String()`, `None` when it
+/// is undefined.
+fn template_value(path: &str, ctx: &Value, now: DateTime<Utc>) -> Option<String> {
+    enum At<'a> {
+        Json(&'a Value),
+        Date,
+        Len(usize),
+        Proto(&'static str),
+    }
+    let mut cur = At::Json(ctx);
+    let mut first: Option<&str> = None;
+    for (i, part) in path.split('.').enumerate() {
+        cur = match cur {
+            At::Json(Value::Object(m)) => {
+                if i == 1 && first == Some("schedule") && part == "scheduledTime" {
+                    At::Date
+                } else if let Some(v) = m.get(part) {
+                    At::Json(v)
+                } else if let Some(p) = OBJECT_PROTO.iter().find(|p| **p == part) {
+                    At::Proto(p)
+                } else {
+                    return None;
+                }
+            }
+            At::Json(Value::Array(a)) if part == "length" => At::Len(a.len()),
+            At::Json(Value::Array(a)) => {
+                At::Json(part.parse::<usize>().ok().and_then(|n| a.get(n))?)
+            }
+            // ponytail: members of the Date and of Object.prototype read as
+            // undefined; in Node they are functions rendered as source text.
+            _ => return None,
+        };
+        if i == 0 {
+            first = Some(part);
+        }
+    }
+    Some(match cur {
+        At::Json(v) => js_str(v),
+        At::Date => js_date_string(now),
+        At::Len(n) => n.to_string(),
+        At::Proto("__proto__") => "[object Object]".into(),
+        At::Proto("constructor") => "function Object() { [native code] }".into(),
+        At::Proto(name) => format!("function {name}() {{ [native code] }}"),
     })
+}
+
+/// `interpolateTemplate(template, context)` without webhook fencing (a
+/// schedule context has no webhook payload).
+fn interpolate(template: &str, ctx: &Value, now: DateTime<Utc>) -> String {
+    let Ok(re) = regex::Regex::new(r"\{\{([^}]+)\}\}") else {
+        return template.to_owned();
+    };
+    re.replace_all(template, |c: &regex::Captures<'_>| {
+        template_value(c[1].trim(), ctx, now).unwrap_or_else(|| c[0].to_owned())
+    })
+    .into_owned()
+}
+
+/// `executeWebhook`: past the URL check, through `fetchGuarded`.
+// ponytail: no `traceparent` (OCTIPUS_TRACE_PROPAGATE_OUTBOUND) until the
+// Rust tracing exporter exists; Node sends none by default either.
+async fn webhook(config: &Value, ctx: &Value, now: DateTime<Utc>) -> ActionResult {
+    let url = js_str(config.get("webhookUrl").unwrap_or(&Value::Null));
+    let method = config
+        .get("webhookMethod")
+        .filter(|m| truthy(Some(m)))
+        .map_or_else(|| "POST".to_owned(), js_str);
+    let body = match config.get("webhookBody") {
+        Some(Value::String(t)) if !t.is_empty() => interpolate(t, ctx, now),
+        Some(b) if truthy(Some(b)) => return failed("template.replace is not a function"),
+        _ => ctx.to_string(),
+    };
+    let mut headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
+    if let Some(Value::Object(h)) = config.get("webhookHeaders") {
+        headers.extend(h.iter().map(|(k, v)| (k.clone(), js_str(v))));
+    }
+    let req = ssrf::Request {
+        body: (method != "GET").then(|| body.into_bytes()),
+        method,
+        headers,
+    };
+    match ssrf::fetch_guarded(&url, &req, 5, &ssrf::system_resolve).await {
+        Ok(res) => ActionResult {
+            success: res.ok(),
+            data: Some(json!({ "status": res.status, "body": res.body })),
+            error: None,
+        },
+        Err(e) => failed(&format!("Webhook URL blocked: {e}")),
+    }
+}
+
+/// `getConfig().n8n` as `loadRuntimeConfig` builds it: the `n8n.url` row,
+/// else `N8N_URL`; the `n8n_api_key` system secret, else `N8N_API_KEY`.
+/// `None` without a URL.
+// ponytail: read per run; Node reads it at boot and on settings changes, so
+// the vault access of the API key is counted per run here, per load there.
+async fn n8n_config(
+    db: &PgPool,
+    env: &Env,
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    let var = |k: &str| env.get(k).filter(|v| !v.is_empty()).cloned();
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT value, value_type FROM settings WHERE key = 'n8n.url'")
+            .fetch_optional(db)
+            .await?;
+    let url = match row.map(|(v, t)| crate::pipeline::settings::deserialize(&v, &t)) {
+        None | Some(Value::Null) => var("N8N_URL"),
+        Some(Value::String(s)) if s.is_empty() => var("N8N_URL"),
+        Some(v) => Some(js_str(&v)),
+    };
+    let Some(url) = url.filter(|u| !u.is_empty()) else {
+        return Ok(None);
+    };
+    let key = match system_secret(db, env, "n8n_api_key").await {
+        Some(k) => Some(k),
+        None => var("N8N_API_KEY"),
+    };
+    Ok(Some((url, key)))
+}
+
+/// `vault.getSystemSecret(name)`: the value, or `None` when absent, empty or
+/// unreadable (logged, as Node does).
+async fn system_secret(db: &PgPool, env: &Env, name: &str) -> Option<String> {
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM vault WHERE user_id = 'system' AND scope = 'system' AND is_active AND name = $1)",
+    )
+    .bind(name)
+    .fetch_one(db)
+    .await;
+    match exists {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(err) => {
+            tracing::warn!(%err, name, "Failed to retrieve system secret");
+            return None;
+        }
+    }
+    let master = env.get("MASTER_KEY").cloned().unwrap_or_default();
+    let keys = match tokio::task::spawn_blocking(move || VaultKeys::new(&master)).await {
+        Ok(Ok(k)) => k,
+        Ok(Err(err)) => {
+            tracing::warn!(%err, name, "Failed to retrieve system secret");
+            return None;
+        }
+        Err(err) => {
+            tracing::warn!(%err, name, "Failed to retrieve system secret");
+            return None;
+        }
+    };
+    match crate::routes::vault::get_by_name(db, &keys, "system", name).await {
+        Ok(v) => v.filter(|s| !s.is_empty()),
+        Err(err) => {
+            tracing::warn!(%err, name, "Failed to retrieve system secret");
+            None
+        }
+    }
+}
+
+/// V8's `JSON.parse` message for what `response.json()` rejects.
+// ponytail: exact for an empty body and a body whose first token is not
+// JSON (an HTML or text error page); otherwise serde_json's wording.
+fn json_parse_error(text: &str, err: &serde_json::Error) -> String {
+    let rest = text.trim_start_matches([' ', '\t', '\n', '\r']);
+    let Some(c) = rest.chars().next() else {
+        return "Unexpected end of JSON input".into();
+    };
+    if matches!(c, '{' | '[' | '"' | '-' | '0'..='9' | 't' | 'f' | 'n') {
+        return err.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (len, pos) = (chars.len(), chars.len() - rest.chars().count());
+    let s = |a: usize, b: usize| chars[a..b].iter().collect::<String>();
+    let context = if len <= 20 {
+        format!("\"{text}\"")
+    } else if pos < 10 {
+        format!("\"{}\"...", s(0, pos + 10))
+    } else if pos >= len - 10 {
+        format!("...\"{}\"", s(pos - 10, len))
+    } else {
+        format!("...\"{}\"...", s(pos - 10, pos + 10))
+    };
+    format!("Unexpected token '{c}', {context} is not valid JSON")
+}
+
+/// `executeN8NWorkflow`: POST `{...workflowData, triggerContext}` to
+/// `<n8n.url>/api/v1/workflows/<workflowId>/execute` with plain `fetch` (no
+/// SSRF guard, redirects followed, as in Node).
+async fn n8n_workflow(db: &PgPool, env: &Env, config: &Value, ctx: &Value) -> ActionResult {
+    let (base, key) = match n8n_config(db, env).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return failed("N8N not configured"),
+        Err(err) => return failed(&err.to_string()),
+    };
+    let Some(id) = config.get("workflowId").filter(|w| truthy(Some(w))) else {
+        return failed("Workflow ID not specified");
+    };
+    let url = format!("{base}/api/v1/workflows/{}/execute", js_str(id));
+    let mut body = Map::new();
+    match config.get("workflowData") {
+        Some(Value::Object(m)) => body.extend(m.clone()),
+        Some(Value::Array(a)) => {
+            body.extend(
+                a.iter()
+                    .enumerate()
+                    .map(|(i, v)| (i.to_string(), v.clone())),
+            );
+        }
+        // ponytail: spreads chars, JS spreads UTF-16 units (differs only
+        // outside the BMP).
+        Some(Value::String(s)) => body.extend(
+            s.chars()
+                .enumerate()
+                .map(|(i, c)| (i.to_string(), Value::from(c.to_string()))),
+        ),
+        _ => {}
+    }
+    body.insert("triggerContext".into(), ctx.clone());
+    let Ok(parsed) = reqwest::Url::parse(&url) else {
+        return failed(&format!("Failed to parse URL from {url}"));
+    };
+    let client = match reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::limited(20))
+        .build()
+    {
+        Ok(c) => c,
+        Err(err) => return failed(&err.to_string()),
+    };
+    let mut rb = client
+        .post(parsed)
+        .header("content-type", "application/json")
+        .body(Value::Object(body).to_string());
+    if let Some(k) = key {
+        rb = rb.header("x-n8n-api-key", k);
+    }
+    let read = async {
+        let res = rb.send().await?;
+        let ok = res.status().is_success();
+        Ok::<_, reqwest::Error>((ok, res.bytes().await?))
+    };
+    let (ok, bytes) = match read.await {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::debug!(%err, "n8n request failed");
+            return failed("fetch failed");
+        }
+    };
+    let text = ssrf::body_text(&bytes);
+    match serde_json::from_str::<Value>(&text) {
+        Ok(data) => ActionResult {
+            success: ok,
+            data: Some(data).filter(|d| !d.is_null()),
+            error: None,
+        },
+        Err(err) => failed(&json_parse_error(&text, &err)),
+    }
 }
 
 /// The trigger context of a schedule run as `hook_executions` stores it
@@ -368,8 +689,10 @@ fn now_ms() -> i64 {
 /// action's result, or `None` when a gate declined the run.
 async fn trigger_hook(
     db: &PgPool,
+    env: &Env,
     hook: &DueHook,
     ctx: &Value,
+    now: DateTime<Utc>,
 ) -> Result<Option<ActionResult>, sqlx::Error> {
     let started = now_ms();
     if !conditions_pass(&hook.conditions, ctx) {
@@ -390,7 +713,7 @@ async fn trigger_hook(
         record_skip(db, hook, "not_reserved", json!({}), started, ctx).await;
         return Ok(None);
     }
-    let result = execute_action(&hook.action, &hook.action_config);
+    let result = execute_action(db, env, &hook.action, &hook.action_config, ctx, now).await;
     log_execution(
         db,
         hook,
@@ -482,11 +805,17 @@ async fn record_failure(db: &PgPool, hook: &DueHook, failure: &str) -> Result<()
 }
 
 /// `fireClaimedScheduleHook`: run one hook this instance claimed in the tick
-/// at `now`.
-pub async fn fire_claimed(db: &PgPool, claimed: &Claimed, now: DateTime<Utc>) -> Outcome {
+/// at `now`. `env` is the process environment (the n8n fallbacks and
+/// `MASTER_KEY`).
+pub async fn fire_claimed(
+    db: &PgPool,
+    env: &Env,
+    claimed: &Claimed,
+    now: DateTime<Utc>,
+) -> Outcome {
     let hook = &claimed.hook;
     let ctx = schedule_context(hook, now);
-    let failure = match trigger_hook(db, hook, &ctx).await {
+    let failure = match trigger_hook(db, env, hook, &ctx, now).await {
         Ok(None) => {
             tracing::info!(hook_id = %hook.id, name = %hook.name, "Scheduled hook not run (cooldown, max executions, conditions or owner)");
             clear_last_error(db, &hook.id).await;
@@ -609,6 +938,85 @@ mod tests {
         for a in ["spawn_agent", "execute_tool", "n8n_workflow"] {
             assert!(native_action(a, &json!({})).is_none(), "{a}");
         }
+    }
+
+    #[test]
+    fn webhook_and_n8n_run_natively() {
+        assert!(is_native("webhook", &json!({"webhookUrl": "https://x"})));
+        assert!(is_native("webhook", &json!({})));
+        assert!(is_native("n8n_workflow", &json!({})));
+        assert!(is_native("notify", &json!({})));
+        assert!(!is_native("notify", &json!({"notifyOwner": true})));
+        assert!(!is_native(
+            "webhook",
+            &json!({"module": "mail", "webhookUrl": "https://x"})
+        ));
+        assert!(!is_native("webhook", &Value::Null));
+        assert!(!is_native("spawn_agent", &json!({})));
+        assert!(!is_native("execute_tool", &json!({})));
+    }
+
+    #[test]
+    fn templates_render_like_string_of_the_value() {
+        let now = DateTime::parse_from_rfc3339("2026-11-26T09:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let c = json!({"schedule": {"cronExpression": "30 9 * * *", "scheduledTime": "x", "hookName": "h", "n": 1.5, "a": [1, null, "b"], "z": null}});
+        for (t, want) in [
+            ("{{schedule.hookName}}", "h"),
+            ("{{ schedule.n }}!", "1.5!"),
+            (
+                "{{schedule.a}} {{schedule.a.length}} {{schedule.a.2}}",
+                "1,,b 3 b",
+            ),
+            ("{{schedule.z}} {{schedule.z.x}}", "null {{schedule.z.x}}"),
+            (
+                "{{schedule}} {{schedule.__proto__}}",
+                "[object Object] [object Object]",
+            ),
+            (
+                "{{schedule.toString}}",
+                "function toString() { [native code] }",
+            ),
+            (
+                "{{schedule.scheduledTime}}",
+                "Thu Nov 26 2026 09:30:00 GMT+0000 (Coordinated Universal Time)",
+            ),
+            (
+                "{{schedule.scheduledTime.x}} {{}} {{a}b}}",
+                "{{schedule.scheduledTime.x}} {{}} {{a}b}}",
+            ),
+            ("{{{schedule.hookName}}}", "{{{schedule.hookName}}}"),
+        ] {
+            assert_eq!(interpolate(t, &c, now), want, "{t}");
+        }
+    }
+
+    #[test]
+    fn json_errors_use_v8_wording() {
+        let msg = |t: &str| {
+            let err = serde_json::from_str::<Value>(t).unwrap_err();
+            json_parse_error(t, &err)
+        };
+        // Expected strings printed by `JSON.parse` in Node 24.
+        assert_eq!(msg(""), "Unexpected end of JSON input");
+        assert_eq!(msg(" \n"), "Unexpected end of JSON input");
+        assert_eq!(
+            msg("Not Found"),
+            "Unexpected token 'N', \"Not Found\" is not valid JSON"
+        );
+        assert_eq!(
+            msg("<html><body>Internal Server Error</body></html>"),
+            "Unexpected token '<', \"<html><bod\"... is not valid JSON"
+        );
+        assert_eq!(
+            msg("                         Xabc"),
+            "Unexpected token 'X', ...\"          Xabc\" is not valid JSON"
+        );
+        assert_eq!(
+            msg("              X0123456789abcdef"),
+            "Unexpected token 'X', ...\"          X012345678\"... is not valid JSON"
+        );
     }
 
     #[test]

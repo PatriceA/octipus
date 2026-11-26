@@ -16,14 +16,16 @@
 //! sweep, not only the schedule hooks; owners in the plan's proxy table).
 //! Claimed hooks are fired by [`crate::schedule_fire`].
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use octipus_core::config::Env;
 use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::routes::recurring_tasks::next_cron;
-use crate::schedule_fire::{self, Outcome, native_action};
+use crate::schedule_fire::{self, Outcome, is_native};
 
 /// A due `schedule` hook as the tick read it.
 #[derive(Debug, Clone, PartialEq)]
@@ -243,7 +245,7 @@ pub const SWEEPS_NOT_RUN: &[&str] = &[
 ];
 
 /// The enabled `schedule` hooks whose action Rust cannot run yet
-/// ([`native_action`]), as `(id, action)`.
+/// ([`is_native`]), as `(id, action)`.
 ///
 /// # Errors
 /// The database error, or a stored `action_config` that is not JSON.
@@ -258,7 +260,7 @@ pub async fn non_native_hooks(db: &PgPool) -> Result<Vec<(String, String)>, sqlx
     for (id, action, config) in rows {
         let config: Value =
             serde_json::from_str(&config).map_err(|e| sqlx::Error::Decode(e.into()))?;
-        if native_action(&action, &config).is_none() {
+        if !is_native(&action, &config) {
             out.push((id, action));
         }
     }
@@ -273,6 +275,7 @@ pub async fn non_native_hooks(db: &PgPool) -> Result<Vec<(String, String)>, sqlx
 /// The database error of the due-hook read.
 pub async fn tick(
     db: &PgPool,
+    env: &Arc<Env>,
     now: DateTime<Utc>,
 ) -> Result<Vec<tokio::task::JoinHandle<Outcome>>, sqlx::Error> {
     let claimed = claim_due(db, now).await?;
@@ -283,20 +286,21 @@ pub async fn tick(
         .into_iter()
         .map(|c| {
             let db = db.clone();
-            tokio::spawn(async move { schedule_fire::fire_claimed(&db, &c, now).await })
+            let env = Arc::clone(env);
+            tokio::spawn(async move { schedule_fire::fire_claimed(&db, &env, &c, now).await })
         })
         .collect())
 }
 
 /// `startCronLoop` for the schedule hooks: a tick now, then every `every`
 /// (Node: 60 s). Runs until the task is dropped.
-pub async fn run_loop(db: PgPool, every: Duration) {
+pub async fn run_loop(db: PgPool, env: Arc<Env>, every: Duration) {
     tracing::info!(every_s = every.as_secs(), sweeps_not_run = ?SWEEPS_NOT_RUN, "Starting cron loop (schedule hooks)");
     let mut interval = tokio::time::interval(every);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
-        if let Err(err) = tick(&db, Utc::now()).await {
+        if let Err(err) = tick(&db, &env, Utc::now()).await {
             tracing::error!(%err, "Cron tick failed");
         }
     }

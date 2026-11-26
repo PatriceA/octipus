@@ -5332,3 +5332,46 @@ Cleanup verified with `docker ps -a` filtered separately by
 `label=octipus-rust-test=1`, `name=octipus-rust-db-test-`, and
 `label=octipus-conformance=1`: all exited 0 with empty stdout. No arena
 container was touched. `git diff --check` exited 0. No push or GitHub action.
+
+## Item #48 handoff: 3d-4 outbound hook actions (webhook, n8n_workflow) — 2026-11-26
+
+### Completed scope
+
+- `rust/crates/octipus-api/src/ssrf.rs` ports the SSRF guard of `src/utils/sanitize.ts`. `validate_external_url` follows `validateExternalUrl`: WHATWG URL parsing, the http(s)-only scheme rule, `localhost` and `*.localhost`, ambiguous IP literals, `isPrivateIP` for IPv4 and IPv6 (including mapped, NAT64, 6to4, Teredo, ORCHID and documentation ranges), and DNS resolution with every address checked. Refusal reasons use Node's wording; an IPv6 literal is printed as the WHATWG host (`::ffff:a9fe:a9fe`). `fetch_guarded` follows `fetchGuarded`. Each hop is validated. A DNS-name hop is pinned to the first vetted address through reqwest's `resolve` override, so the host is never resolved again, while SNI and `Host` keep the name; this hop behaves like Node's `node:http` path (method upper-cased, `accept-encoding: identity`, `connect ECONNREFUSED <ip>:<port>`). An IP-literal hop behaves like undici (`fetch failed`, the GET/HEAD-with-body refusal). Redirects are followed by hand with the same method and body, each target re-validated, five at most; the sixth 3xx is returned as the response. No system proxy is used.
+- Egress policy: `precheckEgressUrl` and `enforceEgressForUrl` return at once in Node when no egress subject is set, which is the case outside a tool call. A hook action is not a tool call, so the policy has nothing to do on this path, and nothing is ported here; it comes with the tool groups that set a subject (3e and later).
+- `schedule_fire.rs`: `webhook` runs `executeWebhook`. The method defaults to `POST`; the body is the `webhookBody` template (`interpolateTemplate`: `{{path}}` rendered like `String(value)`, an unknown path kept as written) or `JSON.stringify(context)`. Headers are `Content-Type: application/json` plus `webhookHeaders`, and a repeated name is joined with `, ` as `Headers.append` does. The result is `{status, body}` with `success = 2xx`; a guard or network failure reads `Webhook URL blocked: <message>`. `n8n_workflow` runs `executeN8NWorkflow`: `N8N not configured`, `Workflow ID not specified`, then a POST of `{...workflowData, triggerContext}` with `X-N8N-API-KEY`, sent through plain fetch (no SSRF guard, redirects followed, as in Node). The parsed JSON reply is the result data; a body that is not JSON fails with V8's `JSON.parse` message. The n8n configuration is resolved as `loadRuntimeConfig` does it: the `n8n.url` row, else `N8N_URL`; the `n8n_api_key` system secret, else `N8N_API_KEY`.
+- `is_native` replaces the `native_action` check in `cron::non_native_hooks`. Webhook and n8n hooks no longer block `OCTIPUS_CRON_OWNER=rust`. `cron::tick` and `run_loop` now take the process `Env`.
+
+### Verification
+
+| Command (rust/ unless noted) | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo test` | 0 | 559 passed, 0 failed, 7 ignored |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test -p octipus-api --test cron_fire_interop` | 0 | 5 passed, 1 ignored (benchmark) |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | 205 + 14 tests pass; no conformance file changed |
+
+`tests/cron_fire_interop.rs`. Node refuses loopback, so the test server listens on the host gateway of a Docker bridge on a public /24 (`11.222.<n>.1`, labelled `octipus-rust-test=1`, no container, removed on drop). Both backends can reach that address.
+
+- `rust_fires_claimed_hooks_with_the_rows_node_writes` now seeds 23 hooks. The eleven new ones cover: a webhook with a template, mixed-case duplicate headers and a numeric header value; a `PUT` with the context body; a 500; refusals for loopback, `localhost`, a redirect to `169.254.169.254`, link-local IPv6, the `ftp:` scheme and the integer host `2852039166`; a relative redirect that is followed; and n8n without configuration. The `hooks`, `hook_executions` and `notifications` rows of Node and Rust are equal. So are the requests the server received (method, URI, `Host`, content type and length, API key, body). Outcomes: 3 succeeded, 14 failed, 6 not run, 13 notifications.
+- `n8n_workflows_match_node` runs Node and Rust with `N8N_URL`/`N8N_API_KEY` and covers success (with `workflowData.triggerContext` overridden), a missing `workflowId`, a 404 JSON reply, a 502 text reply (`Unexpected token 'B', "Bad Gateway" is not valid JSON`), and a numeric id with string `workflowData` (an empty 404 reply: `Unexpected end of JSON input`). Rows and requests are equal.
+- `guarded_fetch_pins_the_vetted_address` (Rust only, because Node has no resolver seam). A name that resolves nowhere (`pinned.invalid`) reaches the server through the vetted address over two redirect hops, and `Host` keeps the name. A resolver answer that contains a private address is refused before anything is sent. With redirects exhausted, the 3xx is returned. `connect ECONNREFUSED` is reported on the pinned path and `fetch failed` on the literal path.
+- Mutation check: joining duplicate headers with `,` instead of `, ` makes the parity test fail with "Rust sent other requests than Node". The file was restored byte-identical.
+
+After the runs, `docker ps -a --filter label=octipus-rust-test=1`, `docker ps -a --filter label=octipus-conformance=1` and `docker network ls --filter label=octipus-rust-test=1` all returned nothing. No push, no GitHub action.
+
+### Proxy table
+
+Routes are unchanged. In the item 47 topic table, the `schedule` hook row now has `webhook` and `n8n_workflow` running natively. The remaining non-native actions are notify delivery (4a `c22574b9`), `execute_tool` (3e `8801a0f6`), and `spawn_agent` with watch probes, `retryNotStartedHook` and `droppedByStop` (3k `efc1246d`).
+
+### Deviations (open)
+
+- DNS: Rust resolves through getaddrinfo, which also reads `/etc/hosts`. Node's `dns.resolve4/6` asks DNS only, so a name known only to `/etc/hosts` resolves in Rust and is refused in Node (`Could not resolve hostname`). Addresses are still checked, and IPv4 is ordered first, as in Node.
+- `{{schedule.scheduledTime}}` renders in UTC with the English zone name. Node uses the process time zone and an ICU zone name in the process locale; the two agree under `TZ=UTC` and `LANG=C`. Members of the `Date` and of `Object.prototype` beyond the top-level function names read as undefined, so the placeholder is kept.
+- Pinned-path network errors other than connection refused (TLS, resets) keep reqwest's wording, not Node's `node:http` messages. An invalid header name or value uses undici's `Headers.append` wording, reproduced from memory and not compared against Node.
+- `JSON.parse` errors are exact for an empty body and for a body whose first token is not JSON. Other malformed JSON (for example trailing garbage) uses serde_json's wording.
+- String `workflowData` is spread per character, while JS spreads UTF-16 units (they differ only outside the BMP). Integer-like keys keep insertion order, while JS orders them first.
+- n8n configuration is read on every run. Node reads it at boot and on settings changes, so the vault access count and audit row of `n8n_api_key` are written once per run here and once per load in Node. The vault-sourced key is not covered by the interop test (the env path is).
+- No `traceparent` header is sent (`OCTIPUS_TRACE_PROPAGATE_OUTBOUND`); this waits for the Rust tracing exporter. Node sends none by default either.

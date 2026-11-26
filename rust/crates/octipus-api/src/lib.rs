@@ -22,6 +22,7 @@ mod proxy;
 mod routes;
 pub mod schedule_fire;
 mod settings_registry;
+pub mod ssrf;
 mod web;
 
 use std::path::PathBuf;
