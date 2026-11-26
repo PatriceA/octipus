@@ -1573,7 +1573,15 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
     let w = World::new(pool, &[]);
     for r in native_route_table() {
         // A built-in role: the arm routes hand any other role to Node.
-        let path = r.path.replace("{role}", "review").replace(['{', '}'], "");
+        // A credential id Postgres takes: the vault routes hand any other to Node.
+        let path = r
+            .path
+            .replace("{role}", "review")
+            .replace(
+                "/api/vault/{id}",
+                "/api/vault/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
+            )
+            .replace(['{', '}'], "");
         // `actionConfig`: a recurring task created without one is Node's.
         let body = json!({"value": "x", "settings": {}, "actionConfig": {}});
         let (status, _, kind) = w.call_json(r.method, &path, &[], &body).await;
@@ -3221,5 +3229,289 @@ async fn audit_log_caps_real_rows_preserves_filter_precedence_and_proxies_other_
     eprintln!(
         "audit native read benchmark: 32 authenticated reads over 1006 rows in {:?}",
         began.elapsed()
+    );
+}
+
+/// The vault keys of a ciphertext row, decrypted as Node's `decryptRow` does.
+async fn vault_plain(
+    w: &World,
+    keys: &octipus_security::vault::VaultKeys,
+    id: &str,
+) -> (String, i32) {
+    let (scope, user, ws, value, iv, tag, version): (String, String, Option<String>, String, String, String, i32) =
+        sqlx::query_as(
+            "SELECT scope::text, user_id, workspace_id::text, encrypted_value, encryption_iv, encryption_auth_tag, key_version
+             FROM vault WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    let row = octipus_security::vault::VaultKeyRow {
+        scope: &scope,
+        user_id: &user,
+        workspace_id: ws.as_deref(),
+    };
+    let ct = octipus_security::vault::VaultCiphertext {
+        encrypted_value: value,
+        encryption_iv: iv,
+        encryption_auth_tag: tag,
+        key_version: version,
+    };
+    (keys.decrypt_row(row, &ct).unwrap().plaintext, version)
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony() {
+    const MASTER: &str = "vault-test-master-key-0123456789abcdef";
+    let (_pg, pool) = start().await;
+    let home = tempfile::tempdir().unwrap();
+    let home_dir = home.path().to_str().unwrap().to_owned();
+    let w = World::new(pool, &[("MASTER_KEY", MASTER), ("HOME", &home_dir)]);
+    seed(&w).await;
+    let keys = octipus_security::vault::VaultKeys::new(MASTER).unwrap();
+    w.session("v-alice", ALICE, 3_600_000, 0).await;
+    w.session("v-admin", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer v-alice")];
+    let admin = [("authorization", "Bearer v-admin")];
+    let native = |r: &(StatusCode, Value, Option<RouteKind>)| r.2.is_none();
+    let proxied = |r: &(StatusCode, Value, Option<RouteKind>)| {
+        (r.0, r.2) == (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    };
+
+    // Anonymous: the API guard, natively.
+    let r = w
+        .call_json(
+            "POST",
+            "/api/vault",
+            &[],
+            &json!({"name": "x", "value": "v", "credentialType": "api_key"}),
+        )
+        .await;
+    assert_eq!((r.0, native(&r)), (StatusCode::UNAUTHORIZED, true));
+
+    // Create trims the value and seals it under the row's DEK; Node's scheme decrypts it.
+    let r = w
+        .call_json(
+            "POST",
+            "/api/vault",
+            &alice,
+            &json!({"name": "k1", "value": "  s1\n", "credentialType": "api_key", "tags": ["t"]}),
+        )
+        .await;
+    assert!(native(&r) && r.0 == StatusCode::OK, "{r:?}");
+    assert!(r.1.get("encryptedValue").is_none());
+    assert_eq!(
+        (r.1["accessCount"].clone(), r.1["tags"].clone()),
+        (json!("0"), json!(["t"]))
+    );
+    let k1 = r.1["id"].as_str().unwrap().to_owned();
+    assert_eq!(vault_plain(&w, &keys, &k1).await, ("s1".to_owned(), 2));
+
+    // An existing name: read (counted, audited), re-sealed from a legacy key version, updated in place.
+    w.exec(&format!(
+        "UPDATE vault SET key_version = 1 WHERE id = '{k1}'"
+    ))
+    .await;
+    let r = w
+        .call_json(
+            "POST",
+            "/api/vault",
+            &alice,
+            &json!({"name": "k1", "value": "s2", "credentialType": "api_key", "description": "d"}),
+        )
+        .await;
+    assert!(native(&r) && r.0 == StatusCode::OK, "{r:?}");
+    assert_eq!(
+        (r.1["id"].as_str(), r.1["accessCount"].clone()),
+        (Some(k1.as_str()), json!("1"))
+    );
+    assert_eq!(vault_plain(&w, &keys, &k1).await, ("s2".to_owned(), 2));
+    let actions = w
+        .scalar(&format!(
+            "SELECT string_agg(action::text || ':' || details::text, ',' ORDER BY created_at, action) FROM audit_log WHERE resource_id = '{k1}'"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        actions,
+        r#"credential_created:{"name": "k1", "scope": "user", "credentialType": "api_key"},credential_accessed:{},credential_updated:{}"#
+    );
+
+    // Rotate seals the value as given; PATCH trims it.
+    let r = w
+        .call_json(
+            "POST",
+            &format!("/api/vault/{k1}/rotate"),
+            &alice,
+            &json!({"value": " r "}),
+        )
+        .await;
+    assert_eq!(
+        (r.0, r.1.clone(), native(&r)),
+        (StatusCode::OK, json!({"success": true}), true)
+    );
+    assert_eq!(vault_plain(&w, &keys, &k1).await.0, " r ");
+    let r = w
+        .call_json(
+            "PATCH",
+            &format!("/api/vault/{k1}"),
+            &alice,
+            &json!({"value": " p "}),
+        )
+        .await;
+    assert!(native(&r) && r.0 == StatusCode::OK, "{r:?}");
+    assert_eq!(vault_plain(&w, &keys, &k1).await.0, "p");
+
+    // Another user's row: not found; the reserved system row: 403.
+    let r = w
+        .call_json(
+            "POST",
+            &format!("/api/vault/{k1}/rotate"),
+            &admin,
+            &json!({"value": "x"}),
+        )
+        .await;
+    assert_eq!((r.0, native(&r)), (StatusCode::BAD_REQUEST, true));
+    w.exec(
+        "INSERT INTO vault (id, user_id, scope, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag)
+         VALUES ('2c2c2c2c-2c2c-4c2c-8c2c-2c2c2c2c2c2c', 'system', 'system', 'federation.identity', 'other', 'A', 'A', 'A')",
+    )
+    .await;
+    for (method, uri, body) in [
+        (
+            "PATCH",
+            "/api/vault/2c2c2c2c-2c2c-4c2c-8c2c-2c2c2c2c2c2c",
+            json!({}),
+        ),
+        (
+            "POST",
+            "/api/vault/2c2c2c2c-2c2c-4c2c-8c2c-2c2c2c2c2c2c/rotate",
+            json!({"value": "x"}),
+        ),
+        (
+            "DELETE",
+            "/api/vault/2c2c2c2c-2c2c-4c2c-8c2c-2c2c2c2c2c2c",
+            json!({}),
+        ),
+    ] {
+        let r = w.call_json(method, uri, &admin, &body).await;
+        assert_eq!(
+            (r.0, native(&r)),
+            (StatusCode::FORBIDDEN, true),
+            "{method} {uri}"
+        );
+    }
+
+    // A system secret written natively is readable under Node's system key.
+    let r = w
+        .call_json(
+            "POST",
+            "/api/vault",
+            &admin,
+            &json!({"name": "sys1", "value": "sv", "credentialType": "other", "systemLevel": true}),
+        )
+        .await;
+    assert!(native(&r) && r.1["userId"] == "system", "{r:?}");
+    assert_eq!(
+        vault_plain(&w, &keys, r.1["id"].as_str().unwrap()).await.0,
+        "sv"
+    );
+    let listed = w.call("GET", "/api/vault", &admin).await;
+    let names: Vec<&str> = listed.1["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"sys1") && !names.contains(&"federation.identity"),
+        "{names:?}"
+    );
+    assert_eq!(listed.1["credentials"][0]["apiConnections"], json!([]));
+
+    // Node's: logins, telephony names (create and by id), expiry, a bad id.
+    for body in [
+        json!({"name": "l", "credentialType": "login", "username": "u", "password": "p", "domain": "https://e.com"}),
+        json!({"name": "twilio_auth_token", "value": "v", "credentialType": "api_key", "systemLevel": true}),
+        json!({"name": "e", "value": "v", "credentialType": "api_key", "expiresAt": "2099-01-01"}),
+    ] {
+        let r = w.call_json("POST", "/api/vault", &admin, &body).await;
+        assert!(proxied(&r), "{body} {r:?}");
+    }
+    w.exec(
+        "INSERT INTO vault (id, user_id, scope, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag)
+         VALUES ('2e2e2e2e-2e2e-4e2e-8e2e-2e2e2e2e2e2e', 'system', 'system', 'telnyx_api_key', 'api_key', 'A', 'A', 'A')",
+    )
+    .await;
+    for (method, uri) in [
+        (
+            "POST",
+            "/api/vault/2e2e2e2e-2e2e-4e2e-8e2e-2e2e2e2e2e2e/rotate",
+        ),
+        ("DELETE", "/api/vault/2e2e2e2e-2e2e-4e2e-8e2e-2e2e2e2e2e2e"),
+        ("PATCH", "/api/vault/nope"),
+    ] {
+        let r = w
+            .call_json(method, uri, &admin, &json!({"value": "x"}))
+            .await;
+        assert!(proxied(&r), "{method} {uri} {r:?}");
+    }
+
+    // Lists beside an API connection or an operator connection file are Node's.
+    let r = w.call("GET", "/api/vault", &alice).await;
+    assert_eq!((r.0, r.2), (StatusCode::OK, None));
+    w.exec(&format!(
+        "UPDATE vault SET metadata = '{{\"apiConnection\": {{}}}}' WHERE id = '{k1}'"
+    ))
+    .await;
+    let r = w.call("GET", "/api/vault", &alice).await;
+    assert_eq!(
+        (r.0, r.2),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    let r = w
+        .call("GET", "/api/vault", &[("authorization", "Bearer v-admin")])
+        .await;
+    assert_eq!(
+        (r.0, r.2),
+        (StatusCode::OK, None),
+        "an admin's list holds no connection"
+    );
+    std::fs::create_dir_all(home.path().join(".octipus")).unwrap();
+    std::fs::write(
+        home.path().join(".octipus/credential-connections.json"),
+        "[]",
+    )
+    .unwrap();
+    let r = w.call("GET", "/api/vault", &admin).await;
+    assert_eq!(
+        (r.0, r.2),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+
+    // Delete twice: both succeed and are audited, like Node's update without an active filter.
+    for _ in 0..2 {
+        let r = w.call("DELETE", &format!("/api/vault/{k1}"), &alice).await;
+        assert_eq!(
+            (r.0, r.1, r.2),
+            (StatusCode::OK, json!({"success": true}), None)
+        );
+    }
+    assert_eq!(
+        w.scalar(&format!("SELECT count(*)::text FROM audit_log WHERE resource_id = '{k1}' AND action = 'credential_deleted'")).await,
+        Some("2".to_owned())
+    );
+    let r = w
+        .call(
+            "DELETE",
+            "/api/vault/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
+            &alice,
+        )
+        .await;
+    assert_eq!(
+        (r.0, r.1),
+        (StatusCode::OK, json!({"error": "Credential not found"}))
     );
 }

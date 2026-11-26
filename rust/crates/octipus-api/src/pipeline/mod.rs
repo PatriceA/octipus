@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 pub use auth::{Principal, User, Workspace};
+use octipus_security::vault::VaultKeys;
 use settings::{Live, Settings};
 
 use crate::AppState;
@@ -52,6 +53,8 @@ pub struct Native {
     baseline_ip_limit: f64,
     settings: Live,
     quotas: QuotaCache,
+    /// The vault keys, derived on first use (100 000 PBKDF2 rounds).
+    vault: tokio::sync::OnceCell<Arc<VaultKeys>>,
 }
 
 impl Native {
@@ -67,7 +70,28 @@ impl Native {
             db,
             baseline_ip_limit,
             quotas: QuotaCache::default(),
+            vault: tokio::sync::OnceCell::new(),
         }
+    }
+
+    /// `initializeVault`: the keys of `MASTER_KEY`, derived once. A missing
+    /// key fails the request (Node does not start without one).
+    pub(crate) async fn vault_keys(&self) -> Result<Arc<VaultKeys>, Failure> {
+        let master = self
+            .settings
+            .env()
+            .get("MASTER_KEY")
+            .cloned()
+            .unwrap_or_default();
+        self.vault
+            .get_or_try_init(|| async move {
+                tokio::task::spawn_blocking(move || VaultKeys::new(&master).map(Arc::new))
+                    .await
+                    .map_err(|e| Failure::internal(e.to_string()))?
+                    .map_err(|e| Failure::internal(e.to_string()))
+            })
+            .await
+            .cloned()
     }
 
     /// The front's settings snapshot and listener.
@@ -345,6 +369,7 @@ async fn before(
     if crate::routes::notes::node_scope(&facts.path, principal)
         || crate::routes::tasks::node_scope(&facts.path, principal)
         || crate::routes::knowledge::node_scope(&facts.path, principal)
+        || crate::routes::vault::node_scope(native, &facts.method, &facts.path, principal).await
     {
         return Ok(Flow::Delegate(req));
     }

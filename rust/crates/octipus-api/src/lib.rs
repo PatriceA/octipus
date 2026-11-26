@@ -221,6 +221,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let knowledge = Some("knowledge");
     // One operation of the 41-operation `admin` tag (coverage sub-group).
     let audit = Some("admin:/api/admin/audit");
+    let vault = Some("vault");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -433,6 +434,23 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/admin/audit", audit),
             get(routes::audit::list),
+        ),
+        (route("GET", "/api/vault", vault), get(routes::vault::list)),
+        (
+            route("POST", "/api/vault", vault),
+            post(routes::vault::create),
+        ),
+        (
+            route("PATCH", "/api/vault/{id}", vault),
+            patch(routes::vault::update),
+        ),
+        (
+            route("DELETE", "/api/vault/{id}", vault),
+            delete(routes::vault::delete),
+        ),
+        (
+            route("POST", "/api/vault/{id}/rotate", vault),
+            post(routes::vault::rotate),
         ),
     ]
 }

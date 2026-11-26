@@ -164,7 +164,16 @@ impl VaultKeys {
         row: VaultKeyRow<'_>,
         plaintext: &str,
     ) -> Result<VaultCiphertext> {
-        let e = encrypt(js_trim(plaintext), &self.dek_for_row(row)?)?;
+        self.seal_for_row(row, js_trim(plaintext))
+    }
+
+    /// [`Self::encrypt_for_row`] without the trim: `vault.rotate` and the
+    /// re-encryption after a legacy read seal the value as given.
+    ///
+    /// # Errors
+    /// As [`Self::encrypt_for_row`].
+    pub fn seal_for_row(&self, row: VaultKeyRow<'_>, plaintext: &str) -> Result<VaultCiphertext> {
+        let e = encrypt(plaintext, &self.dek_for_row(row)?)?;
         Ok(VaultCiphertext {
             encrypted_value: e.ciphertext,
             encryption_iv: e.iv,
@@ -192,6 +201,17 @@ mod tests {
         assert!(!dbg.contains(&ct.encrypted_value) && !dbg.contains(&ct.encryption_iv));
         let d = keys.decrypt_row(row, &ct).expect("decrypt");
         assert!(!format!("{d:?}").contains("hunter2"));
+        // `encrypt_for_row` trims like `trimSecret`; `seal_for_row` keeps the value.
+        let trimmed = keys.encrypt_for_row(row, " x\n").expect("encrypt");
+        assert_eq!(
+            keys.decrypt_row(row, &trimmed).expect("decrypt").plaintext,
+            "x"
+        );
+        let kept = keys.seal_for_row(row, " x\n").expect("seal");
+        assert_eq!(
+            keys.decrypt_row(row, &kept).expect("decrypt").plaintext,
+            " x\n"
+        );
     }
 
     #[test]

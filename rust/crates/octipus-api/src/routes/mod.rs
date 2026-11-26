@@ -9,6 +9,7 @@ pub(crate) mod recurring_tasks;
 pub(crate) mod settings;
 pub(crate) mod skills;
 pub(crate) mod tasks;
+pub(crate) mod vault;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Request;
@@ -27,6 +28,7 @@ enum Group {
     Skills,
     Knowledge,
     Audit,
+    Vault,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -49,6 +51,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         (Group::Knowledge, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/admin/audit") {
         (Group::Audit, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/vault") {
+        (Group::Vault, rest.to_owned())
     } else {
         return Ok(req);
     };
@@ -61,6 +65,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::RecurringTasks => recurring_tasks::reads_body(&parts.method, &rest),
         Group::Skills => skills::reads_body(&parts.method, &rest),
         Group::Knowledge => knowledge::reads_body(&parts.method, &rest),
+        Group::Vault => vault::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -117,6 +122,13 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             .await
         }
         Group::Audit => audit::to_node(&native.db, &rest, parts.uri.query()).await,
+        Group::Vault => vault::to_node(
+            &parts.method,
+            &rest,
+            parts.uri.query(),
+            &parts.headers,
+            &bytes,
+        ),
     };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);

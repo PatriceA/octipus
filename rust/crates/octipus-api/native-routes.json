@@ -8,7 +8,8 @@
     "recurring-tasks",
     "settings",
     "skills",
-    "tasks"
+    "tasks",
+    "vault"
   ],
   "routes": [
     {
@@ -290,6 +291,31 @@
       "method": "GET",
       "path": "/api/admin/audit",
       "group": "admin:/api/admin/audit"
+    },
+    {
+      "method": "GET",
+      "path": "/api/vault",
+      "group": "vault"
+    },
+    {
+      "method": "POST",
+      "path": "/api/vault",
+      "group": "vault"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/vault/{id}",
+      "group": "vault"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/vault/{id}",
+      "group": "vault"
+    },
+    {
+      "method": "POST",
+      "path": "/api/vault/{id}/rotate",
+      "group": "vault"
     }
   ]
 }
