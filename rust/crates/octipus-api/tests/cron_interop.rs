@@ -383,6 +383,9 @@ async fn rust_is_the_single_consumer_beside_node_with_workers_off() {
     assert_eq!(executions(&db).await, 0);
 
     // Four Rust instances (own pools), three ticks each, started together.
+    // One fixed cutoff: a later wall clock could pass a rewritten
+    // `* * * * *` next_run_at at a minute boundary and re-claim it.
+    let cutoff = Utc::now();
     let mut tasks = Vec::new();
     for _ in 0..4 {
         let url = url.clone();
@@ -390,7 +393,7 @@ async fn rust_is_the_single_consumer_beside_node_with_workers_off() {
             let pool = PgPool::connect(&url).await.unwrap();
             let mut got = Vec::new();
             for _ in 0..3 {
-                got.extend(cron::claim_due(&pool, Utc::now()).await.unwrap());
+                got.extend(cron::claim_due(&pool, cutoff).await.unwrap());
             }
             got
         }));
@@ -440,7 +443,7 @@ async fn rust_is_the_single_consumer_beside_node_with_workers_off() {
         }
     }
     assert!(before.contains_key(&invalid));
-    assert!(cron::claim_due(&db, Utc::now()).await.unwrap().is_empty());
+    assert!(cron::claim_due(&db, cutoff).await.unwrap().is_empty());
     assert_eq!(executions(&db).await, 0, "Node fired nothing");
 
     let log = node.log_text();
