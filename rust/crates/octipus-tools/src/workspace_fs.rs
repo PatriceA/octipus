@@ -171,7 +171,9 @@ fn is_transient(prefix: &str) -> bool {
 }
 
 /// `realPathBestEffort`: `realpath` of the path, or of its nearest existing
-/// ancestor (at most 32 levels up) with the missing tail re-attached.
+/// ancestor with the missing tail re-attached. Unbounded on purpose: a
+/// depth cap fell back to the lexical path, which let a deep write under an
+/// escaping symlink pass the check (Node had the same 32-level cap).
 fn real_path_best_effort(lexical: &str) -> String {
     let canon = |p: &str| {
         std::fs::canonicalize(p)
@@ -183,7 +185,7 @@ fn real_path_best_effort(lexical: &str) -> String {
     }
     let mut parent = dirname(lexical).to_owned();
     let mut tail = basename(lexical).to_owned();
-    for _ in 0..32 {
+    loop {
         if Path::new(&parent).exists() {
             return canon(&parent).map_or_else(|| lexical.to_owned(), |r| resolve(&[&r, &tail]));
         }
@@ -223,7 +225,7 @@ fn real_path_hops(lexical: &str, hops: u32) -> String {
     };
     let mut parent = lexical.to_owned();
     let mut tail = String::new();
-    for _ in 0..=32 {
+    loop {
         // lstat: a dangling link exists as an entry even though it has no target.
         if std::fs::symlink_metadata(&parent).is_ok() {
             if let Some(r) = canon(&parent) {

@@ -169,6 +169,38 @@ fn dangling_symlinks_cannot_create_files_outside_the_workspace() {
 }
 
 #[test]
+fn deep_missing_paths_under_an_escaping_symlink_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig {
+        root_path: dir.path().join("data").to_string_lossy().into_owned(),
+        additional_paths: vec![],
+        session_folders: false,
+    };
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let fs = WorkspaceFs::for_agent(&config, &ctx).unwrap();
+    fs.ensure_root().unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let root = std::path::Path::new(&fs.root);
+    std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
+    let group = Filesystem::new(config);
+    // 31 and 32+ missing levels used to straddle the old walk cap.
+    for depth in [1usize, 31, 32, 33, 64] {
+        let path = format!("out/{}f.txt", "d/".repeat(depth));
+        assert!(fs.resolve(&path).is_err(), "depth {depth}");
+        let args = json!({"path": path, "content": "escaped"});
+        assert!(
+            call(&group, "write_file", args.as_object().unwrap(), &ctx).is_err(),
+            "depth {depth}"
+        );
+    }
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
 fn copying_a_file_onto_itself_preserves_its_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let group = Filesystem::new(WorkspaceConfig {
