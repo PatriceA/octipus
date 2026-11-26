@@ -3679,3 +3679,54 @@ test` (426 passed) and `cargo deny check` exit 0. No Rust, registry or proxy
 change: the item #34 proxy table and deviations stand as recorded above.
 Conformance containers: none left (`label=octipus-conformance=1` empty). No
 push or GitHub action.
+
+## Item #34 — independent QA after date-stability prerequisites (2026-11-26)
+
+Verified implementation `20fd2bbd` on `rust-port`. Added eight deterministic
+regressions in `conformance/test/date-stability-qa.test.ts`: exact midnight
+guard cutoff, leap-day and UTC/DST calendar arithmetic, invalid prompt counts,
+input immutability, prefix-token and label changes, and four isolated HTTP
+integration checks (OpenAI, Anthropic, Ollama chat/generate). Each HTTP check
+proves the actual provider log masks clocks before its 160-character cut while
+preserving changed task text. HTTP timings are observational, with no flaky
+latency thresholds (three requests: 60.19, 7.90, 5.57 and 7.75 ms respectively
+in the saved final unit run).
+
+Verification (all exit 0):
+- `conformance/: npm test`: 201 passed, 0 failed; nested security suite 14
+  passed, 0 failed (baseline before additions: 193 plus 14).
+- `conformance/: npm run lint`, `npm run typecheck`, `npm run coverage`.
+  Contract coverage: notes 22/22, HTTP 178/796, MCP 88/88,
+  WS client-to-server 4/26 and server-to-client 6/24. Native-group gate passed.
+  This is contract-operation coverage, not source line/branch coverage.
+- `conformance/: npm run compare` twice and
+  `CONFORMANCE_TARGET=rust npm run compare` twice: each matched all 36
+  recordings, "No differences from the baseline". These are fresh recordings.
+  Documented reference-suite assertion failures remain part of the unchanged
+  baseline; zero diff does not assert those reference assertions pass.
+- `rust/: cargo fmt --check`;
+  `cargo clippy --all-targets --all-features -- -D warnings`;
+  `cargo test` (426 passed, 0 failed, 5 ignored);
+  `cargo deny check` ("advisories ok, bans ok, licenses ok, sources ok").
+- Repository root: `npm run catalog:check` ("Catalog is current.") and
+  `git diff --check`.
+
+Proxy table delta: none. Nine personal notes routes remain native (list,
+query, index, tags, daily, pin, proposals and revision reads with personal
+404 semantics). Every space-scope notes request remains proxied. Personal
+writes, GET-by-id healing and suggestions remain deferred as previously
+recorded. ICU tag ordering, UTF-16 semantics and normalization ceilings remain
+unchanged. No new item-#34 defect found. The known midnight guard ceiling
+remains: a task scenario taking longer than five minutes could cross midnight.
+The optional faked-clock integration proof was not rerun in this QA stage.
+
+Baseline, coverage file, native registry and Node reference unchanged.
+No push, GitHub action or access to the user's main Octipus checkout.
+
+Cleanup verified with `docker ps -a` filters
+`label=octipus-conformance=1`, `label=octipus-rust-test=1` and
+`name=octipus-rust-db-test-`: each exit 0 with empty stdout.
+No arena container touched. Raw evidence is in ignored
+`conformance/runs/qa34-*.log` and matching `.exit` files.
+Coordinator can reconcile prerequisite items 9469b78f and 5bcdf1de and item #34
+from this evidence; QA did not change pipeline statuses.
