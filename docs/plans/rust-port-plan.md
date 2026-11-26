@@ -4928,3 +4928,25 @@ full-stack E2E/backend compare not rerun for this library item. Labelled
 test/conformance container listings empty after tests. No implementation
 defect found in exercised paths; prior deviations and split-off items remain.
 No push, GitHub action, or change to Node reference directories.
+
+## Item #42 review fix: guest-folder slug parity — 2026-11-26
+
+Review found that the Rust `slugify` (`rust/crates/octipus-rag/src/scope.rs`) used
+`char::is_whitespace`, which includes U+0085 (NEL). JavaScript's `\s` and
+`trim` do not include it. A guest folder `a<NEL>b` therefore slugged to `a-b`
+in Rust and `ab` in Node, so the guest saw the chunks of a different note.
+The whitespace predicate now excludes U+0085 and still adds U+FEFF, which
+matches ECMAScript WhiteSpace + LineTerminator.
+
+New test `guest_folder_slugs_match_node` runs Node's `guestNoteFolders` (via
+`rag-peer.ts`, op `guestNoteFolders`) and the Rust `slugify` on 65 inputs: every
+JavaScript whitespace character, U+0085, U+180E, U+200B and case-mapping cases.
+It then seeds space notes `ab` and `a-b` and checks that a guest of folder
+`a<NEL>b` gets the same hybrid search result from both backends, including
+note `ab` and excluding note `a-b`. The test fails with the old predicate,
+which was checked by reverting the fix. Gates: `cargo fmt --check`,
+`cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`
+(511 passed, 0 failed) and `cargo deny check` each exit 0. Conformance
+`npm test`, `lint`, `typecheck` and `coverage` each exit 0. No
+`octipus-rust-test=1` containers remain. Ranking fixture and proxy table are
+unchanged.

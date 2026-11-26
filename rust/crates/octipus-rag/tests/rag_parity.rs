@@ -512,6 +512,88 @@ fn keyword_budget_deduplicates_before_truncation_and_uses_unicode_numbers() {
     );
 }
 
+/// Guest folders are matched against note slugs in `slugify` form, so a
+/// slug that differs from Node's grants a different note set. Every
+/// JavaScript whitespace char, U+0085 (Rust whitespace, not JavaScript's)
+/// and Unicode case mappings go through Node's `guestNoteFolders`; then a
+/// guest of folder `a<NEL>b` must see note `ab`, never note `a-b`.
+#[tokio::test]
+async fn guest_folder_slugs_match_node() {
+    const NOTE_AB: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const NOTE_A_B: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    let (pg, db) = seeded().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO notes (id, user_id, workspace_id, slug, title, body_sha256) VALUES
+         ('{NOTE_AB}', '{U1}', '{W_SPACE}', 'ab', 'AB', 'ab'),
+         ('{NOTE_A_B}', '{U1}', '{W_SPACE}', 'a-b', 'A-B', 'a-b');
+         INSERT INTO embeddings (id, user_id, workspace_id, purpose, source_id, content, embedding, model,
+             content_sha256, embedding_version, metadata)
+         VALUES ('00000000-0000-4000-8000-000000000098', '{U1}', '{W_SPACE}', 'note', 'note:{NOTE_AB}',
+                 'Guest ab invoice.', '[1,0,0,0]', 'fake', md5('ab'), 'fake/4', '{{}}'),
+                ('00000000-0000-4000-8000-000000000099', '{U1}', '{W_SPACE}', 'note', 'note:{NOTE_A_B}',
+                 'Guest a-b invoice.', '[1,0,0,0]', 'fake', md5('a-b'), 'fake/4', '{{}}')"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let mut inputs: Vec<String> = [
+        '\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{85}', '\u{a0}', '\u{1680}', '\u{180e}',
+        '\u{2000}', '\u{200a}', '\u{200b}', '\u{2028}', '\u{2029}', '\u{202f}', '\u{205f}',
+        '\u{3000}', '\u{feff}',
+    ]
+    .iter()
+    .flat_map(|c| [format!("a{c}b"), format!("{c}x{c}"), c.to_string()])
+    .collect();
+    inputs.extend(
+        [
+            "Team Alpha",
+            "İstanbul",
+            "\u{212a}elvin",
+            "ΣΑΣ",
+            "--a//b--",
+            "a/ /b",
+            "",
+            "../x",
+        ]
+        .map(str::to_owned),
+    );
+    let mut cases: Vec<Value> = inputs
+        .iter()
+        .map(|f| json!({"fn": "guestNoteFolders", "folders": [f]}))
+        .collect();
+    let guest = json!({"fn": "hybrid", "knowledge": {"kind": "space", "workspaceId": W_SPACE,
+        "guest": {"folders": ["a\u{85}b"], "filesRoot": FILES_ROOT}},
+        "query": "guest invoice", "vector": [1, 0, 0, 0], "limit": 10});
+    cases.push(guest.clone());
+    let expected = node(&pg, &cases);
+
+    for (i, input) in inputs.iter().enumerate() {
+        let slug = octipus_rag::slugify(input);
+        let got: Vec<String> = Some(slug).filter(|s| !s.is_empty()).into_iter().collect();
+        assert_eq!(json!(got), expected[i], "slugify({input:?})");
+    }
+    let mut want = expected[inputs.len()].clone();
+    normalise(&mut want, false);
+    let mut got = rust(&db, &guest).await;
+    normalise(&mut got, false);
+    assert_eq!(got, want, "guest a<NEL>b search");
+    let sources: Vec<_> = got
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["sourceId"].clone())
+        .collect();
+    assert!(
+        sources.contains(&json!(format!("note:{NOTE_AB}"))),
+        "{sources:?}"
+    );
+    assert!(
+        !sources.contains(&json!(format!("note:{NOTE_A_B}"))),
+        "{sources:?}"
+    );
+}
+
 /// Diagnostic benchmark: isolate setup and warm-up from measured SQL work.
 /// No wall-clock pass threshold; correctness remains deterministic on busy hosts.
 #[tokio::test]

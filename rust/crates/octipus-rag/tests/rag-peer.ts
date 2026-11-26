@@ -12,9 +12,11 @@
 import { closeDb, initializeDb } from '@/db/postgres';
 import { EmbeddingService, type PurposeFilter, type SearchResult } from '@/core/rag/embeddings';
 import type { KnowledgeScope } from '@/core/rag/knowledge-scope';
+import { guestNoteFolders } from '@/security/space-access';
 
 interface Op {
-  fn: 'hybrid' | 'fts' | 'vector' | 'anyTerm';
+  fn: 'hybrid' | 'fts' | 'vector' | 'anyTerm' | 'guestNoteFolders';
+  folders?: string[];
   knowledge: KnowledgeScope;
   query: string;
   vector: number[] | null;
@@ -51,6 +53,10 @@ await initializeDb();
 try {
   const out: unknown[] = [];
   for (const op of JSON.parse(process.argv[2]) as Op[]) {
+    if (op.fn === 'guestNoteFolders') {
+      out.push(guestNoteFolders(op.folders ?? []));
+      continue;
+    }
     const svc = new EmbeddingService('fake-embedding');
     svc.generateEmbedding = async () => {
       if (!op.vector) throw new Error(op.error ?? 'no embedding');
