@@ -5818,3 +5818,27 @@ Evidence: `cargo fmt --check`, `cargo clippy --all-targets --all-features --
 -D warnings`, `cargo test` (600 passed, 0 failed, 9 ignored), `cargo deny
 check` each exit 0; conformance `npm test`, `lint`, `typecheck`, `coverage`
 each exit 0. Proxy table unchanged: `/api/tools*` stays proxied.
+
+### Item #50: code review by the root coordinator (2026-11-26)
+
+The pipeline's Code Review stage for item #50 was refused twice by the provider ("flagged for possible cybersecurity risk", known issue #12), so the root coordinator did the review. Before the refusal, the stage had found one blocking defect, recorded in its saved progress: a dangling symlink whose target text contains another symlink followed by `..` passed the resolver, and `write_file` then wrote outside the workspace.
+
+**Root cause:** `followed_path` resolved a link's target as text, so `inner/..` collapsed lexically back into the workspace. The kernel follows `inner` first and then applies `..` to the real path. The earlier fixes on this item (dangling links in `c0603de1`, the 32-level walk cap in `d1c33827`) dealt with single cases of the same weakness.
+
+**Fix (`b1911184`):** `followed_path` now resolves the path one component at a time, as the kernel does: a symlink is replaced by its target's components, and `..` removes the last component of the real path resolved so far. Missing components are appended as-is. On a symlink loop or an unreadable link it fails closed with `/`, so the path is refused instead of falling back to the lexical path. The regression test `dangling_link_targets_resolve_dotdot_physically` covers the `inner/..` escape, a two-link loop, and a dangling link inside the workspace that stays allowed. It fails on the previous follower.
+
+**Node:** the same weakness exists in Node's `followedPath` (#598). The fix is on upstream PR #599, which also carries the 32-level cap fix.
+
+**Review of the remaining scope:** the path `resolve` returns is unchanged and still matches Node, so delete and move act on the link itself. Writes go to that returned path; a dangling link anywhere in it is now checked by the component walk. A file being replaced between the check and the write (check-then-use race) remains possible, as in Node, and is out of scope for this item.
+
+**Checks (all at `b1911184`):**
+
+| Command | Cwd | Exit | Result |
+|---|---|---:|---|
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 602 passed, 0 failed, 9 ignored |
+| `npm run test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | |
+
+Verdict: no open blocking finding. The item proceeds to QA.
