@@ -151,6 +151,19 @@ pub fn decide_wake_gate(
     (GateDecision::Defer, 0.0)
 }
 
+/// Node's `setTimeout` delay: anything outside `1..=2^31-1` ms (including
+/// NaN and negatives) fires after 1 ms. Stored gates can hold any JSON
+/// number, so `Duration::from_secs_f64` must never see an unchecked value.
+fn node_timer_delay(ms: f64) -> Duration {
+    const TIMEOUT_MAX: f64 = 2_147_483_647.0;
+    let ms = if (1.0..=TIMEOUT_MAX).contains(&ms) {
+        ms
+    } else {
+        1.0
+    };
+    Duration::from_secs_f64(ms / 1000.0)
+}
+
 fn gate(run: bool, reason: String, error: bool) -> GateResult {
     GateResult { run, reason, error }
 }
@@ -179,7 +192,7 @@ pub async fn evaluate_wake_gate(g: &Value) -> GateResult {
                 Ok(c) => c,
                 Err(err) => return gate(false, format!("gate error: {err}"), true),
             };
-            let wait = Duration::from_secs_f64(timeout.max(0.0) / 1000.0);
+            let wait = node_timer_delay(timeout);
             let status = if let Ok(status) = tokio::time::timeout(wait, child.wait()).await {
                 status
             } else {
@@ -594,6 +607,16 @@ mod tests {
         );
         assert_eq!(date_ms(Some(&json!(5))), Some(5));
         assert_eq!(date_ms(Some(&json!("nope"))), None);
+    }
+
+    #[test]
+    fn gate_timeouts_follow_node_set_timeout_bounds() {
+        let ms = |v: f64| node_timer_delay(v).as_secs_f64() * 1000.0;
+        for out_of_range in [1e308, 2_147_483_648.0, 0.0, 0.5, -1.0, f64::NAN] {
+            assert!((ms(out_of_range) - 1.0).abs() < 1e-9, "{out_of_range}");
+        }
+        assert!((ms(5000.0) - 5000.0).abs() < 1e-6);
+        assert!((ms(2_147_483_647.0) - 2_147_483_647.0).abs() < 1e-3);
     }
 
     #[tokio::test]

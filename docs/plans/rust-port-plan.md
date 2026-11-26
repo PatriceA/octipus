@@ -5614,3 +5614,31 @@ After all runs, `docker ps -a --filter label=octipus-rust-test=1 --format
 `docker network ls --filter label=octipus-rust-test=1 --format "{{.Name}}"`
 each exited 0 with empty stdout. Test guards removed their containers and
 networks; no arena container was touched. No push or GitHub action occurred.
+
+## Item #49 review fix: command wake-gate timeout — 2026-11-26
+
+Review found that `evaluate_wake_gate` passed a stored `timeoutMs` straight to
+`Duration::from_secs_f64`. A gate with `timeoutMs: 1e308` panicked there; the
+popped task was lost and the worker task ended. Node passes the value to
+`setTimeout`, which fires after 1 ms for any delay outside `1..=2^31-1` ms
+(including NaN and negatives). `task_queue::node_timer_delay` now applies the
+same bound before the conversion, so no stored number can panic.
+
+Regressions: the unit test `gate_timeouts_follow_node_set_timeout_bounds`
+covers 1e308, 2^31, 0, 0.5, -1, NaN and in-range values. The interop test
+`huge_gate_timeout_neither_panics_nor_stops_the_worker` runs one worker over a
+1e308-gated task followed by a plain task. On the old code it fails with the
+`core/src/time.rs` panic and a stopped worker. With the fix the plain task
+runs, and the gated task either ran or was deferred back onto the queue.
+
+Verification (cwd `rust/`): `cargo fmt --check` 0, `cargo clippy
+--all-targets --all-features -- -D warnings` 0, `cargo test` 0 (581 passed,
+0 failed, 9 ignored), `cargo deny check` 0. Conformance (cwd `conformance/`):
+`npm run test` 0, `lint` 0, `typecheck` 0, `coverage` 0 (MCP 88/88,
+native-group gate passed). Afterwards the `octipus-rust-test=1` and
+`octipus-conformance=1` container queries and the test-network query were
+empty. No arena container was touched, and no push or GitHub action happened.
+
+Open deviation: Node coerces a non-numeric `timeoutMs` (for example the string
+`"100"`) through `setTimeout`. Rust treats a non-number as absent (5000 ms).
+Producers only store numbers.

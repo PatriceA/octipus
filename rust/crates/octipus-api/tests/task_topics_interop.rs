@@ -394,6 +394,64 @@ async fn consumer_parks_legacy_future_rows_and_defaults_node_drift_fields() {
     ));
 }
 
+/// Review of item #49: a stored command gate with `timeoutMs: 1e308` once
+/// panicked in `Duration::from_secs_f64`, losing the popped task and the
+/// worker. Node clamps it to 1 ms; the single worker must go on to the next.
+#[tokio::test]
+async fn huge_gate_timeout_neither_panics_nor_stops_the_worker() {
+    let (_pg, _, db) = start_pg().await;
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&ran);
+    let mut handlers = Handlers::new();
+    handlers.insert(
+        "test:echo".into(),
+        handler(move |t| {
+            seen.lock()
+                .unwrap()
+                .push(t["id"].as_str().unwrap().to_owned());
+            Ok(None)
+        }),
+    );
+    let gate = json!({"kind": "command", "cmd": "true", "timeoutMs": 1e308});
+    for (score, task) in [
+        (
+            0,
+            json!({"id": "gated", "type": "test:echo", "wakeGate": gate}),
+        ),
+        (1, json!({"id": "plain", "type": "test:echo"})),
+    ] {
+        octipus_db::queue::push(&db, task_queue::QUEUE, &task, score, None)
+            .await
+            .unwrap();
+    }
+    let worker = tokio::spawn(Consumer::new(db.clone(), handlers).run(1));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ran.lock().unwrap().contains(&"plain".to_owned()) {
+        assert!(
+            !worker.is_finished(),
+            "worker stopped: {:?}",
+            ran.lock().unwrap()
+        );
+        assert!(Instant::now() < deadline, "plain task never ran");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The gated task either ran (gate exited 0 within 1 ms) or was deferred
+    // back onto the queue (killed after 1 ms); it is never lost.
+    let requeued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM kv_queue WHERE queue = 'tasks:queue' AND payload::jsonb->>'id' = 'gated'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let gated_ran = ran.lock().unwrap().contains(&"gated".to_owned());
+    assert!(
+        gated_ran ^ (requeued == 1),
+        "ran={gated_ran} requeued={requeued}"
+    );
+    worker.abort();
+    db.close().await;
+}
+
 #[tokio::test]
 async fn relayed_wakeups_do_not_postpone_due_hooks_or_cross_owner_boundaries() {
     let (_pg, _, db) = start_pg().await;
