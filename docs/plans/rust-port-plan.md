@@ -4950,3 +4950,92 @@ which was checked by reverting the fix. Gates: `cargo fmt --check`,
 `npm test`, `lint`, `typecheck` and `coverage` each exit 0. No
 `octipus-rust-test=1` containers remain. Ranking fixture and proxy table are
 unchanged.
+
+## Item #43 handoff: 3c swarm delegation + pipeline graph library — 2026-11-26
+
+### Completed scope
+
+Two modules in `rust/crates/octipus-agent` (library only; no route uses them yet):
+
+- `swarm/` — `spawn_child` (`SwarmSpawner.spawnChild`, the gates and the run):
+  depth leaf, same-role guard (depth 0→1 only), input guard on the task brief,
+  per-node fan-out slot (held while the child runs, so the cap bounds children
+  running at once, not spawns per turn), `syncParentTokenUsage` +
+  `deriveChildBudget` (parent cap follows a raised level default, reserve
+  ⌈10 %⌉, `MIN_CHILD_TOKENS` 4 000, full wall clock per child),
+  `shouldWarnBudget`, the child's wall-clock cap, cascaded cancellation
+  (`SwarmNode::cancel(reason)`, `CancellationToken` child tokens; a cancelled
+  descendant reports `Cascaded cancellation at <id>: <reason>` with the
+  nearest ancestor's reason), one same-node retry of a non-quota
+  `provider_error`, and the child's spend settled into the parent pool
+  (`childTokensUsed`) when the child ends however it ends, including a dropped
+  spawn future. `errors.rs` ports `BudgetExceededError`, `DriftDetectedError`,
+  `ChildTimeoutError`, `DuplicateSpawnError`, `CascadedCancellationError`
+  (Node's message text), `classifyChildError`, `isCancellationError`,
+  `isProviderQuotaError`; `ChildStatus::node_status` is
+  `mapChildResultToNodeStatus`. `LevelDefaults::default()` is Node's
+  `swarm.levelDefaults`; the caller passes the live config.
+- `pipeline.rs` — `compileTemplateToGraph`, `validateGraph`, `selectEdge`,
+  `routeExhausted`, `isRetryExhausted`, `edgeId` and `pipelineBudget`.
+
+### Verification
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo test` (rust/) | 0 | 521 passed, 0 failed, 6 ignored (511 before; +7 swarm, +3 parity) |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | no conformance file changed |
+
+- `tests/swarm.rs` (7): 24 concurrent siblings on 8 worker threads against
+  fan-out cap 3 (exactly 3 run, peak 3, 21 `concurrency_limit` with Node's
+  note, slots back to 0, spend 3 × 1 000 settled, a new wave admitted);
+  sibling spend shrinking the next child's cap (80 000 → 60 000) until the
+  pool refuses with Node's `InsufficientBudgetError` text (3 999 available)
+  without running the child; root cancel reaching two children and a
+  grandchild, freeing every slot, and a later spawn under the stopped parent
+  ending `cancelled` without running; cancelling one sibling leaving the
+  other two `ok`; the wall-clock cap (50 ms) giving `timeout` with Node's
+  message and cancelling the child's subtree; failure mapping (provider retry
+  once then `ok`, twice → `provider_error`, provider quota not retried,
+  `AgentError::BudgetExceeded` → `budget`, drift → `contract_failed`,
+  denied, tool error, user quota, cascaded, auth failure); the depth,
+  same-role and input-guard denials. Removing the fan-out reservation fails
+  3 tests; removing the cancel fails 4 (checked by mutation, then restored).
+- `tests/swarm_parity.rs` (3): 70 ops through Node (`tests/swarm-peer.ts`,
+  the real `src/` modules) and the crate — 33 error classifications, 11
+  budget derivations, 12 compiled templates with every node × outcome edge
+  selection / exhaustion under traversal counts, 8 hand-built invalid graphs,
+  6 pipeline budgets — are equal; Node's answer is the recorded fixture
+  `tests/fixtures/swarm-pipeline.json` (`RECORD_SWARM_FIXTURE=1`), which the
+  crate is also checked against alone, so the check survives Phase 6.
+
+No container was created (`docker ps -a --filter label=octipus-rust-test=1`
+and `label=octipus-conformance=1` empty). No push, no GitHub action.
+
+### Proxy table
+
+Unchanged (no route went native in this item).
+
+### Deviations (open)
+
+- Fan-out check, pool sync, derivation and reservation happen under one lock.
+  Node checks fan-out, then awaits (cache lookup, session read) before
+  incrementing, so concurrent siblings can overrun the cap there; Rust never
+  does. Stricter, not observable in sequential runs.
+- The wall-clock cap is a preemptive `tokio::time::timeout` around the child's
+  run; Node checks it at the top of each loop iteration and excludes time
+  paused on approvals and awaited children (`pausedMs`). The pause accounting
+  arrives with the worker/session item that owns approvals.
+- A cancelled child's run future is dropped; Node's worker notices the abort
+  at its next loop top (or tool boundary). Same status and note.
+- Not in this item (each with its owner): call graph / duplicate-spawn
+  fingerprints, spawn cache, global `maxConcurrentAgents`, per-user fan-out
+  rate limit (`fan-out-budget.ts`, needs the rate limiter), runtime role
+  rules and role limits, tool intersection, plan mode / space filters, model
+  routing and backup attempts, contract scorers and contract retries,
+  receipts, worktrees, detach / `collect_children` / `steer_child`, ledger
+  and `swarm_nodes` persistence, events and the orphan reaper; the pipeline
+  manager's effects (walker, persistence, validation of templates, status).
+- `ChildResult.spawnedChildren` is omitted: Node always returns `[]`.

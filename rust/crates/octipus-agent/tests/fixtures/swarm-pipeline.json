@@ -1,0 +1,2656 @@
+[
+  {
+    "status": "budget",
+    "cancellation": false,
+    "message": "Token budget exceeded for a1 (5000/4000). This is a run or shared-turn budget, separate from the daily cap. An admin can change agent.maxTokenBudget in Settings → System → Advanced configuration → Agent and swarm.levelDefaults.*.tokens in Advanced configuration → Swarm. An explicit session, goal or pipeline cap may be lower; raise that cap before resuming. Saved worker caps may require a new turn or worker to use updated defaults."
+  },
+  {
+    "status": "budget",
+    "cancellation": false,
+    "message": "Next model call would exceed the token budget for a1: 3000 spent, 4500 projected, limit 4000. This is a run or shared-turn budget, separate from the daily cap. An admin can change agent.maxTokenBudget in Settings → System → Advanced configuration → Agent and swarm.levelDefaults.*.tokens in Advanced configuration → Swarm. An explicit session, goal or pipeline cap may be lower; raise that cap before resuming. Saved worker caps may require a new turn or worker to use updated defaults."
+  },
+  {
+    "status": "contract_failed",
+    "cancellation": true,
+    "message": "Task drift: a2 ran 6 consecutive iterations whose tool activity had nothing in common with its brief (fix the parser). Stopped rather than letting it run to budget and report success on unrelated work."
+  },
+  {
+    "status": "timeout",
+    "cancellation": false,
+    "message": "Child timeout: a3 exceeded wall-clock (3600012ms / 3600000ms)"
+  },
+  {
+    "status": "cancelled",
+    "cancellation": true,
+    "message": "Duplicate spawn rejected for topic \"sec/oauth\""
+  },
+  {
+    "status": "cancelled",
+    "cancellation": true,
+    "message": "Cascaded cancellation at a4: user stop"
+  },
+  {
+    "status": "cancelled",
+    "cancellation": true,
+    "message": "Cascaded cancellation at a4"
+  },
+  {
+    "status": "cancelled",
+    "cancellation": true,
+    "message": "Cascaded cancellation at a4"
+  },
+  {
+    "status": "budget",
+    "cancellation": false,
+    "message": "Daily token quota exceeded (10/5)"
+  },
+  {
+    "status": "budget",
+    "cancellation": false,
+    "message": "Monthly spend budget reached"
+  },
+  {
+    "status": "provider_error",
+    "cancellation": false,
+    "message": "insufficient_quota"
+  },
+  {
+    "status": "provider_error",
+    "cancellation": false,
+    "message": "Rate limit reached for gpt"
+  },
+  {
+    "status": "cancelled",
+    "cancellation": true,
+    "message": "Request was aborted"
+  },
+  {
+    "status": "tool_error",
+    "cancellation": false,
+    "message": "weird"
+  },
+  {
+    "status": "cancelled",
+    "cancellation": true,
+    "message": "This operation was aborted"
+  },
+  {
+    "status": "tool_error",
+    "cancellation": true,
+    "message": "nothing in here"
+  },
+  {
+    "status": "denied",
+    "cancellation": false,
+    "message": "Permission denied for shell"
+  },
+  {
+    "status": "denied",
+    "cancellation": false,
+    "message": "permission denied: budget exceeded"
+  },
+  {
+    "status": "budget",
+    "cancellation": false,
+    "message": "Token limit hit"
+  },
+  {
+    "status": "budget",
+    "cancellation": false,
+    "message": "the budget was exceeded"
+  },
+  {
+    "status": "tool_error",
+    "cancellation": false,
+    "message": "budget\nexceeded"
+  },
+  {
+    "status": "timeout",
+    "cancellation": false,
+    "message": "child agent timed out"
+  },
+  {
+    "status": "timeout",
+    "cancellation": false,
+    "message": "Subagent timeout"
+  },
+  {
+    "status": "timeout",
+    "cancellation": false,
+    "message": "AGENT TIMEOUT"
+  },
+  {
+    "status": "cancelled",
+    "cancellation": true,
+    "message": "operation cancelled by user"
+  },
+  {
+    "status": "cancelled",
+    "cancellation": true,
+    "message": "worker stopped"
+  },
+  {
+    "status": "provider_error",
+    "cancellation": false,
+    "message": "read ECONNRESET"
+  },
+  {
+    "status": "provider_error",
+    "cancellation": false,
+    "message": "HTTP 503 from upstream"
+  },
+  {
+    "status": "provider_error",
+    "cancellation": false,
+    "message": "model overloaded"
+  },
+  {
+    "status": "provider_error",
+    "cancellation": false,
+    "message": "provider said no"
+  },
+  {
+    "status": "tool_error",
+    "cancellation": false,
+    "message": "something broke"
+  },
+  {
+    "status": "tool_error",
+    "cancellation": false,
+    "message": ""
+  },
+  {
+    "status": "tool_error",
+    "cancellation": false,
+    "message": "timeout"
+  },
+  {
+    "parentCap": 2000000.0,
+    "tokens": 800000.0,
+    "wallMs": 3600000.0,
+    "fanOut": 4.0,
+    "depth": 1.0
+  },
+  {
+    "parentCap": 2000000.0,
+    "error": "Insufficient token budget for child spawn: -100000 available, 4000 minimum required. Parent is near token exhaustion — finalize with existing results instead of spawning.",
+    "available": -100000.0
+  },
+  {
+    "parentCap": 2000000.0,
+    "tokens": 204000.0,
+    "wallMs": 3600000.0,
+    "fanOut": 4.0,
+    "depth": 1.0
+  },
+  {
+    "parentCap": 2000000.0,
+    "tokens": 203999.0,
+    "wallMs": 3600000.0,
+    "fanOut": 4.0,
+    "depth": 1.0
+  },
+  {
+    "parentCap": 2000000.0,
+    "tokens": 800000.0,
+    "wallMs": 3600000.0,
+    "fanOut": 4.0,
+    "depth": 1.0
+  },
+  {
+    "parentCap": 5000000.0,
+    "tokens": 800000.0,
+    "wallMs": 3600000.0,
+    "fanOut": 4.0,
+    "depth": 1.0
+  },
+  {
+    "parentCap": 800000.0,
+    "tokens": 300000.0,
+    "wallMs": 3600000.0,
+    "fanOut": 0.0,
+    "depth": 2.0
+  },
+  {
+    "parentCap": 800000.0,
+    "tokens": 300000.0,
+    "wallMs": 3600000.0,
+    "fanOut": 0.0,
+    "depth": 2.0
+  },
+  {
+    "parentCap": 800000.0,
+    "tokens": 220000.0,
+    "wallMs": 3600000.0,
+    "fanOut": 0.0,
+    "depth": 2.0
+  },
+  {
+    "parentCap": 800000.0,
+    "error": "Insufficient token budget for child spawn: -80000 available, 4000 minimum required. Parent is near token exhaustion — finalize with existing results instead of spawning.",
+    "available": -80000.0
+  },
+  {
+    "parentCap": 300000.0,
+    "tokens": 270000.0,
+    "wallMs": 3600000.0,
+    "fanOut": 0.0,
+    "depth": 2.0
+  },
+  {
+    "graph": {
+      "nodes": [],
+      "edges": [],
+      "entryKey": ""
+    },
+    "errors": [
+      "graph has no nodes"
+    ],
+    "routes": [],
+    "retryExhausted": []
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "a",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "n1",
+          "kind": "step",
+          "name": "b",
+          "templateIndex": 1.0,
+          "ordinal": 1.0
+        },
+        {
+          "key": "n2",
+          "kind": "step",
+          "name": "c",
+          "templateIndex": 2.0,
+          "ordinal": 2.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "n1",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n1",
+          "to": "n2",
+          "condition": "always",
+          "ordinal": 0.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "q",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "n0",
+          "condition": "qa_fail",
+          "maxTraversals": 3.0,
+          "ordinal": 1.0
+        },
+        {
+          "from": "n0",
+          "to": "n0",
+          "condition": "audit_gate_failed",
+          "maxTraversals": 3.0,
+          "ordinal": 2.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": "n0->n0:qa_fail",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": "n0->n0:audit_gate_failed",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "q",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "n1",
+          "kind": "step",
+          "name": "after",
+          "templateIndex": 1.0,
+          "ordinal": 1.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "n1",
+          "condition": "qa_pass",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n0",
+          "to": "n0",
+          "condition": "qa_fail",
+          "maxTraversals": 3.0,
+          "ordinal": 1.0
+        },
+        {
+          "from": "n0",
+          "to": "n0",
+          "condition": "audit_gate_failed",
+          "maxTraversals": 3.0,
+          "ordinal": 2.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->n1:qa_pass",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": true
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": "n0->n0:audit_gate_failed",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      true,
+      false
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "a",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "n1",
+          "kind": "step",
+          "name": "b",
+          "templateIndex": 1.0,
+          "ordinal": 1.0
+        },
+        {
+          "key": "n2",
+          "kind": "step",
+          "name": "q",
+          "templateIndex": 2.0,
+          "ordinal": 2.0
+        },
+        {
+          "key": "n3",
+          "kind": "step",
+          "name": "d",
+          "templateIndex": 3.0,
+          "ordinal": 3.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "n1",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n1",
+          "to": "n2",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n2",
+          "to": "n3",
+          "condition": "qa_pass",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n2",
+          "to": "n0",
+          "condition": "qa_fail",
+          "maxTraversals": 2.0,
+          "ordinal": 1.0
+        },
+        {
+          "from": "n2",
+          "to": "n2",
+          "condition": "audit_gate_failed",
+          "maxTraversals": 2.0,
+          "ordinal": 2.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_pass",
+        "edge": "n2->n3:qa_pass",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": true
+      },
+      {
+        "from": "n2",
+        "outcome": "audit_gate_failed",
+        "edge": "n2->n2:audit_gate_failed",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "plan",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "loop1",
+          "kind": "foreach",
+          "name": "For each plan item",
+          "templateIndex": -1.0,
+          "ordinal": 1.0
+        },
+        {
+          "key": "n1",
+          "kind": "step",
+          "name": "impl",
+          "templateIndex": 1.0,
+          "parentKey": "loop1",
+          "ordinal": 2.0
+        },
+        {
+          "key": "n2",
+          "kind": "step",
+          "name": "review",
+          "templateIndex": 2.0,
+          "parentKey": "loop1",
+          "ordinal": 3.0
+        },
+        {
+          "key": "n3",
+          "kind": "step",
+          "name": "qa",
+          "templateIndex": 3.0,
+          "parentKey": "loop1",
+          "ordinal": 4.0
+        },
+        {
+          "key": "n4",
+          "kind": "step",
+          "name": "final",
+          "templateIndex": 4.0,
+          "ordinal": 5.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "loop1",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "loop1",
+          "to": "n1",
+          "condition": "loop_body",
+          "ordinal": 0.0
+        },
+        {
+          "from": "loop1",
+          "to": "n4",
+          "condition": "loop_done",
+          "ordinal": 1.0
+        },
+        {
+          "from": "n1",
+          "to": "n2",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n2",
+          "to": "n3",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n3",
+          "to": "loop1",
+          "condition": "qa_pass",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n3",
+          "to": "n1",
+          "condition": "qa_fail",
+          "maxTraversals": 3.0,
+          "ordinal": 1.0
+        },
+        {
+          "from": "n3",
+          "to": "n3",
+          "condition": "audit_gate_failed",
+          "maxTraversals": 3.0,
+          "ordinal": 2.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": "n0->loop1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->loop1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": "n0->loop1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "loop_next",
+        "edge": "loop1->n1:loop_body",
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "loop_done",
+        "edge": "loop1->n4:loop_done",
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "ok",
+        "edge": "n2->n3:always",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_pass",
+        "edge": "n2->n3:always",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_done",
+        "edge": "n2->n3:always",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "qa_pass",
+        "edge": "n3->loop1:qa_pass",
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": true
+      },
+      {
+        "from": "n3",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": true
+      },
+      {
+        "from": "n3",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n4",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n4",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n4",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n4",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n4",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n4",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n4",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "plan",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "loop1",
+          "kind": "foreach",
+          "name": "For each plan item",
+          "templateIndex": -1.0,
+          "ordinal": 1.0
+        },
+        {
+          "key": "n1",
+          "kind": "step",
+          "name": "impl",
+          "templateIndex": 1.0,
+          "parentKey": "loop1",
+          "ordinal": 2.0
+        },
+        {
+          "key": "n2",
+          "kind": "step",
+          "name": "qa",
+          "templateIndex": 2.0,
+          "parentKey": "loop1",
+          "ordinal": 3.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "loop1",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "loop1",
+          "to": "n1",
+          "condition": "loop_body",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n1",
+          "to": "n2",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n2",
+          "to": "loop1",
+          "condition": "qa_pass",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n2",
+          "to": "n1",
+          "condition": "qa_fail",
+          "maxTraversals": 3.0,
+          "ordinal": 1.0
+        },
+        {
+          "from": "n2",
+          "to": "n2",
+          "condition": "audit_gate_failed",
+          "maxTraversals": 3.0,
+          "ordinal": 2.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": "n0->loop1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->loop1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": "n0->loop1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "loop_next",
+        "edge": "loop1->n1:loop_body",
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_pass",
+        "edge": "n2->loop1:qa_pass",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_fail",
+        "edge": "n2->n1:qa_fail",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "audit_gate_failed",
+        "edge": "n2->n2:audit_gate_failed",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "plan",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "loop1",
+          "kind": "foreach",
+          "name": "For each plan item",
+          "templateIndex": -1.0,
+          "ordinal": 1.0
+        },
+        {
+          "key": "n1",
+          "kind": "step",
+          "name": "impl",
+          "templateIndex": 1.0,
+          "parentKey": "loop1",
+          "ordinal": 2.0
+        },
+        {
+          "key": "n2",
+          "kind": "step",
+          "name": "qa",
+          "templateIndex": 2.0,
+          "parentKey": "loop1",
+          "ordinal": 3.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "loop1",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "loop1",
+          "to": "n1",
+          "condition": "loop_body",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n1",
+          "to": "n2",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n2",
+          "to": "loop1",
+          "condition": "qa_pass",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n2",
+          "to": "n1",
+          "condition": "qa_fail",
+          "maxTraversals": 3.0,
+          "ordinal": 1.0
+        },
+        {
+          "from": "n2",
+          "to": "n2",
+          "condition": "audit_gate_failed",
+          "maxTraversals": 3.0,
+          "ordinal": 2.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": "n0->loop1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->loop1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": "n0->loop1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "loop_next",
+        "edge": "loop1->n1:loop_body",
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_pass",
+        "edge": "n2->loop1:qa_pass",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_fail",
+        "edge": "n2->n1:qa_fail",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "audit_gate_failed",
+        "edge": "n2->n2:audit_gate_failed",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "a",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "n1",
+          "kind": "human",
+          "name": "ask",
+          "templateIndex": 1.0,
+          "ordinal": 1.0
+        },
+        {
+          "key": "n2",
+          "kind": "step",
+          "name": "c",
+          "templateIndex": 2.0,
+          "ordinal": 2.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "n1",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n1",
+          "to": "n2",
+          "condition": "always",
+          "ordinal": 0.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": "n1->n2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "loop0",
+          "kind": "foreach",
+          "name": "For each plan item",
+          "templateIndex": -1.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "x",
+          "templateIndex": 0.0,
+          "parentKey": "loop0",
+          "ordinal": 1.0
+        },
+        {
+          "key": "n1",
+          "kind": "step",
+          "name": "mid",
+          "templateIndex": 1.0,
+          "ordinal": 2.0
+        },
+        {
+          "key": "loop2",
+          "kind": "foreach",
+          "name": "For each plan item",
+          "templateIndex": -1.0,
+          "ordinal": 3.0
+        },
+        {
+          "key": "n2",
+          "kind": "step",
+          "name": "y",
+          "templateIndex": 2.0,
+          "parentKey": "loop2",
+          "ordinal": 4.0
+        },
+        {
+          "key": "n3",
+          "kind": "step",
+          "name": "z",
+          "templateIndex": 3.0,
+          "parentKey": "loop2",
+          "ordinal": 5.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "loop0",
+          "to": "n0",
+          "condition": "loop_body",
+          "ordinal": 0.0
+        },
+        {
+          "from": "loop0",
+          "to": "n1",
+          "condition": "loop_done",
+          "ordinal": 1.0
+        },
+        {
+          "from": "n0",
+          "to": "loop0",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n1",
+          "to": "loop2",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "loop2",
+          "to": "n2",
+          "condition": "loop_body",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n2",
+          "to": "n3",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n3",
+          "to": "loop2",
+          "condition": "always",
+          "ordinal": 0.0
+        }
+      ],
+      "entryKey": "loop0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "loop0",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop0",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop0",
+        "outcome": "loop_next",
+        "edge": "loop0->n0:loop_body",
+        "exhausted": false
+      },
+      {
+        "from": "loop0",
+        "outcome": "loop_done",
+        "edge": "loop0->n1:loop_done",
+        "exhausted": false
+      },
+      {
+        "from": "loop0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": "n0->loop0:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->loop0:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": "n0->loop0:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": "n1->loop2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": "n1->loop2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": "n1->loop2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop2",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop2",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop2",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop2",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop2",
+        "outcome": "loop_next",
+        "edge": "loop2->n2:loop_body",
+        "exhausted": false
+      },
+      {
+        "from": "loop2",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "loop2",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "ok",
+        "edge": "n2->n3:always",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_pass",
+        "edge": "n2->n3:always",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "loop_done",
+        "edge": "n2->n3:always",
+        "exhausted": false
+      },
+      {
+        "from": "n2",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "ok",
+        "edge": "n3->loop2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "qa_pass",
+        "edge": "n3->loop2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "loop_done",
+        "edge": "n3->loop2:always",
+        "exhausted": false
+      },
+      {
+        "from": "n3",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "a",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "n1",
+          "kind": "step",
+          "name": "q",
+          "templateIndex": 1.0,
+          "ordinal": 1.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "n1",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n1",
+          "to": "n0",
+          "condition": "qa_fail",
+          "maxTraversals": 0.0,
+          "ordinal": 1.0
+        },
+        {
+          "from": "n1",
+          "to": "n1",
+          "condition": "audit_gate_failed",
+          "maxTraversals": 0.0,
+          "ordinal": 2.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": true
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": true
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false,
+      true
+    ]
+  },
+  {
+    "graph": {
+      "nodes": [
+        {
+          "key": "n0",
+          "kind": "step",
+          "name": "a",
+          "templateIndex": 0.0,
+          "ordinal": 0.0
+        },
+        {
+          "key": "n1",
+          "kind": "step",
+          "name": "q",
+          "templateIndex": 1.0,
+          "ordinal": 1.0
+        }
+      ],
+      "edges": [
+        {
+          "from": "n0",
+          "to": "n1",
+          "condition": "always",
+          "ordinal": 0.0
+        },
+        {
+          "from": "n1",
+          "to": "n7",
+          "condition": "qa_fail",
+          "maxTraversals": 3.0,
+          "ordinal": 1.0
+        },
+        {
+          "from": "n1",
+          "to": "n1",
+          "condition": "audit_gate_failed",
+          "maxTraversals": 3.0,
+          "ordinal": 2.0
+        }
+      ],
+      "entryKey": "n0"
+    },
+    "errors": [
+      "edge to unknown node 'n7'"
+    ],
+    "routes": [
+      {
+        "from": "n0",
+        "outcome": "ok",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_pass",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "qa_fail",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "audit_gate_failed",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "loop_done",
+        "edge": "n0->n1:always",
+        "exhausted": false
+      },
+      {
+        "from": "n0",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "ok",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_pass",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "qa_fail",
+        "edge": "n1->n7:qa_fail",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "audit_gate_failed",
+        "edge": "n1->n1:audit_gate_failed",
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_next",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "loop_done",
+        "edge": null,
+        "exhausted": false
+      },
+      {
+        "from": "n1",
+        "outcome": "error",
+        "edge": null,
+        "exhausted": false
+      }
+    ],
+    "retryExhausted": [
+      false,
+      false
+    ]
+  },
+  [
+    "entry node 'zz' does not exist",
+    "node 'a' is unreachable from the entry"
+  ],
+  [
+    "duplicate node keys"
+  ],
+  [
+    "edge to unknown node 'b'",
+    "edge from unknown node 'c'",
+    "backward edge 'a' -> 'b' has no maxTraversals (unbounded cycle)",
+    "backward edge 'c' -> 'a' has no maxTraversals (unbounded cycle)"
+  ],
+  [
+    "node 'c' is unreachable from the entry"
+  ],
+  [
+    "backward edge 'b' -> 'a' has no maxTraversals (unbounded cycle)"
+  ],
+  [],
+  [],
+  [
+    "backward edge 'a' -> 'b' has no maxTraversals (unbounded cycle)"
+  ],
+  {
+    "projectionExceedsPool": false,
+    "pool": 1000.0,
+    "spent": 300.0,
+    "percent": 30.0,
+    "remainingItems": 2.0,
+    "projectedRemainingTokens": 301.0,
+    "projectionBasis": "2 completed items in this run",
+    "exhausted": false,
+    "warning": false
+  },
+  {
+    "projectionExceedsPool": false,
+    "pool": 1000.0,
+    "spent": 790.0,
+    "percent": 79.0,
+    "remainingItems": 2.0,
+    "projectedRemainingTokens": 200.0,
+    "projectionBasis": "1 completed items in this run",
+    "exhausted": false,
+    "warning": false
+  },
+  {
+    "projectionExceedsPool": false,
+    "pool": 1000.0,
+    "spent": 800.0,
+    "percent": 80.0,
+    "remainingItems": 2.0,
+    "projectedRemainingTokens": null,
+    "projectionBasis": "Insufficient completed-item evidence",
+    "exhausted": false,
+    "warning": true
+  },
+  {
+    "projectionExceedsPool": false,
+    "pool": 0.0,
+    "spent": 5.0,
+    "percent": null,
+    "remainingItems": 2.0,
+    "projectedRemainingTokens": 666.0,
+    "projectionBasis": "1 completed items in this run",
+    "exhausted": false,
+    "warning": false
+  },
+  {
+    "projectionExceedsPool": true,
+    "pool": 600.0,
+    "spent": 400.0,
+    "percent": 66.66666666666666,
+    "remainingItems": 2.0,
+    "projectedRemainingTokens": 201.0,
+    "projectionBasis": "3 completed items in this run",
+    "exhausted": false,
+    "warning": false
+  },
+  {
+    "projectionExceedsPool": false,
+    "pool": 100.0,
+    "spent": 100.0,
+    "percent": 100.0,
+    "remainingItems": 2.0,
+    "projectedRemainingTokens": null,
+    "projectionBasis": "Insufficient completed-item evidence",
+    "exhausted": true,
+    "warning": true
+  }
+]

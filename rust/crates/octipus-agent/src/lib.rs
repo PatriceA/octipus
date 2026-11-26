@@ -1,16 +1,19 @@
 //! The agent runtime's core loop for the Rust backend: the root
 //! `general`-role turn, the tool loop, history compaction, the input/output
 //! guards and mid-run steering (`src/core/agent-worker.ts` and the modules it
-//! calls). Not wired to routes yet; the WebSocket gateway goes native in 3j.
+//! calls), swarm delegation and the pipeline graph. Not wired to routes yet;
+//! the WebSocket gateway goes native in 3j.
 
 mod compaction;
 mod envelope;
 mod guards;
 mod model;
+pub mod pipeline;
 pub mod prompt;
 mod prompt_consts;
 mod runner;
 mod steering;
+pub mod swarm;
 mod text;
 
 pub use compaction::{
