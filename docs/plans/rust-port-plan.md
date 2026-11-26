@@ -4539,3 +4539,70 @@ native check, until Companion goes native in Phase 3.
 Next: Phase 3 per section 5, with the per-group protocol unchanged
 (scenarios recorded against Node, audit verdict, native, Rust compare zero
 diff twice, coverage gate, handoff).
+
+## Phase 2 gate independent QA handoff (item #40) — 2026-11-26
+
+Verified `b4f17a15e2929a48c3d005a6c266aea88aed8127` on a clean
+`rust-port`. `git show --stat --oneline b4f17a15` exits 0 and shows only
+135 inserted lines in this plan. No new runtime behavior was introduced by
+that commit; QA adds no duplicate unit or integration tests for this
+documentation-only gate. Existing boundary, isolation, invalid-input,
+proxy-hand-over and observational benchmark tests were exercised instead.
+
+### Independent verification
+
+Commands use cwd `conformance/` unless marked otherwise. Background commands
+capture the actual process exit status immediately after each command in
+git-ignored `conformance/runs/qa40-*.exit`, with stdout/stderr in the matching
+`.log`. The initial `npm test`, coverage, fmt, clippy and deny checks returned
+their exit codes directly through the shell tool.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `npm test` | 0 | outer summary: 205 passed, 0 failed; Node security subprocess: 14 passed, 0 failed |
+| `npm run lint` | 0 | no lint findings |
+| `npm run typecheck` | 0 | no type errors |
+| `npm run coverage` | 0 | HTTP 212/796; WS 4/26 + 6/24; MCP 88/88; native coverage gate passes |
+| `npm run compare` (twice) | 0 / 0 | each: 40/40 recordings match; `No differences from the baseline` |
+| `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0 / 0 | each: 40/40 recordings match; `No differences from the baseline` |
+| `BACKEND=rust npm run fullstack -- --reporter=dot --workers=12` | 0 | `83 passed (17.7s)` |
+| `BACKEND=node npm run decisions` | 0 | `node: companion-authority 30/31 correct, equals baseline` |
+| `BACKEND=rust npm run decisions` | 0 | `rust: companion-authority 30/31 correct, equals baseline` |
+| `MCP_SERVER_BIN=../rust/target/debug/octipus-mcp npm run test:mcp-server` | 0 | 70 passed, 0 failed |
+| `npm run test:mcp-server` | 0 | Node build: 70 passed, 0 failed |
+| `cargo fmt --check` (`rust/`) | 0 | clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` (`rust/`) | 0 | clean |
+| `cargo test` (`rust/`) | 0 | summed test summaries: 456 passed, 0 failed, 5 ignored |
+| `cargo deny check` (`rust/`) | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `git diff --exit-code -- src/ mcp-server/ web/ conformance/baseline/ rust/crates/octipus-api/native-routes.json` (root) | 0 | reference, baseline and registry unchanged |
+| `docker ps -a --filter label=octipus-conformance=1 --format "{{.ID}} {{.Names}}"` (root) | 0 | empty stdout |
+| `docker ps -a --filter label=octipus-rust-test=1 --format "{{.ID}} {{.Names}}"` (root) | 0 | empty stdout |
+
+### Findings and limits
+
+No new regression found. Every comparison reproduces the same 17 failing
+Node-baseline assertions; a successful comparison proves parity with those
+failures, not that those individual assertions pass. Companion's known
+30/31 result remains a schema-backed Node check for the Rust target until
+the native Companion port. The 83-test web selection is not the entire
+stubbed web suite. Contract-operation coverage is not instrumented Rust
+line/branch coverage; none was measured. Existing benchmarks ran without
+timing thresholds; this QA does not establish Node/Rust performance parity.
+Live-model smoke evals and the root reference suite were not rerun in this
+bounded gate QA.
+
+Warnings reviewed: npm reports `Unknown env config "store-dir"`;
+the web build reports `[SOURCEMAP_BROKEN]` for
+`@tailwindcss/vite:generate:build`; PostgreSQL migration NOTICE messages are
+informational. These checks still exit 0. The native runner was used because
+these checks need the installed Rust toolchain, browser and disposable
+PostgreSQL services; the Python/Node-only container runner is not a substitute
+for this stack. No dedicated Docker tool was discovered, so cleanup was
+verified with the registered shell's read-only label-filtered inventory.
+
+Proxy table, native-group coverage and all open deviations remain exactly
+as recorded in the Phase 2 gate above: 61 registered operations with
+conditional Node hand-overs, all other traffic proxied. No baseline,
+normalisation, production code or registry change. No outward Git action,
+no arena-container operation and no test container left behind. This QA
+closes only item #40; the coordinator selects the next Phase 3 item.
