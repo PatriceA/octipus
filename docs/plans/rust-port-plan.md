@@ -6246,3 +6246,53 @@ and `docker ps -a --filter label=octipus-conformance=1` returned empty lists
 with exit 0. Test containers were removed by their lifecycle guards; no
 `octipus-arena-*` operation, push, or GitHub action occurred. Only the new
 test file and this handoff are committed in QA.
+
+## Item #52 review fixes — 2026-11-26
+
+### Findings addressed
+
+- **Owned-temp parity (`rust/crates/octipus-tools/src/shell/owned_temp.rs`).**
+  The proof deserialised oxc's ESTree JSON with `serde_json`'s default
+  128-level recursion limit. A valid inline `node -e` source holding a
+  200-term sum before an owned-temp cleanup therefore failed to
+  deserialise and kept the destructive guard, while Node's acorn proof
+  blanked the cleanup. The recursion limit is now disabled
+  (`unbounded_depth`) and replaced by explicit bounds: a 256 KiB source
+  cap, a raw bracket-nesting cap and a serialised-AST depth cap of 6 000
+  levels, all of which keep the guard when exceeded. The whole proof runs
+  on a dedicated 256 MiB-stack thread, because parser, serialiser,
+  deserialiser and walker each recurse once per AST level; deep input on a
+  2 MiB tokio worker could abort the process (on a 2 MiB thread a
+  50 000-term sum overflowed the stack in oxc parsing/ESTree
+  serialisation, which ran unchanged before this fix).
+  Failure to spawn or join the thread keeps the guard.
+- **Differential coverage.** `tests/shell_parity.rs` `fixed_ops` gained
+  three owned-temp sources (200-term sum, 2 000-term sum, 200 nested
+  parentheses) and one `node -e` command with a 200-term sum; Node's
+  answers (cleanup blanked, command `execute`) were appended to
+  `tests/fixtures/shell.jsonl` (983 ops). With the previous
+  `owned_temp.rs` restored, `rust_matches_recorded_fixture` fails on the
+  200-term source; with the fix it passes. A unit test
+  (`deep_expressions_within_node_limits_are_proven`) runs on a 2 MiB stack
+  and checks 200/5 000-term sums are proven, a 100 000-term sum keeps the
+  guard, and 120 000-deep parentheses, unary, assignment, conditional,
+  arrow, unary-paren and array chains keep the guard without aborting.
+- **Workspace test `huge_gate_timeout_neither_panics_nor_stops_the_worker`
+  (`rust/crates/octipus-api/tests/task_topics_interop.rs`).** Not a
+  consumer defect: `queue::score` pulls higher priority earlier
+  (`now - 1000 * priority`), so the `plain` task (priority 1) was popped
+  before `gated` (priority 0). The test checked the outcome as soon as
+  `plain` ran, while the single worker could still be evaluating `gated`
+  (popped, not yet re-queued), giving `ran=false requeued=0`. The
+  priorities are swapped so `gated` is settled before `plain` is popped;
+  the assertion is unchanged.
+
+### Deviations (added)
+
+- Owned-temp proof depth: Node's limit is V8's stack, which varies with
+  the call stack (in one probe 1 000 nested parentheses were proven, in the
+  peer they were not; binary sums are proven up to about 5 000 terms and
+  not at 10 000). Rust uses fixed caps (6 000 AST levels, 256 KiB source,
+  6 000 raw bracket levels). Inside Node's reliable range answers are
+  equal; near V8's limit either side may keep the guard where the other
+  blanks the cleanup. Keeping the guard is the conservative direction.

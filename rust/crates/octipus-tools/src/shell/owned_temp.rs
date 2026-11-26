@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use oxc_allocator::Allocator;
 use oxc_parser::{ParseOptions, Parser};
 use oxc_span::SourceType;
+use serde::Deserialize;
 use serde_json::Value;
 
 /// A node: a JSON object with a `type`.
@@ -176,9 +177,33 @@ const REFUSED_TYPES: &[&str] = &[
     "WithStatement",
 ];
 
+/// Parser, serialiser, deserialiser and walker all recurse once per AST
+/// level; the proof runs on its own thread with this stack so deep but
+/// valid code neither overflows a 2 MiB tokio worker nor aborts the process.
+const PROOF_STACK: usize = 256 << 20;
+
+/// Sources past this size keep the guard unparsed: it bounds the nesting
+/// (and so the recursion) `PROOF_STACK` must hold. Node's own proof gives
+/// up near 20 KiB of nested terms (V8 stack).
+const MAX_SOURCE: usize = 256 << 10;
+
 /// `withoutOwnedTempCleanup(source)`.
 #[must_use]
 pub fn without_owned_temp_cleanup(source: &str) -> String {
+    if source.len() > MAX_SOURCE || nesting(source, false) > MAX_AST_DEPTH {
+        return source.to_owned();
+    }
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .stack_size(PROOF_STACK)
+            .spawn_scoped(s, || prove(source))
+            .ok()
+            .and_then(|h| h.join().ok())
+    })
+    .unwrap_or_else(|| source.to_owned()) // no thread: keep the guard
+}
+
+fn prove(source: &str) -> String {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::mjs())
         .with_options(ParseOptions {
@@ -192,11 +217,51 @@ pub fn without_owned_temp_cleanup(source: &str) -> String {
     if parsed.fatal_error || !parsed.diagnostics.is_empty() {
         return source.to_owned(); // unparseable code keeps the guard
     }
-    let Ok(root) = serde_json::from_str::<Value>(&parsed.program.to_estree_json(false, false))
-    else {
+    let json = parsed.program.to_estree_json(false, false);
+    if nesting(&json, true) > MAX_AST_DEPTH {
+        return source.to_owned(); // past Node's own stack limit: keep the guard
+    }
+    // serde_json's default 128-level limit refused valid code Node proves
+    // (a 200-term sum); the depth is bounded above instead.
+    let mut de = serde_json::Deserializer::from_str(&json);
+    de.disable_recursion_limit();
+    let Ok(root) = Value::deserialize(&mut de) else {
         return source.to_owned();
     };
     ranges(&root).map_or_else(|| source.to_owned(), |r| splice(source, r))
+}
+
+/// Deepest serialised AST `ranges` proves. acorn overflows V8's stack
+/// between 5 000 and 10 000 nested binary terms (one level each); past this
+/// cap the guard stays, as Node's does.
+/// ponytail: fixed cap, not V8's exact frame budget; recorded deviation.
+const MAX_AST_DEPTH: usize = 6_000;
+
+/// Bracket nesting; JSON skips its strings, raw source counts every
+/// bracket (over-counting only keeps the guard sooner).
+fn nesting(text: &str, json: bool) -> usize {
+    let (mut depth, mut max, mut in_str, mut escaped) = (0usize, 0usize, false, false);
+    for b in text.bytes() {
+        if in_str {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' if json => in_str = true,
+            b'{' | b'[' | b'(' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b'}' | b']' | b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
 }
 
 fn splice(source: &str, ranges: Vec<(usize, usize)>) -> String {
@@ -584,5 +649,43 @@ mod tests {
         let reassigned = "const fs=require('node:fs');fs.mkdtempSync=()=>'/x';const d=fs.mkdtempSync('/tmp/p-');try{}finally{fs.rmSync(d,{recursive:true,force:true})}";
         assert_eq!(without_owned_temp_cleanup(reassigned), reassigned);
         assert_eq!(without_owned_temp_cleanup("not js ("), "not js (");
+    }
+
+    /// Deep but valid code is proven as Node proves it (`serde_json`'s
+    /// 128-level default refused a 200-term sum); past the cap the guard
+    /// stays. Run on tokio's 2 MiB worker stack: no overflow at the caps.
+    #[test]
+    fn deep_expressions_within_node_limits_are_proven() {
+        let cleanup = "const fs=require('node:fs');const d=fs.mkdtempSync('/tmp/p-');try{}finally{fs.rmSync(d,{recursive:true,force:true})}";
+        let check = move || {
+            for (terms, strips) in [(200, true), (5_000, true), (100_000, false)] {
+                let src = format!("const x={};{cleanup}", vec!["1"; terms].join("+"));
+                let out = without_owned_temp_cleanup(&src);
+                assert_eq!(out.ends_with("finally{void 0}"), strips, "{terms} terms");
+            }
+            // Nested parentheses Node proves; past the caps, and for
+            // right-recursive chains the size cap allows: guard kept, no abort.
+            let parens = format!("const x={}1{};{cleanup}", "(".repeat(200), ")".repeat(200));
+            assert!(without_owned_temp_cleanup(&parens).ends_with("finally{void 0}"));
+            let n = 120_000;
+            for deep in [
+                format!("const x={}1{};", "(".repeat(n), ")".repeat(n)),
+                format!("const x={}1;", "!".repeat(2 * n)),
+                format!("let a;{}1;", "a=".repeat(n)),
+                format!("const x={}0;", "a?b:".repeat(n / 2)),
+                format!("const x={}0;", "x=>".repeat(n / 2)),
+                format!("const x={}0;", "-(".repeat(n)),
+                format!("const x={}0{};", "[".repeat(2 * n), "]".repeat(2 * n)),
+            ] {
+                let src = format!("{deep}{cleanup}");
+                assert_eq!(without_owned_temp_cleanup(&src), src, "{}", &deep[..12]);
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(check)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

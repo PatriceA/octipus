@@ -221,6 +221,18 @@ fn fixed_ops() -> Vec<Value> {
     ] {
         ops.push(json!({ "command": command }));
     }
+    // Deep but valid inline source before an owned-temp cleanup: Node
+    // proves it (serde_json's 128-level default once made Rust refuse).
+    let cleanup = "const fs=require('node:fs');const d=fs.mkdtempSync('/tmp/p-');try{}finally{fs.rmSync(d,{recursive:true,force:true})}";
+    for prefix in [
+        format!("const x={};", vec!["1"; 200].join("+")),
+        format!("const x={};", vec!["1"; 2_000].join("+")),
+        format!("const x={}1{};", "(".repeat(200), ")".repeat(200)),
+    ] {
+        ops.push(json!({ "source": format!("{prefix}{cleanup}") }));
+    }
+    let sum = vec!["1"; 200].join("+");
+    ops.push(json!({ "command": format!("node -e \"const x={sum};{cleanup}\"") }));
     ops
 }
 

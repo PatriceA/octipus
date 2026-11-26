@@ -1901,6 +1901,7 @@ dependencies = [
  "oxc_parser",
  "oxc_span",
  "regress",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
