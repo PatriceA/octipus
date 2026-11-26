@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-security", "crates/octipus-api", "crates/octipus-mcp", "crates/octipus-models", "bin/octipus"]
+members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-security", "crates/octipus-api", "crates/octipus-mcp", "crates/octipus-models", "crates/octipus-agent", "bin/octipus"]
 
 [workspace.package]
 edition = "2024"

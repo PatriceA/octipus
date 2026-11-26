@@ -4606,3 +4606,94 @@ conditional Node hand-overs, all other traffic proxied. No baseline,
 normalisation, production code or registry change. No outward Git action,
 no arena-container operation and no test container left behind. This QA
 closes only item #40; the coordinator selects the next Phase 3 item.
+
+## Item #41 handoff: 3a octipus-agent loop library — 2026-11-26
+
+### Completed scope
+
+New crate `rust/crates/octipus-agent` (library only; no route, gateway or
+binary uses it yet, the WebSocket gateway goes native in 3j):
+
+- `runner.rs` — `Agent::run`, the loop of `src/core/agent-worker.ts`: input
+  guard (block = refusal without a model call, warn = security reminder in the
+  turn's volatile tier), steering drained at the loop top, tool-output soft cap,
+  proactive (`min(100k, 0.8 × window)`, > 10 messages → 0.6 × window, keep 10)
+  and regular (0.8 × window, keep 20) compaction, pre-flight token budget,
+  fatal-connection / context-overflow (cut tool outputs to 2000, compact to
+  0.5 × window, keep 6, retry) / transient (classification or Node's message
+  heuristics, ≤ 3 retries, backoff doubling) recoveries, replan when guidance
+  arrived during the call, sequential tool execution, failure streak (nudge at
+  4, tools off at 8), output guard + swarm-scaffolding strip, and the graceful
+  no-tools summary with deterministic recap at the iteration limit. Each steer
+  grants one iteration, as `steer()` does in Node.
+- `compaction.rs` — `serializeConversation`, `extractFileOperations`,
+  `buildSummarizationPrompt`, `calculateTotalTokens`, `truncateOldestToolOutputs`,
+  `compactMessages` (atomic blocks, user anchor), `createSummaryMessage`,
+  `summaryBudgetTokens`, `createLLMSummary` (map-reduce condense over ≤ 8
+  chunks, keyword fallback) and `compactMessagesWithSummary`.
+- `envelope.rs` — `truncateKeepingEnvelope` (an untrusted envelope a cut runs
+  through is closed before the marker).
+- `guards.rs` — `guardInput`, `buildSecurityReminder`, `guardOutput`,
+  `stripSwarmScaffolding`, `FailureStreakDetector` and its two messages.
+- `steering.rs` — cloneable steering handle (queue + iteration grants).
+- `prompt.rs` — the 16 built-in role templates compiled in verbatim with
+  `include_str!` from `src/core/agent/roles/<role>/prompt{,.lite}.md`, the four
+  guidance blocks prepended as `getRoleConfig` does, `stripSecurityPreamble`,
+  `formatCriticalRules`, `buildTopicHint` (JavaScript `toFixed(2)` ties),
+  `buildPreHookVolatileParts` (clock injected), `assembleSystemPrompt`,
+  `splitHookedRolePrompt`. The guidance constants are copies;
+  `tests/prompt_sources.rs` parses the Node template literals and fails on drift.
+
+### Verification
+
+Run on `651d6b9b` plus this change. Logs (git-ignored): `conformance/runs/i41-*.log`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo test` (rust/) | 0 | 488 passed, 0 failed, 5 ignored (456 before; +20 unit, +8 loop, +3 snapshot, +1 source parity) |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | no conformance file changed |
+
+`tests/agent_loop.rs` runs every case against the conformance fake provider
+(started through `octipus-models/tests/fake-provider-peer.ts`, every request
+must match a scripted rule): tool round trip, iteration limit with a no-tools
+summary request, failure streak nudge then tools off, summary compaction
+reaching the next request, context-overflow cut and retry, transient retry /
+fatal surfacing, steering injected by a running tool with the granted
+iteration, input block / warn reminder / output-guard replacement, and the
+budget refusal. Snapshots in `crates/octipus-agent/tests/snapshots/`:
+`general_full`, `general_lite`, `general_critical_rules`,
+`root_turn_volatile_tier`, `quiet_turn_volatile_tier`. No container was
+created; `docker ps -a --filter label=octipus-rust-test=1` and
+`--filter label=octipus-conformance=1` are empty. No push, no GitHub action.
+
+### Proxy table
+
+Unchanged (no route went native in this item).
+
+### Deviations (open)
+
+- The full root-runner composition (delegation policy, memory, context hooks,
+  learned skills, persona hook, plan/inline-UI/toolshim recoveries, wall-clock
+  races, quotas and spend budgets, persistence, events, delegation) is not in
+  this item; each arrives with the item that owns it. `Agent::run` composes
+  only the static role prompt plus `buildPreHookVolatileParts`.
+- Compaction has no `compact:before` hook and no cache-reading continuation
+  summary yet (hooks item, session-compaction port).
+- Tool results are the handler's text (errors verbatim); Node's tool-executor
+  formatting, spill and untrusted wrapping arrive with the tool-executor item,
+  as does unwrapping envelopes in the iteration-limit recap.
+- JavaScript UTF-16 slices that would split a surrogate pair are floored to
+  the char boundary; regex `\s` uses the Unicode set where JavaScript's differs
+  slightly (U+FEFF); `\b` is kept ASCII as in JavaScript.
+- Node counts `estimateTokens("[]")` for an assistant message carrying an
+  empty `toolCalls` array; Rust messages cannot tell empty from absent and count 0.
+- Like Node, `AuthFailed` (recovery `ROTATE_CREDENTIAL`) is retried three
+  times in the loop; kept for parity.
+- Role prompt files are compiled from `src/`; Phase 6 must move
+  `src/core/agent/roles/*/prompt*.md` next to the crate before deleting `src/`.
+- The composed prompt is checked against the Node literals and the verbatim
+  `.md` files, not against a Node-rendered prompt; a Node-side render check
+  belongs with the root-runner composition item.

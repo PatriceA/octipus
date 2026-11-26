@@ -1,0 +1,33 @@
+//! The agent runtime's core loop for the Rust backend: the root
+//! `general`-role turn, the tool loop, history compaction, the input/output
+//! guards and mid-run steering (`src/core/agent-worker.ts` and the modules it
+//! calls). Not wired to routes yet; the WebSocket gateway goes native in 3j.
+
+mod compaction;
+mod envelope;
+mod guards;
+mod model;
+pub mod prompt;
+mod prompt_consts;
+mod runner;
+mod steering;
+mod text;
+
+pub use compaction::{
+    AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CONTEXT_OVERFLOW_TRUNCATED_MARKER, CompactionOptions,
+    DEFAULT_TOOL_OUTPUT_SOFT_CAP, FileOperations, SUMMARY_MAX_TOKENS, SUMMARY_MIN_TOKENS,
+    SUMMARY_STRUCTURE, SummarizationPromptOptions, TOOL_OUTPUT_COMPACTION_FILL,
+    build_summarization_prompt, calculate_total_tokens, compact_messages,
+    compact_messages_with_summary, create_llm_summary, create_summary_message,
+    extract_file_operations, serialize_conversation, should_compact_tool_outputs,
+    summary_budget_tokens, summary_length_guidance, truncate_oldest_tool_outputs,
+    truncate_tool_outputs_for_overflow,
+};
+pub use guards::{
+    FAILURE_STREAK_NUDGE_AT, FAILURE_STREAK_STOP_AT, FailureStreak, GuardAction, InputGuardResult,
+    OutputGuardResult, StreakVerdict, block_response, build_security_reminder, guard_input,
+    guard_output, strip_swarm_scaffolding,
+};
+pub use model::ChatModel;
+pub use runner::{Agent, AgentError, LoopConfig, RunEnd, RunOutcome, Tool};
+pub use steering::Steering;

@@ -1,0 +1,523 @@
+//! The agent loop (`AgentWorker.loop` in `src/core/agent-worker.ts`): call
+//! the model, run the tools it asks for, feed the results back, until it
+//! answers in text or its iteration budget is spent.
+//!
+//! Ported here: input/output guards, steering at every model call, tool-output
+//! truncation, proactive and regular compaction, the context-overflow
+//! compact-and-retry, transient-error retries with backoff, the pre-flight
+//! token budget, the tool failure streak, and the graceful no-tools summary
+//! at the iteration limit. Not yet: wall-clock races, quotas and spend
+//! budgets, persistence, events, plan/inline-UI/toolshim recoveries and
+//! delegation; they arrive with the items that own them.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
+use chrono::Utc;
+use octipus_models::{
+    ClassifiedError, Completion, FailoverReason, Message, Request, Role, ToolSpec, billable_tokens,
+    estimate_tokens,
+};
+use serde_json::Value;
+
+use crate::compaction::{
+    AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CompactionOptions, calculate_total_tokens,
+    compact_messages_with_summary, should_compact_tool_outputs, truncate_oldest_tool_outputs,
+    truncate_tool_outputs_for_overflow,
+};
+use crate::guards::{
+    FailureStreak, GuardAction, StreakVerdict, block_response, guard_input, guard_output,
+    strip_swarm_scaffolding,
+};
+use crate::model::ChatModel;
+use crate::prompt::{assemble_system_prompt, build_pre_hook_volatile_parts};
+use crate::steering::Steering;
+
+type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
+
+/// A tool the model may call: its schema and its handler. The handler's
+/// `Err` text goes back to the model as the tool result.
+pub struct Tool {
+    pub spec: ToolSpec,
+    run: Box<dyn Fn(Value) -> ToolFuture + Send + Sync>,
+}
+
+impl std::fmt::Debug for Tool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tool")
+            .field("name", &self.spec.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Tool {
+    pub fn new<F, Fut>(spec: ToolSpec, run: F) -> Self
+    where
+        F: Fn(Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<String, String>> + Send + 'static,
+    {
+        Self {
+            spec,
+            run: Box::new(move |args| Box::pin(run(args))),
+        }
+    }
+}
+
+/// Node's `AgentWorkerConfig`, the fields the loop reads.
+#[derive(Debug, Clone)]
+pub struct LoopConfig {
+    /// Model id sent with every request (and used for summaries).
+    pub model: String,
+    pub max_iterations: usize,
+    /// Tokens; every compaction threshold is a fraction of it.
+    pub context_window: usize,
+    /// Billable tokens the run may spend; 0 = unlimited.
+    pub max_token_budget: u64,
+    pub tool_output_soft_cap: usize,
+    /// First transient-error backoff; doubles per retry (Node: 2 s, 4 s, 8 s).
+    pub retry_backoff: Duration,
+}
+
+/// Why a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    /// The model answered in text.
+    Answered,
+    /// The input guard refused the message; no model call was made.
+    Blocked,
+    /// The iteration budget ran out; the text is the graceful summary.
+    IterationLimit,
+}
+
+/// The result of one turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunOutcome {
+    pub text: String,
+    pub end: RunEnd,
+    pub iterations: usize,
+    /// Input-guard categories the message matched.
+    pub guard_flags: Vec<&'static str>,
+    /// The output-guard flag when the reply was replaced.
+    pub output_replaced: Option<&'static str>,
+    pub billable_tokens: u64,
+}
+
+/// Why a run failed.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentError {
+    #[error(transparent)]
+    Model(#[from] ClassifiedError),
+    #[error("token budget exceeded before the call: {projected} projected of {cap} (used {used})")]
+    BudgetExceeded { used: u64, projected: u64, cap: u64 },
+}
+
+const MAX_TRANSIENT_RETRIES: u32 = 3;
+const NO_RESPONSE: &str = "I was unable to generate a response.";
+
+fn is_context_overflow(e: &ClassifiedError) -> bool {
+    e.reason == FailoverReason::ContextTooBig
+        || [
+            "ContextWindowExceeded",
+            "context_length_exceeded",
+            "maximum context length",
+        ]
+        .iter()
+        .any(|s| e.message.contains(s))
+}
+
+/// Node's `isTransientDnsError`.
+fn is_transient_dns(message: &str) -> bool {
+    message.contains("Temporary failure in name resolution") || message.contains("EAI_AGAIN")
+}
+
+/// Node's `isFatalConnectionFailure`: a dead endpoint, surfaced at once.
+fn is_fatal_connection(e: &ClassifiedError) -> bool {
+    e.reason == FailoverReason::EndpointUnreachable
+        || (!is_transient_dns(&e.message)
+            && [
+                "APIConnectionError",
+                "Cannot connect to host",
+                "ECONNREFUSED",
+                "Name or service not known",
+                "ENOTFOUND",
+                "getaddrinfo",
+            ]
+            .iter()
+            .any(|s| e.message.contains(s)))
+}
+
+/// The agent loop's transient test: the classification, or the message
+/// text Node also matches (parse failures, 5xx, rate limits).
+fn is_transient(e: &ClassifiedError) -> bool {
+    let m = &e.message;
+    e.is_retryable()
+        || is_transient_dns(m)
+        || [
+            "JSON",
+            "parse",
+            "Unterminated",
+            "500",
+            "502",
+            "503",
+            "rate_limit",
+            "overloaded",
+            "Value looks like object",
+            "find closing '}' symbol",
+        ]
+        .iter()
+        .any(|s| m.contains(s))
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn fraction(n: usize, f: f64) -> usize {
+    (n as f64 * f).floor() as usize
+}
+
+/// One agent: its history, tools and steering queue. A root turn is
+/// [`Agent::run`] on an agent whose system prompt is the `general` role's.
+pub struct Agent<M> {
+    model: M,
+    config: LoopConfig,
+    /// The cacheable system prompt; each turn appends its volatile tier.
+    system_prompt: String,
+    tools: Vec<Tool>,
+    messages: Vec<Message>,
+    steering: Steering,
+    tools_disabled: bool,
+    billable: u64,
+    failures: FailureStreak,
+}
+
+impl<M> std::fmt::Debug for Agent<M> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Agent")
+            .field("model", &self.config.model)
+            .field("messages", &self.messages.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<M: ChatModel> Agent<M> {
+    #[must_use]
+    pub fn new(
+        model: M,
+        config: LoopConfig,
+        system_prompt: impl Into<String>,
+        tools: Vec<Tool>,
+    ) -> Self {
+        Self {
+            model,
+            config,
+            system_prompt: system_prompt.into(),
+            tools,
+            messages: Vec::new(),
+            steering: Steering::default(),
+            tools_disabled: false,
+            billable: 0,
+            failures: FailureStreak::default(),
+        }
+    }
+
+    /// A handle that steers this agent while it runs.
+    #[must_use]
+    pub fn steering(&self) -> Steering {
+        self.steering.clone()
+    }
+
+    /// The conversation so far, the current system prompt first.
+    #[must_use]
+    pub fn messages(&self) -> &[Message] {
+        &self.messages
+    }
+
+    /// Load earlier turns (after the system prompt slot).
+    pub fn load_history(&mut self, history: impl IntoIterator<Item = Message>) {
+        self.messages.extend(history);
+    }
+
+    fn tool_specs(&self) -> Vec<ToolSpec> {
+        if self.tools_disabled {
+            return Vec::new();
+        }
+        self.tools.iter().map(|t| t.spec.clone()).collect()
+    }
+
+    /// Node's `estimateRequestTokens`: history plus the advertised schemas.
+    fn request_tokens(&self) -> usize {
+        let schemas: usize = self
+            .tool_specs()
+            .iter()
+            .map(|t| estimate_tokens(&format!("{}{}{}", t.name, t.description, t.parameters)))
+            .sum();
+        calculate_total_tokens(&self.messages) + schemas
+    }
+
+    async fn compact(&mut self, max_tokens: usize, preserve_recent_count: usize) {
+        let opts = CompactionOptions {
+            max_tokens,
+            preserve_recent_count,
+            ..Default::default()
+        };
+        let (messages, removed) =
+            compact_messages_with_summary(&self.messages, &opts, &self.model, &self.config.model)
+                .await;
+        if removed > 0 {
+            tracing::info!(removed, remaining = messages.len(), "Messages compacted");
+            self.messages = messages;
+        }
+    }
+
+    /// The turn's system message: the cacheable prompt, then the date stamp
+    /// and, when flagged, the security reminder. Replaces the previous turn's.
+    fn set_system(&mut self, flags: &[&str]) {
+        let text = assemble_system_prompt(
+            std::slice::from_ref(&self.system_prompt),
+            &build_pre_hook_volatile_parts(Utc::now(), "", flags),
+        );
+        match self.messages.first_mut() {
+            Some(m) if m.role == Role::System => m.content = text,
+            _ => self.messages.insert(0, Message::system(text)),
+        }
+    }
+
+    fn drain_steering(&mut self) {
+        let guidance = self.steering.drain();
+        if !guidance.is_empty() {
+            tracing::debug!(count = guidance.len(), "Steering messages injected");
+            self.messages.extend(guidance);
+        }
+    }
+
+    async fn complete(&self) -> Result<Completion, ClassifiedError> {
+        let request = Request {
+            model: self.config.model.clone(),
+            messages: self.messages.clone(),
+            tools: self.tool_specs(),
+            ..Request::default()
+        };
+        self.model.complete(&request).await
+    }
+
+    /// Run every call of `completion`, appending the assistant turn and the
+    /// results; returns the error texts of the calls that failed.
+    async fn run_tools(&mut self, completion: Completion) -> (usize, Vec<String>) {
+        let calls = completion.tool_calls;
+        let mut assistant = Message::assistant(completion.content, calls.clone());
+        assistant.reasoning_content = completion.reasoning_content;
+        assistant.provider_raw = completion.provider_raw;
+        self.messages.push(assistant);
+        let mut errors = Vec::new();
+        for call in &calls {
+            let result = match self.tools.iter().find(|t| t.spec.name == call.name) {
+                Some(tool) => (tool.run)(call.arguments.clone()).await,
+                None => Err(format!("Tool not found: {}", call.name)),
+            };
+            let content = result.unwrap_or_else(|e| {
+                errors.push(e.clone());
+                e
+            });
+            self.messages.push(Message::tool_result(call, content));
+        }
+        (calls.len(), errors)
+    }
+
+    /// Tool-output truncation, then proactive and regular compaction.
+    async fn make_room(&mut self) {
+        let window = self.config.context_window;
+        if should_compact_tool_outputs(self.request_tokens(), window) {
+            let cut =
+                truncate_oldest_tool_outputs(&mut self.messages, self.config.tool_output_soft_cap);
+            if cut > 0 {
+                tracing::info!(cut, "Incremental tool-output compaction (soft cap)");
+            }
+        }
+        if self.request_tokens() > AUTO_COMPACT_TOKENS.min(fraction(window, AUTO_COMPACT_FILL))
+            && self.messages.len() > 10
+        {
+            self.compact(fraction(window, 0.6), 10).await;
+        }
+        self.compact(fraction(window, 0.8), 20).await;
+    }
+
+    /// The pre-flight budget check: refuse a call that would cross the cap.
+    fn check_budget(&self) -> Result<(), AgentError> {
+        let cap = self.config.max_token_budget;
+        let projected = self.billable + self.request_tokens() as u64;
+        if cap > 0 && projected >= cap {
+            return Err(AgentError::BudgetExceeded {
+                used: self.billable,
+                projected,
+                cap,
+            });
+        }
+        Ok(())
+    }
+
+    /// One model call with Node's recoveries: a dead endpoint fails at once,
+    /// a context overflow is compacted, a transient error is retried with
+    /// backoff. `None` means "go round the loop again".
+    async fn call_model(&mut self, retries: &mut u32) -> Result<Option<Completion>, AgentError> {
+        match self.complete().await {
+            Ok(c) => Ok(Some(c)),
+            Err(e) if is_fatal_connection(&e) => Err(e.into()),
+            Err(e) if is_context_overflow(&e) => {
+                tracing::warn!("Context window exceeded, compacting aggressively and retrying");
+                truncate_tool_outputs_for_overflow(&mut self.messages);
+                self.compact(fraction(self.config.context_window, 0.5), 6)
+                    .await;
+                Ok(None)
+            }
+            Err(e) if is_transient(&e) && *retries < MAX_TRANSIENT_RETRIES => {
+                *retries += 1;
+                tracing::warn!(error = %e, retries = *retries, "Transient LLM error, retrying after delay");
+                tokio::time::sleep(self.config.retry_backoff * 2u32.pow(*retries - 1)).await;
+                // A malformed assistant turn caused the parse error.
+                if self
+                    .messages
+                    .last()
+                    .is_some_and(|m| m.role == Role::Assistant)
+                {
+                    self.messages.pop();
+                }
+                Ok(None)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// One turn for `user_message`.
+    ///
+    /// # Errors
+    /// A model error that is neither a context overflow nor a transient
+    /// failure within its retries, or a call that would cross the token budget.
+    pub async fn run(&mut self, user_message: &str) -> Result<RunOutcome, AgentError> {
+        let guard = guard_input(user_message);
+        let flags = guard.flags.clone();
+        let outcome = |text: String, end, iterations, billable, replaced| RunOutcome {
+            text,
+            end,
+            iterations,
+            guard_flags: flags.clone(),
+            output_replaced: replaced,
+            billable_tokens: billable,
+        };
+        if guard.action == GuardAction::Block {
+            tracing::warn!(flags = ?guard.flags, "Input guard blocked message");
+            let text = block_response(guard.block_reason.unwrap_or_default());
+            self.messages.push(Message::user(user_message));
+            self.messages
+                .push(Message::assistant(text.clone(), Vec::new()));
+            return Ok(outcome(text, RunEnd::Blocked, 0, 0, None));
+        }
+        self.set_system(&guard.flags);
+        self.messages.push(Message::user(user_message));
+
+        let mut max_iterations = self.config.max_iterations;
+        let mut iteration = 0;
+        let mut retries = 0;
+        loop {
+            max_iterations += self.steering.take_grants();
+            if iteration >= max_iterations {
+                let text = self.finalize_gracefully().await;
+                return Ok(outcome(
+                    text,
+                    RunEnd::IterationLimit,
+                    iteration,
+                    self.billable,
+                    None,
+                ));
+            }
+            self.drain_steering();
+            iteration += 1;
+
+            self.make_room().await;
+            self.check_budget()?;
+
+            let Some(completion) = self.call_model(&mut retries).await? else {
+                continue;
+            };
+            retries = 0;
+            self.billable += if completion.usage.total_tokens > 0 {
+                billable_tokens(&completion.usage)
+            } else {
+                (self.request_tokens() + estimate_tokens(&completion.content)) as u64
+            };
+
+            // Replan before acting on a reply chosen without the new guidance.
+            if self.steering.pending() {
+                continue;
+            }
+            if !completion.tool_calls.is_empty() && !self.tools_disabled {
+                let (calls, errors) = self.run_tools(completion).await;
+                match self.failures.record(calls, &errors) {
+                    StreakVerdict::None => {}
+                    StreakVerdict::Nudge(text) => self.messages.push(Message::user(text)),
+                    StreakVerdict::Stop(text) => {
+                        self.tools_disabled = true;
+                        self.messages.push(Message::user(text));
+                    }
+                }
+                continue;
+            }
+            if self.steering.pending() {
+                continue;
+            }
+
+            let raw = if completion.content.is_empty() {
+                NO_RESPONSE
+            } else {
+                &completion.content
+            };
+            let guarded = guard_output(raw, &guard.flags);
+            let text = strip_swarm_scaffolding(&guarded.response);
+            self.messages
+                .push(Message::assistant(text.clone(), Vec::new()));
+            return Ok(outcome(
+                text,
+                RunEnd::Answered,
+                iteration,
+                self.billable,
+                guarded.replaced,
+            ));
+        }
+    }
+
+    /// Node's `finalizeGracefully('iteration_limit')`: tools off, one more
+    /// call for a plain-text account; never fails.
+    async fn finalize_gracefully(&mut self) -> String {
+        const REASON: &str = "iteration budget reached";
+        tracing::warn!("Graceful exit — running final no-tools summary turn");
+        self.tools_disabled = true;
+        self.messages.push(Message::user(format!(
+            "[SYSTEM] You have reached your {REASON}. Do NOT call any tools. In plain text, summarize what you accomplished and what remains unfinished, using the information already gathered. This is your final answer."
+        )));
+        match self.complete().await {
+            Ok(c) if !c.content.trim().is_empty() => return c.content.trim().to_owned(),
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(error = %e, "Graceful summary turn failed — falling back to deterministic recap");
+            }
+        }
+        // ponytail: Node unwraps untrusted envelopes in this recap; envelopes
+        // arrive with the tool executor item.
+        match self
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::Tool && !m.content.is_empty())
+        {
+            Some(tool) => format!(
+                "I reached my {REASON} before fully finishing. Here is where things stand based on the work so far:\n\n{}",
+                tool.content
+            ),
+            None => format!(
+                "I reached my {REASON} before fully finishing the task. Some steps may remain incomplete — let me know if you'd like me to continue."
+            ),
+        }
+    }
+}

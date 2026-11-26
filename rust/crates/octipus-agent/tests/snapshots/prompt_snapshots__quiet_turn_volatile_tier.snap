@@ -1,0 +1,7 @@
+---
+source: crates/octipus-agent/tests/prompt_snapshots.rs
+expression: "build_pre_hook_volatile_parts(now, \"\", &[]).concat()"
+---
+
+
+CURRENT DATE & TIME: Fri, 02 Jan 2026 03:04:05 GMT (ISO 2026-01-02T03:04:05.000Z). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events "yesterday"/"today"/"tomorrow" are relative to this timestamp.
