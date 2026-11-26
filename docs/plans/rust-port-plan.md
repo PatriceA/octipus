@@ -4239,3 +4239,88 @@ Checks: `cargo fmt --check` 0; `cargo clippy --all-targets --all-features --
 -D warnings` 0; `cargo test --workspace` 0 (449 passed, 5 ignored);
 `cargo deny check` 0; `CONFORMANCE_TARGET=rust npm run compare` twice, 0 / 0,
 "No differences from the baseline". Conformance sources unchanged.
+
+## Item #39 handoff: 2-g8 vault/secrets native — 2026-11-26
+
+### Completed scope
+
+- Scenario `vault-native` (conformance/src/vault-scenario.ts, 130 tests,
+  0 failing against Node) covers all 8 operations of the `vault` tag:
+  route schemas (422), anonymous 401, admin-only system writes and the
+  reserved name (403), create (value required, login fields refused, a
+  Login namesake 409, the update-in-place path through `getByName` incl. a
+  legacy key version re-sealed, an expired namesake stored beside, an
+  undecryptable namesake 500), system / user / workspace owners and scopes,
+  list per principal and workspace, update / rotate / delete with their
+  not-found answers and cross-user refusals, and what Node keeps (Logins,
+  API connections, certificate inspection, telephony names, `expiresAt`,
+  ids Postgres refuses, a list carrying an API connection). A natively
+  rotated and a natively re-created system secret are read back through
+  Node (`GET /settings/litellm.apiKey`, masked only when Node decrypts it).
+  The first Node compare pair differed in the admin list's `accessCount` of
+  system rows (reads by earlier concurrent scenarios, the same race as
+  `racyPaths.vault`); the scenario now resets the system rows' counters
+  first, re-recorded. Baseline change additive (index.json,
+  39-vault-native.json; 00–38 unchanged).
+- Consistency-audit verdict honoured (rust-port-consistency.md §4, vault):
+  create, update, rotate and delete of the ten `TELEPHONY_SECRET_NAMES` go
+  to Node — by body name before the pipeline, by credential id after
+  authentication (`vault::node_scope`, authenticated callers only, so no
+  anonymous database load). Delete is forwarded too although Node resets
+  nothing on delete (the verdict names it). Login-token sessions need
+  nothing.
+- Native in octipus-api (`routes/vault.rs`): list, create, update, rotate,
+  delete as SQL over `vault` and `audit_log` (credential_created /
+  _accessed / _updated / _deleted rows as Node writes them; advisory lock
+  and duplicate check of `store`). Values sealed with
+  `octipus_security::vault::VaultKeys` (new `seal_for_row`: rotate and the
+  legacy re-seal keep the value untrimmed, as Node). Keys derived once per
+  process from `MASTER_KEY` (`Native::vault_keys`, PBKDF2 off the runtime
+  threads).
+- Tests: 3 unit tests (hand-over shapes, ids/bodies, schema members), 1
+  security unit assertion (trim vs seal), Postgres integration test
+  `vault_writes_are_native_and_node_keeps_logins_connections_and_telephony`
+  (ciphertext decrypted with Node's scheme after create / legacy re-seal /
+  rotate / update, audit rows, reserved 403, hand-overs proxied, list beside
+  an API connection or an operator connection file proxied, double delete).
+  `router_serves_every_registered_route_natively_with_a_database` fills the
+  vault `{id}` with a UUID (a non-UUID id is Node's).
+
+### Verification
+
+| Command (cwd) | Exit | Evidence |
+|---|---:|---|
+| `npm run baseline` (conformance) | 0 | only index.json and 39-vault-native.json changed; failing list = the pre-existing set (health, tools, experts, skills, messaging, channels, gateway, expert-routing-flow, expert-registry-parity) |
+| `npm run compare` (conformance, twice, before the Rust change) | 0, 0 | "No differences from the baseline" |
+| `CONFORMANCE_TARGET=rust npm run compare` (twice, vault native) | 0, 0 | "No differences from the baseline"; front counters native 200 397→440, 400 15→28 vs item 38 |
+| `npm run coverage` | 0 | native groups incl. vault (8/8); HTTP 212/796, WS 4/26 and 6/24, MCP 88/88 |
+| `npm test` / `npm run lint` / `npm run typecheck` (conformance) | 0 / 0 / 0 | 205 + 14 passed, 0 failed |
+| `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` (rust) | 0 / 0 | clean |
+| `cargo test` (rust) | 0 | 453 passed, 0 failed, 5 ignored |
+| `cargo deny check` (rust) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+
+No test container left (`docker ps -a --filter label=octipus-conformance=1`
+and `label=octipus-rust-test=1` empty); no arena container touched; no
+push, no GitHub action. Local, git-ignored logs: `conformance/runs/a39-*.log`.
+
+### Proxy table delta
+
+| Route | Before | After |
+|---|---|---|
+| GET /api/vault (no repeated key, workspaceId empty or a UUID, no API connection on the caller's or, for an admin, system rows, no operator connection file) | proxied | native |
+| POST /api/vault (not a Login, not a telephony name, no non-empty expiresAt, workspace scope only with a UUID workspaceId) | proxied | native |
+| PATCH /api/vault/{id} (UUID id, no non-empty expiresAt, not a telephony row) | proxied | native |
+| DELETE /api/vault/{id}, POST /api/vault/{id}/rotate (UUID id, not a telephony row) | proxied | native |
+| PUT /api/vault/{id}/login, PUT /api/vault/{id}/api-connection, POST /api/vault/{id}/api-certificate; the shapes above | proxied | proxied (unchanged) |
+
+### Deviations (open)
+
+- None in answers. Recorded assumptions: the list, the create collision
+  check and the "existing entry" lookup carry no ORDER BY in Node either,
+  so both backends answer in physical row order (same as earlier groups).
+- The API-connection hand-over is broader than Node's rule: any active row
+  whose metadata has an `apiConnection` key (valid or not) sends the list
+  to Node, so Rust never has to port `apiConnectionSchema` for the list.
+- `MASTER_KEY` is read once per Rust process, as Node's `initializeVault`.
+- Impersonated requests stay with Node (pipeline `Derived::Impersonating`),
+  as for every native group. Telephony writes move with 4d.
