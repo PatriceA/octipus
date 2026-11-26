@@ -356,13 +356,21 @@ where
     let wall_cap = child.lock().wall_cap;
     let mut provider_retry_used = false;
 
+    let cascaded = || {
+        Err(ChildError::Cascaded {
+            agent_id: child.id.clone(),
+            reason: Some(child.cancel_reason()),
+        })
+    };
     let outcome = loop {
+        // Check before `run` builds the worker: a stopped parent must not
+        // start one (select! would construct it before picking a branch).
+        if child.is_cancelled() {
+            break cascaded();
+        }
         let attempt = tokio::select! {
             biased;
-            () = child.cancelled() => Err(ChildError::Cascaded {
-                agent_id: child.id.clone(),
-                reason: Some(child.cancel_reason()),
-            }),
+            () = child.cancelled() => cascaded(),
             r = tokio::time::timeout(wall_cap, run(Arc::clone(child))) => r.unwrap_or_else(|_| {
                 let elapsed_ms = millis(started.elapsed());
                 // The timeout aborts the child's own subtree too.

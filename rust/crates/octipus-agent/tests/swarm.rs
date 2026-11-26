@@ -530,3 +530,20 @@ async fn gates_refuse_before_any_reservation() {
         )
     );
 }
+
+#[tokio::test]
+async fn stopped_parent_never_builds_the_worker() {
+    let d = defaults(2_000_000, 100_000, 3, Duration::from_mins(1));
+    let root = SwarmNode::root("root", "general", &d);
+    root.cancel("user stop");
+    let calls = Arc::new(AtomicU32::new(0));
+    let c2 = Arc::clone(&calls);
+    let r = spawn_child(&root, req("late", "research"), &d, move |_| {
+        c2.fetch_add(1, Ordering::SeqCst);
+        async { Ok("ran".to_owned()) }
+    })
+    .await;
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "worker factory invoked");
+    assert_eq!((r.status, r.output), (ChildStatus::Cancelled, None));
+    assert_eq!(root.budget().fan_out_used, 0);
+}

@@ -165,6 +165,36 @@
     "message": "timeout"
   },
   {
+    "status": "tool_error",
+    "cancellation": false,
+    "message": "worker ſtopped"
+  },
+  {
+    "status": "budget",
+    "cancellation": false,
+    "message": "Keep the token limit"
+  },
+  {
+    "status": "tool_error",
+    "cancellation": false,
+    "message": "upstream ٥٠٣"
+  },
+  {
+    "status": "tool_error",
+    "cancellation": false,
+    "message": "budget\rexceeded"
+  },
+  {
+    "status": "tool_error",
+    "cancellation": false,
+    "message": "budget exceeded"
+  },
+  {
+    "status": "provider_error",
+    "cancellation": false,
+    "message": "ratelimit"
+  },
+  {
     "parentCap": 2000000.0,
     "tokens": 800000.0,
     "wallMs": 3600000.0,

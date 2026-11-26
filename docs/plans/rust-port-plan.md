@@ -5072,3 +5072,24 @@ four pending items before gateway cutover: spawn policies/limits/scopes
 defaults/pause accounting `c98c595d`, pipeline manager effects `42bdb916`.
 These must complete before claiming full swarm/pipeline runtime parity;
 item #43's bounded budget/cancel/error/concurrency acceptance is verified.
+
+## Item #43 review fixes — 2026-11-26
+
+Two review findings on `4da3ff6b` fixed, each with a regression that fails on
+the old code:
+
+- `spawn_child` invoked the worker factory for an already-stopped parent:
+  `tokio::select!` builds every branch future before choosing the biased
+  cancellation branch. The attempt loop now checks `is_cancelled()` before
+  `run`, so a stopped parent (or a cancellation before the provider retry)
+  returns `cancelled` without building a worker. Regression:
+  `tests/swarm.rs::stopped_parent_never_builds_the_worker`.
+- The classification regexes used Rust's Unicode defaults, unlike Node's
+  `/…/i` literals (no `u` flag): Unicode case folding (`ſ`→`s`, Kelvin
+  sign→`k`), Unicode `\d`, and `.` matching `\r`/U+2028/U+2029. `js_re` in
+  `swarm/errors.rs` now compiles them as `(?i-u:…)` with `.` mapped to the JS
+  line-terminator-excluding class. Six vectors were added to the parity ops
+  and the fixture re-recorded from Node (76 vectors, Rust equal to Node).
+
+No open deviation added; the abort/subtree lifecycle follow-up stays with
+`c98c595d`. Library checks only, not gateway parity.

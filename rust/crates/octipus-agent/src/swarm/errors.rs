@@ -145,20 +145,27 @@ impl ChildError {
     }
 }
 
-fn re(pattern: &str) -> Regex {
-    // ponytail: literals below are fixed and tested; a typo fails every test.
+/// A JavaScript `/source/i` literal (no `u` flag) as a Rust regex. JS case
+/// folding never maps a non-ASCII letter onto an ASCII one (no `ſ`→`s`,
+/// `K`→`k`), `\d` is ASCII only and `.` stops at every JS line terminator;
+/// Rust's Unicode defaults differ on all three, hence `(?i-u:…)` and the
+/// explicit `.` class.
+fn js_re(source: &str) -> Regex {
+    // ponytail: assumes no escaped `.` or character class in `source`; true
+    // for the literals below, which are fixed and tested.
+    let body = source.replace('.', r"(?u:[^\n\r\x{2028}\x{2029}])");
     #[allow(clippy::expect_used)]
-    Regex::new(pattern).expect("static swarm regex")
+    Regex::new(&format!("(?i-u:{body})")).expect("static swarm regex")
 }
 
-static CANCEL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)abort|cancel|stopped"));
-static DENIED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)permission denied"));
+static CANCEL: LazyLock<Regex> = LazyLock::new(|| js_re("abort|cancel|stopped"));
+static DENIED: LazyLock<Regex> = LazyLock::new(|| js_re("permission denied"));
 static BUDGET: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)budget.*exceed|token.*limit|token.*budget.*exceed"));
+    LazyLock::new(|| js_re("budget.*exceed|token.*limit|token.*budget.*exceed"));
 static TIMEOUT: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)child.*(timeout|timed.?out)|subagent.*timeout|agent.*timeout"));
+    LazyLock::new(|| js_re("child.*(timeout|timed.?out)|subagent.*timeout|agent.*timeout"));
 static PROVIDER: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)rate.?limit|overload|provider|ECONN|5\d\d"));
+    LazyLock::new(|| js_re(r"rate.?limit|overload|provider|ECONN|5\d\d"));
 
 /// `isCancellationError`: an intentional termination, logged at info.
 #[must_use]

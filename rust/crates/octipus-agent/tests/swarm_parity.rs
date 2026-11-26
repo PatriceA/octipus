@@ -68,6 +68,13 @@ fn ops() -> Vec<Value> {
         json!({"kind": "other", "message": "something broke"}),
         json!({"kind": "other", "message": ""}),
         json!({"kind": "other", "message": "timeout"}),
+        // JS `/i` without `u`: no Unicode case folding, ASCII `\d`, `.` stops at \r.
+        json!({"kind": "other", "message": "worker \u{17f}topped"}),
+        json!({"kind": "other", "message": "\u{212a}eep the token limit"}),
+        json!({"kind": "other", "message": "upstream \u{665}\u{660}\u{663}"}),
+        json!({"kind": "other", "message": "budget\rexceeded"}),
+        json!({"kind": "other", "message": "budget\u{2028}exceeded"}),
+        json!({"kind": "other", "message": "rate\u{85}limit"}),
     ]
     .iter()
     .map(classify)
