@@ -68,11 +68,20 @@ export function httpOperations(openapi: Json): string[] {
     .flatMap(([template, item]) => Object.keys(item).filter((m) => HTTP_METHODS.test(m)).map((m) => `${m.toUpperCase()} ${template}`));
 }
 
+/** `decodeURI`, or the raw path when a recorded request carried a malformed escape (sent on purpose to probe it). */
+function safeDecode(path: string): string {
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
+}
+
 export function uncoveredHttp(openapi: Json, obs: Observed): string[] {
   return httpOperations(openapi).filter((op) => {
     const [method, template] = op.split(' ');
     const re = templateRe(template);
-    return !(obs.covers.has(op) || obs.http.some((h) => h.method === method && re.test(decodeURI(h.path))));
+    return !(obs.covers.has(op) || obs.http.some((h) => h.method === method && re.test(safeDecode(h.path))));
   });
 }
 

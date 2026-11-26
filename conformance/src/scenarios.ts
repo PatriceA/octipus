@@ -103,4 +103,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: the full skills group incl. org visibility, topic assignments and non-admin refusals
   // (src/skills-scenario.ts). After tasks-native; last, so no earlier recording changes.
   { name: 'skills-native', load: async () => [(await import('./skills-scenario.ts')).testSkillsNative] },
+  // Conformance-owned: the full knowledge group incl. the knowledge scopes, the capability gate and the non-admin's
+  // isolation (src/knowledge-scenario.ts). After skills-native; last, so no earlier recording changes.
+  { name: 'knowledge-native', load: async () => [(await import('./knowledge-scenario.ts')).testKnowledgeNative] },
 ];

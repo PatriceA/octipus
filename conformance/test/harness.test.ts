@@ -76,6 +76,11 @@ describe('coverage', () => {
     assert.deepEqual(uncoveredHttp(openapi, obs), ['DELETE /sessions/{id}/messages']);
   });
 
+  it('matches a recorded path with a malformed escape raw instead of throwing', () => {
+    const obs = { http: [{ method: 'DELETE', path: '/api/sessions/abc%3/messages' }], wsOut: new Set<string>(), wsIn: new Set<string>(), covers: new Set<string>() };
+    assert.ok(!uncoveredHttp(openapi, obs).includes('DELETE /sessions/{id}/messages'));
+  });
+
   it('reads WS types by direction and MCP tool names from every document shape', () => {
     assert.deepEqual(wsCatalogue(ws), { clientToServer: ['auth', 'chat.send'], serverToClient: ['auth_ok', 'chat.delivery'] });
     assert.deepEqual(mcpToolNames([{ name: 'a' }]), ['a']);

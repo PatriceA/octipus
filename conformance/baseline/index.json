@@ -216,6 +216,12 @@
    "tests": 128,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "knowledge-native",
+   "tests": 92,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }
