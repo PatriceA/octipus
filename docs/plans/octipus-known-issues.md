@@ -174,3 +174,20 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
   - Text from outside the process (tool output, model output, shell and file reads, channel messages) is made storable once, in the persistence layer that all writers share: NUL is replaced with U+FFFD in `text` columns and before JSON serialisation for `json`/`jsonb` columns. No call site needs to remember it.
   - A failure to persist a tool result is reported to the agent as a tool error and does not end the worker; recording a failure never reuses the payload that caused it.
 - **Test:** a tool that returns `"a\0b"` and a model message containing `\u0000`: the turn completes, `messages.content` holds `"a\u{FFFD}b"`, and `audit_log`/`agent_events` rows are written. A forced insert failure on the tool message yields a tool error to the agent and the worker continues.
+
+## 19. The pipeline token budget does not match what the user is spending
+
+- **Symptom:** on 2026-11-26 the user saw over 700M tokens across all agents while pipeline `1b1a42d5` reported 25.9M of a 50M pool, and could not tell what the budget limits. The budget messages ("Token pool warning", "Continue with the next item? … may exceed the pool") give a spent/pool figure without saying what it includes. The user is asked to approve budget raises without knowing what they cover.
+- **Evidence:** pipeline `1b1a42d5-dace-408b-b68e-6e042fa313b8` status on 2026-11-26 (25.9M spent of a 50M pool, about 55.4M projected for 65 items), compared with the user's report of more than 700M tokens across all agents.
+- **Root cause:**
+  - `src/core/agent/pipeline-budget.ts`: the pool counts only `pipeline_nodes.tokensUsed`, which is the stage workers' spend.
+  - `src/core/agent/pipeline-manager.ts:3493` feeds it `getBillableTokens()` (`src/core/cli-agent-worker.ts:627`): new input, cache writes and output. Cache reads are excluded, and in long CLI stages they make up most of the token volume.
+  - The pool leaves out the coordinating root session (resumes, monitor wake-ups, stages the root agent did itself), earlier pipelines for the same goal, and other sessions.
+  - The projection is the average per completed item times the remaining items, which the UI does not say.
+  - With pool 0 the guards are off (`pool > 0 &&`), and this is not stated anywhere the user sees.
+  - The UI never shows the budget as a cost.
+- **Required in Rust:**
+  - Every budget figure shown to the user names its scope and its token classes. Pipeline status reports, per run and per item: input, cache write, cache read and output tokens, the billable total and the estimated cost in money (per-model prices from the model registry). It also reports the related coordinator-session spend.
+  - Every budget prompt states what the pool counts and what it excludes, the projection basis, and the effect of approving.
+  - It is clear whether the pool is a guard against runaway runs or a cost cap. It can be configured in either unit (billable tokens or money), and "no limit" is an explicit option, not an undocumented 0.
+- **Test:** a pipeline run with a fake model that reports fixed usage per call (input, cache write, cache read, output) across two items plus coordinator turns: the status reports each class per item and per run with the right sums and cost. The budget prompt text contains the scope, the excluded classes and the projection basis. Pool `none` never pauses the run.
