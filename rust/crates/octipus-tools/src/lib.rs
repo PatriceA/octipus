@@ -15,6 +15,7 @@ pub mod middleware;
 pub mod paths;
 pub mod permissions;
 pub mod recovery;
+pub mod shell;
 pub mod spill;
 pub mod workspace_fs;
 

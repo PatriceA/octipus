@@ -6,7 +6,8 @@ use serde_json::Value;
 /// `c` is whitespace or a line terminator for JavaScript's `trim()`
 /// (`WhiteSpace` + `LineTerminator`): unlike `char::is_whitespace` it
 /// includes U+FEFF and excludes U+0085.
-const fn js_space(c: char) -> bool {
+#[must_use]
+pub const fn js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'

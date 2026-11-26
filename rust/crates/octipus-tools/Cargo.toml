@@ -18,6 +18,12 @@ libc = "0.2"
 octipus-agent = { path = "../octipus-agent" }
 octipus-db.workspace = true
 octipus-models.workspace = true
+# Inline `node -e` source is parsed to prove a temporary-directory cleanup is
+# the probe's own (Node uses acorn). Pinned: 0.153+ needs rustc 1.98.
+oxc_allocator = "=0.152.0"
+oxc_ast = { version = "=0.152.0", features = ["serialize"] }
+oxc_parser = "=0.152.0"
+oxc_span = "=0.152.0"
 regress = { version = "0.12.0", features = ["utf16"] }
 # Results are serialised as JSON.stringify did: in key order.
 serde_json = { workspace = true, features = ["preserve_order"] }

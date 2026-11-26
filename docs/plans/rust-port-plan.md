@@ -6071,3 +6071,91 @@ search tool (`filesystem.rs` still uses `fancy_regex`) and the vault
 tie-order flake. Six orphaned `octipus-rust-db-test-1131902-*` containers
 (owner process gone, about four hours old) were removed; no arena container
 was touched.
+
+## Item #52 handoff: 3e-3 shell tool group policy layer — 2026-11-26
+
+### Completed scope
+
+`octipus-tools::shell` ports the shell tool's decision layer (no process is
+spawned by Rust yet):
+
+- `positions.rs`: `shellCommandSegments` (quote-aware segments, `$(…)`,
+  backticks, subshells, redirects, here-documents and here-strings with the
+  `executableHeredoc` judge; malformed input is `None`).
+- `policy.rs`: `tokenizeSafe`, `commandPolicyViolation` (process words in
+  command position, substring entries, squeezed forms, injection patterns),
+  `matchElevatedCommand`, `matchDestructiveCommand` (inline interpreter
+  source, wrappers, `find -exec`, git/rsync/dd/Windows forms) and
+  `resolvePermissionAction` as `permission_action`. Regular expressions run
+  in `regress` (ECMAScript); `\s` is JavaScript whitespace
+  (`octipus_models::js::js_space`, now public).
+- `owned_temp.rs`: `withoutOwnedTempCleanup`. Node parses with acorn; Rust
+  parses with oxc 0.152 (pinned: 0.153+ needs rustc 1.98) and walks oxc's
+  ESTree JSON, so the proof is a line-by-line port over the same node
+  shapes. Offsets are UTF-8 bytes of the same string Node slices in UTF-16.
+- `exit_code.rs`: `interpretExit`.
+- `mod.rs`: `effectiveShellTimeout` (30 s default, 30 min pipeline floor),
+  `resolveAllowNetwork`, `withHostServices` with `browserRuntimePaths` /
+  `browserRuntimeMounts`, `validateCommand` (account authority skips the
+  content policy), and the pre-spawn part of `LocalShellOperations.exec` /
+  `spawnBackground` (`cd <dir> &&` → cwd, trailing `2>&1` dropped,
+  metacharacter refusal with Node's text) as `prepare_command` /
+  `prepare_background`.
+
+### Verification
+
+Logs (git-ignored): `conformance/runs/i52/`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 628 passed, 0 failed, 9 ignored (618 before: +10) |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok (oxc crates MIT) |
+| `RECORD_SHELL_FIXTURE=1 cargo test -p octipus-tools --test shell_parity rust_matches_node` | `rust/` | 0 | corpus recorded from Node's shell suites, 979 ops equal |
+| `cargo test -p octipus-tools --test shell_parity` | `rust/` | 0 | 2 passed: live Node peer, recorded fixture |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | MCP 88/88; native groups unchanged |
+
+- Corpus: `tests/shell-corpus.vitest.config.ts` runs `src/tools/shell/*.test.ts`
+  with `tests/shell-corpus-setup.ts`, which wraps the policy, segmenter,
+  owned-temp and exit-code exports and logs every input. 420 distinct
+  commands, 15 inline sources and 34 exit cases came from Node's suites;
+  `fixed_ops` adds the timeout-floor and sandbox-network cases, five
+  host-services cases (compared live only, they read the host's browser
+  cache) and a matrix of every elevated, blocked and destructive name in 11
+  positions (Node's suites never exercise `killall`, for example).
+- Per command, Node (`tests/shell-peer.ts`) and Rust answer: tokens,
+  segments, violation, elevated, destructive, permission action, and the
+  `exec`/`spawnBackground` refusal (Node is called with
+  `allowedCwdRoots: []`, so every command that passes the metacharacter
+  check stops at the cwd refusal; nothing is spawned).
+- `fixtures/shell.jsonl` (979 lines, one `{ op, answer }` each) keeps the
+  check without Node. Mutation check: dropping `killall` from the elevated
+  list, or inverting the PowerShell encoded-command test, fails the fixture
+  test.
+- Node's own run of the shell suites has two failures on this host before
+  and after this change (`git-identity.test.ts` sandboxed gate,
+  `workspace-mounts.test.ts` unmounted parent); both need bubblewrap
+  behaviour this host does not give. They are unrelated to the port and the
+  recorder ignores the exit status.
+
+No container was created by this stage. No push, no GitHub action.
+
+### Proxy table
+
+Unchanged: every `/api/tools/shell/…` call stays with Node. The shell group
+is not registered as a native `ToolGroup` until spawning is ported (plan item
+`a53b156f`, 3e-3b).
+
+### Deviations (open)
+
+- Not ported here (3e-3b): spawning, child-environment scrubbing,
+  bubblewrap wrap, egress proxy, SSH agent, space tool homes, managed temp
+  directories, `approvedCwd`/`assertCwd`, `profileCommand`, the `which`
+  and `env` handlers and result shaping.
+- Owned-temp proof: oxc and acorn may disagree on rare early errors (acorn
+  rejects some redeclarations oxc's parser accepts); every such case the
+  proof itself reads (a second `const` of the same name) is refused by the
+  proof, so Rust keeps the guard where Node does.
+- `prepare_*` truncate the refused command at 200 UTF-16 units; a cut
+  through a surrogate pair drops the half Node keeps.
