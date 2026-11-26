@@ -135,12 +135,13 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?;
     let cron_owner = CronOwner::parse(env.get("OCTIPUS_CRON_OWNER").map(String::as_str))
         .map_err(anyhow::Error::msg)?;
-    let mut cron = None;
+    let mut cron_pool = None;
     // Native route groups need the database; without one, everything is proxied.
     if let Some(url) = &config.database.url {
         let pool = octipus_db::connect(url, &config.database).await?;
         if cron_owner == CronOwner::Rust {
-            cron = Some(start_cron(pool.clone()).await?);
+            check_cron(&pool).await?;
+            cron_pool = Some(pool.clone());
         }
         state = state.with_native(octipus_api::pipeline::Native::new(pool, env));
     } else {
@@ -162,6 +163,8 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
         web_dist = ?web_dist,
         "octipus front listening"
     );
+    // Only after the bind succeeded: a failed start must not consume due slots.
+    let cron = cron_pool.map(start_cron);
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -176,11 +179,11 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Take the cron topic (`OCTIPUS_CRON_OWNER=rust`, plan item 3d-2). Refuses
-/// while an enabled schedule hook needs an action Rust cannot run yet: with
-/// Node's workers off, nobody would run it.
-async fn start_cron(pool: sqlx::PgPool) -> anyhow::Result<tokio::task::JoinHandle<()>> {
-    let blocked = octipus_api::cron::non_native_hooks(&pool).await?;
+/// Preflight for the cron topic (`OCTIPUS_CRON_OWNER=rust`, plan item 3d-2),
+/// run before binding. Refuses while an enabled schedule hook needs an action
+/// Rust cannot run yet: with Node's workers off, nobody would run it.
+async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+    let blocked = octipus_api::cron::non_native_hooks(pool).await?;
     if !blocked.is_empty() {
         let list: Vec<String> = blocked
             .iter()
@@ -193,13 +196,18 @@ async fn start_cron(pool: sqlx::PgPool) -> anyhow::Result<tokio::task::JoinHandl
             list.join(", ")
         );
     }
+    Ok(())
+}
+
+/// Take the cron topic; call only once the listener is bound.
+fn start_cron(pool: sqlx::PgPool) -> tokio::task::JoinHandle<()> {
     tracing::warn!(
         "OCTIPUS_CRON_OWNER=rust: this process runs the schedule hooks; the Node backend must run with OCTIPUS_BACKGROUND_WORKERS=off"
     );
-    Ok(tokio::spawn(octipus_api::cron::run_loop(
+    tokio::spawn(octipus_api::cron::run_loop(
         pool,
         std::time::Duration::from_mins(1),
-    )))
+    ))
 }
 
 /// `WEB_DIST_DIR` must be a directory when set; unset means `web/dist` if it
