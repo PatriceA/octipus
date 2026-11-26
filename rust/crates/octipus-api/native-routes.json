@@ -1,5 +1,6 @@
 {
   "groups": [
+    "admin:/api/admin/audit",
     "knowledge",
     "notes",
     "notifications",
@@ -284,6 +285,11 @@
       "method": "GET",
       "path": "/api/knowledge/{id}",
       "group": "knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit",
+      "group": "admin:/api/admin/audit"
     }
   ]
 }

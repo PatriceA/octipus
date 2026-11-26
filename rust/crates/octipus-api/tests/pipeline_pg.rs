@@ -3045,3 +3045,76 @@ async fn assert_skills_topic_write_isolation(
         )
     );
 }
+
+#[tokio::test]
+async fn audit_log_read_is_native_for_admins_and_hands_node_its_error_answers() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO audit_log (user_id, action, details, ip_address, created_at) VALUES
+           ('{ALICE}', 'login', '{{\"n\": 2.0}}', '10.0.0.1', '2099-01-01T00:00:01Z'),
+           ('{ALICE}', 'logout', NULL, '10.1.0.0/16', '2099-01-01T00:00:02Z'),
+           ('{BOB}', 'login', '{{}}', '2001:db8::1', '2099-01-01T00:00:03Z');"
+    ))
+    .await;
+    w.session("au-admin", ADMIN, 3_600_000, 0).await;
+    w.session("au-alice", ALICE, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer au-admin")];
+    // Native answers carry no route-kind tag; a delegated one is `Proxied`.
+    assert_eq!(
+        w.call("GET", "/api/admin/audit", &[]).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, body, kind, _) = w
+        .call(
+            "GET",
+            "/api/admin/audit",
+            &[("authorization", "Bearer au-alice")],
+        )
+        .await;
+    assert_eq!(
+        (status, kind, body),
+        (
+            StatusCode::FORBIDDEN,
+            None,
+            json!({"error": "Admin access required"})
+        )
+    );
+    let entries = |query: &str| {
+        let w = &w;
+        let uri = format!("/api/admin/audit{query}");
+        async move {
+            let (status, body, kind, _) = w.call("GET", &uri, &admin).await;
+            assert_eq!((status, kind), (StatusCode::OK, None), "{uri}");
+            body["entries"].as_array().unwrap().clone()
+        }
+    };
+    let alice = entries(&format!("?userId={ALICE}&action=login")).await;
+    assert_eq!(alice.len(), 2, "userId wins over action");
+    assert_eq!(alice[0]["action"], "logout");
+    assert_eq!(alice[0]["ipAddress"], "10.1.0.0/16");
+    assert_eq!(alice[0]["details"], Value::Null);
+    assert_eq!(alice[1]["ipAddress"], "10.0.0.1");
+    assert_eq!(alice[1]["details"].to_string(), r#"{"n":2}"#);
+    assert_eq!(alice[1]["createdAt"], "2099-01-01T00:00:01.000Z");
+    assert_eq!(entries("?action=login").await.len(), 2);
+    assert_eq!(entries("?limit=1").await[0]["ipAddress"], "2001:db8::1");
+    assert_eq!(entries("?limit=0&action=").await.len(), 3);
+    for query in [
+        "?limit=-1",
+        "?action=bogus",
+        "?userId=%00",
+        "?limit=1&limit=2",
+        "?limit=%zz",
+    ] {
+        let (status, _, kind, _) = w
+            .call("GET", &format!("/api/admin/audit{query}"), &admin)
+            .await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{query}"
+        );
+    }
+}

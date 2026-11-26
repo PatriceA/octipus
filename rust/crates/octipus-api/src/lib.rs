@@ -194,7 +194,8 @@ pub struct NativeRoute {
     pub method: &'static str,
     /// Axum path syntax, which equals the `contract/openapi.json` template (`/api/x/{id}`).
     pub path: &'static str,
-    /// Route group = `contract/openapi.json` tag of the operation; `None` for front-only
+    /// Route group = `contract/openapi.json` tag of the operation (or a
+    /// `<tag>:<path>` sub-group of it); `None` for front-only
     /// endpoints outside `contract/openapi.json` (`/health`, `/metrics`).
     pub group: Option<&'static str>,
 }
@@ -218,6 +219,8 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let recurring = Some("recurring-tasks");
     let skills = Some("skills");
     let knowledge = Some("knowledge");
+    // One operation of the 41-operation `admin` tag (coverage sub-group).
+    let audit = Some("admin:/api/admin/audit");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -426,6 +429,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/knowledge/{id}", knowledge),
             get(routes::knowledge::read),
+        ),
+        (
+            route("GET", "/api/admin/audit", audit),
+            get(routes::audit::list),
         ),
     ]
 }
