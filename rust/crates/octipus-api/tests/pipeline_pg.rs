@@ -317,6 +317,330 @@ const SPACE: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const N_A1: &str = "a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1";
 const N_B1: &str = "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1";
 
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // isolated database, ordered read-only assertions
+async fn knowledge_read_isolation_audit_and_boundaries() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("kb-alice", ALICE, 3_600_000, 0).await;
+    w.session("kb-admin", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer kb-alice")];
+    let admin = [("authorization", "Bearer kb-admin")];
+    w.exec(&format!(
+        r#"INSERT INTO embeddings (source_id, content, model, embedding, purpose, content_sha256, embedding_version,
+                                 user_id, workspace_id, metadata, created_at)
+         SELECT v.source, v.source, 'qa', '[1,0,0]', 'document', md5(v.source), 'qa-v1',
+                v.owner::uuid, v.ws::uuid, v.meta::jsonb, '2026-01-01'::timestamptz + v.ord * interval '1 second'
+         FROM (VALUES
+           ('own', '{ALICE}', NULL, 'null', 1),
+           ('default', '{ALICE}', '{WS_A}', '{{}}', 2),
+           ('side', '{ALICE}', '{WS_A2}', '{{}}', 3),
+           ('space', '{ALICE}', '{SPACE}', '{{}}', 4),
+           ('other', '{BOB}', NULL, '{{}}', 5),
+           ('install', NULL, NULL, '{{}}', 6),
+           ('docs', NULL, NULL, '{{"source":"octipus-docs"}}', 7)
+         ) v(source, owner, ws, meta, ord);
+         INSERT INTO cleanup_audit_log (user_id, triggered_by, created_at) VALUES
+           ('{ALICE}', 'alice', '2026-01-01'), ('{BOB}', 'bob', '2026-01-02'),
+           (NULL, 'install', '2026-01-03');"#
+    )).await;
+    let snapshot = w
+        .scalar("SELECT json_agg(e ORDER BY source_id)::text FROM embeddings e")
+        .await;
+    let (status, body, kind, _) = w.call("GET", "/api/knowledge", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["total"], 3);
+    assert_eq!(
+        body["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["sourceId"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["docs", "default", "own"]
+    );
+    assert_eq!(body["entries"][2]["metadata"], json!({}));
+    let own = body["entries"][2]["id"].as_str().unwrap();
+    let (status, entry, _, _) = w
+        .call("GET", &format!("/api/knowledge/{own}"), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(entry["content"], "own");
+    assert_eq!(entry["similarity"], 1);
+    assert_eq!(entry["metadata"], json!({}));
+    let side_headers = [
+        ("authorization", "Bearer kb-alice"),
+        ("x-octipus-workspace", WS_A2),
+    ];
+    let (status, side, _, _) = w.call("GET", "/api/knowledge", &side_headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        side["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["sourceId"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["docs", "side", "own"]
+    );
+    for source in ["side", "space", "other", "install"] {
+        let id = w
+            .scalar(&format!(
+                "SELECT id::text FROM embeddings WHERE source_id = '{source}'"
+            ))
+            .await
+            .unwrap();
+        let (status, body, _, _) = w.call("GET", &format!("/api/knowledge/{id}"), &alice).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{source}");
+        assert_eq!(body, json!({"error":"Knowledge entry not found"}));
+    }
+    for (query, total, len) in [
+        ("limit=0", 3, 0),
+        ("limit=1&offset=1", 3, 1),
+        ("offset=999999999999999", 3, 0),
+        ("limit=999999999999999", 3, 3),
+        ("purpose=missing", 0, 0),
+        ("limit=&offset=", 3, 3),
+    ] {
+        let (status, body, _, _) = w
+            .call("GET", &format!("/api/knowledge?{query}"), &alice)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{query}: {body}");
+        assert_eq!(body["total"], total);
+        assert_eq!(body["entries"].as_array().unwrap().len(), len);
+    }
+    let (status, body, _, _) = w
+        .call("GET", "/api/knowledge/cleanup-history", &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["history"].as_array().unwrap().len(), 1);
+    assert_eq!(body["history"][0]["triggeredBy"], "alice");
+    for path in [
+        "/api/knowledge?scope=install",
+        "/api/knowledge/cleanup-history?scope=install",
+    ] {
+        let (status, body, _, _) = w.call("GET", path, &alice).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body, json!({"error":"Install scope requires an admin"}));
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM audit_log WHERE action = 'knowledge_install_access'")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    for (path, op) in [
+        (
+            "/api/knowledge?scope=install&purpose=document".to_owned(),
+            "list",
+        ),
+        (format!("/api/knowledge/{own}?scope=install"), "read"),
+        (
+            "/api/knowledge/cleanup-history?scope=install".to_owned(),
+            "cleanup-history",
+        ),
+    ] {
+        let (status, _, kind, _) = w.call("GET", &path, &admin).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        let audit: Value = serde_json::from_str(&w.scalar(&format!("SELECT json_build_object('user', user_id, 'resource', resource_id, 'details', details)::text FROM audit_log WHERE action = 'knowledge_install_access' AND details->>'op' = '{op}'")).await.unwrap()).unwrap();
+        assert_eq!(audit["user"], ADMIN);
+        assert_eq!(audit["details"]["op"], op);
+        if op == "read" {
+            assert_eq!(audit["resource"], own);
+        }
+        if op == "list" {
+            assert_eq!(audit["details"]["purpose"], "document");
+        }
+    }
+    let begin = Instant::now();
+    for _ in 0..50 {
+        assert_eq!(
+            w.call("GET", "/api/knowledge?limit=1", &alice).await.0,
+            StatusCode::OK
+        );
+    }
+    eprintln!(
+        "knowledge native list: 50 requests in {:?} (observational)",
+        begin.elapsed()
+    );
+    assert_eq!(
+        w.scalar("SELECT json_agg(e ORDER BY source_id)::text FROM embeddings e")
+            .await,
+        snapshot
+    );
+    // Install reads must fail closed when their mandatory audit cannot persist.
+    w.exec("ALTER TABLE audit_log RENAME TO qa_unavailable_audit_log")
+        .await;
+    let (status, body, _, _) = w.call("GET", "/api/knowledge?scope=install", &admin).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.get("entries").is_none());
+    assert_eq!(
+        w.call("GET", "/api/knowledge", &alice).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // capability transitions share one private database
+async fn knowledge_capability_validation_and_proxy_ownership() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("kb-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer kb-alice")];
+    for path in [
+        "/api/knowledge",
+        "/api/knowledge/readiness",
+        "/api/knowledge/stats",
+        "/api/knowledge/cleanup-history",
+    ] {
+        assert_eq!(w.call("GET", path, &[]).await.0, StatusCode::UNAUTHORIZED);
+    }
+    for query in ["scope=", "scope=Install", "scope=all"] {
+        assert_eq!(
+            w.call("GET", &format!("/api/knowledge?{query}"), &alice)
+                .await
+                .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    for query in [
+        "limit=1000000000000000",
+        "offset=-1",
+        "limit=1.5",
+        "offset=%201",
+        "limit=1&limit=2",
+        "scope=personal&%73cope=install",
+        "purpose=%3",
+        "offset=%EF%BC%91",
+    ] {
+        let (status, _, kind, _) = w
+            .call("GET", &format!("/api/knowledge?{query}"), &alice)
+            .await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{query}"
+        );
+    }
+    for body in [
+        json!({}),
+        json!([]),
+        Value::Null,
+        json!({"query":null}),
+        json!({"query":"x","mode":"fuzzy"}),
+        json!({"query":"x","limit":"1"}),
+        json!({"query":"x","repoIds":[1]}),
+        json!({"query":"x","minSimilarity":null}),
+    ] {
+        let (status, _, _) = w
+            .call_json("POST", "/api/knowledge/search", &alice, &body)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    for body in [
+        json!({"query":""}),
+        json!({"query":"x","limit":-1,"minSimilarity":2,"repoIds":[],"extra":true}),
+    ] {
+        let (status, body, _) = w
+            .call_json("POST", "/api/knowledge/search?scope=install", &alice, &body)
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "capability_not_configured");
+    }
+    w.node_write("POST", "/api/knowledge/index").await;
+    w.node_write("POST", "/api/knowledge/cleanup").await;
+    w.node_write("DELETE", &format!("/api/knowledge/{ALICE}"))
+        .await;
+    w.node_write("HEAD", "/api/knowledge").await;
+    let shared = [
+        ("authorization", "Bearer kb-alice"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let (status, _, kind, _) = w.call("GET", "/api/knowledge", &shared).await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    w.exec(
+        "INSERT INTO model_config (name, provider, model_id) VALUES ('kb-model', 'openai', 'qa')",
+    )
+    .await;
+    for (change, enabled) in [
+        (
+            "UPDATE model_config SET topics = ARRAY['embedding'], is_enabled = false",
+            false,
+        ),
+        (
+            "UPDATE model_config SET is_enabled = true, owner_user_id = '11111111-1111-4111-8111-111111111111'",
+            false,
+        ),
+        (
+            "UPDATE model_config SET owner_user_id = NULL, topics = '{}', topic_roles = '{\"embedding\":\"fallback\"}'",
+            false,
+        ),
+        (
+            "UPDATE model_config SET topic_roles = '{\"embedding\":\"primary\"}'",
+            true,
+        ),
+        (
+            "UPDATE model_config SET topic_roles = '{}', topics = ARRAY['embedding']",
+            true,
+        ),
+        ("UPDATE model_config SET topics = '{}'", false),
+    ] {
+        w.exec(change).await;
+        for path in ["/api/knowledge/readiness", "/api/knowledge/stats"] {
+            let (status, body, kind, _) = w.call("GET", path, &alice).await;
+            if enabled {
+                assert_eq!(
+                    (status, kind),
+                    (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+                    "{change}"
+                );
+            } else if path.ends_with("readiness") {
+                assert_eq!(status, StatusCode::OK);
+                assert_eq!(body["configured"], false);
+            } else {
+                assert_eq!(status, StatusCode::CONFLICT);
+            }
+        }
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                "/api/knowledge/search",
+                &alice,
+                &json!({"query":"x"}),
+            )
+            .await;
+        assert_eq!(
+            (status, kind),
+            if enabled {
+                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+            } else {
+                (StatusCode::CONFLICT, None)
+            }
+        );
+        assert_eq!(
+            w.call("GET", "/api/knowledge", &alice).await.0,
+            StatusCode::OK
+        );
+    }
+    // Unknown capability state delegates instead of guessing that embedding is off.
+    w.exec("ALTER TABLE model_config RENAME TO qa_unavailable_model_config")
+        .await;
+    let (status, _, kind, _) = w.call("GET", "/api/knowledge/readiness", &alice).await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    assert_eq!(
+        w.call("GET", "/api/knowledge", &alice).await.0,
+        StatusCode::OK
+    );
+}
+
 async fn seed(w: &World) {
     w.exec(&format!(
         "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false), ('{BOB}', 'bob', false),

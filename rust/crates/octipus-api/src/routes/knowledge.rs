@@ -496,4 +496,44 @@ mod tests {
         assert!(scope_param(&q("")).is_err());
         assert!(scope_param(&q("Install")).is_err());
     }
+
+    #[test]
+    fn pagination_preserves_zero_and_fifteen_digit_boundary() {
+        for (raw, expected) in [
+            (None, 50),
+            (Some("limit="), 50),
+            (Some("limit=0"), 0),
+            (Some("limit=000000000000001"), 1),
+            (Some("limit=999999999999999"), 999_999_999_999_999),
+        ] {
+            assert!(!shape_to_node(
+                &Method::GET,
+                "",
+                raw,
+                &HeaderMap::new(),
+                b""
+            ));
+            assert_eq!(int_param(&query_map(raw), "limit", 50), expected);
+        }
+        assert_eq!(int_param(&query_map(Some("offset=")), "offset", 0), 0);
+    }
+
+    #[test]
+    fn metadata_retains_truthy_non_objects_and_missing_field() {
+        for value in [
+            json!(true),
+            json!(-1),
+            json!(0.5),
+            json!("0"),
+            json!([]),
+            json!([null]),
+        ] {
+            let row = json!({"metadata": value, "content": "unchanged"});
+            assert_eq!(metadata_or_empty(row.clone()), row);
+        }
+        assert_eq!(
+            metadata_or_empty(json!({"content":"unchanged"})),
+            json!({"content":"unchanged"})
+        );
+    }
 }

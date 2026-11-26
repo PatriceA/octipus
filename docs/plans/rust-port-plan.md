@@ -3987,3 +3987,39 @@ no GitHub action.
   gets Rust's generic 500 body; only internal principals have such ids.
 - Unordered ties (same `created_at`) follow physical row order in both
   backends, as before.
+
+## Item 37 independent QA handoff — 2026-11-26
+
+Verified implementation `8a72bcf0` on `rust-port`. Added two unit tests in
+`rust/crates/octipus-api/src/routes/knowledge.rs` and two isolated PostgreSQL
+integration tests in `rust/crates/octipus-api/tests/pipeline_pg.rs`: pagination
+and metadata boundaries, personal/workspace/install visibility, mandatory
+install audits (including failure to persist), cleanup-history isolation,
+schema/auth refusals, proxy ownership, embedding capability transitions and
+unknown capability state. The list benchmark is informational, without a
+timing threshold. No production code or Node reference change.
+
+All required gates passed: two fresh `npm run compare` and two fresh
+`CONFORMANCE_TARGET=rust npm run compare`, exit 0 each, all 38 recordings
+matching with `No differences from the baseline`; `npm run coverage`, lint,
+typecheck and `npm test`, exit 0 each; `cargo fmt --check`,
+`cargo clippy --all-targets --all-features -- -D warnings`, `cargo test` and
+`cargo deny check`, exit 0 each. Final Rust totals: 442 passed, zero failed,
+five ignored (existing manual benchmarks). Conformance runners report 202
+outer passes and 14 security-subprocess passes, zero failures. Knowledge
+recording: 92 passing assertions, no crash/unmatched provider request.
+
+Coverage: knowledge 9/9 (all six registered read/search operations plus the
+three proxied writes), HTTP 207/796, WS 4/26 and 6/24, MCP 88/88. No Rust
+line/branch coverage measured. Baseline files 00–36 are unchanged versus
+`f69ae706`; no baseline re-recording. Test-container label and Rust-test-name
+inventory checks returned empty stdout after the suites. No push, GitHub
+action or arena-container access. Detailed commands, actual exit codes,
+test-authoring corrections and benchmark limits: `rust/QA-knowledge-read.md`.
+
+Proxy table delta from implementation: none. Personal/install list, one entry
+and cleanup history remain native; readiness/stats/search are native with
+embedding off. Space requests, embedding-on answers and all knowledge writes
+remain proxied. Existing implementation deviations remain unchanged; no new
+deviation found. Follow-up `a1e3b253` still owns embedding-backed conformance
+with a fake embedding model. D1–D5 remain fixed.
