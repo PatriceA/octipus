@@ -32,6 +32,8 @@ sha2.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+# WHATWG URL parsing of git remotes, as Node's `new URL`.
+url = "2"
 
 [dev-dependencies]
 chrono.workspace = true

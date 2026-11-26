@@ -6296,3 +6296,97 @@ test file and this handoff are committed in QA.
   6 000 raw bracket levels). Inside Node's reliable range answers are
   equal; near V8's limit either side may keep the guard where the other
   blanks the cleanup. Keeping the guard is the conservative direction.
+
+## Item #53 handoff: 3e-4 git tool group (repo config, git egress) — 2026-11-27
+
+### Completed scope
+
+`octipus-tools::git` (`rust/crates/octipus-tools/src/git.rs`) ports the git
+tool group as a native `ToolGroup` (`Git`), spawning the host's `git`:
+
+- The twelve handlers of `src/tools/git/index.ts` (status, log, diff, add,
+  commit, branch, checkout, pull, push, stash, reset, clone) with Node's
+  schemas, results, key order and error texts; `ToolNotExecutedError`
+  refusals map to `ToolError::NotExecuted`, git failures (stderr) and
+  egress denials to `ToolError::Failed`.
+- Argument guards: `gitArgument`, `gitRefName`, `gitRefspec`,
+  `gitRemoteArgument`, `gitCount` (JavaScript `Number()` coercion) and
+  `parseAddFiles` (on the shell port's `tokenize_safe`).
+- `src/tools/git/repo-config.ts`: `parseConfigListing`, `refusedKeys`,
+  `neutralizingArgs` (operator values put back), `shellQuote`; the
+  hardened leading options of `src/security/git-hardening.ts`; the local
+  receive-pack command for pushes into a repository on this machine.
+- Egress: `gitRemoteTarget` (scp cut as connect.c does, WHATWG parsing of
+  `http(s)://`/`ssh://` through the `url` crate), `reroutingRepoConfig`,
+  `rewriteInsteadOf`, `judgeRemote` and `enforceGitRemotes`. The policy
+  evaluator is behind the new `EgressJudge` trait; `Git::with_egress`
+  stands for Node's "subject set and policy active". The denial text is
+  Node's `EgressDeniedError` message.
+- `child_env`: `buildChildEnv` (credential-looking names and git's
+  environment configuration dropped) for git's children.
+- `ToolGroup::permission_action(handler, args)` (default: the handler's
+  static action) replaces the static lookup in `middleware::dispatch`, so
+  `branch` (write with `name`) and `stash` (read for `list`) are checked
+  against Node's per-call `permissionAction`.
+
+### Verification
+
+Logs (git-ignored): `conformance/runs/i53/`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test` | `rust/` | 0 | 640 passed, 0 failed, 11 ignored |
+| `RECORD_GIT_FIXTURE=1 cargo test -p octipus-tools --test git_parity` (twice) | `rust/` | 0 / 0 | 2 passed, 1 ignored (the child side) each run |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; native groups unchanged |
+
+- `tests/git_parity.rs` scripts a world of repositories (origin, a work
+  clone, one armed with every switch-off-able program setting and every
+  hook, refusing/rerouting/uploadpack repositories, a non-bare receiving
+  repository with a smudge filter, a bare one with `core.gitProxy`) under a
+  private HOME, no system config and the C locale. 68 ops run through
+  Node's handlers (`tests/git-peer.ts`) and through `Git` (in a child test
+  process with the same environment), each on a freshly rebuilt world:
+  answers (with the permission action) and the resulting repositories
+  (files, index, refs, history subjects, stashes, config, markers) are
+  equal. Commit ids and times are normalised; history subjects are sorted
+  because commits within one second have no stable `--all` order.
+- Ops cover results and refusals of every handler, option injection in
+  every positional, the handler manifest, a missing and a non-repository
+  path, and nine egress cases under two policies (pushInsteadOf rewrite,
+  scp and URL spellings judged unjudgeable, `ssh://` port and host
+  canonicalisation, rule and default denials, rerouting and uploadpack
+  refusals, a local push under a policy).
+- `fixtures/git.json` (Node's 68 answers) keeps the check without Node;
+  `rust_matches_the_recorded_fixture` also asserts that no marker or
+  injected file exists. Mutation check: dropping the local
+  `--receive-pack` fails it (`programs ran: ["marker-origin",
+  "marker-target"]`).
+
+No container was created by this stage (`docker ps -a` for labels `octipus-rust-test=1` and `octipus-conformance=1`: 0 and 0 after the gates). No push, no GitHub action.
+
+### Proxy table
+
+Unchanged: every `/api/tools/git/…` call stays with Node. `Git` is not
+registered on a native route yet; the native tool-execute route remains
+filesystem-only.
+
+### Deviations (open)
+
+- Not ported: execution environments (SSH/sandbox runtimes and their
+  credential masking) and a space's tool home (`spawnPlan`); `ToolContext`
+  carries neither yet. Git runs locally with `child_env`.
+- The egress policy evaluator (rules, CIDRs, roles, IDN canonicalisation,
+  DNS resolution and the audit row of a refusal) is not ported; callers
+  supply an `EgressJudge`, which judges by name. The parity test's judge
+  implements exact-host rules and the default only.
+- `repo_config` needs git ≥ 2.26 (`--show-scope`); Node's per-file
+  fallback for older git is not ported (`ponytail:` note in the source).
+- A push without `path` into a local remote: Node throws a `TypeError`
+  (known issue 21); Rust resolves against the process directory.
+- A `file://` push URL that is not a valid file URL: Node throws
+  `fileURLToPath`'s `TypeError`, Rust fails with `Invalid file URL: …`.
+- Non-string `message`/`path` values: Node hands them to `spawn` (which
+  throws); Rust stringifies the message and ignores a non-string path.

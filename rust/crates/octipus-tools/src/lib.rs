@@ -11,6 +11,7 @@
 pub mod diff;
 pub mod filesystem;
 pub mod format;
+pub mod git;
 pub mod middleware;
 pub mod paths;
 pub mod permissions;
@@ -22,6 +23,7 @@ pub mod workspace_fs;
 use serde_json::{Map, Value};
 
 pub use filesystem::Filesystem;
+pub use git::Git;
 pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
 
 /// The fields of Node's `AgentContext` the wave-1 tools read.
@@ -84,6 +86,11 @@ pub trait ToolGroup: Send + Sync {
     /// The manifest's `permissions` (action, default level, dangerous).
     fn permissions(&self) -> &[permissions::Permission] {
         &[]
+    }
+    /// The manifest permission this call is checked against
+    /// (`permissionAction` may depend on the arguments in Node).
+    fn permission_action(&self, handler: &Handler, _args: &Map<String, Value>) -> &'static str {
+        handler.permission_action
     }
     /// The handler body, after the base checks.
     ///

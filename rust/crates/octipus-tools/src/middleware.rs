@@ -356,7 +356,7 @@ pub async fn dispatch(
             json!({ "error": format!("Missing required parameter{s}: {}", missing.join(", ")) }),
         );
     }
-    let (id, action) = (group.id(), handler.permission_action);
+    let (id, action) = (group.id(), group.permission_action(handler, args));
     let check = checked(db, rules, caller, group.as_ref(), action, args, false).await?;
     let decision = route_approval(
         db,
