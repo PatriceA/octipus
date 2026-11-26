@@ -164,6 +164,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
   - A stage may only block on a question it declares as a decision with options, the item it blocks, and a reason no recorded decision covers it. Free-text `openQuestions` are kept as notes and never pause the run (see issue 2).
   - An item edit made by the coordinator is recorded with its evidence, and a resumed stage sees that record instead of treating the edit as unexplained.
 - **Test:** a pipeline with run decision "upstream PRs authorized", a stage whose output lists an `openQuestion` about an upstream PR, and a coordinator item edit before resume: the run never enters `awaiting_approval` or `paused` for it, and the stage brief contains the decision.
+- **Repeat, 2026-11-26 23:53 UTC:** the Testing stage of item #53 (git tool group, `bd859d92`) paused the run on decision `0f600298`, "Authorize upstream submission of the saved quoted-local git receiver hardening patch, or retain it locally?". The user's standing approval for upstream PRs, security fixes included (given at 17:58 UTC), had reached neither the stage nor the decision item. The root coordinator opened PR #600 from the saved patch.
 
 ## 18. A NUL byte in a tool result kills the worker and pauses the run
 
