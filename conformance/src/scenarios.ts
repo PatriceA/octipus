@@ -106,4 +106,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: the full knowledge group incl. the knowledge scopes, the capability gate and the non-admin's
   // isolation (src/knowledge-scenario.ts). After skills-native; last, so no earlier recording changes.
   { name: 'knowledge-native', load: async () => [(await import('./knowledge-scenario.ts')).testKnowledgeNative] },
+  // Conformance-owned: GET /api/admin/audit, the audit sub-group of the admin tag, with seeded rows after every row the
+  // run writes (src/audit-scenario.ts). After knowledge-native; last, so no earlier recording changes.
+  { name: 'audit-native', load: async () => [(await import('./audit-scenario.ts')).testAuditNative] },
 ];

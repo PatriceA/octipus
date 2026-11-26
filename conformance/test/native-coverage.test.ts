@@ -48,6 +48,30 @@ describe('native coverage boundaries', () => {
     assert.match(nativeGateFailures(openapi, mcp, cov, { groups: ['mcp:missing'], routes: [] })[0], /not an OpenAPI tag/);
   });
 
+  it('gates a <tag>:<path> sub-group on the tag operations at or below that path only', () => {
+    const api = { paths: {
+      '/api/admin/audit': { get: { tags: ['admin'] } },
+      '/api/admin/auditors': { get: { tags: ['admin'] } },
+      '/api/admin/users': { get: { tags: ['admin'] } },
+      '/api/settings/audit': { get: { tags: ['settings'] } },
+    } };
+    const obs = observed();
+    const cov = () => computeCoverage(api, ws, mcp, obs);
+    const gate = (groups: string[], routes: Array<{ method: string; path: string; group: string | null }> = []) => nativeGateFailures(api, mcp, cov(), { groups, routes });
+    const g = 'admin:/api/admin/audit';
+    assert.deepEqual(gate([g]), [`${g}: uncovered GET /api/admin/audit`]);
+    obs.covers.add('GET /api/admin/audit');
+    assert.deepEqual(gate([g], [{ method: 'GET', path: '/api/admin/audit', group: g }]), []);
+    // A prefix is matched on whole segments; another tag's or a sibling's operation is outside the sub-group.
+    assert.match(gate([g], [{ method: 'GET', path: '/api/admin/auditors', group: g }])[0], /is not an operation of this tag/);
+    assert.match(gate([g], [{ method: 'GET', path: '/api/admin/users', group: g }])[0], /is not an operation of this tag/);
+    assert.match(gate([g], [{ method: 'GET', path: '/api/{x}/audit', group: g }])[0], /captures contract operation GET \/api\/settings\/audit/);
+    assert.match(gate([g], [{ method: 'GET', path: '/api/admin/audit/extra', group: g }])[0], /is not an operation of this tag/);
+    assert.match(gate([], [{ method: 'GET', path: '/api/admin/audit', group: g }])[0], /group missing from the registry groups/);
+    assert.deepEqual(gate(['admin:/api/nothing']), ['admin:/api/nothing: no operation of tag admin at or below /api/nothing']);
+    assert.deepEqual(gate(['nope:/api/admin/audit']), ['nope:/api/admin/audit: no operation of tag nope at or below /api/admin/audit']);
+  });
+
   it('treats plain mcp as the HTTP tag of /api/mcp, not the MCP tool set', () => {
     const api = { paths: { ...openapi.paths, '/api/mcp/circuit': { get: { tags: ['mcp'] } } } };
     const obs = observed();

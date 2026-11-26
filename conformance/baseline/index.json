@@ -222,6 +222,12 @@
    "tests": 93,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "audit-native",
+   "tests": 33,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

@@ -20,9 +20,12 @@
  * covered, otherwise the command exits 1. A group is an OpenAPI tag (its HTTP
  * operations), `ws` (every WS message type) or `mcp:*` / `mcp:<group>` (the MCP
  * tools of contract/mcp-tools.json, all or one group). `mcp` alone is the
- * OpenAPI tag of /api/mcp/*. Every native route that is a contract operation
- * must carry one of its tags as group; routes outside the contract may carry
- * no group or a non-tag group (`ws`, `mcp:*`).
+ * OpenAPI tag of /api/mcp/*. `<tag>:<path>` (path starting with `/`) is the
+ * part of a tag at or below that path, for a single sub-feature of a large tag
+ * (`admin:/api/admin/audit`). Every native route that is a contract operation
+ * must carry one of its tags (or a sub-group of one, containing the route's
+ * operation) as group; routes outside the contract may carry no group or a
+ * non-tag group (`ws`, `mcp:*`).
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -169,6 +172,18 @@ const shapesOverlap = (a: string, b: string): boolean => {
 
 export interface NativeRegistry { groups: string[]; routes: Array<{ method: string; path: string; group: string | null }> }
 
+/** `<tag>:<path>` → `[tag, path]`; `null` for a whole tag, `ws` or an `mcp:` group. */
+const subGroup = (g: string): [string, string] | null => {
+  const i = g.indexOf(':/');
+  return i > 0 ? [g.slice(0, i), g.slice(i + 1)] : null;
+};
+
+/** Whether `op` (`METHOD /template`) is at or below `path`. */
+const under = (op: string, path: string) => {
+  const template = op.slice(op.indexOf(' ') + 1);
+  return template === path || template.startsWith(`${path}/`);
+};
+
 /** Why the native registry fails the gate: unknown groups, routes outside their group, uncovered items of native groups. */
 export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, reg: NativeRegistry): string[] {
   const byTag = httpOpsByTag(openapi);
@@ -189,7 +204,15 @@ export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, r
       continue;
     }
     let missing: string[];
-    if (g === 'ws') missing = [...cov.wsClientToServer.uncovered, ...cov.wsServerToClient.uncovered].map((t) => `ws:${t}`);
+    const sub = subGroup(g);
+    if (sub) {
+      const ops = (byTag.get(sub[0]) ?? []).filter((op) => under(op, sub[1]));
+      if (!ops.length) {
+        failures.push(`${g}: no operation of tag ${sub[0]} at or below ${sub[1]}`);
+        continue;
+      }
+      missing = uncovered(cov.http, ops);
+    } else if (g === 'ws') missing = [...cov.wsClientToServer.uncovered, ...cov.wsServerToClient.uncovered].map((t) => `ws:${t}`);
     else if (g === 'mcp:*') missing = cov.mcp.uncovered.map((t) => `mcp:${t}`);
     else if (special) missing = uncovered(cov.mcp, mcpGroups[g.slice(4)]).map((t) => `mcp:${t}`);
     else if (byTag.has(g)) missing = uncovered(cov.http, byTag.get(g) ?? []);
@@ -208,12 +231,14 @@ export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, r
     if (r.group !== null && !listed.has(r.group)) failures.push(`${g}: native route ${op} carries a group missing from the registry groups`);
     // Both directions: GET /notes/export steals GET /notes/{id}, GET /{x}/{y} steals GET /notes/export.
     const hits = [...opTags].filter(([s]) => shapesOverlap(shape, s));
+    const sub = r.group === null ? null : subGroup(r.group);
     for (const [s, tags] of hits) {
       if (r.group !== null && tags.includes(r.group)) continue;
+      if (sub && tags.includes(sub[0]) && under(opName.get(s) ?? '', sub[1])) continue;
       const what = s === shape ? 'is not an operation of this tag' : `captures contract operation ${opName.get(s)} outside this tag`;
       failures.push(`${g}: native route ${op} ${what} (contract tags: ${tags.join(', ')})`);
     }
-    if (!hits.length && r.group !== null && byTag.has(r.group)) failures.push(`${g}: native route ${op} is not an operation of this tag`);
+    if (!hits.length && r.group !== null && (byTag.has(r.group) || sub)) failures.push(`${g}: native route ${op} is not an operation of this tag`);
   }
   return failures;
 }
