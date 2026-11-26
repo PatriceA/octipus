@@ -1017,6 +1017,46 @@ mod tests {
     }
 
     #[test]
+    fn every_telephony_name_delegates_but_similar_names_stay_native() {
+        let h = json_headers();
+        for name in TELEPHONY_SECRET_NAMES {
+            let body = json!({"name": name, "value": "test-only", "credentialType": "api_key"});
+            assert!(
+                to_node(&Method::POST, "", None, &h, body.to_string().as_bytes()),
+                "{name}"
+            );
+            for similar in [
+                format!("{name}_backup"),
+                format!(" {name}"),
+                name.to_uppercase(),
+            ] {
+                let body =
+                    json!({"name": similar, "value": "test-only", "credentialType": "api_key"});
+                assert!(
+                    !to_node(&Method::POST, "", None, &h, body.to_string().as_bytes()),
+                    "{similar}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn schema_lengths_count_utf16_and_reject_null_and_mixed_arrays() {
+        let b = json!({"s": "😀", "empty": "", "nil": null, "list": [], "mixed": ["ok", null]});
+        let b = b.as_object().unwrap();
+        assert!(opt_len(b, "s", 1, 1).is_err());
+        assert_eq!(opt_len(b, "s", 2, 2).unwrap(), Some("😀"));
+        assert!(opt_len(b, "s", 3, 4).is_err());
+        assert!(opt_len(b, "empty", 1, 2).is_err());
+        assert_eq!(opt_len(b, "missing", 1, 2).unwrap(), None);
+        assert!(opt_len(b, "nil", 0, 2).is_err());
+        assert_eq!(opt_strings(b, "list").unwrap(), Some(vec![]));
+        assert!(opt_strings(b, "mixed").is_err());
+        assert!(opt_strings(b, "nil").is_err());
+        assert!(opt_bool(b, "nil").is_err());
+    }
+
+    #[test]
     fn route_schema_members() {
         let b: Map<String, Value> =
             serde_json::from_str(r#"{"tags":["a"],"bad":["a",1],"flag":true,"n":"x","long":"€€"}"#)

@@ -3515,3 +3515,108 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
         (StatusCode::OK, json!({"error": "Credential not found"}))
     );
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn vault_telephony_delegation_preserves_rows_and_list_is_metadata_only() {
+    let (_pg, pool) = start().await;
+    let home = tempfile::tempdir().unwrap();
+    let home_dir = home.path().to_str().unwrap().to_owned();
+    let w = World::new(
+        pool,
+        &[
+            ("MASTER_KEY", "vault-test-master-key-0123456789abcdef"),
+            ("HOME", &home_dir),
+        ],
+    );
+    seed(&w).await;
+    w.session("qa-vault", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer qa-vault")];
+    let names = [
+        "twilio_account_sid",
+        "twilio_auth_token",
+        "twilio_phone_number",
+        "telnyx_api_key",
+        "telnyx_connection_id",
+        "telnyx_phone_number",
+        "telnyx_public_key",
+        "plivo_auth_id",
+        "plivo_auth_token",
+        "plivo_phone_number",
+    ];
+    for name in names {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO vault (user_id, scope, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag)
+             VALUES ('system', 'system', $1, 'api_key', 'unchanged', 'iv', 'tag') RETURNING id::text",
+        ).bind(name).fetch_one(&w.pool).await.unwrap();
+        for (method, uri, body) in [
+            (
+                "POST",
+                "/api/vault".to_owned(),
+                json!({"name": name, "value": "replacement", "credentialType": "api_key", "systemLevel": true}),
+            ),
+            (
+                "PATCH",
+                format!("/api/vault/{id}"),
+                json!({"value": "replacement"}),
+            ),
+            (
+                "POST",
+                format!("/api/vault/{id}/rotate"),
+                json!({"value": "replacement"}),
+            ),
+            ("DELETE", format!("/api/vault/{id}"), json!({})),
+        ] {
+            let r = w.call_json(method, &uri, &admin, &body).await;
+            assert_eq!(
+                (r.0, r.2),
+                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+                "{name} {method}"
+            );
+        }
+        let unchanged: bool = sqlx::query_scalar(
+            "SELECT is_active AND encrypted_value = 'unchanged' AND encryption_iv = 'iv' AND encryption_auth_tag = 'tag'
+             AND access_count = '0' FROM vault WHERE id = $1::uuid",
+        ).bind(&id).fetch_one(&w.pool).await.unwrap();
+        assert!(unchanged, "delegated write changed {name}");
+        let anonymous = w
+            .call_json(
+                "PATCH",
+                &format!("/api/vault/{id}"),
+                &[],
+                &json!({"value": "replacement"}),
+            )
+            .await;
+        assert_eq!((anonymous.0, anonymous.2), (StatusCode::UNAUTHORIZED, None));
+    }
+    let started = Instant::now();
+    for _ in 0..16 {
+        let r = w.call("GET", "/api/vault", &admin).await;
+        assert_eq!((r.0, r.2), (StatusCode::OK, None));
+        let credentials = r.1["credentials"].as_array().unwrap();
+        assert_eq!(credentials.len(), names.len());
+        for row in credentials {
+            for secret_field in [
+                "encryptedValue",
+                "encryptionIv",
+                "encryptionAuthTag",
+                "value",
+            ] {
+                assert!(
+                    row.get(secret_field).is_none(),
+                    "list leaked {secret_field}"
+                );
+            }
+            assert_eq!(row["apiConnections"], json!([]));
+        }
+    }
+    eprintln!(
+        "16 authenticated metadata-only vault reads: {:?} (observational)",
+        started.elapsed()
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM audit_log WHERE resource_type = 'credential'")
+            .await,
+        Some("0".to_owned())
+    );
+}

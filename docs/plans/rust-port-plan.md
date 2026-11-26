@@ -4324,3 +4324,83 @@ push, no GitHub action. Local, git-ignored logs: `conformance/runs/a39-*.log`.
 - `MASTER_KEY` is read once per Rust process, as Node's `initializeVault`.
 - Impersonated requests stay with Node (pipeline `Derived::Impersonating`),
   as for every native group. Telephony writes move with 4d.
+
+## Item #39 independent QA handoff — 2026-11-26
+
+Verified `4d603c93` on `rust-port`, initially clean. Baseline conformance
+tests: 205 harness checks plus 14 Node/Rust security checks, zero failures.
+Baseline `cargo test`: 453 passed, zero failed, five ignored.
+
+### Added tests
+
+- `rust/crates/octipus-api/src/routes/vault.rs`: two unit tests check all
+  ten telephony names and similar-name controls, UTF-16 surrogate-pair
+  length boundaries, absent/empty/null fields and mixed array rejection.
+- `rust/crates/octipus-api/tests/pipeline_pg.rs`: one isolated PostgreSQL
+  integration test checks create/update/rotate/delete delegation for all
+  ten telephony names, unchanged ciphertext/activity/access counts after
+  delegated requests, native anonymous 401s, metadata-only native lists
+  with no encryption/value fields, and no credential audit writes for
+  refused or read-only operations. Informational benchmark: 16 authenticated
+  metadata reads took 346.487286 ms in the focused debug run. No timing
+  assertion; this is not a Node/Rust performance comparison.
+
+Reviewed the native vault handlers against `src/api/routes/vault.ts` and
+`src/security/vault.ts`, including schema validation, scope inference,
+existing-name updates, legacy re-sealing, trim-versus-rotate semantics,
+audit events, reserved names, login failures and proxy ownership. No new
+runtime defect found. No production behavior, baseline or normalization
+change made in QA.
+
+### Verification
+
+Commands use cwd `conformance/` for npm and `rust/` for Cargo. The selected
+host ran PostgreSQL-backed checks: `run_test_container` supports Python/Node
+images, not Rust images or arbitrary PostgreSQL services. Local ignored logs
+and actual exit-code files: `conformance/runs/qa39-*.log` and `qa39-*.exit`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `npm test` (before / after) | 0 / 0 | 205 + 14 passed each run; zero failed |
+| `cargo test` (background baseline / final) | 0 / 0 | 453 / 456 passed; zero failed, five ignored each run |
+| `cargo test -p octipus-api vault -- --nocapture` | 0 | five unit and two PostgreSQL integration tests passed; benchmark above |
+| `npm run compare` (twice) | 0 / 0 | 40/40 recordings match each time; `No differences from the baseline` |
+| `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0 / 0 | 40/40 recordings match each time; `No differences from the baseline` |
+| `npm run coverage` | 0 | vault 8/8; all registered native groups meet coverage gate |
+| `npm run lint` | 0 | no lint errors |
+| `npm run typecheck` | 0 | no type errors |
+| `cargo fmt` | 0 | formatted the added tests before final checks |
+| `cargo fmt --check` | 0 | clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | clean |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `git diff --check` (repo root) | 0 | no whitespace errors |
+| `git diff --exit-code -- src/ mcp-server/ web/ conformance/baseline/ rust/crates/octipus-api/native-routes.json` (repo root) | 0 | reference, baseline and registry unchanged |
+
+The initial foreground `cargo test` call returned the tool error
+`Error: Execution timed out after 60000 ms`; no process exit code was
+available from that call. Background baseline and final executions above
+completed with captured exit 0. This timeout is not counted as a test pass.
+
+Coverage is contract-operation coverage: HTTP 212/796 (26.6%), WS 4/26
+client-to-server and 6/24 server-to-client, MCP 88/88. No instrumented Rust
+line/branch coverage measured. Vault-native baseline has 113 checks and
+zero failures; the 17 existing Node assertion failures across nine other
+recordings remain visible and match in all four comparisons. npm warns
+`Unknown env config "store-dir"`; checks still exit 0. PostgreSQL migration
+NOTICE messages are informational.
+
+### Proxy table, deviations and cleanup
+
+No QA proxy-table delta. Registry retains vault's five native operations
+(list/create/update/delete/rotate) with the implementation's conditional
+handovers; login settings, API connections and certificate inspection
+remain Node-owned. Telephony writes remain Node-owned until 4d. Expiry,
+invalid-id/query/body and connection-bearing-list handovers stay as recorded
+in the implementation handoff above. No new deviation.
+
+Both `docker ps -a --filter label=octipus-conformance=1 --format
+"{{.ID}} {{.Names}}"` and the same command with
+`label=octipus-rust-test=1` exited 0 with empty stdout after all checks.
+No arena containers touched, no push and no GitHub action. Continue with
+the next coordinator-selected item; the remaining Node-only vault features
+still require their later port before vault becomes wholly native.
