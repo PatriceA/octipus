@@ -373,4 +373,78 @@ mod tests {
         assert!(is_active(&obj(json!({})), true).is_err());
         assert!(is_active(&obj(json!({ "isActive": 1 })), true).is_err());
     }
+
+    #[test]
+    fn export_query_handover_decodes_keys_and_values_before_matching() {
+        let headers = json_headers();
+        for query in [
+            "format=mark%64own",
+            "for%6Dat=markdown",
+            "ids=a&%69ds=b",
+            "x=one&x=two",
+            "ids=%",
+            "ids=%0",
+        ] {
+            assert!(
+                to_node(&Method::GET, "/export", Some(query), &headers, b""),
+                "{query}"
+            );
+        }
+        for query in [
+            "",
+            "ids=",
+            "ids=a%2Cb",
+            "format=Markdown",
+            "format=json&ids=a",
+        ] {
+            assert!(
+                !to_node(&Method::GET, "/export", Some(query), &headers, b""),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn portable_content_uses_ecmascript_whitespace_without_rewriting_text() {
+        let mut row = json!({"name": "N", "category": "c", "description": "d"});
+        for content in [
+            "",
+            "\u{feff}\u{a0}\u{2028}\u{2029}\t\r\n",
+            "\u{2000}\u{3000}",
+        ] {
+            row["content"] = json!(content);
+            assert!(portable(&row).get("content").is_none(), "{content:?}");
+        }
+        for content in ["\u{85}", "\u{200b}", " \n# body\n "] {
+            row["content"] = json!(content);
+            assert_eq!(portable(&row)["content"], content);
+        }
+    }
+
+    #[test]
+    fn topic_toggle_rejects_null_and_non_boolean_values_in_both_schemas() {
+        for value in [
+            Value::Null,
+            json!(0),
+            json!(1),
+            json!("true"),
+            json!([]),
+            json!({}),
+        ] {
+            let body = json!({"isActive": value}).as_object().cloned().unwrap();
+            for required in [false, true] {
+                assert!(
+                    is_active(&body, required).is_err(),
+                    "{body:?}, required={required}"
+                );
+            }
+        }
+        for active in [false, true] {
+            let body = json!({"isActive": active, "extra": null})
+                .as_object()
+                .cloned()
+                .unwrap();
+            assert_eq!(is_active(&body, true).unwrap(), Some(active));
+        }
+    }
 }

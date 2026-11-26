@@ -3824,3 +3824,74 @@ no GitHub action.
   exports by id; the admin cannot delete a non-admin's skill (the registry
   lookup applies the admin's own visibility); the migrated `skills.category`
   default is `engineering` although src/db/schema/skills.ts says `general`.
+
+## Item #36 QA handoff — 2026-11-26
+
+Independent QA of `4a9d58c7` on `rust-port`, limited to the skills item.
+Added three unit tests in `rust/crates/octipus-api/src/routes/skills.rs`:
+decoded duplicate query keys and encoded markdown handoff; ECMAScript
+whitespace versus preserved content; null and non-boolean topic toggles.
+Added one isolated Postgres integration test in
+`rust/crates/octipus-api/tests/pipeline_pg.rs`: duplicate/Unicode-trimmed
+export ids, membership revocation on the same router/session, admin access,
+validation/auth refusals leaving every assignment unchanged, bulk false
+updates excluding unrelated skills, and empty bulk results.
+
+The integration test also reports a fixed workload of 32 authenticated,
+DB-backed export requests. The focused run measured 552.384205 ms total.
+There is no wall-clock assertion and no Node-versus-Rust latency conclusion.
+
+### QA verification
+
+Commands run in `conformance/` or `rust/` as indicated. No baseline re-recording.
+
+| Command (cwd) | Exit | Evidence |
+|---|---:|---|
+| `npm test` (conformance, baseline and final) | 0, 0 | 201 harness tests + 14 security tests passed; zero failures |
+| `npm run lint` (conformance) | 0 | 49 files checked; no fixes |
+| `npm run typecheck` (conformance) | 0 | no diagnostics |
+| `npm run coverage` (conformance, twice) | 0, 0 | skills 26/26; native-group ratchet passes |
+| `npm run compare` (conformance, two fresh recordings with collected exit codes) | 0, 0 | `No differences from the baseline` for all 37 recording files |
+| `CONFORMANCE_TARGET=rust npm run compare` (conformance, two fresh recordings) | 0, 0 | `No differences from the baseline` for all 37 recording files |
+| `cargo test -p octipus-api skills -- --nocapture` (rust) | 0 | 6 unit + 2 Postgres tests passed; benchmark above |
+| `cargo fmt --check` (rust, final source) | 0 | clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust, final source) | 0 | clean |
+| `cargo test` (rust, baseline and final) | 0, 0 | final: 434 passed, 0 failed, 5 ignored |
+| `cargo deny check` (rust) | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+
+The first two clippy attempts on the new tests exited 101: first
+`this function has too many lines (119/100)`, then `needless_borrow`
+after extracting the helper. Both were corrected before the final gates.
+The five ignored Rust tests are existing manual/informational benchmarks.
+Npm reported `Unknown env config "store-dir"`; it did not fail any command.
+
+Coverage is contract-operation coverage, not instrumented line coverage:
+HTTP 199/796, WS client-to-server 4/26, server-to-client 6/24, MCP 88/88.
+The registry still lists notes, notifications, persona, recurring-tasks,
+settings, skills and tasks as native groups. No line-coverage run was made.
+
+Comparison success means parity with the recorded Node behaviour. The
+baseline and current Node/Rust runs retain 17 failing assertions across nine
+scenarios (health, tools, experts, legacy skills, messaging, channels,
+gateway, expert-routing-flow, expert-registry-parity). In particular, the
+legacy skills assertion reports `Expected error for system skill deletion`.
+The dedicated `skills-native` scenario passes all 128 assertions, with no
+unmatched provider requests. No new skills failure was found.
+
+### QA proxy table and deviations
+
+No proxy-table delta from implementation: only the two JSON export routes
+and PATCH/DELETE topic assignment plus PATCH database-skill bulk assignment
+routes are native. Registry-dependent routes/reload-mounted, skill
+POST/PATCH, markdown, exchange and proposals stay proxied, including the
+literal `/skills/exchange/export` and mounted `external:` bulk handoff.
+All implementation deviations above remain recorded; follow-ups
+`8d0068fe` and `aafe34f8` remain necessary. This QA adds no new deviation.
+
+Only Rust tests and this handoff changed. `src/`, `mcp-server/`, `web/`,
+the native registry and conformance baseline are unchanged. No push or
+GitHub action was performed; the user's main Octipus checkout was untouched.
+Final `docker ps -a --filter label=octipus-conformance=1 --format "{{.Names}}"`
+and `docker ps -a --filter label=octipus-rust-test=1 --format "{{.Names}}"`
+each exited 0 with empty output: no test containers remain. No arena
+container was touched. `git diff --check` exited 0.

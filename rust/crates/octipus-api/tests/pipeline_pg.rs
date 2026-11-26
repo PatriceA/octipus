@@ -2581,3 +2581,143 @@ async fn skills_exports_and_topic_writes_native_registry_reads_stay_with_node() 
         );
     }
 }
+
+#[tokio::test]
+async fn skills_membership_revocation_and_rejected_topic_writes_do_not_leak_or_mutate() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    let org = "dadadada-dada-4ada-8ada-dadadadadada";
+    let assignment = "dbdbdbdb-dbdb-4bdb-8bdb-dbdbdbdbdbdb";
+    let unrelated = "dcdcdcdc-dcdc-4cdc-8cdc-dcdcdcdcdcdc";
+    w.exec(&format!(
+        "INSERT INTO organizations (id, slug, name) VALUES ('{org}', 'skills-qa', 'Skills QA');
+         INSERT INTO org_members (org_id, user_id) VALUES ('{org}', '{BOB}');
+         INSERT INTO skills (id, name, description, org_id) VALUES ('qa-shared', 'Shared', 'org only', '{org}');
+         INSERT INTO skill_topic_assignments (id, skill_id, topic, is_active, updated_at) VALUES
+           ('{assignment}', 'qa-shared', 'coding', true, '2026-01-01T00:00:00Z'),
+           ('{unrelated}', 'qa-other', 'coding', true, '2026-01-01T00:00:00Z');"
+    ))
+    .await;
+    w.session("skills-qa-bob", BOB, 3_600_000, 0).await;
+    w.session("skills-qa-admin", ADMIN, 3_600_000, 0).await;
+    let bob = [("authorization", "Bearer skills-qa-bob")];
+    let admin = [("authorization", "Bearer skills-qa-admin")];
+    let export = "/api/skills/export?ids=%EF%BB%BFqa-shared%C2%A0,qa-shared,,missing";
+    let (status, body, kind, _) = w.call("GET", export, &bob).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(body["skills"][0]["name"], "Shared");
+
+    // Fixed workload, no wall-clock assertion: report latency without a flaky gate.
+    let started = Instant::now();
+    for _ in 0..32 {
+        let (status, body, kind, _) = w.call("GET", export, &bob).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["skills"].as_array().unwrap().len(), 1);
+    }
+    eprintln!(
+        "skills export benchmark: 32 authenticated DB-backed requests in {:?}",
+        started.elapsed()
+    );
+
+    // Membership is read fresh on the same router and login session.
+    w.exec(&format!(
+        "DELETE FROM org_members WHERE org_id = '{org}' AND user_id = '{BOB}'"
+    ))
+    .await;
+    let (status, body, kind, _) = w.call("GET", export, &bob).await;
+    assert_eq!(
+        (status, body, kind),
+        (StatusCode::OK, json!({"skills": []}), None)
+    );
+    let (status, body, _, _) = w.call("GET", "/api/skills/qa-shared/export", &bob).await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::NOT_FOUND, json!({"error": "Skill not found"}))
+    );
+    let (status, body, _, _) = w.call("GET", export, &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["skills"].as_array().unwrap().len(), 1);
+
+    assert_skills_topic_write_isolation(&w, assignment, unrelated, bob, admin).await;
+}
+
+async fn assert_skills_topic_write_isolation(
+    w: &World,
+    assignment: &str,
+    unrelated: &str,
+    bob: [(&str, &str); 1],
+    admin: [(&str, &str); 1],
+) {
+    let before = w
+        .scalar("SELECT json_agg(t ORDER BY id)::text FROM skill_topic_assignments t")
+        .await;
+    let single = format!("/api/skills/topics/{assignment}");
+    for path in [single.as_str(), "/api/skills/topics/bulk/qa-shared"] {
+        for value in [Value::Null, json!(0), json!("false"), json!([]), json!({})] {
+            let (status, _, kind) = w
+                .call_json("PATCH", path, &admin, &json!({"isActive": value}))
+                .await;
+            assert_eq!(
+                (status, kind),
+                (StatusCode::UNPROCESSABLE_ENTITY, None),
+                "{path}"
+            );
+        }
+        let (status, _, kind) = w
+            .call_json("PATCH", path, &bob, &json!({"isActive": false}))
+            .await;
+        assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
+        let (status, _, kind) = w
+            .call_json("PATCH", path, &[], &json!({"isActive": false}))
+            .await;
+        assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
+    }
+    let (status, _, kind, _) = w.call("DELETE", &single, &bob).await;
+    assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
+    assert_eq!(
+        w.scalar("SELECT json_agg(t ORDER BY id)::text FROM skill_topic_assignments t")
+            .await,
+        before
+    );
+
+    // A bulk false toggle must not include assignments for another skill.
+    let (status, body, kind) = w
+        .call_json(
+            "PATCH",
+            "/api/skills/topics/bulk/qa-shared",
+            &admin,
+            &json!({"isActive": false}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["updated"], 1);
+    assert_eq!(body["assignments"].as_array().unwrap().len(), 1);
+    assert_eq!(body["assignments"][0]["id"], assignment);
+    assert_eq!(body["assignments"][0]["isActive"], false);
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT is_active::text FROM skill_topic_assignments WHERE id = '{unrelated}'"
+        ))
+        .await
+        .as_deref(),
+        Some("true")
+    );
+    let (status, body, kind) = w
+        .call_json(
+            "PATCH",
+            "/api/skills/topics/bulk/missing",
+            &admin,
+            &json!({"isActive": false}),
+        )
+        .await;
+    assert_eq!(
+        (status, body, kind),
+        (
+            StatusCode::OK,
+            json!({"updated": 0, "assignments": []}),
+            None
+        )
+    );
+}
