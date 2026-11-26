@@ -217,6 +217,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let tasks = Some("tasks");
     let recurring = Some("recurring-tasks");
     let skills = Some("skills");
+    let knowledge = Some("knowledge");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -401,6 +402,30 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("PATCH", "/api/skills/topics/bulk/{skillId}", skills),
             patch(routes::skills::topic_bulk),
+        ),
+        (
+            route("GET", "/api/knowledge", knowledge),
+            get(routes::knowledge::list),
+        ),
+        (
+            route("GET", "/api/knowledge/readiness", knowledge),
+            get(routes::knowledge::readiness),
+        ),
+        (
+            route("GET", "/api/knowledge/stats", knowledge),
+            get(routes::knowledge::stats),
+        ),
+        (
+            route("POST", "/api/knowledge/search", knowledge),
+            post(routes::knowledge::search),
+        ),
+        (
+            route("GET", "/api/knowledge/cleanup-history", knowledge),
+            get(routes::knowledge::cleanup_history),
+        ),
+        (
+            route("GET", "/api/knowledge/{id}", knowledge),
+            get(routes::knowledge::read),
         ),
     ]
 }

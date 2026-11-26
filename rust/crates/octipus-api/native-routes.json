@@ -1,5 +1,6 @@
 {
   "groups": [
+    "knowledge",
     "notes",
     "notifications",
     "persona",
@@ -253,6 +254,36 @@
       "method": "PATCH",
       "path": "/api/skills/topics/bulk/{skillId}",
       "group": "skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/knowledge",
+      "group": "knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/knowledge/readiness",
+      "group": "knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/knowledge/stats",
+      "group": "knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/knowledge/search",
+      "group": "knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/knowledge/cleanup-history",
+      "group": "knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/knowledge/{id}",
+      "group": "knowledge"
     }
   ]
 }

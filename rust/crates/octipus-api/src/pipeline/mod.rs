@@ -344,6 +344,7 @@ async fn before(
     // A route group whose requests in this workspace Node still owns.
     if crate::routes::notes::node_scope(&facts.path, principal)
         || crate::routes::tasks::node_scope(&facts.path, principal)
+        || crate::routes::knowledge::node_scope(&facts.path, principal)
     {
         return Ok(Flow::Delegate(req));
     }

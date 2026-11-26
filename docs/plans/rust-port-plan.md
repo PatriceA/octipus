@@ -3895,3 +3895,95 @@ Final `docker ps -a --filter label=octipus-conformance=1 --format "{{.Names}}"`
 and `docker ps -a --filter label=octipus-rust-test=1 --format "{{.Names}}"`
 each exited 0 with empty output: no test containers remain. No arena
 container was touched. `git diff --check` exited 0.
+
+## Item #37 handoff: 2-g6 knowledge (read) native — 2026-11-26
+
+### Completed scope
+
+- Scenario `knowledge-native` (conformance/src/knowledge-scenario.ts) covers
+  all 9 contract operations of the `knowledge` group
+  (src/api/routes/knowledge.ts), reads and the writes that stay with Node:
+  anonymous refusals; readiness, stats, search and index while no embedding
+  model is configured (200 `configured: false`, 409
+  `capability_not_configured`); the `scope` literal and the search body
+  schema (422); list paging, zero and zero-padded limits, the purpose filter,
+  non-digit and repeated `limit` (Node's answers recorded); the personal
+  scope narrowed to the request's workspace (user-level rows, another
+  personal workspace by header, never a space's rows), product docs visible
+  to everyone, the install scope for the admin (audited) and refused for
+  `conformance_bob`; one entry by id (upper-case id, archived note chunk,
+  not-a-uuid, escaped id); the cleanup history per scope; space requests;
+  delete, cleanup dry run and real run. Baseline changed additively
+  (index.json, 37-knowledge-native.json; 00-36 byte-identical). The install
+  history counts six runs: the five seeded ones and the scheduled run Node
+  records at boot.
+- Consistency-audit verdict honoured (rust-port-consistency.md, knowledge
+  read 2-g6): reads native; `DELETE /{id}`, `/cleanup` and `/index` stay
+  with Node (MOVE-WITH-4c).
+- Native in octipus-api (`routes/knowledge.rs`): `GET /api/knowledge`
+  (`listAll`, archived-note chunks left out of the entries but counted in
+  `total` as in Node), `GET /api/knowledge/{id}` (`readById`),
+  `GET /api/knowledge/cleanup-history` (`getCleanupHistory`), each in the
+  personal scope (`scopePredicate(…, 'read')`) or the admin's install scope
+  with Node's `knowledge_install_access` audit row; and readiness, stats and
+  search while the embedding capability is off. The capability is computed
+  per request from `model_config` like Node's resolver (enabled install row
+  with `topic_roles->>'embedding' = 'primary'` or `embedding` in `topics`).
+- Hand-overs to Node: any request acting in a space (space scope and guest
+  folders); readiness, stats and search once an embedding model is bound
+  (KB self-check, vector search; 2c), or when the capability query fails;
+  escaped paths, bad query escapes, repeated query keys, a `limit`/`offset`
+  that is not 1–15 plain digits (Node's `parseInt` passes `NaN`, negatives
+  and partial numbers to Drizzle); search bodies that are not JSON.
+- Conformance harness: `uncoveredHttp` decodes a recorded path with a
+  malformed escape as the raw path instead of throwing `URI malformed`
+  (harness test added); test/qa.test.ts lists `knowledge-native` as
+  conformance-owned.
+- Tests: unit tests in routes/knowledge.rs (hand-over shapes, space
+  hand-over, `metadata || {}`, scope literal).
+
+### Verification
+
+| Command (cwd) | Exit | Evidence |
+|---|---:|---|
+| `npm run baseline` (conformance) | 0 | only index.json and 37-knowledge-native.json changed; failing list = the documented Node assertions (knowledge-native not in it) |
+| `npm run compare` (conformance, twice) | 0, 0 | "No differences from the baseline" |
+| `CONFORMANCE_TARGET=rust npm run compare` (twice) | 0, 0 | "No differences from the baseline"; native 409 count 8 = 3 stats + 5 search answered by Rust |
+| `npm run coverage` | 0 | knowledge 9/9; native groups knowledge, notes, notifications, persona, recurring-tasks, settings, skills, tasks |
+| `npm test` / `npm run lint` / `npm run typecheck` (conformance) | 0 / 0 / 0 | 202 + 14 passed, 0 failed |
+| `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` (rust) | 0 / 0 | clean |
+| `cargo test` (rust) | 0 | 438 passed, 0 failed, 5 ignored |
+| `cargo deny check` (rust) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+
+Contract coverage: HTTP 207/796 (was 199), WS client-to-server 4/26,
+server-to-client 6/24, MCP 88/88. The first coverage run exited 1 with
+`URI malformed` on the scenario's deliberately malformed `%3` path; fixed in
+the harness as above. No test container left
+(`docker ps -a --filter label=octipus-conformance=1` and
+`label=octipus-rust-test=1` empty); no arena container touched; no push,
+no GitHub action.
+
+### Proxy table delta
+
+| Route | Before | After |
+|---|---|---|
+| GET /api/knowledge, GET /api/knowledge/{id}, GET /api/knowledge/cleanup-history (personal or install scope; not in a space; plain-digit limit/offset) | proxied | native |
+| GET /api/knowledge/readiness, GET /api/knowledge/stats, POST /api/knowledge/search (embedding capability off) | proxied | native |
+| the same three with an embedding model bound; every /api/knowledge request in a space; DELETE /api/knowledge/{id}; POST /api/knowledge/cleanup; POST /api/knowledge/index | proxied | proxied (unchanged) |
+
+### Deviations (open)
+
+- Capability timing: Node reads an in-process snapshot refreshed on model
+  writes, by pub/sub and every minute; Rust reads `model_config` per
+  request. Right after an embedding model is bound or removed by another
+  process, Rust and Node can disagree for up to Node's refresh interval
+  (Rust hands over in the "on" direction, so the window only matters for a
+  removal: Rust answers 409 where a stale Node snapshot would still run).
+  The resolver also ignores Node's `model:topic:` KV cache.
+- Stats with the capability on stay with Node, although they are DB-only:
+  no conformance scenario can reach them while the harness configures no
+  embedding model. Covered by the 2c follow-up with readiness and search.
+- A principal whose user id is not a UUID (Node's `requireUserId` throws)
+  gets Rust's generic 500 body; only internal principals have such ids.
+- Unordered ties (same `created_at`) follow physical row order in both
+  backends, as before.

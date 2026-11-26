@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 796,
-  "covered": 199,
+  "covered": 207,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -26,7 +26,6 @@
    "DELETE /api/devices/{sessionId}",
    "DELETE /api/email/uploads/{id}",
    "DELETE /api/hooks/briefing",
-   "DELETE /api/knowledge/{id}",
    "DELETE /api/local-engine",
    "DELETE /api/mail/accounts/{id}",
    "DELETE /api/mail/drafts/{id}",
@@ -168,11 +167,6 @@
    "GET /api/hooks/executions/all",
    "GET /api/hooks/{id}/executions",
    "GET /api/invites/{token}",
-   "GET /api/knowledge",
-   "GET /api/knowledge/cleanup-history",
-   "GET /api/knowledge/readiness",
-   "GET /api/knowledge/stats",
-   "GET /api/knowledge/{id}",
    "GET /api/local-engine",
    "GET /api/logs/recent",
    "GET /api/logs/stats",
@@ -447,8 +441,6 @@
    "POST /api/hooks/suggestions/{suggestionId}/apply",
    "POST /api/hooks/{id}/test",
    "POST /api/invites/{token}/accept",
-   "POST /api/knowledge/cleanup",
-   "POST /api/knowledge/search",
    "POST /api/local-engine/install",
    "POST /api/mail/accounts",
    "POST /api/mail/accounts/{id}/sync",
@@ -605,6 +597,7 @@
    "DELETE /api/artifacts/{id}",
    "DELETE /api/documents/{id}",
    "DELETE /api/hooks/{id}",
+   "DELETE /api/knowledge/{id}",
    "DELETE /api/memory/{id}",
    "DELETE /api/notes/{id}",
    "DELETE /api/persona/arms/{role}",
@@ -647,6 +640,11 @@
    "GET /api/hooks",
    "GET /api/hooks/suggestions",
    "GET /api/hooks/{id}",
+   "GET /api/knowledge",
+   "GET /api/knowledge/cleanup-history",
+   "GET /api/knowledge/readiness",
+   "GET /api/knowledge/stats",
+   "GET /api/knowledge/{id}",
    "GET /api/mcp/servers",
    "GET /api/mcp/tools",
    "GET /api/me/work",
@@ -740,7 +738,9 @@
    "POST /api/documents/upload",
    "POST /api/hooks",
    "POST /api/hooks/{id}/toggle",
+   "POST /api/knowledge/cleanup",
    "POST /api/knowledge/index",
+   "POST /api/knowledge/search",
    "POST /api/modules/enable",
    "POST /api/notes",
    "POST /api/notes/capture",
@@ -1075,7 +1075,7 @@
   },
   "knowledge": {
    "total": 9,
-   "covered": 1
+   "covered": 9
   },
   "local-engine": {
    "total": 3,

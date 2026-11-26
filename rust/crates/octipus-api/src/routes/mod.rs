@@ -1,5 +1,6 @@
 //! Native contract route groups (one module per `OpenAPI` tag).
 
+pub(crate) mod knowledge;
 pub(crate) mod notes;
 pub(crate) mod notifications;
 pub(crate) mod persona;
@@ -23,6 +24,7 @@ enum Group {
     Tasks,
     RecurringTasks,
     Skills,
+    Knowledge,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -41,6 +43,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         (Group::RecurringTasks, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/skills") {
         (Group::Skills, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/knowledge") {
+        (Group::Knowledge, rest.to_owned())
     } else {
         return Ok(req);
     };
@@ -52,6 +56,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Tasks => false,
         Group::RecurringTasks => recurring_tasks::reads_body(&parts.method, &rest),
         Group::Skills => skills::reads_body(&parts.method, &rest),
+        Group::Knowledge => knowledge::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -96,6 +101,17 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             &parts.headers,
             &bytes,
         ),
+        Group::Knowledge => {
+            knowledge::to_node(
+                &native.db,
+                &parts.method,
+                &rest,
+                parts.uri.query(),
+                &parts.headers,
+                &bytes,
+            )
+            .await
+        }
     };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);
