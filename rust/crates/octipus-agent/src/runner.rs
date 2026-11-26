@@ -23,8 +23,8 @@ use serde_json::Value;
 
 use crate::compaction::{
     AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CompactionOptions, calculate_total_tokens,
-    compact_messages_with_summary, should_compact_tool_outputs, truncate_oldest_tool_outputs,
-    truncate_tool_outputs_for_overflow,
+    compact_messages_with_summary, should_compact_tool_outputs, strip_signed_reasoning,
+    truncate_oldest_tool_outputs, truncate_tool_outputs_for_overflow,
 };
 use crate::guards::{
     FailureStreak, GuardAction, StreakVerdict, block_response, guard_input, guard_output,
@@ -269,6 +269,9 @@ impl<M: ChatModel> Agent<M> {
         if removed > 0 {
             tracing::info!(removed, remaining = messages.len(), "Messages compacted");
             self.messages = messages;
+            // A summary replaces the start of the history: no signed reasoning
+            // after it matches its conversation any more.
+            strip_signed_reasoning(&mut self.messages);
         }
     }
 
@@ -370,6 +373,8 @@ impl<M: ChatModel> Agent<M> {
                 truncate_tool_outputs_for_overflow(&mut self.messages);
                 self.compact(fraction(self.config.context_window, 0.5), 6)
                     .await;
+                // Both rewrites edit earlier turns: no signed reasoning stays.
+                strip_signed_reasoning(&mut self.messages);
                 Ok(None)
             }
             Err(e) if is_transient(&e) && *retries < MAX_TRANSIENT_RETRIES => {

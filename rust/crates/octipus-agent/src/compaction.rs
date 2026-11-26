@@ -9,7 +9,7 @@
 use std::sync::LazyLock;
 
 use futures_util::future::join_all;
-use octipus_models::{Message, Request, Role, estimate_tokens};
+use octipus_models::{Message, Request, Role, estimate_tokens, is_anthropic_family};
 use regex::Regex;
 use serde_json::{Value, json};
 
@@ -260,6 +260,7 @@ pub fn truncate_oldest_tool_outputs(messages: &mut [Message], soft_cap: usize) -
         return 0;
     }
     let mut cut = 0;
+    let mut first_changed = None;
     for &i in &tools[..tools.len() - keep_full] {
         if truncatable(&messages[i]) {
             messages[i].content = truncate_keeping_envelope(
@@ -267,10 +268,61 @@ pub fn truncate_oldest_tool_outputs(messages: &mut [Message], soft_cap: usize) -
                 TOOL_OUTPUT_TRUNCATE_CHARS,
                 TOOL_OUTPUT_TRUNCATED_MARKER,
             );
+            first_changed.get_or_insert(i);
             cut += 1;
         }
     }
+    // Signed reasoning after the rewritten output no longer matches its
+    // conversation; replayed, Claude would reject the request.
+    if let Some(from) = first_changed {
+        strip_signed_reasoning(&mut messages[from..]);
+    }
     cut
+}
+
+/// Node's `stripSignedReasoning`: drop provider-signed reasoning from
+/// `messages` (pass the slice from the first edited message on).
+///
+/// Claude thinking blocks (native `anthropicContent`, or the
+/// `reasoning_details`/`reasoning` `OpenRouter` relays for a Claude model) are
+/// bound to the exact conversation before them; after an edit to an earlier
+/// turn the API rejects them. Gemini thought signatures and `DeepSeek` reasoning
+/// must keep travelling with their tool calls, so they stay.
+pub fn strip_signed_reasoning(messages: &mut [Message]) {
+    for m in messages {
+        let Some(raw) = m.provider_raw.as_mut() else {
+            continue;
+        };
+        let mut changed = false;
+        if let Some(Value::Array(blocks)) = raw.get_mut("anthropicContent") {
+            let before = blocks.len();
+            blocks.retain(|b| {
+                !matches!(
+                    b.get("type").and_then(Value::as_str),
+                    Some("thinking" | "redacted_thinking")
+                )
+            });
+            if blocks.len() != before {
+                changed = true;
+                if blocks.is_empty() {
+                    raw.remove("anthropicContent");
+                }
+            }
+        }
+        if raw
+            .get("openrouterModel")
+            .and_then(Value::as_str)
+            .is_some_and(is_anthropic_family)
+            && (raw.contains_key("reasoning_details") || raw.contains_key("reasoning"))
+        {
+            raw.remove("reasoning_details");
+            raw.remove("reasoning");
+            changed = true;
+        }
+        if changed && raw.keys().all(|k| k == "openrouterModel") {
+            m.provider_raw = None;
+        }
+    }
 }
 
 /// The reactive cut after a context-overflow error: every tool output over
@@ -402,9 +454,14 @@ pub fn compact_messages(messages: &[Message], opts: &CompactionOptions) -> (Vec<
 #[must_use]
 pub fn create_summary_message(removed: &[Message]) -> Message {
     let count = |r: Role| removed.iter().filter(|m| m.role == r).count();
+    // Node collects every distinct word, then keeps the first ten; stopping
+    // at ten gives the same list without the quadratic scan of the rest.
     let mut topics: Vec<String> = Vec::new();
     for m in removed {
         for word in m.content.to_lowercase().split_whitespace() {
+            if topics.len() == 10 {
+                break;
+            }
             if js_len(word) > 5
                 && ![
                     "which", "where", "there", "their", "would", "could", "should",
@@ -416,7 +473,6 @@ pub fn create_summary_message(removed: &[Message]) -> Message {
             }
         }
     }
-    topics.truncate(10);
     Message::system(format!(
         "[Context Summary: {} earlier messages were compacted. They included {} user messages, {} assistant responses, and {} tool interactions. Key topics: {}]",
         removed.len(),
@@ -624,6 +680,95 @@ mod tests {
         assert_eq!(truncate_oldest_tool_outputs(&mut msgs, 10), 0);
     }
 
+    fn raw(v: Value) -> Option<serde_json::Map<String, Value>> {
+        match v {
+            Value::Object(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn with_raw(mut m: Message, v: Value) -> Message {
+        m.provider_raw = raw(v);
+        m
+    }
+
+    #[test]
+    fn strips_only_claude_signed_reasoning() {
+        let thinking = json!({ "type": "thinking", "thinking": "t", "signature": "s" });
+        let text = json!({ "type": "text", "text": "x" });
+        let mut msgs = vec![
+            with_raw(
+                Message::assistant("a", vec![]),
+                json!({ "anthropicContent": [thinking, text] }),
+            ),
+            with_raw(
+                Message::assistant("b", vec![]),
+                json!({ "anthropicContent": [{ "type": "redacted_thinking", "data": "d" }] }),
+            ),
+            with_raw(
+                Message::assistant("c", vec![]),
+                json!({ "openrouterModel": "anthropic/claude-x", "reasoning_details": [1], "reasoning": "r" }),
+            ),
+            with_raw(
+                Message::assistant("d", vec![]),
+                json!({ "openrouterModel": "anthropic/claude-x", "reasoning": "r", "keep": 1 }),
+            ),
+            with_raw(
+                Message::assistant("e", vec![]),
+                json!({ "openrouterModel": "google/gemini", "reasoning_details": [1] }),
+            ),
+            with_raw(
+                Message::assistant("f", vec![]),
+                json!({ "thoughtSignature": "g" }),
+            ),
+        ];
+        let mut deepseek = Message::assistant("g", vec![]);
+        deepseek.reasoning_content = Some("ds".into());
+        msgs.push(deepseek);
+        strip_signed_reasoning(&mut msgs);
+        assert_eq!(
+            msgs[0].provider_raw,
+            raw(json!({ "anthropicContent": [text] }))
+        );
+        assert_eq!(msgs[1].provider_raw, None);
+        assert_eq!(msgs[2].provider_raw, None);
+        assert_eq!(
+            msgs[3].provider_raw,
+            raw(json!({ "openrouterModel": "anthropic/claude-x", "keep": 1 }))
+        );
+        assert_eq!(
+            msgs[4].provider_raw,
+            raw(json!({ "openrouterModel": "google/gemini", "reasoning_details": [1] }))
+        );
+        assert_eq!(
+            msgs[5].provider_raw,
+            raw(json!({ "thoughtSignature": "g" }))
+        );
+        assert_eq!(msgs[6].reasoning_content.as_deref(), Some("ds"));
+    }
+
+    #[test]
+    fn soft_cap_strips_signed_reasoning_from_the_first_cut_on() {
+        let signed = json!({ "anthropicContent": [{ "type": "thinking", "thinking": "t", "signature": "s" }] });
+        let c = call("c");
+        let mut msgs = vec![with_raw(
+            Message::assistant("", vec![c.clone()]),
+            signed.clone(),
+        )];
+        msgs.push(Message::tool_result(&c, "small"));
+        msgs.extend((0..11).flat_map(|_| {
+            [
+                with_raw(Message::assistant("", vec![c.clone()]), signed.clone()),
+                Message::tool_result(&c, "x".repeat(3000)),
+            ]
+        }));
+        assert_eq!(truncate_oldest_tool_outputs(&mut msgs, 10), 6);
+        // Before the first cut output (index 3) the reasoning still matches.
+        assert_eq!(msgs[0].provider_raw, raw(signed.clone()));
+        assert_eq!(msgs[2].provider_raw, raw(signed));
+        assert!(msgs[3..].iter().all(|m| m.provider_raw.is_none()));
+    }
+
     #[test]
     fn compaction_keeps_blocks_and_a_user_anchor() {
         let c = call("c");
@@ -664,6 +809,17 @@ mod tests {
             m.content,
             "[Context Summary: 2 earlier messages were compacted. They included 1 user messages, 1 assistant responses, and 0 tool interactions. Key topics: deploy, kubernetes, cluster]"
         );
+    }
+
+    #[test]
+    fn keyword_summary_keeps_the_first_ten_distinct_topics() {
+        let words: Vec<String> = (0..20_000).map(|i| format!("topic{i:05}")).collect();
+        let m = create_summary_message(&[
+            Message::user("repeat repeat repeat"),
+            Message::user(words.join(" ")),
+        ]);
+        let topics = m.content.split("Key topics: ").nth(1).unwrap();
+        assert_eq!(topics, format!("repeat, {}]", words[..9].join(", ")));
     }
 
     #[test]

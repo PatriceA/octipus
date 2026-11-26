@@ -113,6 +113,29 @@ fn recording(
     (tool, seen)
 }
 
+/// `m` carrying a Claude signed thinking block next to its text.
+fn signed(mut m: Message) -> Message {
+    let raw = json!({ "anthropicContent": [
+        { "type": "thinking", "thinking": "t", "signature": "sig" },
+        { "type": "text", "text": "x" },
+    ] });
+    m.provider_raw = raw.as_object().cloned();
+    m
+}
+
+/// Messages still carrying a signed thinking block.
+fn signed_count(agent: &Agent<Provider>) -> usize {
+    agent
+        .messages()
+        .iter()
+        .filter(|m| {
+            m.provider_raw
+                .as_ref()
+                .is_some_and(|r| serde_json::to_string(r).unwrap().contains("\"thinking\""))
+        })
+        .count()
+}
+
 fn roles(agent: &Agent<Provider>) -> Vec<Role> {
     agent.messages().iter().map(|m| m.role).collect()
 }
@@ -225,15 +248,17 @@ async fn compaction_summarises_old_history_before_the_call() {
     agent.load_history((0..30).flat_map(|i| {
         [
             Message::user(format!("question {i}: {}", "lorem ipsum dolor ".repeat(10))),
-            Message::assistant(
+            signed(Message::assistant(
                 format!("answer {i}: {}", "sit amet consectetur ".repeat(10)),
                 vec![],
-            ),
+            )),
         ]
     }));
     let before = agent.messages().len();
     let out = agent.run("next").await.unwrap();
     assert_eq!(out.text, "done");
+    // The retained turns' reasoning was bound to the removed prefix.
+    assert_eq!(signed_count(&agent), 0);
     let msgs = agent.messages();
     assert!(msgs.len() < before, "{} >= {before}", msgs.len());
     assert_eq!(msgs[0].content.split("\n\n").next(), Some("sys"));
@@ -264,12 +289,13 @@ async fn context_overflow_cuts_tool_outputs_and_retries() {
     };
     agent.load_history([
         Message::user("read it"),
-        Message::assistant("", vec![call.clone()]),
+        signed(Message::assistant("", vec![call.clone()])),
         Message::tool_result(&call, "x".repeat(5000)),
-        Message::assistant("read.", vec![]),
+        signed(Message::assistant("read.", vec![])),
     ]);
     let out = agent.run("big").await.unwrap();
     assert_eq!((out.text.as_str(), out.iterations), ("fits now", 2));
+    assert_eq!(signed_count(&agent), 0);
     let tool = agent
         .messages()
         .iter()

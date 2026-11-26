@@ -20,8 +20,8 @@ pub use compaction::{
     build_summarization_prompt, calculate_total_tokens, compact_messages,
     compact_messages_with_summary, create_llm_summary, create_summary_message,
     extract_file_operations, serialize_conversation, should_compact_tool_outputs,
-    summary_budget_tokens, summary_length_guidance, truncate_oldest_tool_outputs,
-    truncate_tool_outputs_for_overflow,
+    strip_signed_reasoning, summary_budget_tokens, summary_length_guidance,
+    truncate_oldest_tool_outputs, truncate_tool_outputs_for_overflow,
 };
 pub use guards::{
     FAILURE_STREAK_NUDGE_AT, FAILURE_STREAK_STOP_AT, FailureStreak, GuardAction, InputGuardResult,

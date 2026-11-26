@@ -4765,3 +4765,53 @@ The existing workspace tests created throwaway Postgres containers and removed
 them through their drop handlers. Final `docker ps -a` checks filtered by
 `octipus-rust-test=1` and `octipus-conformance=1` both exited 0 with empty output.
 No arena containers touched. No pushes or GitHub actions.
+
+#### Item #41 review fixes (signed reasoning, keyword-summary topics)
+
+The code review of `a9b13313` found two defects, both fixed here.
+
+- **Stale signed reasoning after history rewrites (high).** The loop kept
+  Claude thinking blocks (`provider_raw.anthropicContent`) and the
+  `reasoning_details`/`reasoning` that OpenRouter relays for a Claude model
+  on messages after a rewrite of an earlier turn. Anthropic binds these blocks
+  to the exact preceding conversation and rejects them once it changes. Node's
+  `stripSignedReasoning` (`src/models/signed-reasoning.ts`) is now ported as
+  `compaction::strip_signed_reasoning` and applied where Node applies it:
+  from the first truncated tool output on (`truncate_oldest_tool_outputs`), to
+  the whole history after a proactive or regular compaction that removed
+  messages, and to the whole history after the context-overflow cut plus
+  compaction. Gemini thought signatures, non-Claude OpenRouter reasoning and
+  DeepSeek `reasoning_content` are kept, as in Node.
+- **Quadratic keyword-summary topics (medium).** `create_summary_message`
+  deduplicated every distinct word before keeping ten. It now stops at ten,
+  which yields the same list as Node's collect-then-slice.
+
+Not ported, recorded as deviations for the gateway item (3j): Node's
+`guardSignedReasoning` (strip when the system prompt or tool set fingerprint
+changes between requests) and the `manualThinking` exemption. The Rust loop
+has a fixed tool set per agent, and the system prompt is set once per turn,
+so the guard only matters once the loop is wired to sessions that persist
+history across turns.
+
+Regression tests: `strips_only_claude_signed_reasoning`,
+`soft_cap_strips_signed_reasoning_from_the_first_cut_on`,
+`keyword_summary_keeps_the_first_ten_distinct_topics` (unit), and signed
+assistant turns added to `compaction_summarises_old_history_before_the_call`
+and `context_overflow_cuts_tool_outputs_and_retries` (fake provider), which
+assert no thinking block survives.
+
+| Command | Exit |
+|---|---|
+| `cargo fmt --check` (rust/) | 0 |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 |
+| `cargo test` (rust/) | 0 (497 passed, 0 failed, 6 ignored) |
+| `cargo deny check` (rust/) | 0 |
+| `npm test` (conformance/) | 0 (14 + 205 passed) |
+| `npm run lint` (conformance/) | 0 |
+| `npm run typecheck` (conformance/) | 0 |
+| `npm run coverage` (conformance/) | 0 (MCP 88/88; native-group gate passed) |
+
+A first clippy run exited 101 (two `doc_markdown`, one
+`needless_pass_by_value` in the new code); fixed before the run above.
+No native routes added; proxy table unchanged. No containers left; no pushes
+or GitHub actions.
