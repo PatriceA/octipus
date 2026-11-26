@@ -896,4 +896,62 @@ mod tests {
                 .unwrap();
         assert_eq!(evs.len(), 1);
     }
+
+    #[test]
+    fn payload_limit_counts_utf8_bytes_and_accepts_exact_fit() {
+        let event = ev(0);
+        let origin = "peer-🦞\"\\";
+        let encoded = encode_wakeups(origin, std::slice::from_ref(&event), usize::MAX);
+        let bytes = encoded[0].len();
+        assert_eq!(
+            encode_wakeups(origin, std::slice::from_ref(&event), bytes),
+            encoded
+        );
+        assert!(encode_wakeups(origin, std::slice::from_ref(&event), bytes - 1).is_empty());
+        assert!(encode_wakeups(origin, &[], 0).is_empty());
+        let pair = encode_wakeups(origin, &[event.clone(), event], bytes);
+        assert_eq!(pair, vec![encoded[0].clone(), encoded[0].clone()]);
+        for frame in pair {
+            let (decoded_origin, events) =
+                decode_wakeups(&serde_json::from_str(&frame).unwrap()).unwrap();
+            assert_eq!(decoded_origin, origin);
+            assert_eq!(events.len(), 1);
+        }
+    }
+
+    #[test]
+    fn origin_limit_uses_js_utf16_and_invalid_ids_fail_closed() {
+        let wire: Value = serde_json::from_str(&wire(&ev(0))).unwrap();
+        for origin in ["x".repeat(200), "🦞".repeat(100)] {
+            assert!(decode_wakeups(&json!({"v": 1, "o": origin, "e": [wire.clone()]})).is_some());
+        }
+        for origin in ["x".repeat(201), "🦞".repeat(101)] {
+            assert!(decode_wakeups(&json!({"v": 1, "o": origin, "e": [wire.clone()]})).is_none());
+        }
+        for key in ["u", "t", "b", "w", "k", "c"] {
+            for invalid in [Value::Null, json!(17), json!("invalid"), json!({})] {
+                if key == "w" && invalid.is_null() {
+                    continue; // Personal workspace is explicitly null.
+                }
+                let mut bad = wire.clone();
+                bad[key] = invalid;
+                let (_, decoded) =
+                    decode_wakeups(&json!({"v": 1, "o": "peer", "e": [bad, wire.clone()]}))
+                        .unwrap();
+                assert_eq!(
+                    decoded.len(),
+                    1,
+                    "invalid {key} must not discard valid sibling"
+                );
+            }
+            let mut missing = wire.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            assert!(
+                decode_wakeups(&json!({"v": 1, "o": "peer", "e": [missing]}))
+                    .unwrap()
+                    .1
+                    .is_empty()
+            );
+        }
+    }
 }

@@ -101,6 +101,15 @@ async fn seed(db: &PgPool) {
         ),
         (15, "B6", "open", None, &[], None, 10),
         (16, "R2 writer", "open", None, &[15], Some("writer"), 10),
+        (
+            17,
+            "Listener readiness",
+            "open",
+            None,
+            &[],
+            Some("bridge-probe"),
+            10,
+        ),
     ];
     for (n, title, status, parent, blocked, role, ago) in tasks {
         let blocked: Vec<String> = blocked.iter().map(|b| id(*b)).collect();
@@ -121,7 +130,7 @@ async fn seed(db: &PgPool) {
         .await
         .unwrap();
     }
-    for role in ["researcher", "writer"] {
+    for role in ["researcher", "writer", "bridge-probe"] {
         sqlx::query(
             "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config, is_enabled, next_run_at)
              VALUES ($1::uuid, $2, 'heartbeat', $3::jsonb, 'spawn_agent', '{\"agentPrompt\": \"\"}', true, now() + interval '1 hour')",
@@ -323,14 +332,207 @@ fn handler(f: impl Fn(Value) -> Result<Option<Value>, String> + Send + Sync + 's
     })
 }
 
+#[tokio::test]
+async fn consumer_parks_legacy_future_rows_and_defaults_node_drift_fields() {
+    let (_pg, _, db) = start_pg().await;
+    let future = octipus_db::queue::now_ms() + 3_600_000;
+    let mut handlers = Handlers::new();
+    handlers.insert("test:echo".into(), handler(|_| Ok(None)));
+    let consumer = Consumer::new(db.clone(), handlers);
+    // Old producers sorted by push time rather than scheduledAt. A due
+    // queue score alone must not cause an early run, even with zero grace.
+    sqlx::query("INSERT INTO kv_queue (queue, score, payload) VALUES ('tasks:queue', 0, $1)")
+        .bind(
+            json!({"id": "future", "type": "test:echo", "scheduledAt": future, "missedGraceMs": 0})
+                .to_string(),
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(consumer.next_task().await.unwrap(), None);
+    let parked: i64 = sqlx::query_scalar("SELECT score FROM kv_queue WHERE queue = 'tasks:queue'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(parked, future);
+    // Invalid dates compare false in JS and therefore count as due. Null
+    // and absent drift counters are defaulted for Node-era stored objects.
+    octipus_db::queue::push(
+        &db,
+        task_queue::QUEUE,
+        &json!({
+            "id": "legacy", "type": "test:echo", "scheduledAt": "invalid",
+            "consecutiveDriftSkips": null,
+        }),
+        0,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        Consumer::new(db.clone(), Handlers::new())
+            .next_task()
+            .await
+            .unwrap(),
+        None
+    );
+    let due = consumer.next_task().await.unwrap().unwrap();
+    assert_eq!(due["id"], "legacy");
+    assert_eq!(due["consecutiveDriftSkips"], 0);
+    assert_eq!(due["maxDriftSkips"], 10);
+    assert_eq!(consumer.next_task().await.unwrap(), None);
+    assert_eq!(
+        octipus_db::queue::length(&db, task_queue::QUEUE)
+            .await
+            .unwrap(),
+        1
+    );
+    db.close().await;
+    assert!(matches!(
+        consumer.next_task().await,
+        Err(sqlx::Error::PoolClosed)
+    ));
+}
+
+#[tokio::test]
+async fn relayed_wakeups_do_not_postpone_due_hooks_or_cross_owner_boundaries() {
+    let (_pg, _, db) = start_pg().await;
+    seed(&db).await;
+    let event = task_wakeups::Event {
+        kind: task_wakeups::Kind::Unblocked,
+        user_id: USER.into(),
+        workspace_id: None,
+        task_id: id(16),
+        title: String::new(),
+        triggered_by: id(15),
+        cause: Cause::Closed,
+    };
+    let payload: Value = serde_json::from_str(
+        &task_wakeups::encode_wakeups(
+            "node-peer",
+            &[event.clone(), event],
+            task_wakeups::MAX_PAYLOAD_BYTES,
+        )[0],
+    )
+    .unwrap();
+    let marked = task_wakeups::receive(&db, "rust-owner", &payload)
+        .await
+        .unwrap();
+    assert_eq!(marked.len(), 1, "duplicate events must mark one hook");
+    assert!(!hook_due(&db, "researcher").await);
+    let due =
+        sqlx::query_scalar::<_, String>("SELECT next_run_at::text FROM hooks WHERE id = $1::uuid")
+            .bind(&marked[0])
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(
+        task_wakeups::receive(&db, "rust-owner", &payload)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT next_run_at::text FROM hooks WHERE id = $1::uuid")
+            .bind(&marked[0])
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        due
+    );
+
+    exec(&db, "UPDATE hooks SET next_run_at = NULL, is_enabled = false WHERE trigger_config->>'role' = 'writer'").await;
+    assert!(
+        task_wakeups::receive(&db, "rust-owner", &payload)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    exec(
+        &db,
+        "UPDATE hooks SET is_enabled = true WHERE trigger_config->>'role' = 'writer'",
+    )
+    .await;
+    let mut foreign = payload.clone();
+    for event in foreign["e"].as_array_mut().unwrap() {
+        event["u"] = json!(id(99));
+    }
+    assert!(
+        task_wakeups::receive(&db, "rust-owner", &foreign)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        task_wakeups::receive(&db, "rust-owner", &payload)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        task_wakeups::mark_role_heartbeat_due(&db, USER, &id(1), octipus_db::queue::now_ms())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        count_notifications(&db).await,
+        0,
+        "relay must not file notifications"
+    );
+    db.close().await;
+    // Invalid or own-origin messages never consult even a closed database.
+    assert!(
+        task_wakeups::receive(&db, "node-peer", &payload)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        task_wakeups::receive(&db, "rust-owner", &json!({"v": 2}))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        task_wakeups::receive(&db, "rust-owner", &payload).await,
+        Err(sqlx::Error::PoolClosed)
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn single_owner_beside_node_with_workers_off() {
     let (_pg, url, db) = start_pg().await;
     seed(&db).await;
     let node = Node::start(&url, Some("off"));
     let listener = tokio::spawn(task_wakeups::run_listener(db.clone()));
-    // LISTEN is up once a probe payload of another origin is handled.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // Observe LISTEN readiness through a dedicated role, without changing
+    // either role whose real Node/Rust wakeup ownership we assert below.
+    let probe = task_wakeups::encode_wakeups(
+        "readiness-probe",
+        &[task_wakeups::Event {
+            kind: task_wakeups::Kind::Unblocked,
+            user_id: USER.into(),
+            workspace_id: None,
+            task_id: id(17),
+            title: String::new(),
+            triggered_by: id(13),
+            cause: Cause::Closed,
+        }],
+        task_wakeups::MAX_PAYLOAD_BYTES,
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !hook_due(&db, "bridge-probe").await {
+        assert!(Instant::now() < deadline, "Task wakeup listener not ready");
+        sqlx::query("SELECT pg_notify($1, $2)")
+            .bind(task_wakeups::TASK_WAKEUP_CHANNEL)
+            .bind(&probe[0])
+            .execute(&db)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 
     // Node closes B5: Node files the notification, Rust marks R1's heartbeat.
     node_write(&node, reqwest::Method::PATCH, 13).await;

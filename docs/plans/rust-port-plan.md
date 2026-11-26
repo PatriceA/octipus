@@ -5524,3 +5524,93 @@ Routes are unchanged. Rows of the item 47 topic table that this item changes:
 - `recipientsOf` counts only active local accounts; federated (remote) members are not recipients until federation is ported.
 - The live WebSocket push of the stored notification and Node's `onTaskClosed` listeners (chat notice of a taken task) are not run for Rust-originated closes (3j, 4a).
 - Unchanged: Node's in-memory reactions to remote wakeups have no Rust counterpart, because Rust has no in-memory subscribers yet.
+
+## Item #49 independent QA — 2026-11-26
+
+QA scope is the scheduler queue engine and task-wakeup ownership at `ef9290a4`.
+No route, production queue consumer, Node reference file, or D1–D5 decision
+changed. All new Rust source changes are test code.
+
+### Regression coverage
+
+- `rust/crates/octipus-db/tests/typed_queue.rs`: malformed JSON, scalar and
+  foreign task rows remain byte-for-byte intact; empty type lists consume
+  nothing; quoted type names are bound as data; peek is non-destructive;
+  due bounds are inclusive; another queue stays untouched; a locked head is
+  skipped without losing FIFO tie order after rollback; closed pools return
+  errors. Each test owns a migrated throwaway PostgreSQL database.
+- `rust/crates/octipus-api/tests/task_topics_interop.rs`: a legacy row with a
+  due queue score but future `scheduledAt` is parked rather than run or
+  dropped as missed. Invalid dates retain Node's due semantics, null/absent
+  drift fields receive defaults, and a consumer with no handlers leaves
+  tasks alone. Duplicate relays mark one hook, never postpone an already-due
+  hook, never file notifications, respect disabled hooks and task ownership,
+  and propagate database failures. Own-origin and malformed messages do not
+  access the database. The Node/Rust single-owner test now waits for an
+  observed bridge-probe role heartbeat instead of assuming LISTEN is ready
+  after a fixed one-second sleep.
+- `rust/crates/octipus-api/src/task_wakeups.rs` unit tests: exact-fit and
+  one-byte-short NOTIFY frames, UTF-8 byte accounting with an escaped Unicode
+  origin, batching, empty events, the 200 UTF-16-unit origin boundary, and
+  missing/invalid wire fields without dropping a valid sibling event.
+- Explicit opt-in benchmark `benchmark_typed_pop_behind_foreign_rows`:
+  128 FIFO typed dequeues behind 128 foreign rows took **1.304976137 s** in
+  this run. It checks results and untouched foreign rows, with no timing
+  threshold. This is observational Rust queue timing, not Node/Rust
+  performance parity.
+
+### Ownership and limits
+
+The item #49 topic table above still applies: Node owns `tasks:queue` /
+`tasks:events` by default. With Rust cron ownership and Node workers off,
+the binary starts no scheduler consumer until artifact handlers are ported
+(3k); queued artifact tasks remain intact. Node files notifications for its
+own task writes and Rust's bridge marks their role heartbeats. Rust dispatch
+files and marks its own wakeups before relay; production task-write callers
+remain deferred to 3j. Follow-up reminders and `healSeries` remain 3d-5.
+
+The listed implementation deviations remain open, including PostgreSQL >=16
+for `pg_input_is_valid`, asynchronous Node-to-Rust heartbeat marking, the
+five-second idle-worker wake bound, federation recipients, and deferred
+in-memory/WebSocket effects. No new production defect was demonstrated by
+these regressions. Rust line/branch coverage was not measured; the reported
+conformance coverage counts contract operations rather than Rust code lines.
+
+### Independent verification
+
+All commands below ran in this QA stage. Rust commands use `rust/`;
+npm commands use `conformance/`. The initial focused interop baseline ran
+before test changes. The first full workspace invocation compiled the
+original tests; the final invocation compiled all added regressions.
+
+| Command | Exit | Observed result |
+|---|---:|---|
+| `cargo test -p octipus-api --test task_topics_interop` (initial) | 0 | `2 passed; 0 failed` |
+| `cargo test` (first invocation) | 0 | Summed crate summaries: 573 passed, 0 failed, 8 ignored |
+| `cargo test -p octipus-db --test typed_queue -- --include-ignored --nocapture` | 0 | `3 passed; 0 failed`; benchmark timing above |
+| `cargo test -p octipus-api --test task_topics_interop` (after relay/readiness additions) | 0 | `3 passed; 0 failed` |
+| `cargo test -p octipus-api --lib task_wakeups::tests` | 0 | `6 passed; 0 failed; 135 filtered out` |
+| `cargo test -p octipus-api --test task_topics_interop consumer_parks_legacy_future_rows_and_defaults_node_drift_fields` | 0 | `1 passed; 0 failed; 3 filtered out` |
+| `cargo fmt --check` | 0 | Clean, before and after additions |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Clean, before and after additions |
+| `cargo test` (final) | 0 | Summed crate summaries: **579 passed, 0 failed, 9 ignored**; interop `4 passed; 0 failed`, typed queue `2 passed; 0 failed; 1 ignored` |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok`, before and after additions |
+| `npm test` (initial and final) | 0 / 0 | `tests 205`, `pass 205`, `fail 0` both times |
+| `npm run lint` (initial and final) | 0 / 0 | `Checked 53 files`; no fixes applied |
+| `npm run typecheck` (initial and final) | 0 / 0 | No TypeScript errors |
+| `npm run coverage` (initial and final) | 0 / 0 | HTTP 212/796 (26.6%), WS client 4/26 (15.4%), WS server 6/24 (25.0%), MCP 88/88 (100%); native-group gate passed |
+
+Six new default tests and one opt-in benchmark were added. Existing eight
+ignored tests remain ignored by the default workspace invocation; the ninth
+is the new benchmark, which was explicitly run successfully above. No full
+HTTP/WS/MCP differential compare was rerun in this item; Node/Rust parity
+evidence here is the task-topic interop suite. No native route group changed.
+
+Non-blocking npm warning: `Unknown env config "store-dir". This will stop
+working in the next major version of npm.`
+
+After all runs, `docker ps -a --filter label=octipus-rust-test=1 --format
+"{{.Names}}"`, the corresponding `label=octipus-conformance=1` query, and
+`docker network ls --filter label=octipus-rust-test=1 --format "{{.Name}}"`
+each exited 0 with empty stdout. Test guards removed their containers and
+networks; no arena container was touched. No push or GitHub action occurred.
