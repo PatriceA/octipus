@@ -5842,3 +5842,133 @@ The pipeline's Code Review stage for item #50 was refused twice by the provider 
 | `npm run test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | |
 
 Verdict: no open blocking finding. The item proceeds to QA.
+
+## Item #51 handoff: 3e-2 tool executor middleware + native filesystem execute route — 2026-11-26
+
+### Completed scope
+
+`octipus-tools` now runs a tool call the way Node's registered `execute` does
+(`BaseTool.registerTool` + `executeWithMiddleware`), and
+`POST /api/tools/filesystem/tools/{name}/execute` is served by Rust.
+
+- `permissions.rs`: the rule engine (`permission-rules.ts`: parse, deny → allow
+  → ask order, `*`/exact/prefix matchers, the default rules, the `TypeError` a
+  prefix rule throws on a non-string value) and `PermissionManager.check`
+  (stored `skill_permissions` DENY first, rule engine, `dangerous` guard,
+  manifest default, expiry, the conditions `session`, `workspace`,
+  `path_pattern`, `command_pattern` with `safeRegExp`, `time_window`,
+  `rate_limit` on `kv_store`, the `cli-native` legacy id).
+- `middleware.rs`: `dispatch` = unknown name, credential boundary
+  (`assertNoCredentialTemplates`), required parameters, permission check,
+  `routeApprovalFor` for a personal caller (shared workspace without space
+  scope → deny, `routeApproval`, remote-trigger deny), deny → policy refusal,
+  unattended ASK → `ApprovalBlockedError`, the `permission_granted` audit row,
+  read-only actions straight to the handler, mutations through the recovery
+  journal with the permission recheck (`beforeExecute`), and the run log's
+  `tool:after` row (`run_events`) for session calls, errors included.
+- `recovery.rs`: `ActionRecovery.run` for one process — per (user, session,
+  resource) lock, `reviewPending` (pending rows, `reconcileApproved` with
+  `recoveryActionIds`, plan bookkeeping, `actionsConflict`, automatic review
+  from `preferences.autoApproveRecovery` with its audit row, else
+  `RecoveryReviewRequiredError` with `describeActions`), the `started` row
+  with Node's `argument_hash`, and `finish` (completed / uncertain /
+  not_executed).
+- `spill.rs`: `spillToolOutput` + `previewFor` (no envelope): 50 000 UTF-16
+  units threshold, `safeId`, owner-only file under `.octipus/tool-output/`.
+- `ToolGroup::permissions` (manifest permissions); filesystem declares its four.
+- `octipus-api`: `routes/tools.rs` (body schema, 401, not-found answer,
+  `api-<Date.now base36>` agent, `mcp-bridge` metadata, the principal's
+  workspace and its `files_dir`, `{ result }` / 400 `tool_execution_failed` /
+  409 `approval_required`), hand-over in `routes/mod.rs`, and
+  `Settings::permission_rules` fixed at the first snapshot like Node's boot-time
+  `initPermissionRules`. Registry sub-group
+  `tools:/api/tools/{toolId}/tools/{toolName}/execute`.
+
+### Verification
+
+Run on `0801d0cc` plus this change. Logs (git-ignored): `conformance/runs/i51-*.log`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 612 passed, 0 failed, 9 ignored (602 before: +10) |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test -p octipus-tools --test executor_parity` | `rust/` | 0 | 3 passed: live Node peer, recorded fixture, fixture coverage |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | 14 + 205 pass; HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; gate accepts the new sub-group |
+| `CONFORMANCE_TARGET=rust npm run compare` (1) | `conformance/` | 1 | `✓ 08-tools.json`; 22 recordings from 18-chat on differ (see below) |
+| `npm run compare` (Node) | `conformance/` | 1 | `✓ 08-tools.json`; the same 22 recordings differ |
+| `CONFORMANCE_TARGET=rust npm run compare` (2) | `conformance/` | 1 | `✓ 08-tools.json`; same 22 recordings, same difference counts as Node |
+| `compareDirs('runs/node', 'runs/rust')` after run 2 | `conformance/` | 0 | 0 differing recordings (HTTP, WS and DB snapshots) |
+
+- 08-tools (exchanges and DB snapshot, including the two `permission_granted`
+  rows with `authorizationSource: rule`) equals the Node baseline in both Rust
+  runs. Behind the Rust front, Node logged no filesystem tool call
+  (`backend-rust.log`: 0 lines with `"toolId":"filesystem"`; the Node run:
+  2), so Rust served the execute calls; `/api/tools/nonexistent/…` stays
+  proxied.
+- The 22 recordings from 18-chat on differ from the baseline for the Node
+  target too: the baseline (`5bbeba5d`) predates upstream #595 (merged in
+  `e3c282ce`), which grew the codemode prompt section (2 690 → 3 021 chars)
+  and shifts later ids. Not re-recorded here (no tie-order cause); plan item
+  `0a133e1c` re-records with that reason. Rust run 1 also showed a vault list
+  order and an expert-registry WS frame order that runs 2 and Node did not;
+  recorded as a flake in the same item.
+- `tests/executor_parity.rs`: 19 ops through Node's real middleware
+  (`tests/executor-peer.ts`, `DATABASE_URL` on its own template copy of one
+  seeded database) and through `dispatch`; answers, file trees (bytes, modes)
+  and the written `audit_log`, `tool_actions` and `run_events` rows are equal.
+  Covered: ALLOW by rule, stored policy and passing condition; ASK from the
+  dangerous manifest action, an expired policy and a failed condition (all
+  blocked, unattended); DENY by policy and by a shared workspace; credential
+  refusal; missing parameter; unknown name; journal `completed`,
+  `not_executed`, `uncertain`; a pending uncertain action refused; automatic
+  review; run log incl. the refused call; spill above and below the threshold.
+  `fixtures/executor.json` (`RECORD_EXECUTOR_FIXTURE=1`) keeps the check
+  without Node.
+
+No container of this stage is left (`octipus-rust-test=1` and
+`octipus-conformance=1` hold none of this stage; six `octipus-rust-db-test-1131902-*`
+containers from 17:57, created by an earlier stage's process that no longer
+runs, were left untouched). No push, no GitHub action.
+
+### Proxy table
+
+| Route | Native | Stays with Node |
+|---|---|---|
+| `POST /api/tools/filesystem/tools/{name}/execute` | yes | `Idempotency-Key`/`X-Idempotency-Key` sent; body not plain JSON; `%` in the path; any `security.executionEnvironments` entry; settings snapshot unavailable |
+| every other `/api/tools…` route and tool id | no | all |
+
+### Deviations (open)
+
+- Callers outside the ported scope (module docs of `middleware.rs`): space and
+  room scope, flow labels and federation are not served; execution
+  environments make the route Node's for the whole install; grants only Node
+  evaluates (pipeline stage approvals, run permission profiles incl. the
+  overnight `deniedRequests` metadata, companion goal/maintenance/
+  coordination, dispatch receipts) leave the call at ASK, so Rust refuses
+  more, never less. An attended ASK is refused (`ASK_NOT_NATIVE`) instead of
+  prompting; the route is unattended. All in plan item `32fc2637` (3e-2b).
+- Not ported: extension `tool:before`/`tool:after` subscribers (only the run
+  log), module and capability gates (filesystem is core and needs none),
+  `unjudgedEgressRefusal` (filesystem is not listed), `recordToolExecution`
+  metrics, Node's `Tool refused before execution` log line; untrusted
+  envelope, `spillMcpResult`, transcript rows, `file_change` events and the
+  spill inside the agent loop (3e-2b).
+- Rule engine: read from the front's first settings snapshot, as Node reads it
+  once at boot; a non-string rule entry is skipped (Node's `load` throws half
+  way and keeps the earlier rules).
+- `rate_limit` and `time_window` conditions are ported but not in the parity
+  fixture (rate keys `ratecount:perm:rl:<user>:<tool>:<action>` follow the
+  pipeline's `ratecount:` convention).
+- Recovery locks and the active set are per process: a Node call and a Rust
+  call in the same user and session do not share the lock, and Node counts a
+  Rust call's in-flight `started` row as unresolved. The API route has no
+  session, so its rows never meet an agent's.
+- With an empty session id and an unresolved row, both sides fail on
+  `session_id = ''` (uuid); the error text differs (drizzle's `Failed query`
+  wrapper vs sqlx).
+- Spill: a cut through a literal envelope tag is not spliced; a cut through a
+  surrogate pair gives U+FFFD where Node keeps a lone surrogate.
+- The workspace segment comes from the `workspaces` row; Node throws for a
+  workspace its process has not loaded.

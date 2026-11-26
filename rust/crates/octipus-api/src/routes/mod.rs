@@ -9,6 +9,7 @@ pub(crate) mod recurring_tasks;
 pub(crate) mod settings;
 pub(crate) mod skills;
 pub(crate) mod tasks;
+pub(crate) mod tools;
 pub(crate) mod vault;
 
 use axum::body::{Body, Bytes, to_bytes};
@@ -29,10 +30,13 @@ enum Group {
     Knowledge,
     Audit,
     Vault,
+    Tools,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
 /// (body intact) to the proxy before the pipeline runs.
+// One prefix and one decision per route group.
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, Request> {
     let path = req.uri().path();
     let (group, rest) = if let Some(rest) = path.strip_prefix("/api/settings") {
@@ -53,6 +57,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         (Group::Audit, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/vault") {
         (Group::Vault, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/tools") {
+        (Group::Tools, rest.to_owned())
     } else {
         return Ok(req);
     };
@@ -66,6 +72,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Skills => skills::reads_body(&parts.method, &rest),
         Group::Knowledge => knowledge::reads_body(&parts.method, &rest),
         Group::Vault => vault::reads_body(&parts.method, &rest),
+        Group::Tools => tools::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -129,6 +136,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             &parts.headers,
             &bytes,
         ),
+        Group::Tools => tools::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await,
     };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);

@@ -12,6 +12,7 @@ octipus-core.workspace = true
 octipus-db.workspace = true
 octipus-security.workspace = true
 octipus-models.workspace = true
+octipus-tools = { path = "../octipus-tools" }
 axum.workspace = true
 chrono.workspace = true
 http-body-util.workspace = true

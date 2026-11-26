@@ -118,6 +118,9 @@ pub(crate) struct Settings {
     pub rate_limit_max: f64,
     pub session_max_age_ms: f64,
     pub mobile_session_max_age_ms: f64,
+    /// `permissions.rules` as `initPermissionRules` read it at boot; Node
+    /// never reloads the rule engine.
+    pub permission_rules: Value,
     /// `SettingsService.localCache`: every stored row (by its own value
     /// type), then each registry key without a row (variable, else
     /// default), then each `settings:changed` event's value.
@@ -165,7 +168,12 @@ impl Settings {
                 (None, None) => number(&(def.default)()),
             }
         };
+        let service = service(rows, env);
         Self {
+            permission_rules: service
+                .get("permissions.rules")
+                .cloned()
+                .unwrap_or(Value::Null),
             artifacts_host: js_string(&get("artifacts.host")),
             modules_enabled: strings(&get("modules.enabled")),
             audit_shadow: truthy(&get("multiuser.auditShadow")),
@@ -174,7 +182,7 @@ impl Settings {
             rate_limit_max: num("api.rateLimitMax"),
             session_max_age_ms: num("security.sessionMaxAge"),
             mobile_session_max_age_ms: num("security.mobileSessionMaxAge"),
-            service: service(rows, env),
+            service,
         }
     }
 
@@ -200,6 +208,7 @@ impl Settings {
         self.cors_origins.clone_from(&boot.cors_origins);
         self.session_max_age_ms = boot.session_max_age_ms;
         self.mobile_session_max_age_ms = boot.mobile_session_max_age_ms;
+        self.permission_rules.clone_from(&boot.permission_rules);
     }
 }
 

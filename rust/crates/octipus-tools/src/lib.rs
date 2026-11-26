@@ -4,14 +4,18 @@
 //!
 //! A tool group answers a call with `Ok(result)` (a JSON value, which may
 //! itself be `{ "error": … }` as Node's handlers return it) or a
-//! [`ToolError`] (Node's thrown errors). The permission, approval, audit,
-//! hook and action-recovery middleware of `BaseTool.executeWithMiddleware`
-//! is not here yet; [`call`] runs only the checks that precede it.
+//! [`ToolError`] (Node's thrown errors). [`call`] runs only the checks that
+//! precede `BaseTool.executeWithMiddleware`; [`middleware::dispatch`] runs
+//! the whole registered `execute` (permission, approval, audit, recovery).
 
 pub mod diff;
 pub mod filesystem;
 pub mod format;
+pub mod middleware;
 pub mod paths;
+pub mod permissions;
+pub mod recovery;
+pub mod spill;
 pub mod workspace_fs;
 
 use serde_json::{Map, Value};
@@ -76,6 +80,10 @@ pub struct Handler {
 pub trait ToolGroup: Send + Sync {
     fn id(&self) -> &'static str;
     fn handlers(&self) -> &[Handler];
+    /// The manifest's `permissions` (action, default level, dangerous).
+    fn permissions(&self) -> &[permissions::Permission] {
+        &[]
+    }
     /// The handler body, after the base checks.
     ///
     /// # Errors

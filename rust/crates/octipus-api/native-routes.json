@@ -9,6 +9,7 @@
     "settings",
     "skills",
     "tasks",
+    "tools:/api/tools/{toolId}/tools/{toolName}/execute",
     "vault"
   ],
   "routes": [
@@ -316,6 +317,11 @@
       "method": "POST",
       "path": "/api/vault/{id}/rotate",
       "group": "vault"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tools/filesystem/tools/{name}/execute",
+      "group": "tools:/api/tools/{toolId}/tools/{toolName}/execute"
     }
   ]
 }

@@ -16,10 +16,14 @@ fancy-regex = "0.20"
 # Node's fs errors name the errno (`ENOENT: …`); the code comes from libc.
 libc = "0.2"
 octipus-agent = { path = "../octipus-agent" }
+octipus-db.workspace = true
 octipus-models.workspace = true
 # Results are serialised as JSON.stringify did: in key order.
 serde_json = { workspace = true, features = ["preserve_order"] }
+sha2.workspace = true
+sqlx.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true

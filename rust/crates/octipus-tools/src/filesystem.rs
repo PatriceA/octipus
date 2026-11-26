@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::diff::compute_line_diff;
 use crate::format::WORK_STREAM_META_KEY;
 use crate::paths::{basename, dirname, is_inside, relative, resolve};
+use crate::permissions::{Level, Permission};
 use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy};
 
@@ -45,6 +46,34 @@ const PROJECT_MARKERS: [&str; 11] = [
 static MUTATIONS: Mutex<()> = Mutex::new(());
 
 const ID: &str = "filesystem";
+
+/// The manifest's `permissions` (src/tools/filesystem/index.ts).
+const PERMISSIONS: &[Permission] = &[
+    Permission {
+        action: "read",
+        description: "Read file contents from the workspace directory (text, code, config files)",
+        default_level: Level::Allow,
+        dangerous: false,
+    },
+    Permission {
+        action: "write",
+        description: "Write, create, copy, or move files within the workspace directory",
+        default_level: Level::Ask,
+        dangerous: false,
+    },
+    Permission {
+        action: "delete",
+        description: "Permanently delete files or directories from the workspace filesystem",
+        default_level: Level::Ask,
+        dangerous: true,
+    },
+    Permission {
+        action: "list",
+        description: "List and search file/directory names within the workspace",
+        default_level: Level::Allow,
+        dangerous: false,
+    },
+];
 
 pub struct Filesystem {
     config: WorkspaceConfig,
@@ -245,6 +274,10 @@ impl ToolGroup for Filesystem {
 
     fn handlers(&self) -> &[Handler] {
         &self.handlers
+    }
+
+    fn permissions(&self) -> &[Permission] {
+        PERMISSIONS
     }
 
     fn run(

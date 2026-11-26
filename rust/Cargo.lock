@@ -1667,6 +1667,7 @@ dependencies = [
  "octipus-db",
  "octipus-models",
  "octipus-security",
+ "octipus-tools",
  "prometheus",
  "regex",
  "reqwest",
@@ -1793,10 +1794,14 @@ dependencies = [
  "fancy-regex 0.20.2",
  "libc",
  "octipus-agent",
+ "octipus-db",
  "octipus-models",
  "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
