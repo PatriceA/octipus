@@ -199,60 +199,60 @@ fn real_path_best_effort(lexical: &str) -> String {
     lexical.to_owned()
 }
 
-/// Where a write to `lexical` lands: like `real_path_best_effort`, but an
-/// entry that exists only as a dangling symlink is followed to its target
-/// (as `open(O_CREAT)` / `mkdir -p` would) instead of being treated as
-/// missing.
+/// Where a write to `lexical` lands, resolved one component at a time as the
+/// kernel does for `open(O_CREAT)`: a symlink (dangling or not) is replaced by
+/// its target and `..` pops the *physical* path built so far. Resolving a
+/// link target as text instead let `link -> sub/inner/../..` escape when
+/// `inner` was itself a symlink. Missing components are appended as-is;
+/// nothing below them can be a link. Fails closed: on a loop or an unreadable
+/// link it returns `/`, which is outside every workspace.
 fn followed_path(lexical: &str) -> String {
-    real_path_hops(lexical, 0)
+    use std::collections::VecDeque;
+    use std::path::{Component, PathBuf};
+    let mut todo: VecDeque<std::ffi::OsString> = Path::new(lexical)
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(n) => Some(n.to_owned()),
+            Component::ParentDir => Some("..".into()),
+            _ => None,
+        })
+        .collect();
+    let mut cur = PathBuf::from("/");
+    let mut hops = 0u32;
+    while let Some(part) = todo.pop_front() {
+        if part == ".." {
+            cur.pop();
+            continue;
+        }
+        let next = cur.join(&part);
+        match std::fs::symlink_metadata(&next) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                hops += 1;
+                let Ok(target) = std::fs::read_link(&next) else {
+                    return "/".to_owned();
+                };
+                if hops > MAX_SYMLINK_HOPS {
+                    return "/".to_owned();
+                }
+                if target.is_absolute() {
+                    cur = PathBuf::from("/");
+                }
+                for c in target.components().rev() {
+                    match c {
+                        Component::Normal(n) => todo.push_front(n.to_owned()),
+                        Component::ParentDir => todo.push_front("..".into()),
+                        _ => {}
+                    }
+                }
+            }
+            _ => cur = next,
+        }
+    }
+    cur.to_string_lossy().into_owned()
 }
 
 /// Symlink hops before giving up, as Linux `MAXSYMLINKS` (ELOOP).
 const MAX_SYMLINK_HOPS: u32 = 40;
-
-fn real_path_hops(lexical: &str, hops: u32) -> String {
-    let canon = |p: &str| {
-        std::fs::canonicalize(p)
-            .ok()
-            .map(|r| r.to_string_lossy().into_owned())
-    };
-    let join = |base: &str, tail: &str| {
-        if tail.is_empty() {
-            base.to_owned()
-        } else {
-            resolve(&[base, tail])
-        }
-    };
-    let mut parent = lexical.to_owned();
-    let mut tail = String::new();
-    loop {
-        // lstat: a dangling link exists as an entry even though it has no target.
-        if std::fs::symlink_metadata(&parent).is_ok() {
-            if let Some(r) = canon(&parent) {
-                return join(&r, &tail);
-            }
-            // Dangling (or looping) link: continue from its target.
-            if hops < MAX_SYMLINK_HOPS
-                && let Ok(target) = std::fs::read_link(&parent)
-            {
-                let target = resolve(&[dirname(&parent), &target.to_string_lossy()]);
-                return real_path_hops(&join(&target, &tail), hops + 1);
-            }
-            return lexical.to_owned();
-        }
-        let next = dirname(&parent).to_owned();
-        if next == parent {
-            break;
-        }
-        tail = if tail.is_empty() {
-            basename(&parent).to_owned()
-        } else {
-            format!("{}/{tail}", basename(&parent))
-        };
-        parent = next;
-    }
-    lexical.to_owned()
-}
 
 #[cfg(test)]
 mod tests {

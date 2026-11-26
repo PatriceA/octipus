@@ -201,6 +201,42 @@ fn deep_missing_paths_under_an_escaping_symlink_are_refused() {
 }
 
 #[test]
+fn dangling_link_targets_resolve_dotdot_physically() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig {
+        root_path: dir.path().join("data").to_string_lossy().into_owned(),
+        additional_paths: vec![],
+        session_folders: false,
+    };
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let fs = WorkspaceFs::for_agent(&config, &ctx).unwrap();
+    fs.ensure_root().unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(outside.join("deep")).unwrap();
+    let root = std::path::Path::new(&fs.root);
+    // `inner` points deep outside; `inner/..` is physically `outside`, but
+    // textually `link`'s own directory.
+    std::os::unix::fs::symlink(outside.join("deep"), root.join("inner")).unwrap();
+    std::os::unix::fs::symlink("inner/../pwned.txt", root.join("link")).unwrap();
+    // A loop must fail closed rather than fall back to the lexical path.
+    std::os::unix::fs::symlink("loop-b", root.join("loop-a")).unwrap();
+    std::os::unix::fs::symlink("loop-a", root.join("loop-b")).unwrap();
+    for path in ["link", "loop-a"] {
+        assert!(fs.resolve(path).is_err(), "{path}");
+    }
+    let group = Filesystem::new(config);
+    let args = json!({"path": "link", "content": "escaped"});
+    assert!(call(&group, "write_file", args.as_object().unwrap(), &ctx).is_err());
+    assert!(!outside.join("pwned.txt").exists());
+    // A plain dangling link to a missing file inside the root still resolves.
+    std::os::unix::fs::symlink("sub/../later.txt", root.join("inside")).unwrap();
+    assert!(fs.resolve("inside").is_ok());
+}
+
+#[test]
 fn copying_a_file_onto_itself_preserves_its_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let group = Filesystem::new(WorkspaceConfig {
