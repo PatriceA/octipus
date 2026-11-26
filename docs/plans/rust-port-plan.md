@@ -5266,3 +5266,69 @@ Because `OCTIPUS_BACKGROUND_WORKERS=off` stops every row above in Node at once, 
 - `lastError`/notification body cuts drop a surrogate pair that straddles the limit; Node keeps the lone half, which is stored as U+FFFD.
 - The `scheduledTime` `Date`'s own members (`getTime`, …) are not modelled in conditions; they read as undefined.
 - Invalid-cron continuation from item 46 is unchanged.
+
+### Item 47 QA — cron firing and ownership boundaries (2026-11-26)
+
+QA started from `e279a90f` on `rust-port` with a clean working tree. No
+production behavior, native route registry, Node reference, web code, or
+D1–D5 decision changed.
+
+Added deterministic coverage:
+
+- `rust/bin/octipus/tests/cron_startup.rs`: run the shipped binary against a
+  disposable migrated Postgres. An enabled future `spawn_agent` schedule
+  refuses startup before starting the loop or listening, despite a native
+  hook already being due. Compare complete hook rows before/after and assert
+  zero execution and notification rows. This closes the previous handoff's
+  binary-level startup-refusal coverage gap.
+- `schedule_fire.rs` unit test: cooldown at expiry minus one millisecond,
+  exactly expiry, and expiry plus one; execution count exactly at the limit;
+  cooldown precedence; clock rollback; zero limits; first-run cooldown.
+- `cron_fire_interop.rs`: disabled unsupported hooks and unsupported
+  non-schedule hooks do not block ownership or get consumed by a schedule
+  tick; the native due hook runs once and a second tick finds nothing due.
+- Opt-in `benchmark_claim_and_fire_batch`: 32 due hooks through real
+  claim/fire/database writes, excluding setup and migration time. Assert
+  every outcome, execution-row delta, and no repeat due slot. No timing
+  threshold, so machine load cannot fail correctness checks.
+
+Verification (commands in `rust/` unless noted):
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test` (baseline foreground run) | 0 | Existing suite passed; initial background launch had no collected exit status and is not used as gate evidence. |
+| `cargo test -p octipus --test cron_startup` | 0 | 1 passed, 0 failed |
+| `cargo test` (first full run with QA tests) | 0 | 547 passed, 0 failed, 7 ignored |
+| `cargo fmt --check` | 0 | No formatting differences |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Clean all-target/all-feature check |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo test -p octipus-api --test cron_fire_interop` | 0 | 3 passed, 0 failed, 1 ignored; includes Node/Rust row parity and single-execution interop |
+| `cargo test -p octipus-api --test cron_fire_interop benchmark_claim_and_fire_batch -- --ignored --nocapture` (initial) | 101 | New benchmark asserted 32 total rows but saw 33: shared seed helper inserts a historical skip for hook 10. |
+| Same benchmark command after correcting assertion to new-row delta | 0 | 1 passed; `cron claim+fire: 32 hooks in 479.402509ms` |
+| `cargo test` (final rerun after benchmark correction) | 0 | 547 passed, 0 failed, 7 ignored; fmt, clippy and deny also rechecked at exit 0 |
+| `npm test` (`conformance/`) | 0 | 205 passed, 0 failed |
+| `npm run lint` (`conformance/`) | 0 | 53 files checked |
+| `npm run typecheck` (`conformance/`) | 0 | TypeScript check passed |
+| `npm run coverage` (`conformance/`) | 0 | HTTP 212/796 (26.6%); WS client 4/26 (15.4%); WS server 6/24 (25.0%); MCP 88/88 (100%); native-group ratchet passed |
+
+The benchmark correction changes only test accounting. Its timing covers
+the native configuration-error path; it does not establish successful action
+delivery performance or a Node/Rust performance comparison. Rust line/branch
+coverage was not collected. npm emitted the existing warning
+`Unknown env config "store-dir"`; all four conformance commands exited zero.
+
+Proxy table and acceptance limits: inspected `processCronTick` and
+`startModuleSweeps` against the item 47 table above; every sweep has a named
+later owning item. No route group changed ownership. Node remains the default
+cron owner; Rust owns claim/fire only when explicitly selected, with Node
+workers off. All other rows marked "not run" remain deferred. The parity test
+proves the 12 supported fixtures (six declined runs and six configuration
+failures), not successful native outbound/tool/agent actions. Existing
+regex, malformed-conditions, UTF-16 truncation, Date-member, and invalid-cron
+deviations remain open; watch/retry/stop handling remains assigned to 3k.
+This QA does not approve full production cron cutover.
+
+Cleanup verified with `docker ps -a` filtered separately by
+`label=octipus-rust-test=1`, `name=octipus-rust-db-test-`, and
+`label=octipus-conformance=1`: all exited 0 with empty stdout. No arena
+container was touched. `git diff --check` exited 0. No push or GitHub action.

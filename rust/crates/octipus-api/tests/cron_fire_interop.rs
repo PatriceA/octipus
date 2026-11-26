@@ -454,3 +454,91 @@ async fn rust_loops_own_the_topic_beside_node_with_workers_off() {
         [(id(1), "spawn_agent".to_owned())]
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ownership_guard_ignores_disabled_and_non_schedule_hooks() {
+    let (_pg, _url, db) = start_pg().await;
+    seed_users(&db).await;
+    seed(
+        &db,
+        &[
+            Seed {
+                n: 1,
+                name: "disabled",
+                action: "spawn_agent",
+                ..BASE
+            },
+            Seed {
+                n: 2,
+                name: "event",
+                action: "execute_tool",
+                ..BASE
+            },
+            Seed {
+                n: 3,
+                name: "native",
+                ..BASE
+            },
+        ],
+    )
+    .await;
+    sqlx::query("UPDATE hooks SET is_enabled = false WHERE id = $1::uuid")
+        .bind(id(1))
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE hooks SET trigger = 'message_received' WHERE id = $1::uuid")
+        .bind(id(2))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(cron::non_native_hooks(&db).await.unwrap().is_empty());
+    let outcomes = cron::tick(&db, Utc::now()).await.unwrap();
+    assert_eq!(outcomes.len(), 1);
+    for outcome in outcomes {
+        assert_eq!(outcome.await.unwrap(), Outcome::Failed);
+    }
+    let counts: Vec<i32> = sqlx::query_scalar("SELECT execution_count FROM hooks ORDER BY id")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(counts, [0, 0, 1]);
+    assert!(cron::tick(&db, Utc::now()).await.unwrap().is_empty());
+}
+
+/// Local timing signal; correctness is asserted without a machine-dependent
+/// threshold. Setup/migrations are excluded from the timed claim/fire path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "opt-in cron batch timing; no machine-dependent pass threshold"]
+async fn benchmark_claim_and_fire_batch() {
+    let (_pg, _url, db) = start_pg().await;
+    seed_users(&db).await;
+    let seeds: Vec<Seed> = (1..=32)
+        .map(|n| Seed {
+            n,
+            name: "benchmark",
+            ..BASE
+        })
+        .collect();
+    seed(&db, &seeds).await;
+    // The shared seed helper also inserts hook 10's historical skip row.
+    // Measure rows produced by this tick, not that pre-existing history.
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM hook_executions")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let started = Instant::now();
+    let outcomes = cron::tick(&db, Utc::now()).await.unwrap();
+    assert_eq!(outcomes.len(), seeds.len());
+    for outcome in outcomes {
+        assert_eq!(outcome.await.unwrap(), Outcome::Failed);
+    }
+    let elapsed = started.elapsed();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM hook_executions")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(count - before, 32);
+    assert!(cron::tick(&db, Utc::now()).await.unwrap().is_empty());
+    eprintln!("cron claim+fire: {} hooks in {elapsed:?}", count - before);
+}

@@ -619,4 +619,48 @@ mod tests {
         assert_eq!(js_slice("x😀", 2), "x");
         assert_eq!(js_slice("ab", 5), "ab");
     }
+
+    #[test]
+    fn schedule_gates_observe_exact_cooldown_and_execution_boundaries() {
+        let mut hook = DueHook {
+            id: "boundary".into(),
+            user_id: "owner".into(),
+            name: "boundary".into(),
+            action: "webhook".into(),
+            trigger_config: json!({}),
+            action_config: json!({}),
+            conditions: json!([]),
+            cooldown_ms: Some(1000),
+            max_executions: Some(2),
+            execution_count: 1,
+            last_executed_at_ms: Some(10_000),
+            next_run_at_ms: 10_000,
+        };
+        assert_eq!(
+            declined(&hook, 10_999),
+            Some(("cooldown", json!({"cooldownRemainingMs": 1})))
+        );
+        assert_eq!(declined(&hook, 11_000), None);
+        assert_eq!(declined(&hook, 11_001), None);
+        hook.execution_count = 2;
+        assert_eq!(
+            declined(&hook, 11_000),
+            Some((
+                "max_executions",
+                json!({"executionCount": 2, "maxExecutions": 2})
+            ))
+        );
+        // Cooldown wins when both gates reject; a future last-run timestamp
+        // must not allow execution after a clock adjustment.
+        assert_eq!(
+            declined(&hook, 9_999),
+            Some(("cooldown", json!({"cooldownRemainingMs": 1001})))
+        );
+        hook.cooldown_ms = Some(0);
+        hook.max_executions = Some(0);
+        assert_eq!(declined(&hook, 9_999), None, "zero means unlimited");
+        hook.cooldown_ms = Some(1000);
+        hook.last_executed_at_ms = None;
+        assert_eq!(declined(&hook, 9_999), None, "first run has no cooldown");
+    }
 }
