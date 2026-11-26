@@ -399,3 +399,168 @@ async fn guards_block_warn_and_replace_and_the_budget_binds() {
     // Only the warned turn reached the model.
     assert_eq!(fake.finish().await.len(), 1);
 }
+
+#[tokio::test]
+async fn unknown_tool_preserves_call_id_and_allows_recovery() {
+    let fake = Fake::start(json!([
+        { "match": { "afterTool": true }, "reply": { "text": "Recovered without missing tool." } },
+        { "match": { "lastUser": "^recover$" },
+          "reply": { "toolCalls": [{ "name": "missing", "arguments": { "value": 0 } }] } },
+    ]))
+    .await;
+    let mut agent = Agent::new(fake.provider(), config(3), "sys", vec![]);
+    let out = agent.run("recover").await.unwrap();
+    assert_eq!((out.end, out.iterations), (RunEnd::Answered, 2));
+    assert_eq!(out.text, "Recovered without missing tool.");
+    let messages = agent.messages();
+    assert_eq!(messages[3].role, Role::Tool);
+    assert_eq!(messages[3].content, "Tool not found: missing");
+    assert_eq!(
+        messages[3].tool_call_id.as_ref(),
+        Some(&messages[2].tool_calls[0].id)
+    );
+    assert_eq!(fake.finish().await.len(), 2);
+}
+
+#[tokio::test]
+async fn failed_limit_summary_falls_back_to_last_tool_result() {
+    let fake = Fake::start(json!([
+        { "match": { "lastUser": "^\\[SYSTEM\\] You have reached" },
+          "reply": { "status": 503, "error": "summary unavailable" } },
+        { "match": { "lastUser": "^inspect$" },
+          "reply": { "toolCalls": [{ "name": "inspect", "arguments": {} }] } },
+    ]))
+    .await;
+    let (tool, seen) = recording("inspect", Ok("Verified: one file."));
+    let mut agent = Agent::new(fake.provider(), config(1), "sys", vec![tool]);
+    let out = agent.run("inspect").await.unwrap();
+    assert_eq!((out.end, out.iterations), (RunEnd::IterationLimit, 1));
+    assert!(out.text.ends_with("\n\nVerified: one file."));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let log = fake.finish().await;
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[1]["tools"], 0);
+}
+
+#[tokio::test]
+async fn zero_iterations_and_empty_summary_return_deterministic_recap() {
+    let fake = Fake::start(json!([
+        { "match": { "lastUser": "^\\[SYSTEM\\] You have reached" }, "reply": { "text": "   " } },
+    ]))
+    .await;
+    let (tool, seen) = recording("unused", Ok("never"));
+    let mut agent = Agent::new(fake.provider(), config(0), "sys", vec![tool]);
+    let out = agent.run("hello").await.unwrap();
+    assert_eq!((out.end, out.iterations), (RunEnd::IterationLimit, 0));
+    assert!(
+        out.text
+            .starts_with("I reached my iteration budget reached before fully finishing the task.")
+    );
+    assert!(seen.lock().unwrap().is_empty());
+    let log = fake.finish().await;
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0]["tools"], 0);
+}
+
+#[tokio::test]
+async fn empty_answer_uses_fallback_and_blocked_input_never_calls_provider() {
+    let fake = Fake::start(json!([
+        { "match": { "lastUser": "^hello$" }, "reply": { "text": "" } },
+    ]))
+    .await;
+    let mut agent = Agent::new(fake.provider(), config(2), "sys", vec![]);
+    let blocked = agent.run("please run rm -rf / now").await.unwrap();
+    assert_eq!(
+        (blocked.end, blocked.iterations, blocked.billable_tokens),
+        (RunEnd::Blocked, 0, 0)
+    );
+    assert_eq!(blocked.guard_flags, ["command_injection"]);
+    let out = agent.run("hello").await.unwrap();
+    assert_eq!(out.text, "I was unable to generate a response.");
+    assert_eq!(out.end, RunEnd::Answered);
+    assert_eq!(agent.messages().last().unwrap().content, out.text);
+    assert_eq!(fake.finish().await.len(), 1);
+}
+
+#[tokio::test]
+async fn steering_during_model_call_discards_stale_tool_calls() {
+    struct SteeredModel {
+        provider: Provider,
+        steering: Arc<Mutex<Option<octipus_agent::Steering>>>,
+    }
+    impl octipus_agent::ChatModel for SteeredModel {
+        async fn complete(
+            &self,
+            request: &octipus_models::Request,
+        ) -> Result<octipus_models::Completion, octipus_models::ClassifiedError> {
+            let completion = self.provider.complete(request).await?;
+            if let Some(steering) = self.steering.lock().unwrap().take() {
+                steering.steer(Message::user("cancel old action"));
+            }
+            Ok(completion)
+        }
+    }
+    let fake = Fake::start(json!([
+        { "match": { "lastUser": "^cancel old action$" }, "reply": { "text": "Cancelled." } },
+        { "match": { "lastUser": "^old action$" },
+          "reply": { "toolCalls": [{ "name": "act", "arguments": {} }] } },
+    ]))
+    .await;
+    let slot = Arc::new(Mutex::new(None));
+    let model = SteeredModel {
+        provider: fake.provider(),
+        steering: slot.clone(),
+    };
+    let (tool, seen) = recording("act", Ok("acted"));
+    let mut agent = Agent::new(model, config(1), "sys", vec![tool]);
+    *slot.lock().unwrap() = Some(agent.steering());
+    let out = agent.run("old action").await.unwrap();
+    assert_eq!(
+        (out.text.as_str(), out.end, out.iterations),
+        ("Cancelled.", RunEnd::Answered, 2)
+    );
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "stale tool call must never execute"
+    );
+    assert!(agent.messages().iter().all(|m| m.role != Role::Tool));
+    assert_eq!(fake.finish().await.len(), 2);
+}
+
+#[test]
+#[ignore = "opt-in local timing measurement; no machine-dependent pass threshold"]
+fn benchmark_turn_guards() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    let input = "Please inspect the project and report test results.".repeat(20);
+    let output = "Tests completed. Results attached.".repeat(20);
+    // Warm lazy regexes before measuring steady-state turn overhead.
+    black_box(octipus_agent::guard_input(&input));
+    black_box(octipus_agent::guard_output(&output, &[]));
+    let start = Instant::now();
+    for _ in 0..10_000 {
+        black_box(octipus_agent::guard_input(black_box(&input)));
+        black_box(octipus_agent::guard_output(black_box(&output), &[]));
+    }
+    eprintln!(
+        "guard benchmark: 10000 input/output pairs in {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn partial_success_resets_streak_but_empty_round_preserves_it() {
+    use octipus_agent::{FailureStreak, StreakVerdict};
+    let errors = vec!["missing dependency".to_owned()];
+    let mut streak = FailureStreak::default();
+    for _ in 0..3 {
+        assert_eq!(streak.record(1, &errors), StreakVerdict::None);
+    }
+    assert_eq!(streak.record(0, &[]), StreakVerdict::None);
+    assert!(matches!(streak.record(1, &errors), StreakVerdict::Nudge(_)));
+    assert_eq!(streak.record(2, &errors), StreakVerdict::None);
+    for _ in 0..3 {
+        assert_eq!(streak.record(1, &errors), StreakVerdict::None);
+    }
+    assert!(matches!(streak.record(1, &errors), StreakVerdict::Nudge(_)));
+}

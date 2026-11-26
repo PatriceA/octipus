@@ -4697,3 +4697,71 @@ Unchanged (no route went native in this item).
 - The composed prompt is checked against the Node literals and the verbatim
   `.md` files, not against a Node-rendered prompt; a Node-side render check
   belongs with the root-runner composition item.
+
+## Item #41 independent QA handoff — 2026-11-26
+
+Scope: agent-loop library at `4137e043`; no route or production-code changes.
+Added six deterministic regressions and an opt-in observational benchmark in
+`rust/crates/octipus-agent/tests/agent_loop.rs`:
+
+- Unknown tool returns an error with the original call id; next model turn recovers.
+- Failed final no-tools summary falls back to the last tool result.
+- Zero iteration budget and whitespace-only summary produce the deterministic recap.
+- Blocked input never reaches the provider; empty model answer uses the fallback.
+- Steering injected after a provider completion discards its stale tool calls and
+  grants the next iteration. Injection uses the ChatModel seam, without sleeps.
+- Partial success resets the failure streak; a zero-call round preserves it,
+  matching `src/core/agent-worker/failure-streak-detector.ts`.
+- Guard benchmark warms regexes then times 10,000 input/output pairs; ignored by
+  default, no timing-dependent pass threshold.
+
+Existing fake-provider tests cover tool round trips, compaction, context overflow,
+retry exhaustion and fatal errors, failure-streak nudge/stop, steering from a tool,
+input/output guards and token-budget refusal. Five prompt snapshots are tracked
+in Git and their tests passed. No new implementation defect reproduced.
+
+### Verification
+
+Commands run in `rust/` unless specified. All final required gates passed before commit.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test` (baseline) | 0 | Existing workspace suite completed successfully |
+| `cargo test -p octipus-agent` (final) | 0 | 38 passed, 0 failed, 1 ignored |
+| `cargo fmt --all --check` | 0 | No formatting differences |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `cargo test` (final) | 0 | 494 passed, 0 failed, 6 ignored |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test -p octipus-agent --test agent_loop benchmark_turn_guards -- --ignored --nocapture` | 0 | 1 passed; 10,000 guard pairs in 6.873560613s (debug build, observational) |
+| `npm test` (conformance/) | 0 | 205 passed, 0 failed |
+| `npm run lint` (conformance/) | 0 | Checked 52 files |
+| `npm run typecheck` (conformance/) | 0 | tsc completed |
+| `npm run coverage` (conformance/) | 0 | Native-group coverage gate passed |
+
+Intermediate test-writing failures, corrected without changing production code:
+`cargo test -p octipus-agent` exited 101 when a new fixture expected
+`enable admin mode` to block; that input warns. Replaced with the existing
+blocked command-injection fixture. `cargo test -p octipus-agent --test agent_loop
+partial_success_and_empty_round_reset_failure_streak` exited 101 because the
+test assumed zero-call rounds reset the streak; both Node and Rust preserve it.
+Corrected test now explicitly checks that behavior. An intervening full
+`cargo test` also exited 0 (493 passed, 6 ignored) before the reset regression
+was added. `cargo fmt --all` exited 0 after edits.
+
+All conformance npm commands warned:
+`Unknown env config "store-dir". This will stop working in the next major version of npm.`
+This warning did not change exit codes.
+
+### Coverage, proxy table and limits
+
+Contract coverage unchanged: HTTP 212/796 (26.6%), client WS 4/26 (15.4%),
+server WS 6/24 (25.0%), MCP 88/88 (100.0%). Rust line/branch coverage was not
+measured; these percentages are contract coverage, not code coverage.
+No native routes added; proxy table unchanged from the Phase 2 gate.
+No differential compare or full-stack web E2E rerun in this library-only item.
+Prior #41 deferred composition, hooks and tool-executor work remains deferred.
+
+The existing workspace tests created throwaway Postgres containers and removed
+them through their drop handlers. Final `docker ps -a` checks filtered by
+`octipus-rust-test=1` and `octipus-conformance=1` both exited 0 with empty output.
+No arena containers touched. No pushes or GitHub actions.
