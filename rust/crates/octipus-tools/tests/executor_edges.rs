@@ -134,6 +134,77 @@ fn resolver_checks_extra_root_boundaries_and_missing_symlink_descendants() {
 }
 
 #[test]
+fn dangling_symlinks_cannot_create_files_outside_the_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig {
+        root_path: dir.path().join("data").to_string_lossy().into_owned(),
+        additional_paths: vec![],
+        session_folders: false,
+    };
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let fs = WorkspaceFs::for_agent(&config, &ctx).unwrap();
+    fs.ensure_root().unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let root = std::path::Path::new(&fs.root);
+    // Dangling file link, dangling dir link, and a chain ending outside.
+    std::os::unix::fs::symlink(outside.join("pwned.txt"), root.join("file-link")).unwrap();
+    std::os::unix::fs::symlink(outside.join("newdir"), root.join("dir-link")).unwrap();
+    std::os::unix::fs::symlink(root.join("file-link"), root.join("chain")).unwrap();
+    // Dangling link to a missing target inside the root stays allowed.
+    std::os::unix::fs::symlink(root.join("later.txt"), root.join("inside-link")).unwrap();
+    for path in ["file-link", "dir-link/x.txt", "chain"] {
+        assert!(fs.resolve(path).is_err(), "{path}");
+    }
+    assert!(fs.resolve("inside-link").is_ok());
+    let group = Filesystem::new(config);
+    for path in ["file-link", "dir-link/x.txt", "chain"] {
+        let args = json!({"path": path, "content": "escaped"});
+        assert!(call(&group, "write_file", args.as_object().unwrap(), &ctx).is_err());
+    }
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
+fn copying_a_file_onto_itself_preserves_its_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let group = Filesystem::new(WorkspaceConfig {
+        root_path: dir.path().to_string_lossy().into_owned(),
+        additional_paths: vec![],
+        session_folders: false,
+    });
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let args = json!({"path": "a.txt", "content": "payload"});
+    let written = call(&group, "write_file", args.as_object().unwrap(), &ctx).unwrap();
+    let a = std::path::PathBuf::from(written["path"].as_str().unwrap());
+    let root = a.parent().unwrap();
+    std::fs::hard_link(&a, root.join("hard.txt")).unwrap();
+    std::os::unix::fs::symlink(&a, root.join("soft.txt")).unwrap();
+    for (src, dest) in [
+        ("a.txt", "a.txt"),
+        ("a.txt", "./a.txt"),
+        ("a.txt", "hard.txt"),
+        ("hard.txt", "a.txt"),
+        ("soft.txt", "a.txt"),
+    ] {
+        let args = json!({"source": src, "destination": dest});
+        let out = call(&group, "copy_file", args.as_object().unwrap(), &ctx).unwrap();
+        assert_eq!(out["success"], json!(true), "{src} -> {dest}");
+        assert_eq!(
+            std::fs::read_to_string(&a).unwrap(),
+            "payload",
+            "{src} -> {dest}"
+        );
+    }
+}
+
+#[test]
 fn file_calls_isolate_users_and_workspace_segments() {
     let dir = tempfile::tempdir().unwrap();
     let config = WorkspaceConfig {

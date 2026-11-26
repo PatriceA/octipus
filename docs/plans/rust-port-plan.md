@@ -5784,3 +5784,37 @@ open and are not approved as final cutover deviations. No new route went
 native, no baseline was re-recorded, no full-stack web run was claimed, and no
 push or GitHub action was performed. Continue with 3e-2 before exposing native
 filesystem execution over HTTP.
+
+## Item #50 review fixes — 2026-11-26
+
+The code review found two blocking defects; both are fixed with regression
+tests that fail on the previous code (exit 101) and pass now.
+
+- Dangling-symlink escape (`workspace_fs.rs`, `resolve`). A link whose target
+  is missing was treated as a missing path: `existsSync`/`Path::exists`
+  follows the link, sees nothing, and the link name was re-attached under its
+  canonical parent, so the path passed the root check while `write_file`
+  followed the link and created the file outside the workspace. `resolve`
+  now also computes where a write lands (`followed_path`: lstat-based walk
+  that follows dangling links, up to 40 hops) and refuses when that lies
+  outside the root and every extra prefix. The returned path is unchanged,
+  so `delete_file`/`move_file` still act on the link itself (fixture op 110
+  keeps matching Node).
+- Same-inode copy data loss (`filesystem.rs`, `copy_or_move`). `fs::copy`
+  truncates the destination before reading, so copying a file onto itself,
+  a hard link or a symlink to it emptied the source. Rust now returns
+  success without copying when source and destination share dev/inode,
+  which is what libuv's copyfile does (checked: Node `copyFileSync` onto the
+  same path, a hard link and from a symlink leaves the bytes intact).
+
+New deviation (open, stricter than Node): Node's `WorkspaceFS` has the same
+dangling-link escape. Rust refuses those paths; Node accepts them. `src/` is
+frozen, so the Node fix is not made here; an upstream patch needs a formal
+decision before any outward action. Deleting a dangling link that points
+outside the workspace is also refused in Rust, consistent with Node refusing
+a live link that points outside.
+
+Evidence: `cargo fmt --check`, `cargo clippy --all-targets --all-features --
+-D warnings`, `cargo test` (600 passed, 0 failed, 9 ignored), `cargo deny
+check` each exit 0; conformance `npm test`, `lint`, `typecheck`, `coverage`
+each exit 0. Proxy table unchanged: `/api/tools*` stays proxied.

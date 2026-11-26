@@ -906,6 +906,18 @@ impl Call<'_> {
             {
                 return Err(err(eisdir()));
             }
+            // libuv's copyfile is a no-op when both name the same inode (same
+            // path, hard link, symlink to it); `fs::copy` would truncate the
+            // destination first and so empty the source.
+            let same = |a: &fs::Metadata, b: &fs::Metadata| {
+                use std::os::unix::fs::MetadataExt;
+                a.dev() == b.dev() && a.ino() == b.ino()
+            };
+            if let (Ok(s), Ok(d)) = (&src_meta, fs::metadata(&dest))
+                && same(s, &d)
+            {
+                return Ok(json!({ "success": true, "source": src, "destination": dest }));
+            }
             fs::copy(&src, &dest).map_err(err)?;
         }
         Ok(json!({ "success": true, "source": src, "destination": dest }))

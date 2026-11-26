@@ -144,6 +144,18 @@ impl WorkspaceFs {
         if !is_inside(&real_root, &real) && !self.in_extra_allowed(&real) {
             return Err(OutsideWorkspace);
         }
+        // Deviation from Node (stricter): Node's `existsSync` follows a
+        // dangling link, sees nothing and re-attaches the link name under its
+        // parent, so a write through a link whose missing target is outside
+        // escapes the workspace. The returned path stays Node's (delete and
+        // move act on the link itself); only the refusal is added.
+        let followed = followed_path(&lexical);
+        if followed != real
+            && !is_inside(&real_root, &followed)
+            && !self.in_extra_allowed(&followed)
+        {
+            return Err(OutsideWorkspace);
+        }
         Ok(real)
     }
 
@@ -180,6 +192,61 @@ fn real_path_best_effort(lexical: &str) -> String {
             break;
         }
         tail = format!("{}/{tail}", basename(&parent));
+        parent = next;
+    }
+    lexical.to_owned()
+}
+
+/// Where a write to `lexical` lands: like `real_path_best_effort`, but an
+/// entry that exists only as a dangling symlink is followed to its target
+/// (as `open(O_CREAT)` / `mkdir -p` would) instead of being treated as
+/// missing.
+fn followed_path(lexical: &str) -> String {
+    real_path_hops(lexical, 0)
+}
+
+/// Symlink hops before giving up, as Linux `MAXSYMLINKS` (ELOOP).
+const MAX_SYMLINK_HOPS: u32 = 40;
+
+fn real_path_hops(lexical: &str, hops: u32) -> String {
+    let canon = |p: &str| {
+        std::fs::canonicalize(p)
+            .ok()
+            .map(|r| r.to_string_lossy().into_owned())
+    };
+    let join = |base: &str, tail: &str| {
+        if tail.is_empty() {
+            base.to_owned()
+        } else {
+            resolve(&[base, tail])
+        }
+    };
+    let mut parent = lexical.to_owned();
+    let mut tail = String::new();
+    for _ in 0..=32 {
+        // lstat: a dangling link exists as an entry even though it has no target.
+        if std::fs::symlink_metadata(&parent).is_ok() {
+            if let Some(r) = canon(&parent) {
+                return join(&r, &tail);
+            }
+            // Dangling (or looping) link: continue from its target.
+            if hops < MAX_SYMLINK_HOPS
+                && let Ok(target) = std::fs::read_link(&parent)
+            {
+                let target = resolve(&[dirname(&parent), &target.to_string_lossy()]);
+                return real_path_hops(&join(&target, &tail), hops + 1);
+            }
+            return lexical.to_owned();
+        }
+        let next = dirname(&parent).to_owned();
+        if next == parent {
+            break;
+        }
+        tail = if tail.is_empty() {
+            basename(&parent).to_owned()
+        } else {
+            format!("{}/{tail}", basename(&parent))
+        };
         parent = next;
     }
     lexical.to_owned()
