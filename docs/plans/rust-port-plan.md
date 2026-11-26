@@ -3597,3 +3597,30 @@ UTF-16, pin-clock, fractional-limit and negative-clock-window limitations remain
 No baseline, registry or implementation change. Container listings filtered by
 `label=octipus-conformance=1` and `name=octipus-rust` both returned empty, exit 0.
 No push or GitHub action performed.
+
+## Item #34 notes native — address-review triage of the saved Node run (2026-11-26)
+
+The review of `273f24bb` found no code defect in item #34; it kept acceptance
+blocked on the 18 differing recordings in `conformance/runs/node` (baseline
+recorded 2026-11-25, run on 2026-11-26). A full structural diff of the saved
+run against the baseline attributes every difference to the calendar date:
+
+- 18-chat, 25-gateway-ws, 26-mcp-tools: `trajectory_runs.jsonl_path` holds
+  `2026-11-25.jsonl` vs `2026-11-26.jsonl`, and
+  `sessions.rows[0].native_conversation.acknowledged.id` shifts from
+  `<uuid:206>` to `<uuid:207>`.
+- 19–35: only the cumulative `.sha` of sessions, trajectory_runs, messages,
+  cost_log, swarm_nodes, verification_evidence, agent_events and agents, plus
+  uuid labels in `audit_log` (`session_id`, `id`, `details.path`). With those
+  label fields removed the 570 audit_log rows are identical except for uuid
+  labels inside `details.path`.
+- 35-tasks-native additionally shows `due in 6 days` vs `due in 5 days`.
+- 34-notes-native: every `$.http` entry and every notes table is identical.
+
+So the notes routes introduce no difference. The failures belong to the
+existing items 9469b78f (date in trajectory paths and the label cascade it
+causes) and 5bcdf1de (task countdown fixtures); both are recorded as
+prerequisites of item #34's acceptance. Item #34 stays unaccepted until two
+fresh Node and two fresh Rust comparisons exit 0 after those items land. No
+baseline, normalizer, registry or Rust change in this step; no push or GitHub
+action.
