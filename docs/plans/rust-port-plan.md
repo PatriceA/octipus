@@ -5200,3 +5200,69 @@ no firing or cron loop. Follow-ups `33cdbc20` and `f1337bcd` remain required.
 Invalid-cron continuation deviation remains. Contract coverage unchanged:
 HTTP 212/796, WS 4/26 + 6/24, MCP 88/88. No full differential compare or
 full-stack web E2E rerun in this bounded QA item. No new production bug found.
+
+## Item #47 handoff: 3d-2 schedule-hook firing, Rust cron loop, cron owner switch — 2026-11-26
+
+### Completed scope
+
+- `rust/crates/octipus-api/src/schedule_fire.rs` ports `fireClaimedScheduleHook` (src/core/cron-runner.ts) together with the parts of `HookManager.triggerHook`/`runHook` (src/hooks/manager.ts) and `executeAction` (src/hooks/actions.ts) that a schedule run goes through. That covers the schedule trigger match, `checkConditions` (JS `===`, `contains`, `matches` via `safeRegExp`, `gt`/`lt`, `in`; the `scheduledTime` `Date` matches no string condition, as in Node), and `runDeclined` in Node's order: cooldown, then max executions, then the deactivated owner. It also covers `recordSkip` (a repeated skip is not logged twice), `reserveRun`, the `hook_executions` row (`source='hook'`, `user_id` null, `trigger_context.schedule` with the ISO `scheduledTime`), `clearLastError`, and the failure streak: `lastError` is cut to 2000 UTF-16 units, and the stored `schedule_failed` notification is written only by the run that sets `lastError` from empty or over a `Not started: ` marker.
+- `cron.rs`: `DueHook` now carries the action config, conditions and counters read by the tick (Node's `claimedRow`). `tick` claims due hooks, then fires each on its own task. `run_loop` gives one tick at start, then one per interval (60 s in the binary). `non_native_hooks` lists the enabled schedule hooks Rust cannot run. `CronOwner` parses the switch.
+- `bin/octipus`: `OCTIPUS_CRON_OWNER=node|rust` (default `node`; any other value is an error). With `rust`, `octipus serve` needs `DATABASE_URL`. It refuses to start while `non_native_hooks` is non-empty, warns that Node must run with `OCTIPUS_BACKGROUND_WORKERS=off`, and runs the loop until shutdown. Documented in `rust/README.md`.
+
+Actions run natively only where Rust can produce the result without a subsystem Node still owns: a `webhook` without `webhookUrl` ("Webhook URL not configured") and a `notify` without owner/explicit channels ("No notification channels configured. …"). Any other action, or an `actionConfig.module` automation (the module registry is not ported), is logged as an error run with "The <action> action does not run in the Rust backend yet …", and the owner is notified. The startup guard keeps this from happening for hooks that exist at boot. Hooks created after boot hit this path and are visible as failed runs, not lost silently.
+
+### Verification
+
+| Command (rust/ unless noted) | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo test` | 0 | 544 passed, 0 failed, 6 ignored (536 before: +4 `schedule_fire` unit, +1 `cron` unit, +2 `cron_fire_interop`, +1 `process`) |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | 205 + 14 tests pass; no conformance file changed |
+
+`tests/cron_fire_interop.rs` (shared harness moved to `tests/common/mod.rs`):
+
+- `rust_fires_claimed_hooks_with_the_rows_node_writes` seeds twelve due hooks with fixed ids into two migrated databases. The seeds cover first failure, repeat failure, failure over a `Not started:` marker, a one-shot, cooldown, a repeated cooldown skip, max executions, an inactive owner, unmet conditions, met conditions, a `Date` condition, and a cron + `scheduledAt` hook. Node (`src/index.ts`, workers on) fires the first database in its boot tick; `cron::tick` fires the second with no Node. The `hooks`, `hook_executions` and `notifications` snapshots are equal (times reduced to shape-checked markers). The test then asserts 6 failed runs, 6 not-run runs, five `schedule_failed` notifications (not for the repeat failure), and the three expected skip rows.
+- Mutation check: dropping the `Not started:` clause from the streak update makes the parity test fail with "Rust rows differ from Node's". The file was restored byte-identical.
+- `rust_loops_own_the_topic_beside_node_with_workers_off`: Node runs with `OCTIPUS_BACKGROUND_WORKERS=off` beside three Rust `run_loop`s (own pools, 200 ms period) for 6 s, over six daily and three one-shot due hooks. Each hook has exactly one `hook_executions` row and `execution_count = 1`; there are 9 `schedule_failed` notifications; the Node log has no "Starting cron loop" or "Processing due scheduled hooks". Switching one hook to `spawn_agent` makes `non_native_hooks` report it.
+
+`docker ps -a --filter label=octipus-rust-test=1` and `label=octipus-conformance=1` return nothing; no `src/index.ts` process is left. No push, no GitHub action.
+
+### Topic ownership (proxy table)
+
+Routes are unchanged; no route group went native.
+
+| Topic / sweep of `processCronTick` | Owner with `OCTIPUS_CRON_OWNER=node` (default) | With `=rust` (Node on `OCTIPUS_BACKGROUND_WORKERS=off`) | Item that ports it |
+|---|---|---|---|
+| due `schedule` hooks: claim + fire | Node | **Rust** (this item); actions as above | non-native actions: 3d-4 `12ae925e` (webhook, n8n), 4a `c22574b9` (notify delivery), 3e `8801a0f6` (execute_tool), 3k `efc1246d` (spawn_agent, watch probes, `retryNotStartedHook`, `droppedByStop`) |
+| live WS push of `schedule_failed` | Node | not pushed (row stored) | 3j `27ee5cc6` |
+| session cleanup (webchat archive, retention delete) | Node | not run | 3k `efc1246d` |
+| knowledge cleanup (weekly) | Node | not run | `a1e3b253` |
+| agent history cleanup (weekly) | Node | not run | 3k `efc1246d` |
+| purged space files sweep | Node | not run | 4f-3 `8e0fd770` |
+| trajectory compress | Node | not run | 3k `efc1246d` |
+| vector index ensure | Node | not run | 3b-5 `d11e52d1` |
+| log prune + media cache prune | Node | not run | 4f-4 `90cc9997` |
+| memory repair | Node | not run | 3b-2 `15bff528` |
+| heartbeats (`maybeRunHeartbeats`) | Node | not run | 4f-5 `f8c2c666` |
+| follow-up reminders + `healSeries` | Node | not run | 3d-3 `f1337bcd` |
+| module sweeps: mail sync, email index, inbox auto-triage, snooze | Node | not run | 4f-2 `99d04d04` |
+| module sweep: scan folders | Node | not run | 4c `1e540ced` |
+| plugin schedules, update check, revocation catch-up | Node | not run | P3 `254dbf28` |
+| scheduled backup | Node | not run | 5b `91fed782` |
+| channel listen tick | Node | not run | 4a `c22574b9` |
+| room listen tick | Node | not run | 4f-3 `8e0fd770` |
+| `kv_queue` `tasks:events`, task wakeups | Node | Node workers off: not run | 3d-3 `f1337bcd` |
+| background jobs, monitors, companion, role heartbeats | Node | Node workers off: not run | owning groups (3k, 4f-3, 4f-5) |
+
+Because `OCTIPUS_BACKGROUND_WORKERS=off` stops every row above in Node at once, `OCTIPUS_CRON_OWNER=rust` is for interop tests and the later soak. It must not be used on a real install until the "not run" rows have Rust owners. The binary logs the list (`SWEEPS_NOT_RUN`) when it takes the topic.
+
+### Deviations (open)
+
+- Non-native actions are recorded as failed runs with a Rust-specific error and notify the owner (Node would run them). The startup guard refuses the switch while such hooks are enabled at boot.
+- `matches` compiles with the `regex` crate: a pattern only ECMAScript accepts (lookaround, backreferences) never matches. Exact with rquickjs (3h).
+- A non-array `conditions` value counts as no conditions; Node throws in its loop and records the run as a failure without an execution row.
+- `lastError`/notification body cuts drop a surrogate pair that straddles the limit; Node keeps the lone half, which is stored as U+FFFD.
+- The `scheduledTime` `Date`'s own members (`getTime`, …) are not modelled in conditions; they read as undefined.
+- Invalid-cron continuation from item 46 is unchanged.

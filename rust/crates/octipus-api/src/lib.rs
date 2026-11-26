@@ -20,6 +20,7 @@ mod native;
 pub mod pipeline;
 mod proxy;
 mod routes;
+pub mod schedule_fire;
 mod settings_registry;
 mod web;
 

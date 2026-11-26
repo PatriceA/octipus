@@ -1629,6 +1629,7 @@ dependencies = [
  "octipus-core",
  "octipus-db",
  "serde_json",
+ "sqlx",
  "tempfile",
  "tokio",
  "tracing",

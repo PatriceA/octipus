@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use octipus_api::cron::CronOwner;
 use octipus_core::config::{Env, LogConfig, LogFormat, LogLevel, load_env_file, process_env};
 use octipus_core::{Config, Requirement};
 use tracing_subscriber::filter::LevelFilter;
@@ -132,11 +133,21 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     let upstream = config.require_upstream()?.clone();
     let web_dist = web_dist_dir(config.web_dist_dir)?;
     let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?;
+    let cron_owner = CronOwner::parse(env.get("OCTIPUS_CRON_OWNER").map(String::as_str))
+        .map_err(anyhow::Error::msg)?;
+    let mut cron = None;
     // Native route groups need the database; without one, everything is proxied.
     if let Some(url) = &config.database.url {
         let pool = octipus_db::connect(url, &config.database).await?;
+        if cron_owner == CronOwner::Rust {
+            cron = Some(start_cron(pool.clone()).await?);
+        }
         state = state.with_native(octipus_api::pipeline::Native::new(pool, env));
     } else {
+        anyhow::ensure!(
+            cron_owner == CronOwner::Node,
+            "OCTIPUS_CRON_OWNER=rust needs DATABASE_URL"
+        );
         tracing::warn!("DATABASE_URL unset: native route groups are proxied to Node");
     }
     let app = octipus_api::router(Arc::new(state));
@@ -158,8 +169,37 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await
     .context("server failed")?;
+    if let Some(cron) = cron {
+        cron.abort();
+    }
     tracing::info!("shut down");
     Ok(())
+}
+
+/// Take the cron topic (`OCTIPUS_CRON_OWNER=rust`, plan item 3d-2). Refuses
+/// while an enabled schedule hook needs an action Rust cannot run yet: with
+/// Node's workers off, nobody would run it.
+async fn start_cron(pool: sqlx::PgPool) -> anyhow::Result<tokio::task::JoinHandle<()>> {
+    let blocked = octipus_api::cron::non_native_hooks(&pool).await?;
+    if !blocked.is_empty() {
+        let list: Vec<String> = blocked
+            .iter()
+            .map(|(id, a)| format!("{id} ({a})"))
+            .collect();
+        anyhow::bail!(
+            "OCTIPUS_CRON_OWNER=rust: {} enabled schedule hook(s) use an action the Rust backend cannot run yet: {}. \
+             Unset OCTIPUS_CRON_OWNER and run Node with its background workers on.",
+            blocked.len(),
+            list.join(", ")
+        );
+    }
+    tracing::warn!(
+        "OCTIPUS_CRON_OWNER=rust: this process runs the schedule hooks; the Node backend must run with OCTIPUS_BACKGROUND_WORKERS=off"
+    );
+    Ok(tokio::spawn(octipus_api::cron::run_loop(
+        pool,
+        std::time::Duration::from_mins(1),
+    )))
 }
 
 /// `WEB_DIST_DIR` must be a directory when set; unset means `web/dist` if it

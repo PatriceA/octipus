@@ -11,6 +11,7 @@ publish.workspace = true
 octipus-core.workspace = true
 octipus-db.workspace = true
 octipus-api.workspace = true
+sqlx.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true

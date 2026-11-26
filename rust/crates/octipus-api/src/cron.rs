@@ -8,16 +8,22 @@
 //! whose `UPDATE` matches gets the hook, so two consumers, Rust or Node,
 //! never run the same due slot twice.
 //!
-//! Topic ownership (docs/plans/rust-port-plan.md, item 3d): one process
-//! consumes the cron topic. Node keeps it until the hook actions are ported;
-//! a Rust process may only run [`claim_due`] beside a Node backend started
-//! with `OCTIPUS_BACKGROUND_WORKERS=off` (`tests/cron_interop.rs`).
+//! Topic ownership (docs/plans/rust-port-plan.md, items 3d and 3d-2): one
+//! process consumes the cron topic. [`CronOwner`] is the switch
+//! (`OCTIPUS_CRON_OWNER`, default `node`). With `rust`, `octipus serve` runs
+//! [`run_loop`], and the Node backend must run with
+//! `OCTIPUS_BACKGROUND_WORKERS=off`, which stops its whole cron tick (every
+//! sweep, not only the schedule hooks; owners in the plan's proxy table).
+//! Claimed hooks are fired by [`crate::schedule_fire`].
+
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::routes::recurring_tasks::next_cron;
+use crate::schedule_fire::{self, Outcome, native_action};
 
 /// A due `schedule` hook as the tick read it.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +33,12 @@ pub struct DueHook {
     pub name: String,
     pub action: String,
     pub trigger_config: Value,
+    pub action_config: Value,
+    pub conditions: Value,
+    pub cooldown_ms: Option<i32>,
+    pub max_executions: Option<i32>,
+    pub execution_count: i32,
+    pub last_executed_at_ms: Option<i64>,
     /// `next_run_at` as epoch milliseconds (what Node's `Date` holds).
     pub next_run_at_ms: i64,
 }
@@ -40,7 +52,7 @@ pub struct Claimed {
 }
 
 /// JavaScript truthiness of a JSON value (`!!v`).
-fn truthy(v: Option<&Value>) -> bool {
+pub(crate) fn truthy(v: Option<&Value>) -> bool {
     match v {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
@@ -61,8 +73,11 @@ pub fn is_one_shot(trigger_config: &Value) -> bool {
 /// # Errors
 /// The database error, or a stored `trigger_config` that is not JSON.
 pub async fn due_hooks(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<DueHook>, sqlx::Error> {
-    let rows: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
+    let rows: Vec<DueRow> = sqlx::query_as(
         "SELECT id::text, user_id::text, name, action::text, trigger_config::text,
+                action_config::text, coalesce(conditions, '[]')::text, cooldown_ms,
+                max_executions, execution_count,
+                floor(extract(epoch FROM last_executed_at) * 1000)::bigint,
                 floor(extract(epoch FROM next_run_at) * 1000)::bigint
            FROM hooks
           WHERE trigger = 'schedule' AND is_enabled AND next_run_at IS NOT NULL
@@ -71,20 +86,42 @@ pub async fn due_hooks(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<DueHook>, 
     .bind(now.timestamp_millis())
     .fetch_all(db)
     .await?;
+    let json =
+        |s: &str| serde_json::from_str::<Value>(s).map_err(|e| sqlx::Error::Decode(e.into()));
     rows.into_iter()
-        .map(|(id, user_id, name, action, config, ms)| {
+        .map(|r| {
             Ok(DueHook {
-                id,
-                user_id,
-                name,
-                action,
-                trigger_config: serde_json::from_str(&config)
-                    .map_err(|e| sqlx::Error::Decode(e.into()))?,
-                next_run_at_ms: ms,
+                trigger_config: json(&r.4)?,
+                action_config: json(&r.5)?,
+                conditions: json(&r.6)?,
+                id: r.0,
+                user_id: r.1,
+                name: r.2,
+                action: r.3,
+                cooldown_ms: r.7,
+                max_executions: r.8,
+                execution_count: r.9,
+                last_executed_at_ms: r.10,
+                next_run_at_ms: r.11,
             })
         })
         .collect()
 }
+
+type DueRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<i32>,
+    Option<i32>,
+    i32,
+    Option<i64>,
+    i64,
+);
 
 /// `claimDueHook`: move `next_run_at` to `next` (ISO text; `None` clears it)
 /// and disable a one-shot, only if the row still holds the `next_run_at` the
@@ -160,10 +197,125 @@ pub async fn claim_due(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<Claimed>, 
     Ok(claimed)
 }
 
+/// Who consumes the cron topic (`OCTIPUS_CRON_OWNER`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CronOwner {
+    /// The Node backend's cron loop (default). Rust runs none.
+    Node,
+    /// This process; Node must run with `OCTIPUS_BACKGROUND_WORKERS=off`.
+    Rust,
+}
+
+impl CronOwner {
+    /// `OCTIPUS_CRON_OWNER`: unset or `node`, or `rust`.
+    ///
+    /// # Errors
+    /// Any other value, so a typo never leaves the topic without an owner.
+    pub fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value.map(str::trim) {
+            None | Some("" | "node") => Ok(Self::Node),
+            Some("rust") => Ok(Self::Rust),
+            Some(other) => Err(format!(
+                "OCTIPUS_CRON_OWNER must be node or rust, not {other:?}"
+            )),
+        }
+    }
+}
+
+/// `processCronTick`'s sweeps that this process does not run: each has an
+/// owner in the plan's proxy table and stops when Node runs with
+/// `OCTIPUS_BACKGROUND_WORKERS=off`. Logged when Rust owns the topic.
+pub const SWEEPS_NOT_RUN: &[&str] = &[
+    "session cleanup",
+    "knowledge cleanup",
+    "agent history cleanup",
+    "purged space files",
+    "trajectory compress",
+    "vector index ensure",
+    "log and media cache prune",
+    "memory repair",
+    "heartbeats",
+    "follow-up reminders and repeating to-dos",
+    "module sweeps (mail sync, email index, scan folders, auto-triage, snooze)",
+    "plugin schedules, update check and revocations",
+    "scheduled backup",
+    "channel and room listen ticks",
+];
+
+/// The enabled `schedule` hooks whose action Rust cannot run yet
+/// ([`native_action`]), as `(id, action)`.
+///
+/// # Errors
+/// The database error, or a stored `action_config` that is not JSON.
+pub async fn non_native_hooks(db: &PgPool) -> Result<Vec<(String, String)>, sqlx::Error> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id::text, action::text, action_config::text FROM hooks
+          WHERE trigger = 'schedule' AND is_enabled ORDER BY id",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut out = Vec::new();
+    for (id, action, config) in rows {
+        let config: Value =
+            serde_json::from_str(&config).map_err(|e| sqlx::Error::Decode(e.into()))?;
+        if native_action(&action, &config).is_none() {
+            out.push((id, action));
+        }
+    }
+    Ok(out)
+}
+
+/// One tick of the schedule hooks: claim what is due at `now`, then fire
+/// each claimed hook on its own task (Node does not await them either, so a
+/// slow run never holds up the others). The handles are for tests.
+///
+/// # Errors
+/// The database error of the due-hook read.
+pub async fn tick(
+    db: &PgPool,
+    now: DateTime<Utc>,
+) -> Result<Vec<tokio::task::JoinHandle<Outcome>>, sqlx::Error> {
+    let claimed = claim_due(db, now).await?;
+    if !claimed.is_empty() {
+        tracing::info!(count = claimed.len(), "Processing due scheduled hooks");
+    }
+    Ok(claimed
+        .into_iter()
+        .map(|c| {
+            let db = db.clone();
+            tokio::spawn(async move { schedule_fire::fire_claimed(&db, &c, now).await })
+        })
+        .collect())
+}
+
+/// `startCronLoop` for the schedule hooks: a tick now, then every `every`
+/// (Node: 60 s). Runs until the task is dropped.
+pub async fn run_loop(db: PgPool, every: Duration) {
+    tracing::info!(every_s = every.as_secs(), sweeps_not_run = ?SWEEPS_NOT_RUN, "Starting cron loop (schedule hooks)");
+    let mut interval = tokio::time::interval(every);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        if let Err(err) = tick(&db, Utc::now()).await {
+            tracing::error!(%err, "Cron tick failed");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn owner_switch_is_explicit() {
+        assert_eq!(CronOwner::parse(None), Ok(CronOwner::Node));
+        assert_eq!(CronOwner::parse(Some("")), Ok(CronOwner::Node));
+        assert_eq!(CronOwner::parse(Some("node")), Ok(CronOwner::Node));
+        assert_eq!(CronOwner::parse(Some(" rust ")), Ok(CronOwner::Rust));
+        assert!(CronOwner::parse(Some("Rust")).is_err());
+        assert!(CronOwner::parse(Some("on")).is_err());
+    }
 
     #[test]
     fn one_shot_follows_js_truthiness() {

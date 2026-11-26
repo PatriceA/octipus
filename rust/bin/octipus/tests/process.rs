@@ -179,6 +179,25 @@ fn serve_rejects_a_web_dist_dir_that_is_not_a_directory() {
     }
 }
 
+#[test]
+fn serve_takes_the_cron_topic_only_when_told_and_able() {
+    for (owner, message) in [
+        ("on", "OCTIPUS_CRON_OWNER must be node or rust"),
+        ("rust", "OCTIPUS_CRON_OWNER=rust needs DATABASE_URL"),
+    ] {
+        let result = command()
+            .arg("serve")
+            // Rejected before binding, so the default port is never touched.
+            .env("OCTIPUS_UPSTREAM_URL", "http://127.0.0.1:1")
+            .env("OCTIPUS_CRON_OWNER", owner)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(stderr.contains(message), "{stderr}");
+    }
+}
+
 /// Starts `octipus serve` on a free loopback port and returns once it has
 /// logged that it listens, together with a channel of its stdout lines.
 ///

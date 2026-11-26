@@ -78,6 +78,7 @@ Variables that exist only on the Rust side:
 | --- | --- | --- |
 | `OCTIPUS_UPSTREAM_URL` | yes | `http://` origin of the Node backend (no path) |
 | `WEB_DIST_DIR` | no | Directory of the built web app; must exist when set. Unset: `web/dist` if it exists, else no static serving |
+| `OCTIPUS_CRON_OWNER` | no | `node` (default) or `rust`. With `rust`, `octipus serve` runs the schedule-hook cron loop (`crates/octipus-api/src/cron.rs`) and Node must run with `OCTIPUS_BACKGROUND_WORKERS=off`, which also stops Node's other cron sweeps. Needs `DATABASE_URL`; refuses to start while an enabled schedule hook uses an action Rust cannot run yet. Any other value is an error |
 
 ### Strangler front
 
