@@ -5183,3 +5183,20 @@ Route ownership is unchanged; no route went native.
 
 - A recurring hook whose `cronExpression` is missing, not a string, or gives an invalid date (`*/0`, non-numeric fields) is logged and left due. Rust goes on with the next hook. Node throws `RangeError: Invalid time value` while writing the claim, and its outer `catch` abandons the rest of that tick, so hooks read after the bad one are not claimed in that tick.
 - Node calls `new Date()` inside `getNextCronDate` for each hook. Rust's `next_cron` reads the clock again per hook, and `updated_at` uses the tick's `now`, as Node does. The DST caveat of `next_cron` (one local offset per computation) is unchanged from item 2-g4.
+
+## Item 46 independent QA handoff — 2026-11-26
+
+Added four deterministic behavior/boundary/error/contention tests in
+`rust/crates/octipus-api/tests/cron_interop.rs`. Existing Node interop controls
+and new tests pass. A deliberate missing-CAS mutation failed the new stale
+recurring-claim assertion; original production file restored byte-for-byte.
+Final `cargo test`: 536 passed, 0 failed, 6 ignored, exit 0. Format, pedantic
+clippy, deny, and conformance test/lint/typecheck/coverage gates all exit 0.
+Conformance tests: 205 passed. Exact commands, authoring failures, benchmark
+and coverage limits: `rust/QA-item46-cron.md`.
+
+Proxy and topic ownership unchanged: Node owns cron; Rust has a claim library,
+no firing or cron loop. Follow-ups `33cdbc20` and `f1337bcd` remain required.
+Invalid-cron continuation deviation remains. Contract coverage unchanged:
+HTTP 212/796, WS 4/26 + 6/24, MCP 88/88. No full differential compare or
+full-stack web E2E rerun in this bounded QA item. No new production bug found.

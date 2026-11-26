@@ -494,3 +494,289 @@ async fn node_with_workers_on_consumes_the_same_topic() {
     assert!(cron::claim_due(&db, Utc::now()).await.unwrap().is_empty());
     assert!(node.log_text().contains("Starting cron loop"));
 }
+
+#[test]
+fn one_shot_handles_every_json_truthiness_class() {
+    use serde_json::json;
+    let falsy = [json!(null), json!(false), json!(0), json!(-0.0), json!("")];
+    let truthy = [
+        json!(true),
+        json!(1),
+        json!(-1),
+        json!("0"),
+        json!("false"),
+        json!([]),
+        json!({}),
+    ];
+    for scheduled in &falsy {
+        assert!(!cron::is_one_shot(&json!({"scheduledAt": scheduled})));
+    }
+    for scheduled in &truthy {
+        assert!(cron::is_one_shot(&json!({"scheduledAt": scheduled})));
+        for expression in &falsy {
+            assert!(cron::is_one_shot(
+                &json!({"scheduledAt": scheduled, "cronExpression": expression})
+            ));
+        }
+        for expression in &truthy {
+            assert!(!cron::is_one_shot(
+                &json!({"scheduledAt": scheduled, "cronExpression": expression})
+            ));
+        }
+    }
+    for malformed in [json!(null), json!(false), json!(0), json!("x"), json!([])] {
+        assert!(!cron::is_one_shot(&malformed));
+    }
+}
+
+/// Exact equality is due, one microsecond later is not. Node snapshots lose
+/// microseconds; the CAS must still accept a snapshot of the earlier slot.
+#[tokio::test]
+async fn due_boundary_and_millisecond_claim_are_exact() {
+    let (_pg, _url, db) = start_pg().await;
+    seed_user(&db).await;
+    let now = chrono::DateTime::parse_from_rfc3339("2026-11-26T12:00:00.123Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let mut due = Vec::new();
+    for (name, at, trigger, enabled, want) in [
+        (
+            "exact",
+            Some("2026-11-26T12:00:00.123Z"),
+            "schedule",
+            true,
+            true,
+        ),
+        (
+            "micro-before",
+            Some("2026-11-26T12:00:00.122999Z"),
+            "schedule",
+            true,
+            true,
+        ),
+        (
+            "micro-after",
+            Some("2026-11-26T12:00:00.123001Z"),
+            "schedule",
+            true,
+            false,
+        ),
+        ("no-date", None, "schedule", true, false),
+        (
+            "disabled",
+            Some("2026-11-26T12:00:00.122Z"),
+            "schedule",
+            false,
+            false,
+        ),
+        (
+            "event",
+            Some("2026-11-26T12:00:00.122Z"),
+            "message_received",
+            true,
+            false,
+        ),
+    ] {
+        let id = hook(
+            &db,
+            name,
+            trigger,
+            r#"{"cronExpression":"* * * * *"}"#,
+            enabled,
+            -5,
+        )
+        .await;
+        sqlx::query("UPDATE hooks SET next_run_at = $2::timestamptz WHERE id = $1::uuid")
+            .bind(&id)
+            .bind(at)
+            .execute(&db)
+            .await
+            .unwrap();
+        if want {
+            due.push(id);
+        }
+    }
+    let read = cron::due_hooks(&db, now).await.unwrap();
+    let mut ids: Vec<_> = read.iter().map(|h| h.id.clone()).collect();
+    ids.sort();
+    due.sort();
+    assert_eq!(ids, due);
+    for h in &read {
+        let expected_ms = now.timestamp_millis() - i64::from(h.name != "exact");
+        assert_eq!(h.next_run_at_ms, expected_ms);
+        let next = "2026-11-26T12:01:00.000Z";
+        assert!(
+            cron::claim_due_hook(&db, h, Some(next), false, now)
+                .await
+                .unwrap()
+        );
+        let after = hooks(&db).await;
+        assert!(
+            !cron::claim_due_hook(&db, h, Some(next), false, now)
+                .await
+                .unwrap()
+        );
+        assert_eq!(hooks(&db).await, after, "losing CAS must not write");
+        let exact: bool = sqlx::query_scalar(
+            "SELECT next_run_at = $2::timestamptz AND is_enabled FROM hooks WHERE id = $1::uuid",
+        )
+        .bind(&h.id)
+        .bind(next)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert!(exact, "stored hook: {:?}", hooks(&db).await[&h.id]);
+    }
+    assert!(cron::due_hooks(&db, now).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stale_edits_invalid_configs_and_database_errors_preserve_hooks() {
+    let (_pg, _url, db) = start_pg().await;
+    seed_user(&db).await;
+    let now = Utc::now();
+    for edit in [
+        "UPDATE hooks SET next_run_at = next_run_at + interval '1 second' WHERE id = $1::uuid",
+        "UPDATE hooks SET is_enabled = false WHERE id = $1::uuid",
+        "UPDATE hooks SET next_run_at = NULL WHERE id = $1::uuid",
+    ] {
+        let id = hook(&db, "stale", "schedule", r#"{"scheduledAt":"x"}"#, true, -5).await;
+        let h = cron::due_hooks(&db, now)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|h| h.id == id)
+            .unwrap();
+        sqlx::query(edit).bind(&id).execute(&db).await.unwrap();
+        let before = hooks(&db).await;
+        assert!(
+            !cron::claim_due_hook(&db, &h, None, true, now)
+                .await
+                .unwrap()
+        );
+        assert_eq!(hooks(&db).await, before);
+        sqlx::query("DELETE FROM hooks WHERE id = $1::uuid")
+            .bind(&id)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(
+            !cron::claim_due_hook(&db, &h, None, true, now)
+                .await
+                .unwrap()
+        );
+    }
+    for config in [
+        "null",
+        "{}",
+        r#"{"cronExpression":null}"#,
+        r#"{"cronExpression":42}"#,
+        r#"{"cronExpression":[]}"#,
+        r#"{"cronExpression":"*/0 * * * *"}"#,
+    ] {
+        hook(&db, "invalid", "schedule", config, true, -5).await;
+    }
+    let before = hooks(&db).await;
+    assert!(cron::claim_due(&db, now).await.unwrap().is_empty());
+    assert_eq!(hooks(&db).await, before);
+    let h = cron::due_hooks(&db, now).await.unwrap().remove(0);
+    let err = cron::claim_due_hook(&db, &h, Some("invalid timestamp"), false, now)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, sqlx::Error::Database(_)));
+    assert_eq!(
+        hooks(&db).await,
+        before,
+        "failed SQL must not partially update"
+    );
+    let valid = hook(
+        &db,
+        "valid-after-invalid",
+        "schedule",
+        r#"{"scheduledAt":"x"}"#,
+        true,
+        -5,
+    )
+    .await;
+    let claimed = cron::claim_due(&db, now).await.unwrap();
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].hook.id, valid);
+    assert_eq!(claimed[0].next_run_at, None);
+    assert_eq!(executions(&db).await, 0);
+    db.close().await;
+    assert!(matches!(
+        cron::due_hooks(&db, now).await,
+        Err(sqlx::Error::PoolClosed)
+    ));
+    assert!(matches!(
+        cron::claim_due(&db, now).await,
+        Err(sqlx::Error::PoolClosed)
+    ));
+    assert!(matches!(
+        cron::claim_due_hook(&db, &h, None, true, now).await,
+        Err(sqlx::Error::PoolClosed)
+    ));
+}
+
+/// Clients read identical slots before any may claim. Timing is diagnostic;
+/// machine speed never decides correctness.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn benchmark_contended_claims_from_identical_snapshots() {
+    let (_pg, url, db) = start_pg().await;
+    seed_user(&db).await;
+    for i in 0..32 {
+        hook(
+            &db,
+            &format!("contended-{i}"),
+            "schedule",
+            r#"{"scheduledAt":"x"}"#,
+            true,
+            -5,
+        )
+        .await;
+    }
+    let now = Utc::now();
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(4));
+    let mut tasks = Vec::new();
+    for _ in 0..4 {
+        let pool = PgPool::connect(&url).await.unwrap();
+        let barrier = barrier.clone();
+        tasks.push(tokio::spawn(async move {
+            let read = cron::due_hooks(&pool, now).await.unwrap();
+            assert_eq!(read.len(), 32);
+            barrier.wait().await;
+            let started = Instant::now();
+            let mut won = Vec::new();
+            for h in read {
+                if cron::claim_due_hook(&pool, &h, None, true, now)
+                    .await
+                    .unwrap()
+                {
+                    won.push(h.id);
+                }
+            }
+            (won, started.elapsed())
+        }));
+    }
+    let mut wins = Vec::new();
+    let mut elapsed = Duration::ZERO;
+    for task in tasks {
+        let (won, duration) = task.await.unwrap();
+        wins.extend(won);
+        elapsed = elapsed.max(duration);
+    }
+    assert_eq!(wins.len(), 32);
+    wins.sort();
+    wins.dedup();
+    assert_eq!(wins.len(), 32, "one winner per original due slot");
+    assert!(cron::due_hooks(&db, now).await.unwrap().is_empty());
+    assert!(
+        hooks(&db)
+            .await
+            .values()
+            .all(|(next, enabled, _)| next.is_none() && !enabled)
+    );
+    eprintln!(
+        "cron claim benchmark: 4 clients, 32 slots, 128 CAS attempts, 32 winners; slowest client {elapsed:?}"
+    );
+}
