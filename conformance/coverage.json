@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 796,
-  "covered": 207,
+  "covered": 212,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -350,7 +350,6 @@
    "PATCH /api/spaces/{id}/rooms/{roomId}",
    "PATCH /api/spaces/{id}/rooms/{roomId}/me",
    "PATCH /api/topics/{topic}/config",
-   "PATCH /api/vault/{id}",
    "PATCH /api/voice/engines/{name}",
    "POST /api/admin/approvals/{id}/resolve",
    "POST /api/admin/federation/instances/{id}/block",
@@ -530,8 +529,6 @@
    "POST /api/swarm/nodes/{id}/cancel",
    "POST /api/tools/reload",
    "POST /api/topics/assign-all",
-   "POST /api/vault/{id}/api-certificate",
-   "POST /api/vault/{id}/rotate",
    "POST /api/voice/engines/install",
    "POST /api/voice/engines/server",
    "POST /api/voice/engines/use",
@@ -588,8 +585,6 @@
    "PUT /api/spaces/{id}/rooms/{roomId}/mode",
    "PUT /api/tools/permissions",
    "PUT /api/topics/{topic}/binding",
-   "PUT /api/vault/{id}/api-connection",
-   "PUT /api/vault/{id}/login",
    "PUT /api/voice/profiles/{name}",
    "PUT /api/workspace"
   ],
@@ -723,6 +718,7 @@
    "PATCH /api/skills/{id}",
    "PATCH /api/tasks/lists",
    "PATCH /api/tasks/{id}",
+   "PATCH /api/vault/{id}",
    "POST /api/agents",
    "POST /api/agents/route",
    "POST /api/agents/{id}/message",
@@ -789,6 +785,8 @@
    "POST /api/tasks/{id}/release",
    "POST /api/tools/{toolId}/tools/{toolName}/execute",
    "POST /api/vault",
+   "POST /api/vault/{id}/api-certificate",
+   "POST /api/vault/{id}/rotate",
    "PUT /api/artifacts/{id}",
    "PUT /api/modules/{id}",
    "PUT /api/persona/appearance",
@@ -800,7 +798,9 @@
    "PUT /api/settings/companion-maintenance",
    "PUT /api/settings/execution-environments/{id}",
    "PUT /api/settings/{key}",
-   "PUT /api/tasks/role-agents"
+   "PUT /api/tasks/role-agents",
+   "PUT /api/vault/{id}/api-connection",
+   "PUT /api/vault/{id}/login"
   ]
  },
  "wsClientToServer": {
@@ -1243,7 +1243,7 @@
   },
   "vault": {
    "total": 8,
-   "covered": 3
+   "covered": 8
   },
   "verification": {
    "total": 1,

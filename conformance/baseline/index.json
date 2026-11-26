@@ -228,6 +228,12 @@
    "tests": 33,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "vault-native",
+   "tests": 113,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

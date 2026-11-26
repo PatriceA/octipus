@@ -109,4 +109,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: GET /api/admin/audit, the audit sub-group of the admin tag, with seeded rows after every row the
   // run writes (src/audit-scenario.ts). After knowledge-native; last, so no earlier recording changes.
   { name: 'audit-native', load: async () => [(await import('./audit-scenario.ts')).testAuditNative] },
+  // Conformance-owned: every vault operation, with Node's own hand-overs (logins, API connections, telephony names)
+  // and a rotated system secret read back through Node (src/vault-scenario.ts). After audit-native; last.
+  { name: 'vault-native', load: async () => [(await import('./vault-scenario.ts')).testVaultNative] },
 ];
