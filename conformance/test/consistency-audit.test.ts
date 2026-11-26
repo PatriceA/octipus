@@ -43,7 +43,8 @@ test('Phase 2 split verdicts and scheduler decision remain explicit', () => {
   assert.match(phase2, /Task writes: MOVE-WITH-3j/);
   assert.match(phase2, /reload-mounted/);
   assert.match(phase2, /telephony secret writes/);
-  assert.match(audit, /\*\*No\.\*\* Node has no environment or config switch/);
+  assert.match(audit, /\*\*Yes\.\*\* `OCTIPUS_BACKGROUND_WORKERS=off` disables the background consumers/);
+  assert.match(audit, /merged locally as `68bab266` for item 45/);
   const plan = readFileSync(resolve(root, 'docs/plans/rust-port-plan.md'), 'utf8');
   assert.match(plan.split('## 8. Decisions')[1].split('## 9.')[0], /\*\*D8 Node background-workers switch: goes upstream\*\*/);
 });

@@ -112,6 +112,8 @@ export interface Stack {
   db: Database;
   backend: Backend;
   port: number;
+  /** Restart with the same isolated environment and database, for boot-recovery regressions. */
+  restartBackend(): Promise<void>;
   /** Stop the backend, the provider and the database; remove the work dir unless CONFORMANCE_KEEP is set. */
   cleanup(): Promise<void>;
 }
@@ -180,8 +182,17 @@ export async function startStack(label: string, extraEnv: Record<string, string>
       ...extraEnv,
     };
     mkdirSync(join(HERE, 'runs'), { recursive: true });
-    backend = await startBackend(env, join(HERE, 'runs', `backend-${label === 'conformance' ? '' : `${label}-`}${target}.log`), port);
-    return { work, provider, db, backend, port, cleanup };
+    const logPath = join(HERE, 'runs', `backend-${label === 'conformance' ? '' : `${label}-`}${target}.log`);
+    backend = await startBackend(env, logPath, port);
+    const stack: Stack = {
+      work, provider, db, backend, port, cleanup,
+      async restartBackend() {
+        await stack.backend.stop();
+        backend = await startBackend(env, logPath, port);
+        stack.backend = backend;
+      },
+    };
+    return stack;
   } catch (err) {
     await cleanup();
     throw err;

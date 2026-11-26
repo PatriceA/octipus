@@ -5109,3 +5109,31 @@ Verification at `68bab266`:
 
 Deviation: `src/index.ts` logs "Cron scheduler started" in both modes, because that line sits after the `if/else`. The message is misleading when workers are off, but no cron tick runs. This is upstream behaviour and is left as is.
 
+## Item 45 independent QA handoff — 2026-11-26
+
+Verified ancestry through `68bab266` to upstream `33606e92`, then added 11 flag
+boundary tests and two real-backend restart regressions. The latter seed queued
+and stale-running jobs and a due hook before boot: off mode leaves them
+untouched for 65 seconds; unset mode recovers the stale job, consumes the queued
+job, and executes the hook. Health and authentication remain available.
+
+All final gate commands exit 0: root reference suite (15121 passed, 236 skipped),
+audit tests (11 passed), flag tests (11 passed), restart integration (2 passed),
+conformance unit suite (205 passed), root/conformance lint and typecheck,
+catalog check, native-group coverage, and both Node/Rust differential compares
+(zero diff). Rust format, clippy, tests (529 passed, 6 ignored), and cargo-deny
+also exit 0. Exact commands, failures corrected, stdout excerpts and timings:
+`docs/plans/qa-item45-background-workers.md`.
+
+Fixed merge-displaced audit references and the obsolete assertion that Node
+lacks a worker switch. No Node reference source, baseline recording, native
+route registry or proxy behavior changed. Existing differential recordings
+contain 17 failed assertions among 1234 assertions across 39 scenarios; both
+backends preserve those results. Contract coverage remains HTTP 212/796,
+WebSocket client/server 4/26 and 6/24, MCP 88/88. No line/branch coverage claim.
+
+Known deviation remains the unconditional `Cron scheduler started` message;
+actual cron startup and hook execution are absent with workers off. Labelled
+Rust and conformance container checks return no remaining containers. Item 3d
+can rely on the merged switch. Preserve D1–D5; no outward Git action was taken.
+

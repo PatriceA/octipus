@@ -41,7 +41,7 @@ Unless a row says otherwise, read operations (GET) are NATIVE-SAFE in every grou
 | Role registry | `src/core/agent/role-registry.ts:256` (`registerRuntimeRole`) | A role created by Rust would not be registered in Node: MOVE-WITH-3a. |
 | Telephony provider | `src/voice/telephony/index.ts:103-115` (`cachedProvider`; reset re-probes the `voice` capability) | Vault writes to telephony secrets must reach Node: MOVE-WITH-4d for those names. |
 | Group-channel, email, KB-readiness, artifact-settings, plugin, extension caches | `src/channels/group-channels.ts:71-82`, `src/core/email/mailbox.ts:276`, `src/core/rag/health.ts:38`, `:280`, `src/core/artifacts/settings.ts:180`, `src/plugins/loader.ts:283`, `src/plugins/packages/remote.ts:327`, `src/extensions/registry.ts:108` | Each flips with its owning group (4a, 4f-2, 3b, artifacts, P3, 3e). The KB-readiness cache is never invalidated even inside Node (`invalidateKBReadiness` has no caller), so Rust keeps its own. |
-| Document queue drain | `src/core/documents/queue.ts:30-46` (rows in `background_jobs`, but the worker drains only after a local `kick`, or `resume` at boot: `src/index.ts:315`; progress events stay in-process) | A document enqueued by Rust waits until Node restarts. MOVE-WITH-4c. |
+| Document queue drain | `src/core/documents/queue.ts:30-46` (rows in `background_jobs`, but the worker drains only after a local `kick`, or `resume` at boot with workers enabled: `src/index.ts:329`; progress events stay in-process) | A document enqueued by Rust waits until Node restarts with workers enabled. MOVE-WITH-4c. |
 | Room queue, webhook delivery queue | `src/core/rooms/queue.ts:1-3` ("in memory, one process"), `src/hooks/webhook-delivery.ts:1-11` (bounded in-process queue) | MOVE-WITH-3j/4f-3 and MOVE-WITH-3d. |
 | OAuth account-change listeners | `src/security/oauth.ts:235` (`onAccountsChanged`, in-memory listener set), `:240` (`accountsChanged`); publishers: `exchangeCode`→`storeTokens` (`:559`), `setDefaultAccount` (`:662`), `revokeToken` (`:711`), and a refused refresh inside `refreshToken` (`:465`, deletes the vault entry), reached through `tokenOf` from `getValidToken` and from `listAccounts` (`:598`: an entry stored without an account address has its token read, and so possibly refreshed, to ask the provider for the address). Only consumer: `src/core/calendar/calendars.ts:204`, which drops the user's cached calendar list (2 min TTL, `:191-192`) and bumps a per-user change counter so a list read during the change is not kept (`:217-220`). | A Rust-native OAuth callback, accounts read, set-default or disconnect leaves Node's warm calendar list in place for up to 2 minutes; with a changed default the old list's calendar ids are then read with the new default account's token. These four operations are MOVE-WITH-4f-2 (flip together with the calendar). Until then any Rust path that refreshes OAuth tokens must not delete a refused account itself (proxy or leave it to Node). Vault-API deletes of `oauth_token` entries publish nothing in Node either, so a native vault group keeps parity. |
 | Notes context-hook index | `src/core/context-hooks/kinds.ts:406-411` (60 s TTL; "nothing clears it when a note is written") | Already eventually consistent within Node. Not a blocker. |
@@ -68,18 +68,18 @@ From item 3d on, Rust owns consumers, and Node must stop consuming the same topi
 
 ### 2.4 Can Node run with its scheduler and queue consumers disabled?
 
-**No.** Node has no environment or config switch for this. `src/index.ts` starts every consumer unconditionally:
+**Yes.** `OCTIPUS_BACKGROUND_WORKERS=off` disables the background consumers in `src/index.ts`. The helper at `:44-46` trims whitespace and ignores case; unset, empty and other values preserve the default worker startup. The following consumers are guarded:
 
-- `startIndexBacklogCatchUp()` at `:147`
-- `recoverBackgroundJobs()`, `getDocumentQueue().resume()`, `startLearningQueue()` and `startLearningMaintenance()` at `:311-320`
-- `clearStaleRoleTurnLeases()`, `startCronLoop()`, `startMonitors()`, `startCompanion()` and `startRoleHeartbeatWakeups()` at `:482-497`
-- `getScheduler().start()` and `startDeferredPipelineWakeups()` at `:511-514`
+- `startIndexBacklogCatchUp()` inside the guard at `:158`
+- `recoverBackgroundJobs()`, `getDocumentQueue().resume()`, `startLearningQueue()` and `startLearningMaintenance()` at `:324-335`
+- `clearStaleRoleTurnLeases()`, `startCronLoop()`, `startMonitors()`, `startCompanion()` and `startRoleHeartbeatWakeups()` at `:499-515`
+- `getScheduler().start()` and `startDeferredPipelineWakeups()` at `:529-534`
 
-The starters carry only idempotency guards (for example `src/core/cron-runner.ts:747`, `if (cronTimer) return;`; `src/core/learning/queue.ts:85`, `src/core/companion/dispatcher.ts:202`, `if (timer) return;`). `grep -rn "OCTIPUS_\w*\(WORKER\|SCHEDULER\|CRON\|BACKGROUND\|DISABLE\)" src/config src/core src/index.ts src/db` finds nothing. The only partial gates are these: the wakeup bridge is off in embedded mode (`wakeup-bridge.ts:270-276`), and the index backlog waits for the embedding capability (`index-backlog.ts:177-188`).
+HTTP, WebSocket, channels and the task wakeup relay remain active. The unconditional `Cron scheduler started` message at `src/index.ts:524` is misleading in off mode; actual cron startup logs `Starting cron loop` only when enabled.
 
-There is one more hazard. `recoverBackgroundJobs()` runs at every Node boot and marks every `running` job `interrupted`, including jobs that Rust is running.
+With workers enabled, `recoverBackgroundJobs()` marks stale `running` jobs `interrupted` at boot. A reference Node process sharing Rust's database must therefore use off mode to avoid recovering Rust-owned work.
 
-Upstream patch: `docs/plans/upstream/node-background-workers-switch.patch`. It adds `OCTIPUS_BACKGROUND_WORKERS=off`. That setting skips the starters listed above plus boot recovery and the lease sweep. HTTP, WebSocket, channels and the wakeup relay keep running. The implementation stage checked it in a scratch worktree (`git apply --check` and root `tsc --noEmit`, both exit 0). Decision D8 is recorded in plan §8; the switch goes upstream. Item 3d waits for tracking item `32c0484b` to bring a merged Node build with the switch into `rust-port`. QA applies no patch to `src/` and takes no outward Git action.
+The upstream change is included in `33606e92`, merged locally as `68bab266` for item 45. Historical patch: `docs/plans/upstream/node-background-workers-switch.patch`. Decision D8 remains unchanged. Item 3d can use the merged switch; QA changes no Node reference source and takes no outward Git action.
 
 ## 3. Per-tag table (all 75 OpenAPI tags)
 
@@ -108,7 +108,7 @@ Evidence is `file:line`. Paths are relative to `src/`, and route files are in `a
 | `channels` | 8 | teams-webhook.ts, whatsapp-webhook.ts, group-channels.ts | AG (inbound turn) | group channels | documents (attachments), rooms | MOVE-WITH-4a | teams-webhook.ts:11 → channels/index.ts:1105, :752, :384; group-channels.ts:52 |
 | `chat` | 4 | chat.ts | WS, AG | none | task wakeups | MOVE-WITH-3k | chat.ts:135-136 (`getGatewayHub().publishEvent`), :228, :250 |
 | `code-index` | 4 | code-index.ts | none | capability gate (read) | none | NATIVE-SAFE (scan; *re-verify* index runs) | code-index.ts:8 → api/capability-guard.ts:1 |
-| `companion` | 19 | companion.ts | AG | none | companion dispatcher | MOVE-WITH-3d | companion.ts:4 → core/companion/service.ts:76; index.ts:494 |
+| `companion` | 19 | companion.ts | AG | none | companion dispatcher | MOVE-WITH-3d | companion.ts:4 → core/companion/service.ts:76; index.ts:509 |
 | `context-hooks` | 7 | context-hooks.ts | none | notes index (60 s TTL) | none | NATIVE-SAFE | context-hooks.ts:1; core/context-hooks/kinds.ts:406-411 |
 | `devices` | 6 | devices.ts | none | none | none | NATIVE-SAFE (also resolves the pairing-URL deviation) | devices.ts:6 (settings read); plan "Accepted and open deviations" |
 | `digest` | 1 | digest.ts | AG (reads agent state) | none | none | MOVE-WITH-3a | digest.ts:3 → core/digest/away.ts:66 |
@@ -125,7 +125,7 @@ Evidence is `file:line`. Paths are relative to `src/`, and route files are in `a
 | `local-engine` | 3 | local-engine.ts | none | install access, capabilities | engine process | MOVE-WITH-4f-1 (owns a child process) | local-engine.ts:22; capabilities/local-engine/engine-process.ts:290 |
 | `logs` | 3 | logs.ts | none | Node's log stream | none | MOVE-WITH-6b | logs.ts:66 (streams this process's logs) |
 | `mail` | 17 | mail.ts, mail-client.ts | none | IMAP sessions (*re-verify*) | mail sync | MOVE-WITH-4f-2 (IMAP sessions; *re-verify*) | mail.ts:17, :149-155 (syncAccount); mail-client.ts:25 |
-| `mcp` | 15 | mcp.ts | none | MCP bridge connections | none | MOVE-WITH-4b | mcp.ts:7 → mcp/bridge.ts:9; index.ts:284 |
+| `mcp` | 15 | mcp.ts | none | MCP bridge connections | none | MOVE-WITH-4b | mcp.ts:7 → mcp/bridge.ts:9; index.ts:298 |
 | `media` | 3 | media.ts | NTF (budget) | session protection level | none | MOVE-WITH-3a | media.ts:122 → security/spend-budgets.ts:326; :107 → core/protection/routing.ts:15 |
 | `memory` | 4 | memory.ts | none | none | none | NATIVE-SAFE (writes need 2c embeddings) | memory.ts:2 → db/repositories/scoped.ts (no task write) |
 | `metrics` | 1 | metrics.ts | none | Node prom registry | none | MOVE-WITH-6b (top-level `/metrics` native already) | metrics.ts:2 (renderMetrics), :30-40 (probes and rendering) |
