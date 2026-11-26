@@ -1,0 +1,185 @@
+//! The schedule-hook claim of the cron tick (`processCronTick` and
+//! `claimDueHook`, src/core/cron-runner.ts).
+//!
+//! Every instance reads the due `schedule` hooks and claims each with a
+//! compare-and-set on `next_run_at` (millisecond precision, as Node compares
+//! the value it read into a JS `Date`): the claim moves `next_run_at` on, or
+//! clears it and disables a one-shot, before anything runs. Only the instance
+//! whose `UPDATE` matches gets the hook, so two consumers, Rust or Node,
+//! never run the same due slot twice.
+//!
+//! Topic ownership (docs/plans/rust-port-plan.md, item 3d): one process
+//! consumes the cron topic. Node keeps it until the hook actions are ported;
+//! a Rust process may only run [`claim_due`] beside a Node backend started
+//! with `OCTIPUS_BACKGROUND_WORKERS=off` (`tests/cron_interop.rs`).
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use sqlx::PgPool;
+
+use crate::routes::recurring_tasks::next_cron;
+
+/// A due `schedule` hook as the tick read it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DueHook {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub action: String,
+    pub trigger_config: Value,
+    /// `next_run_at` as epoch milliseconds (what Node's `Date` holds).
+    pub next_run_at_ms: i64,
+}
+
+/// A hook this instance claimed: its run is now this instance's to fire.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Claimed {
+    pub hook: DueHook,
+    /// The `next_run_at` the claim wrote (`None` for a one-shot).
+    pub next_run_at: Option<String>,
+}
+
+/// JavaScript truthiness of a JSON value (`!!v`).
+fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// `isDatetimeTask`: a `scheduledAt` and no `cronExpression`.
+#[must_use]
+pub fn is_one_shot(trigger_config: &Value) -> bool {
+    truthy(trigger_config.get("scheduledAt")) && !truthy(trigger_config.get("cronExpression"))
+}
+
+/// The enabled `schedule` hooks whose `next_run_at` is at or before `now`.
+///
+/// # Errors
+/// The database error, or a stored `trigger_config` that is not JSON.
+pub async fn due_hooks(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<DueHook>, sqlx::Error> {
+    let rows: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT id::text, user_id::text, name, action::text, trigger_config::text,
+                floor(extract(epoch FROM next_run_at) * 1000)::bigint
+           FROM hooks
+          WHERE trigger = 'schedule' AND is_enabled AND next_run_at IS NOT NULL
+            AND next_run_at <= timestamptz 'epoch' + $1::bigint * interval '1 millisecond'",
+    )
+    .bind(now.timestamp_millis())
+    .fetch_all(db)
+    .await?;
+    rows.into_iter()
+        .map(|(id, user_id, name, action, config, ms)| {
+            Ok(DueHook {
+                id,
+                user_id,
+                name,
+                action,
+                trigger_config: serde_json::from_str(&config)
+                    .map_err(|e| sqlx::Error::Decode(e.into()))?,
+                next_run_at_ms: ms,
+            })
+        })
+        .collect()
+}
+
+/// `claimDueHook`: move `next_run_at` to `next` (ISO text; `None` clears it)
+/// and disable a one-shot, only if the row still holds the `next_run_at` the
+/// tick read and is enabled; `updated_at` is `now` in whole milliseconds,
+/// like a JS `Date`. `true` when this call won the hook.
+///
+/// # Errors
+/// The database error.
+pub async fn claim_due_hook(
+    db: &PgPool,
+    hook: &DueHook,
+    next: Option<&str>,
+    one_shot: bool,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let claimed: Option<i32> = sqlx::query_scalar(
+        "UPDATE hooks SET next_run_at = $2::timestamptz,
+                is_enabled = CASE WHEN $3 THEN false ELSE is_enabled END,
+                updated_at = timestamptz 'epoch' + $4::bigint * interval '1 millisecond'
+          WHERE id = $1::uuid AND is_enabled
+            AND date_trunc('milliseconds', next_run_at) = timestamptz 'epoch' + $5::bigint * interval '1 millisecond'
+         RETURNING 1",
+    )
+    .bind(&hook.id)
+    .bind(next)
+    .bind(one_shot)
+    .bind(now.timestamp_millis())
+    .bind(hook.next_run_at_ms)
+    .fetch_optional(db)
+    .await?;
+    Ok(claimed.is_some())
+}
+
+/// The claim half of one cron tick: every due hook this instance won, in the
+/// order read. Firing them is the caller's (Node: `fireClaimedScheduleHook`,
+/// not awaited).
+///
+/// A recurring hook whose `cronExpression` is missing, not a string or gives
+/// an invalid date is left due and logged; Node throws there ("Invalid time
+/// value") and abandons the rest of its tick (plan deviation, item 3d).
+///
+/// # Errors
+/// The database error of the due-hook read. A failed claim is logged and the
+/// tick goes on with the next hook.
+pub async fn claim_due(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<Claimed>, sqlx::Error> {
+    let mut claimed = Vec::new();
+    for hook in due_hooks(db, now).await? {
+        let one_shot = is_one_shot(&hook.trigger_config);
+        let next = if one_shot {
+            None
+        } else {
+            let cron = hook
+                .trigger_config
+                .get("cronExpression")
+                .and_then(Value::as_str);
+            let Some(next) = cron.and_then(next_cron) else {
+                tracing::error!(hook_id = %hook.id, "Scheduled hook has no valid cron expression; left due");
+                continue;
+            };
+            Some(next)
+        };
+        match claim_due_hook(db, &hook, next.as_deref(), one_shot, now).await {
+            Ok(true) => claimed.push(Claimed {
+                hook,
+                next_run_at: next,
+            }),
+            Ok(false) => {
+                tracing::debug!(hook_id = %hook.id, "Scheduled hook claimed elsewhere since this tick read it; skipping");
+            }
+            Err(err) => tracing::error!(hook_id = %hook.id, %err, "Scheduled hook claim failed"),
+        }
+    }
+    Ok(claimed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn one_shot_follows_js_truthiness() {
+        assert!(is_one_shot(&json!({"scheduledAt": "2026-11-26T10:00:00Z"})));
+        assert!(is_one_shot(
+            &json!({"scheduledAt": 1, "cronExpression": ""})
+        ));
+        assert!(!is_one_shot(
+            &json!({"scheduledAt": "x", "cronExpression": "* * * * *"})
+        ));
+        assert!(!is_one_shot(&json!({"scheduledAt": ""})));
+        assert!(!is_one_shot(&json!({"scheduledAt": 0})));
+        assert!(!is_one_shot(&json!({"scheduledAt": null})));
+        assert!(is_one_shot(
+            &json!({"scheduledAt": {}, "cronExpression": null})
+        ));
+        assert!(!is_one_shot(&json!({})));
+    }
+}

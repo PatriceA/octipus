@@ -15,6 +15,7 @@
 //! guards, rate limits, error shapes and audit shadow; without a database
 //! (`DATABASE_URL` unset) they are proxied like everything else.
 
+pub mod cron;
 mod native;
 pub mod pipeline;
 mod proxy;

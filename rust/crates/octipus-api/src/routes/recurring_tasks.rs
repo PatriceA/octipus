@@ -187,7 +187,7 @@ fn next_cron_local(expr: &str, now: LocalMs) -> LocalMs {
 /// is invalid (or past what chrono holds).
 // ponytail: one local offset (now's) for the whole computation; a run across
 // a DST change lands an hour off where Node re-reads the offset per setter.
-fn next_cron(expr: &str) -> Option<String> {
+pub(crate) fn next_cron(expr: &str) -> Option<String> {
     let now = Utc::now();
     let offset = f64::from(Local::now().offset().local_minus_utc()) * 1000.0;
     #[allow(clippy::cast_precision_loss)]

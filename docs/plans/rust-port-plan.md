@@ -5137,3 +5137,49 @@ actual cron startup and hook execution are absent with workers off. Labelled
 Rust and conformance container checks return no remaining containers. Item 3d
 can rely on the merged switch. Preserve D1–D5; no outward Git action was taken.
 
+
+## Item 46 handoff: 3d cron topic ownership (schedule-hook claim) — 2026-11-26
+
+### Completed scope
+
+`rust/crates/octipus-api/src/cron.rs` ports the claim half of Node's cron tick (`processCronTick` and `claimDueHook`, `src/core/cron-runner.ts`):
+
+- `due_hooks` reads the enabled `schedule` hooks whose `next_run_at` is at or before `now`, with `next_run_at` as epoch milliseconds (the value Node holds in a JS `Date`).
+- `claim_due_hook` is Node's compare-and-set. It moves `next_run_at` on, or clears it and disables a one-shot, only if the row is still enabled and `date_trunc('milliseconds', next_run_at)` still equals what the tick read. `updated_at` is written in whole milliseconds.
+- `claim_due` is one tick's claim loop. It takes `isDatetimeTask` with JavaScript truthiness and computes the next run with the existing `getNextCronDate` port (`routes/recurring_tasks.rs::next_cron`, now `pub(crate)`). It returns the hooks this instance won. Firing them is the caller's job.
+
+The crate does not run a cron loop, and the binary does not start one. Hook actions (`fireClaimedScheduleHook`) are not ported yet, so a Rust-owned topic would claim hooks and drop their runs. The firing, the loop and the ownership flip are item `33cdbc20` (3d-2). The `kv_queue` scheduler topic and task wakeups are item `f1337bcd` (3d-3).
+
+### Single consumption (interop)
+
+`rust/crates/octipus-api/tests/cron_interop.rs` runs against a real Node backend (`src/index.ts`) on a throwaway `pgvector/pgvector:pg16` database that the Rust runner migrated:
+
+- `rust_is_the_single_consumer_beside_node_with_workers_off` seeds nine due hooks (six cron expressions, including the interval fallback `every 15`, and three one-shots) plus four that must not be claimed: one not yet due, one disabled, one `message_received` and one invalid cron (`*/0`). It then boots Node with `OCTIPUS_BACKGROUND_WORKERS=off`. After 8 s every hook row is unchanged. Four Rust consumers, each with its own pool, then run three ticks each concurrently. Every due hook is claimed exactly once across all twelve ticks. One-shots end disabled with `next_run_at` null, and recurring hooks get a future `next_run_at`. The four other rows are untouched, a further tick claims nothing, and `hook_executions` stays empty. The Node log holds the off-mode warning and no `Starting cron loop`.
+- `node_with_workers_on_consumes_the_same_topic` is the control. Node with workers on claims a seeded due hook in its boot tick, and Rust's stale read of that slot then loses the compare-and-set. Two consumers on one topic stay race-safe, but the work lands at random. That is why each topic gets a single owner.
+- Mutation check: with the `date_trunc` condition removed from `claim_due_hook`, the first test fails with "every due hook claimed exactly once across all consumers". The condition was then restored.
+
+### Verification (rust/ unless noted)
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo test` | 0 | 532 passed, 0 failed, 6 ignored (529 before; +1 unit, +2 interop; the interop file runs in about 34 s) |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | no conformance file changed |
+
+`docker ps -a --filter label=octipus-rust-test=1` and `label=octipus-conformance=1` return no containers, and no `src/index.ts` process is left running. No push and no GitHub action.
+
+### Topic ownership (proxy table addition)
+
+| Topic / consumer | Owner |
+|---|---|
+| cron: due `schedule` hooks (`claimDueHook`) | Node. Rust claim library ready; flips to Rust with 3d-2, with Node on `OCTIPUS_BACKGROUND_WORKERS=off` |
+| other `processCronTick` sweeps, `kv_queue` `tasks:events`, background jobs, monitors, companion, role heartbeats, task wakeups | Node (3d-2 / 3d-3 and the owning groups) |
+
+Route ownership is unchanged; no route went native.
+
+### Deviations (open)
+
+- A recurring hook whose `cronExpression` is missing, not a string, or gives an invalid date (`*/0`, non-numeric fields) is logged and left due. Rust goes on with the next hook. Node throws `RangeError: Invalid time value` while writing the claim, and its outer `catch` abandons the rest of that tick, so hooks read after the bad one are not claimed in that tick.
+- Node calls `new Date()` inside `getNextCronDate` for each hook. Rust's `next_cron` reads the clock again per hook, and `updated_at` uses the tick's `now`, as Node does. The DST caveat of `next_cron` (one local offset per computation) is unchanged from item 2-g4.
