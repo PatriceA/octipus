@@ -72,6 +72,58 @@ pub async fn pop(
     Ok(payload.map(|p| parse_payload(&p)))
 }
 
+/// The payload's `type` when it is a JSON object, else NULL (a payload that
+/// is not JSON never fails the statement).
+const PAYLOAD_TYPE: &str =
+    "CASE WHEN pg_input_is_valid(payload, 'jsonb') THEN payload::jsonb->>'type' END";
+
+/// [`pop`], restricted to items whose `type` is one of `types`: a consumer
+/// that runs only some task types leaves the others queued for their owner.
+///
+/// # Errors
+/// The database error.
+pub async fn pop_of_types(
+    db: &PgPool,
+    queue: &str,
+    due_by: i64,
+    types: &[String],
+) -> Result<Option<Value>, sqlx::Error> {
+    let payload: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM kv_queue WHERE id = (
+           SELECT id FROM kv_queue WHERE queue = $1 AND score <= $2 AND {PAYLOAD_TYPE} = ANY($3)
+           ORDER BY score ASC, seq ASC
+           FOR UPDATE SKIP LOCKED
+           LIMIT 1
+         ) RETURNING payload"
+    )))
+    .bind(queue)
+    .bind(due_by)
+    .bind(types)
+    .fetch_optional(db)
+    .await?;
+    Ok(payload.map(|p| parse_payload(&p)))
+}
+
+/// [`peek`], restricted like [`pop_of_types`].
+///
+/// # Errors
+/// The database error.
+pub async fn peek_of_types(
+    db: &PgPool,
+    queue: &str,
+    types: &[String],
+) -> Result<Option<Value>, sqlx::Error> {
+    let payload: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT payload FROM kv_queue WHERE queue = $1 AND {PAYLOAD_TYPE} = ANY($2)
+          ORDER BY score ASC, seq ASC LIMIT 1"
+    )))
+    .bind(queue)
+    .bind(types)
+    .fetch_optional(db)
+    .await?;
+    Ok(payload.map(|p| parse_payload(&p)))
+}
+
 /// # Errors
 /// The database error.
 pub async fn peek(db: &PgPool, queue: &str) -> Result<Option<Value>, sqlx::Error> {

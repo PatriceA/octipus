@@ -5475,3 +5475,52 @@ Gates: `cargo fmt --check` 0, `cargo clippy --all-targets --all-features --
 `typecheck` 0, `coverage` 0. Proxy table unchanged. No containers or test
 networks left (`docker ps -a` / `docker network ls` filtered by
 `label=octipus-rust-test=1` empty). No push or GitHub action.
+
+## Item #49 handoff: 3d-3 `tasks:queue` consumer and task wakeups ownership — 2026-11-26
+
+### Completed scope
+
+- `rust/crates/octipus-api/src/task_queue.rs` ports the consumer of `Scheduler` (src/core/scheduler.ts). A worker pops a due task atomically with the new `octipus_db::queue::pop_of_types` (`DELETE … FOR UPDATE SKIP LOCKED`, restricted to the task types the consumer has a handler for). It parks a not-yet-due row under its due time, drops a task overdue beyond `missedGraceMs` with `skipped_missed`, evaluates the wake-gate (`command` via `sh -c` with the timeout, `http` with a 5 s timeout, `tool` as drift because no evaluator is registered; `decideWakeGate` with the drift cap), and runs the handler. It publishes `started`/`completed`/`retried`/`failed`/`skipped_by_wakegate` on `tasks:events` in Node's event shape and retries with Node's doubling backoff. Idle workers sleep until the earliest handled task is due (100 ms to 5 s), and the heartbeat `scheduler:heartbeat` is written at most every 5 s. `schedule` writes Node's task object (`Scheduler.schedule`), so either side can consume what the other queued.
+- `rust/crates/octipus-api/src/task_wakeups.rs` ports `computeWakeups`, `wakeupContext`, `dispatchWakeups`/`notifyWoken` (with `recipientsOf`), `markRoleHeartbeatDue`, and the bridge wire format (`encodeWakeups`/`decodeWakeups`, 4000-byte payload split). `dispatch` is the path for a close or delete written by Rust: it computes the wakeups, marks the woken role-assigned tasks' heartbeat hooks due, files the notification rows, then `pg_notify`s `octipus_task_wakeups`. Node treats the payload as remote and writes nothing (`onRoleTaskWakeup` returns on `remote`), so the side effects happen once, in Rust. `run_listener` LISTENs on the channel (retry 5 s doubling to 5 min), skips this process's own origin, and marks role heartbeats for the relayed events.
+- `bin/octipus`: `OCTIPUS_CRON_OWNER=rust` now also starts `run_listener`. Node's `OCTIPUS_BACKGROUND_WORKERS=off` stops its role-heartbeat listener, so a wakeup Node originates still files its notification in Node, but only Rust marks the role heartbeat. No `tasks:queue` consumer starts in the binary, because none of Node's task types (`artifact:cleanup`, `artifact:refresh`, `artifact:agent-refresh`; `cron::TASK_TYPES_NOT_RUN`, logged at takeover) has a Rust handler yet; those tasks stay queued instead of being dropped. `rust/README.md` is updated.
+- No task route went native. `dispatch` has no production caller until task writes go native (3j); the interop test drives it directly after the same SQL write Node's repository makes.
+
+### Verification
+
+| Command (rust/ unless noted) | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo test` | 0 | 573 passed, 0 failed, 8 ignored (563 before: +4 `task_queue` unit, +4 `task_wakeups` unit, +2 `task_topics_interop`) |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test -p octipus-api --test task_topics_interop` | 0 | 2 passed (38 s) |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | 205 tests pass; coverage HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; no conformance file changed |
+
+`tests/task_topics_interop.rs`:
+
+- `rust_dispatch_files_the_notifications_node_files`: identical seeds in two migrated databases with six scenarios: the last blocker closes; one of two blockers closes (no wakeup); the last open child closes (earlier-closed sibling); one close both unblocks a task and completes its children (combined notification, quoted title); a deleted blocker; and a role-assigned dependent. Node (`src/index.ts`, workers off) performs the closes and the delete through `PATCH`/`DELETE /api/tasks/:id`. Rust performs the same writes in SQL and calls `dispatch`. The five notification rows (user, workspace, type, title, body, metadata) are equal. Rust marked the role heartbeat of its own close; Node with workers off did not.
+- `single_owner_beside_node_with_workers_off`: one database. Node runs with `OCTIPUS_BACKGROUND_WORKERS=off` beside the Rust listener. A Node close yields exactly one notification (Node's), and the role heartbeat is marked by Rust. A Rust close yields exactly one notification (Rust's), and after a 1.5 s settle Node has added none. The listener ignores a payload with its own origin and marks one from another origin. Queue: 40 echo, 2 flaky (fail once), 1 always-failing (`maxAttempts` 2), 1 command-gated (`exit 1`), 1 tool-gated (`maxDriftSkips` 1), and a Node-shaped overdue task with `missedGraceMs`, beside Node's own boot-time `artifact:*` rows. Four Rust consumers (own pools, five workers each) run every echo task exactly once (`started` and `completed` once each), each flaky task twice with one `retried` (attempt 1), and the failing task twice ending in `failed` `{"error":"boom"}`. The tool gate fails closed with `wake-gate unevaluable 1× (last: no tool evaluator registered)`, the command gate defers once (`command exit 1`) and stays queued, and the overdue task is `skipped_missed`. Node's `artifact:*` rows are untouched and the heartbeat key is written. The Node log has the off-mode warning and no `Scheduler worker loop started` or `Role heartbeat marked due`.
+- Mutation checks: writing "removing" instead of "deleting" in the notification body fails the parity test ("Rust notifications differ from Node's"); disabling the own-origin skip fails the ownership test. The file was restored to the committed content.
+
+`docker ps -a --filter label=octipus-rust-test=1` and `label=octipus-conformance=1` return nothing; no `src/index.ts` process is left. No push, no GitHub action.
+
+### Topic ownership (proxy table)
+
+Routes are unchanged. Rows of the item 47 topic table that this item changes:
+
+| Topic | Owner with `OCTIPUS_CRON_OWNER=node` (default) | With `=rust` (Node on `OCTIPUS_BACKGROUND_WORKERS=off`) | Item that ports the rest |
+|---|---|---|---|
+| `octipus_task_wakeups`: wakeups of Node's task writes | Node (notification, role-heartbeat mark) | Node files the notification; **Rust** marks the role heartbeat (listener) | — |
+| `octipus_task_wakeups`: wakeups of Rust's task writes | **Rust** (`dispatch`: notification, mark, relay) | **Rust** | no caller until task writes go native: 3j `27ee5cc6` |
+| `kv_queue` `tasks:queue` / events `tasks:events` | Node | not run: no Rust handler, tasks stay queued (consumer engine in `task_queue.rs`) | artifact cleanup / refresh / agent refresh handlers with their group (3k `efc1246d`) |
+| follow-up reminders + `healSeries` (cron sweep) | Node | not run | 3d-5 `0ec8354b` (added by this item) |
+
+### Deviations (open)
+
+- A Node-originated wakeup's role heartbeat is marked by the Rust listener after the NOTIFY round trip, not synchronously in Node's dispatch. A cron tick that claims the hook in between can see the mark land after its claim, the case Node's `remote` rule avoids. Wakeups are a shortcut and the heartbeat still runs on its schedule.
+- Rust consumers pop only handled task types; Node pops any task and drops one without a handler.
+- `pop_of_types` uses `pg_input_is_valid` (PostgreSQL 16 or newer, the shipped `pgvector/pgvector:pg16`).
+- A task scheduled in a Rust process is noticed by that process's idle workers within at most 5 s; Node wakes its idle workers at once.
+- `recipientsOf` counts only active local accounts; federated (remote) members are not recipients until federation is ported.
+- The live WebSocket push of the stored notification and Node's `onTaskClosed` listeners (chat notice of a taken task) are not run for Rust-originated closes (3j, 4a).
+- Unchanged: Node's in-memory reactions to remote wakeups have no Rust counterpart, because Rust has no in-memory subscribers yet.

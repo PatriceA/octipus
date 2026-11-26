@@ -244,6 +244,14 @@ pub const SWEEPS_NOT_RUN: &[&str] = &[
     "channel and room listen ticks",
 ];
 
+/// Node's `tasks:queue` task types without a Rust handler
+/// ([`crate::task_queue`]): with Node's workers off they wait in the queue.
+pub const TASK_TYPES_NOT_RUN: &[&str] = &[
+    "artifact:cleanup",
+    "artifact:refresh",
+    "artifact:agent-refresh",
+];
+
 /// The enabled `schedule` hooks whose action Rust cannot run yet
 /// ([`is_native`]), as `(id, action)`.
 ///

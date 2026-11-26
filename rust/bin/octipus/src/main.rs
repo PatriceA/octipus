@@ -172,8 +172,10 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await
     .context("server failed")?;
-    if let Some(cron) = cron {
-        cron.abort();
+    if let Some(tasks) = cron {
+        for task in tasks {
+            task.abort();
+        }
     }
     tracing::info!("shut down");
     Ok(())
@@ -199,16 +201,25 @@ async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Take the cron topic; call only once the listener is bound.
-fn start_cron((pool, env): (sqlx::PgPool, std::sync::Arc<Env>)) -> tokio::task::JoinHandle<()> {
+/// Take the cron topic and the role-heartbeat side of task wakeups (Node's
+/// `OCTIPUS_BACKGROUND_WORKERS=off` stops both there); call only once the
+/// listener is bound. No `tasks:queue` consumer starts: none of Node's task
+/// types has a Rust handler yet, and those tasks stay queued.
+fn start_cron(
+    (pool, env): (sqlx::PgPool, std::sync::Arc<Env>),
+) -> [tokio::task::JoinHandle<()>; 2] {
     tracing::warn!(
-        "OCTIPUS_CRON_OWNER=rust: this process runs the schedule hooks; the Node backend must run with OCTIPUS_BACKGROUND_WORKERS=off"
+        not_run = ?octipus_api::cron::TASK_TYPES_NOT_RUN,
+        "OCTIPUS_CRON_OWNER=rust: this process runs the schedule hooks and marks role heartbeats for relayed task wakeups; the Node backend must run with OCTIPUS_BACKGROUND_WORKERS=off"
     );
-    tokio::spawn(octipus_api::cron::run_loop(
-        pool,
-        env,
-        std::time::Duration::from_mins(1),
-    ))
+    [
+        tokio::spawn(octipus_api::task_wakeups::run_listener(pool.clone())),
+        tokio::spawn(octipus_api::cron::run_loop(
+            pool,
+            env,
+            std::time::Duration::from_mins(1),
+        )),
+    ]
 }
 
 /// `WEB_DIST_DIR` must be a directory when set; unset means `web/dist` if it

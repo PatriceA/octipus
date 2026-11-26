@@ -23,6 +23,8 @@ mod routes;
 pub mod schedule_fire;
 mod settings_registry;
 pub mod ssrf;
+pub mod task_queue;
+pub mod task_wakeups;
 mod web;
 
 use std::path::PathBuf;
