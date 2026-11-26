@@ -413,12 +413,15 @@ async fn huge_gate_timeout_neither_panics_nor_stops_the_worker() {
         }),
     );
     let gate = json!({"kind": "command", "cmd": "true", "timeoutMs": 1e308});
+    // Higher priority pops first (score = now - 1000 * priority): the gated
+    // task is settled before the single worker takes the plain one, so the
+    // check below never sees it mid-gate (popped, not yet re-queued).
     for (score, task) in [
         (
-            0,
+            1,
             json!({"id": "gated", "type": "test:echo", "wakeGate": gate}),
         ),
-        (1, json!({"id": "plain", "type": "test:echo"})),
+        (0, json!({"id": "plain", "type": "test:echo"})),
     ] {
         octipus_db::queue::push(&db, task_queue::QUEUE, &task, score, None)
             .await
