@@ -5754,3 +5754,33 @@ Unchanged.
   best-effort message.
 - `file_info.created` falls back to `ctime` when the file system reports no
   birth time.
+
+## Item #50 independent QA handoff — 2026-11-26
+
+Added eight tests for executor parameter/output boundaries, workspace/user
+isolation, symlinked missing descendants, concurrent appends, a read benchmark,
+15 additional Node/Rust handler calls, and binary-tree oracle sensitivity.
+Fixed the test oracle's lossy UTF-8 tree representation: distinct invalid
+bytes now remain distinct. The new regression fails with the old oracle
+(`cargo test -p octipus-tools --test filesystem_parity
+tree_comparison_preserves_invalid_utf8_bytes`, exit 101), then passes with
+the byte-preserving oracle. No production code changed.
+
+Baseline `cargo test`: exit 0, 590 passed, 9 ignored. Final: exit 0, 598 passed,
+0 failed, 9 ignored. Format, pedantic clippy, cargo-deny, conformance tests
+(205 + nested 14 passed), lint, typecheck and coverage each exit 0. HTTP
+coverage remains 212/796, WS 4/26 + 6/24, MCP 88/88. The original 113 calls
+and 15 added calls match Node's responses and resulting trees; the recorded
+response fixture is unchanged. Evidence, exact commands, benchmark and limits:
+`rust/QA-item50.md`; full-run logs under `conformance/runs/qa50-*.log`
+(git-ignored). Both test-container label queries are empty after the runs.
+
+Proxy table unchanged: `/api/tools*` stays proxied. QA accepts the documented
+reduced executor-core/personal-filesystem scope, not the entire original wave 1
+or native execute-route acceptance. Follow-ups 3e-2 through 3e-6 were verified
+in the pipeline plan; middleware, shell/egress, git, DB-backed tool groups and
+plan/task-state remain theirs. Existing filesystem deviations above are still
+open and are not approved as final cutover deviations. No new route went
+native, no baseline was re-recorded, no full-stack web run was claimed, and no
+push or GitHub action was performed. Continue with 3e-2 before exposing native
+filesystem execution over HTTP.

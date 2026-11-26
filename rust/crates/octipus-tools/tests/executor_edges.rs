@@ -1,0 +1,233 @@
+//! Boundary and isolation checks for the executor core (not its pending middleware).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use octipus_tools::format::{DEFAULT_MAX_LENGTH, model_text, strip_binary_blobs};
+use octipus_tools::{
+    Filesystem, Handler, ToolContext, ToolError, ToolGroup, WorkspaceConfig, WorkspaceFs, call,
+    parameter_schema,
+};
+use serde_json::{Map, Value, json};
+
+const USER: &str = "11111111-1111-4111-8111-111111111111";
+
+struct CountingGroup {
+    handlers: Vec<Handler>,
+    calls: AtomicUsize,
+}
+
+impl ToolGroup for CountingGroup {
+    fn id(&self) -> &'static str {
+        "probe"
+    }
+    fn handlers(&self) -> &[Handler] {
+        &self.handlers
+    }
+    fn run(&self, _: &str, args: &Map<String, Value>, _: &ToolContext) -> Result<Value, ToolError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(Value::Object(args.clone()))
+    }
+}
+
+#[test]
+fn required_checks_precede_dispatch_but_do_not_coerce_falsy_values() {
+    let group = CountingGroup {
+        handlers: vec![Handler {
+            name: "run",
+            description: "QA dispatch probe",
+            parameters: parameter_schema(&[
+                ("first", "string", "First", true, None),
+                ("second", "string", "Second", true, None),
+            ]),
+            permission_action: "read",
+        }],
+        calls: AtomicUsize::new(0),
+    };
+    let ctx = ToolContext::default();
+    for (name, args, error) in [
+        ("missing", json!({}), "Tool 'probe__missing' not found"),
+        (
+            "run",
+            json!({}),
+            "Missing required parameters: first, second",
+        ),
+        (
+            "run",
+            json!({"first": null, "second": "ok"}),
+            "Missing required parameter: first",
+        ),
+    ] {
+        assert_eq!(
+            call(&group, name, args.as_object().unwrap(), &ctx).unwrap(),
+            json!({"error": error})
+        );
+    }
+    assert_eq!(group.calls.load(Ordering::SeqCst), 0);
+    for first in [json!(""), json!(false), json!(0), json!([]), json!({})] {
+        let args = json!({"first": first, "second": "ok"});
+        assert_eq!(
+            call(&group, "run", args.as_object().unwrap(), &ctx).unwrap(),
+            args
+        );
+    }
+    assert_eq!(group.calls.load(Ordering::SeqCst), 5);
+}
+
+#[test]
+fn model_output_obeys_exact_blob_and_utf16_boundaries() {
+    for n in [1023, 1024, 1025] {
+        let run = "A".repeat(n);
+        let input = format!("é:{run}:😀");
+        let out = strip_binary_blobs(&input);
+        if n < 1024 {
+            assert_eq!(out, input);
+        } else {
+            assert!(out.contains(&format!("[binary blob omitted: {n} chars")));
+        }
+        assert!(out.starts_with("é:") && out.ends_with(":😀"));
+    }
+    let boundary = "😀".repeat(DEFAULT_MAX_LENGTH / 2);
+    assert_eq!(model_text(&Ok(json!(boundary))), boundary);
+    assert_eq!(
+        model_text(&Ok(json!(format!("{boundary}é")))),
+        format!("{boundary} [truncated]")
+    );
+    assert_eq!(model_text(&Ok(Value::Null)), "");
+    assert_eq!(
+        model_text(&Ok(
+            json!({"__workStream": {}, "nested": {"__workStream": 1}})
+        )),
+        r#"{"nested":{"__workStream":1}}"#
+    );
+    assert_eq!(
+        model_text(&Err(ToolError::Failed("read failed".into()))),
+        "read failed"
+    );
+}
+
+#[test]
+fn resolver_checks_extra_root_boundaries_and_missing_symlink_descendants() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("files");
+    let extra = dir.path().join("extra");
+    let outside = dir.path().join("extra-sibling");
+    for p in [&root, &extra, &outside] {
+        std::fs::create_dir(p).unwrap();
+    }
+    std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
+    std::os::unix::fs::symlink(&extra, root.join("allowed")).unwrap();
+    let fs = WorkspaceFs::with_root(
+        root.to_str().unwrap(),
+        &[extra.to_string_lossy().into_owned()],
+    );
+    assert!(fs.resolve(outside.join("new").to_str().unwrap()).is_err());
+    assert!(fs.resolve("out/missing/deep/new.txt").is_err());
+    assert_eq!(
+        fs.resolve("allowed/missing/new.txt").unwrap(),
+        extra.join("missing/new.txt").to_string_lossy()
+    );
+    assert!(fs.resolve("../files-sibling/new.txt").is_err());
+    assert!(fs.resolve("name\0.txt").is_err());
+    assert!(!outside.join("missing").exists());
+}
+
+#[test]
+fn file_calls_isolate_users_and_workspace_segments() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig {
+        root_path: dir.path().to_string_lossy().into_owned(),
+        additional_paths: vec![],
+        session_folders: false,
+    };
+    let group = Filesystem::new(config);
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let args = json!({"path": "private.txt", "content": "owner"});
+    let written = call(&group, "write_file", args.as_object().unwrap(), &ctx).unwrap();
+    for other in [
+        ToolContext {
+            user_id: "22222222-2222-4222-8222-222222222222".into(),
+            ..ctx.clone()
+        },
+        ToolContext {
+            workspace_segment: Some("other".into()),
+            ..ctx.clone()
+        },
+    ] {
+        let relative = json!({"path": "private.txt"});
+        assert!(matches!(
+            call(&group, "read_file", relative.as_object().unwrap(), &other),
+            Err(ToolError::Failed(_))
+        ));
+        let absolute = json!({"path": written["path"]});
+        assert!(matches!(
+            call(&group, "read_file", absolute.as_object().unwrap(), &other),
+            Err(ToolError::NotExecuted(_))
+        ));
+    }
+    assert_eq!(
+        std::fs::read_to_string(written["path"].as_str().unwrap()).unwrap(),
+        "owner"
+    );
+}
+
+#[test]
+fn concurrent_appends_preserve_every_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let group = Filesystem::new(WorkspaceConfig {
+        root_path: dir.path().to_string_lossy().into_owned(),
+        additional_paths: vec![],
+        session_folders: false,
+    });
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    std::thread::scope(|scope| {
+        for i in 0..16 {
+            let (group, ctx) = (&group, &ctx);
+            scope.spawn(move || {
+                let args = json!({"path": "records.txt", "content": format!("record-{i}\n")});
+                call(group, "append_file", args.as_object().unwrap(), ctx).unwrap();
+            });
+        }
+    });
+    let args = json!({"path": "records.txt"});
+    let result = call(&group, "read_file", args.as_object().unwrap(), &ctx).unwrap();
+    let mut lines: Vec<_> = result["content"].as_str().unwrap().lines().collect();
+    lines.sort_unstable();
+    let mut expected: Vec<_> = (0..16).map(|i| format!("record-{i}")).collect();
+    expected.sort_unstable();
+    assert_eq!(lines, expected);
+}
+
+#[test]
+fn benchmark_workspace_read_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let group = Filesystem::new(WorkspaceConfig {
+        root_path: dir.path().to_string_lossy().into_owned(),
+        additional_paths: vec![],
+        session_folders: false,
+    });
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let args = json!({"path": "bench.txt", "content": "é😀\n"});
+    call(&group, "write_file", args.as_object().unwrap(), &ctx).unwrap();
+    let read = json!({"path": "bench.txt"});
+    let start = Instant::now();
+    for _ in 0..1000 {
+        let result = call(&group, "read_file", read.as_object().unwrap(), &ctx).unwrap();
+        assert_eq!(result["content"], "é😀\n");
+        assert_eq!(result["size"], 4);
+    }
+    eprintln!(
+        "1000 workspace reads: {:?} (observational; no timing threshold)",
+        start.elapsed()
+    );
+}

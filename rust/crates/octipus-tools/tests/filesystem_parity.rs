@@ -169,10 +169,7 @@ impl World {
                     walk(base, &e.unwrap().path(), out);
                 }
             } else {
-                out.insert(
-                    rel,
-                    format!("{:?}", String::from_utf8_lossy(&std::fs::read(p).unwrap())),
-                );
+                out.insert(rel, format!("{:?}", std::fs::read(p).unwrap()));
             }
         }
         let mut out = BTreeMap::new();
@@ -760,4 +757,85 @@ fn fixture_is_not_degenerate() {
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
+}
+
+/// Unicode replacements, literal replacement syntax, falsy flags, and
+/// destination escapes must agree in both responses and persisted effects.
+#[test]
+fn edge_cases_match_node_without_changing_the_baseline() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let c = json!({"userId": USER});
+    let op = |tool: &str, args: Value| json!({"tool": tool, "args": args, "ctx": c});
+    let ops = vec![
+        op(
+            "write_file",
+            json!({"path": "unicode.txt", "content": "😀é\r\n😀é\r\n"}),
+        ),
+        op("read_file", json!({"path": "unicode.txt"})),
+        op(
+            "edit_file",
+            json!({"path": "unicode.txt", "old_string": "😀é", "new_string": "$&$`$'$$", "replace_all": true}),
+        ),
+        op("read_file", json!({"path": "unicode.txt"})),
+        op(
+            "write_file",
+            json!({"path": "overlap.txt", "content": "aaa"}),
+        ),
+        op(
+            "edit_file",
+            json!({"path": "overlap.txt", "old_string": "aa", "new_string": "b"}),
+        ),
+        op("read_file", json!({"path": "overlap.txt"})),
+        op("read_file", json!({"path": "a.txt", "encoding": false})),
+        op("read_file", json!({"path": "a.txt", "encoding": 0})),
+        op(
+            "copy_file",
+            json!({"source": "a.txt", "destination": "../outside-copy.txt"}),
+        ),
+        op(
+            "move_file",
+            json!({"source": "a.txt", "destination": "../outside-move.txt"}),
+        ),
+        op(
+            "write_file",
+            json!({"path": "bad\u{0}.txt", "content": "blocked"}),
+        ),
+        op("read_file", json!({"path": "a.txt"})),
+        op(
+            "edit_file",
+            json!({"path": "a.txt", "old_string": "hi", "new_string": ""}),
+        ),
+        op("read_file", json!({"path": "a.txt"})),
+    ];
+    let world = World::new();
+    let (node_answers, node_tree) = run(&world, node, &ops);
+    let (rust_answers, rust_tree) = run(&world, rust, &ops);
+    assert_eq!(rust_answers.len(), ops.len());
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(rust_answers[i], node_answers[i], "edge op {i}: {op}");
+    }
+    assert_eq!(rust_tree, node_tree);
+}
+
+/// Binary differences must survive the tree oracle, even when both byte
+/// sequences decode to the same replacement character as UTF-8 text.
+#[test]
+fn tree_comparison_preserves_invalid_utf8_bytes() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    world.reset();
+    let path = PathBuf::from(world.files()).join("bin.dat");
+    std::fs::write(&path, [0xff]).unwrap();
+    let before = world.tree();
+    std::fs::write(&path, [0xfe]).unwrap();
+    let key = path.strip_prefix(&world.root).unwrap().to_str().unwrap();
+    assert_ne!(
+        before.get(key),
+        world.tree().get(key),
+        "binary corruption was normalised away"
+    );
 }
