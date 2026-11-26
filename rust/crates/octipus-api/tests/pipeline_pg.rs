@@ -2372,3 +2372,212 @@ async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
         (StatusCode::OK, None, json!({"deleted": true}))
     );
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one container, one ordered scenario
+async fn skills_exports_and_topic_writes_native_registry_reads_stay_with_node() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    let org = "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
+    let (t1, t2, t3) = (
+        "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
+        "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2",
+        "c3c3c3c3-c3c3-43c3-83c3-c3c3c3c3c3c3",
+    );
+    w.exec(&format!(
+        "INSERT INTO organizations (id, slug, name) VALUES ('{org}', 'o', 'O');
+         INSERT INTO org_members (org_id, user_id) VALUES ('{org}', '{BOB}');
+         INSERT INTO skills (id, name, description, content, principles, is_system, user_id, org_id) VALUES
+           ('s-sys', 'Sys', 'system', '', '[\"p\"]', true, NULL, NULL),
+           ('s-alice', 'Alice', 'alice''s', ' body ', '[]', false, '{ALICE}', NULL),
+           ('s-bob', 'Bob', 'bob''s', NULL, '[]', false, '{BOB}', NULL),
+           ('s-org', 'Org', 'org', '  ', '[]', false, NULL, '{org}');
+         INSERT INTO skill_topic_assignments (id, skill_id, topic, updated_at) VALUES
+           ('{t1}', 's-alice', 'a', '2026-01-01T00:00:00Z'),
+           ('{t2}', 's-alice', 'b', '2026-01-01T00:00:00Z'),
+           ('{t3}', 's-bob', 'a', '2026-01-01T00:00:00Z');"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    let (alice, bob, admin) = (
+        [("authorization", "Bearer tok-alice")],
+        [("authorization", "Bearer tok-bob")],
+        [("authorization", "Bearer tok-admin")],
+    );
+    let names = |v: &Value| -> Vec<String> {
+        v["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // Exports: own custom skills; by ids the visible ones ordered by id; admin any.
+    // (The migrated column default is 'engineering', not the schema file's 'general'.)
+    let (status, body, kind, _) = w.call("GET", "/api/skills/export", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(
+        body,
+        json!({"skills": [{"name": "Alice", "category": "engineering", "description": "alice's", "content": " body "}]})
+    );
+    let ids = "/api/skills/export?ids=s-sys,%20s-org%20,,s-alice,s-bob";
+    let (_, body, kind, _) = w.call("GET", ids, &bob).await;
+    assert_eq!(
+        (kind, names(&body)),
+        (None, vec!["Bob".to_owned(), "Org".into(), "Sys".into()])
+    );
+    assert_eq!(body["skills"][2]["principles"], json!(["p"]));
+    let (_, body, _, _) = w.call("GET", ids, &admin).await;
+    assert_eq!(names(&body), ["Alice", "Bob", "Org", "Sys"]);
+    let (_, body, _, _) = w.call("GET", "/api/skills/export?ids=,,", &alice).await;
+    assert_eq!(body, json!({"skills": []}));
+    let (status, body, kind, _) = w.call("GET", "/api/skills/s-bob/export", &alice).await;
+    assert_eq!(
+        (status, kind, body),
+        (
+            StatusCode::NOT_FOUND,
+            None,
+            json!({"error": "Skill not found"})
+        )
+    );
+    let (status, body, _, _) = w
+        .call("GET", "/api/skills/s-bob/export?format=x", &admin)
+        .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::OK,
+            json!({"name": "Bob", "category": "engineering", "description": "bob's"})
+        )
+    );
+    let (status, _, _, _) = w.call("GET", "/api/skills/s-sys/export", &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Topic writes: admin only, route schema first, Drizzle's row shape.
+    let path = format!("/api/skills/topics/{t1}");
+    let (status, _, kind) = w
+        .call_json("PATCH", &path, &alice, &json!({"isActive": false}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
+    let (status, _, _) = w
+        .call_json("PATCH", &path, &admin, &json!({"isActive": "no"}))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, body, kind) = w
+        .call_json("PATCH", &path, &admin, &json!({"isActive": false, "x": 1}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(
+        (
+            &body["id"],
+            &body["skillId"],
+            &body["topic"],
+            &body["isActive"]
+        ),
+        (&json!(t1), &json!("s-alice"), &json!("a"), &json!(false))
+    );
+    assert_ne!(body["updatedAt"], "2026-01-01T00:00:00.000Z");
+    let (_, body, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/skills/topics/{t3}"),
+            &admin,
+            &json!({}),
+        )
+        .await;
+    assert_eq!(body["isActive"], true);
+    let missing = "/api/skills/topics/99999999-9999-4999-8999-999999999999";
+    let (status, body, _) = w
+        .call_json("PATCH", missing, &admin, &json!({"isActive": true}))
+        .await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({"error": "Assignment not found"}))
+    );
+    let (status, _, _) = w
+        .call_json("PATCH", "/api/skills/topics/nope", &admin, &json!({}))
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    let (status, _, _) = w
+        .call_json(
+            "PATCH",
+            "/api/skills/topics/bulk/s-alice",
+            &admin,
+            &json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, body, kind) = w
+        .call_json(
+            "PATCH",
+            "/api/skills/topics/bulk/s-alice",
+            &admin,
+            &json!({"isActive": true}),
+        )
+        .await;
+    assert_eq!(
+        (status, kind, &body["updated"]),
+        (StatusCode::OK, None, &json!(2)),
+        "{body}"
+    );
+    let active: Option<String> = w
+        .scalar("SELECT string_agg(is_active::text, ',' ORDER BY topic) FROM skill_topic_assignments WHERE skill_id = 's-alice'")
+        .await;
+    assert_eq!(active.as_deref(), Some("true,true"));
+
+    let (status, _, kind, _) = w
+        .call("DELETE", &format!("/api/skills/topics/{t2}"), &bob)
+        .await;
+    assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
+    let (_, body, _, _) = w
+        .call("DELETE", &format!("/api/skills/topics/{t2}"), &admin)
+        .await;
+    assert_eq!(body, json!({"deleted": true}));
+    let (_, body, _, _) = w
+        .call("DELETE", &format!("/api/skills/topics/{t2}"), &admin)
+        .await;
+    assert_eq!(body, json!({"deleted": false}));
+
+    // Node keeps the registry reads, markdown, the exchange routes, mounted
+    // bulk toggles, skill writes and proposals (proxied: nothing listens).
+    for (method, uri) in [
+        ("GET", "/api/skills"),
+        ("GET", "/api/skills/s-alice"),
+        ("GET", "/api/skills/usage"),
+        ("GET", "/api/skills/topics"),
+        ("GET", "/api/skills/export?format=markdown"),
+        ("GET", "/api/skills/export?ids=a&ids=b"),
+        ("GET", "/api/skills/s-alice/export?format=markdown"),
+        ("GET", "/api/skills/exchange/export?ids=s-alice"),
+        ("GET", "/api/skills/proposals"),
+        ("POST", "/api/skills/reload-mounted"),
+        ("DELETE", "/api/skills/s-alice"),
+    ] {
+        let (status, _, kind, _) = w.call(method, uri, &admin).await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{method} {uri}"
+        );
+    }
+    for (method, uri) in [
+        ("PATCH", "/api/skills/topics/bulk/external:a:b"),
+        ("PATCH", "/api/skills/s-alice"),
+        ("POST", "/api/skills"),
+        ("POST", "/api/skills/topics"),
+    ] {
+        let (status, _, kind) = w
+            .call_json(method, uri, &admin, &json!({"isActive": true}))
+            .await;
+        assert_eq!(
+            (status, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{method} {uri}"
+        );
+    }
+}

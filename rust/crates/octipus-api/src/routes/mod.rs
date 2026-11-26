@@ -5,6 +5,7 @@ pub(crate) mod notifications;
 pub(crate) mod persona;
 pub(crate) mod recurring_tasks;
 pub(crate) mod settings;
+pub(crate) mod skills;
 pub(crate) mod tasks;
 
 use axum::body::{Body, Bytes, to_bytes};
@@ -21,6 +22,7 @@ enum Group {
     Notes,
     Tasks,
     RecurringTasks,
+    Skills,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -37,6 +39,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         (Group::Tasks, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/recurring-tasks") {
         (Group::RecurringTasks, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/skills") {
+        (Group::Skills, rest.to_owned())
     } else {
         return Ok(req);
     };
@@ -47,6 +51,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Notes => notes::reads_body(&parts.method, &rest),
         Group::Tasks => false,
         Group::RecurringTasks => recurring_tasks::reads_body(&parts.method, &rest),
+        Group::Skills => skills::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -84,6 +89,13 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             )
             .await
         }
+        Group::Skills => skills::to_node(
+            &parts.method,
+            &rest,
+            parts.uri.query(),
+            &parts.headers,
+            &bytes,
+        ),
     };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);

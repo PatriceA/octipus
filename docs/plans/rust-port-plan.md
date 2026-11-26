@@ -3730,3 +3730,97 @@ No arena container touched. Raw evidence is in ignored
 `conformance/runs/qa34-*.log` and matching `.exit` files.
 Coordinator can reconcile prerequisite items 9469b78f and 5bcdf1de and item #34
 from this evidence; QA did not change pipeline statuses.
+
+## Item #36 handoff: 2-g5 skills native — 2026-11-26
+
+### Completed scope
+
+- Scenario `skills-native` (conformance/src/skills-scenario.ts, commit
+  3ff01914) covers all 26 contract operations of the `skills` group
+  (skills.ts, skill-proposals.ts, skill-topic-assignments.ts): anonymous
+  refusals, every route schema, the admin-only routes refused for the
+  non-admin conformance_bob, list, one skill and usage (session lookups,
+  pins, a deleted pin), plain and one-skill exports in JSON and markdown with
+  id lists and org/personal/system visibility, the exchange bundle export,
+  registry listings (none configured), preview and install from a SKILL.md,
+  skill CRUD with owner rules and personal removals, topic assignments
+  (filters, create, duplicate, toggle, bulk toggle including a mounted id,
+  delete, non-uuid ids) and the proposal routes on missing ids. Baseline
+  changed additively (index.json, 36-skills-native.json; 00-35
+  byte-identical).
+- Consistency-audit verdict honoured (rust-port-consistency.md §4):
+  `POST /skills/reload-mounted` stays with Node (MOVE-WITH-3a). Beyond the
+  audit, every operation that reads the skill registry's filesystem
+  snapshot (src/skills/registry.ts `external` map, `canonicalId`,
+  `sourceIds`) stays with Node too, because Rust has no snapshot until 3a:
+  GET /skills, GET /skills/{id}, GET/PATCH /skills/usage, DELETE
+  /skills/{id}, GET/POST /skills/topics, and a bulk toggle of an
+  `external:` id. Without mounts the answers would match; with mounts they
+  would not.
+- Native in octipus-api (`routes/skills.rs`): GET /api/skills/export and GET
+  /api/skills/{id}/export (JSON; `toPortableSkill`, `findByIds` /
+  `findVisibleByIds` ordered by id, the anonymous and system branches) and
+  the three topic-assignment writes (PATCH /skills/topics/{id}, PATCH
+  /skills/topics/bulk/{skillId}, DELETE /skills/topics/{id}) behind the
+  admin guard, with Drizzle's returned row shape and millisecond
+  `updated_at`. No Node cache holds topic assignments (they are read fresh
+  per turn), so a Rust write is visible to Node immediately.
+- Tests: unit tests in routes/skills.rs (hand-over rules, portable shape,
+  topic body schemas); Postgres scenario
+  `skills_exports_and_topic_writes_native_registry_reads_stay_with_node` in
+  tests/pipeline_pg.rs (visibility, ordering, admin guard, row shape,
+  bulk effect in the table, every hand-over boundary proxied).
+
+### Verification
+
+| Command (cwd) | Exit | Evidence |
+|---|---:|---|
+| `npm run baseline` (conformance) | 0 | only index.json and 36-skills-native.json changed; failing list = the documented Node assertions (skills-native not in it) |
+| `npm run compare` (conformance, twice) | 0, 0 | "No differences from the baseline" |
+| `CONFORMANCE_TARGET=rust npm run compare` (twice, final code) | 0, 0 | "No differences from the baseline" |
+| `npm run coverage` (with the new registry) | 0 | skills 26/26; native groups notes, notifications, persona, recurring-tasks, settings, skills, tasks |
+| `npm test` / `npm run lint` / `npm run typecheck` (conformance) | 0 / 0 / 0 | 201 + 14 passed, 0 failed |
+| `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` (rust) | 0 / 0 | clean |
+| `cargo test` (rust) | 0 | 430 passed, 0 failed |
+| `cargo deny check` (rust) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+
+Contract coverage: HTTP 199/796 (was 178), WS client-to-server 4/26,
+server-to-client 6/24, MCP 88/88. A first Rust compare found
+`GET /skills/exchange/export` captured by the native `/skills/{id}/export`
+route (id `exchange`); fixed by handing that literal path to Node, as Node
+matches it first. No test container left
+(`docker ps -a --filter label=octipus-conformance=1` and
+`label=octipus-rust-test=1` empty); no arena container touched; no push,
+no GitHub action.
+
+### Proxy table delta
+
+| Route | Before | After |
+|---|---|---|
+| GET /api/skills/export (not `format=markdown`, no repeated keys) | proxied | native |
+| GET /api/skills/{id}/export (not `format=markdown`; not `exchange`) | proxied | native |
+| PATCH /api/skills/topics/{id}, DELETE /api/skills/topics/{id} | proxied | native |
+| PATCH /api/skills/topics/bulk/{skillId} (not an `external:` id) | proxied | native |
+| GET /api/skills, GET/PATCH/DELETE /api/skills/{id}, POST /api/skills, GET/PATCH /api/skills/usage, GET/POST /api/skills/topics, POST /api/skills/reload-mounted, every /api/skills/exchange/* and /api/skills/proposals/* route, markdown exports | proxied | proxied (unchanged) |
+
+### Deviations (open)
+
+- Registry-dependent reads and writes stay with Node until 3a brings the
+  Rust skill snapshot (see above); follow-up plan item added.
+- POST /skills and PATCH /skills/{id} stay with Node: `isInPersonWrite`
+  needs the principal kind, `actorUserId` and the login session's user
+  agent, which the Rust `Principal` does not carry. Follow-up plan item
+  added.
+- Markdown exports (`skillsToMarkdown`, `skillToMarkdown` with the
+  `Content-Disposition` filename) stay with Node; the exchange routes
+  (bundle hashing, imports, registry downloads) and the proposal routes
+  (learning service, model calls) stay with Node.
+- A portable skill keeps an array member only when it is a non-empty JSON
+  array; Node would also keep a non-empty string there. Only other code
+  could store one.
+- Unordered export reads (no ids; anonymous with ids) follow physical row
+  order in both backends, as before.
+- Recorded Node behaviours, not changed: a skill the admin hid still
+  exports by id; the admin cannot delete a non-admin's skill (the registry
+  lookup applies the admin's own visibility); the migrated `skills.category`
+  default is `engineering` although src/db/schema/skills.ts says `general`.

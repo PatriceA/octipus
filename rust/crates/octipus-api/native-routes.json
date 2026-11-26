@@ -5,6 +5,7 @@
     "persona",
     "recurring-tasks",
     "settings",
+    "skills",
     "tasks"
   ],
   "routes": [
@@ -227,6 +228,31 @@
       "method": "GET",
       "path": "/api/recurring-tasks/{id}/executions",
       "group": "recurring-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/export",
+      "group": "skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/{id}/export",
+      "group": "skills"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/skills/topics/{id}",
+      "group": "skills"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/skills/topics/{id}",
+      "group": "skills"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/skills/topics/bulk/{skillId}",
+      "group": "skills"
     }
   ]
 }
