@@ -15,6 +15,7 @@ while `conformance/` proves parity against the recorded Node baseline.
 | `crates/octipus-mcp` | Binary `octipus-mcp`, the port of `mcp-server/`: stdio and HTTP+SSE transports, backend auth, module/capability gating, compact toolset, run-scoped agent bridge. Tool definitions come from `contract/mcp-tools.json` |
 | `crates/octipus-models` | Model provider clients in three wire dialects (OpenAI-compatible, Anthropic Messages, Ollama native): whole and streamed completions, tool-call assembly, usage normalisation, classified errors |
 | `crates/octipus-agent` | The agent loop (port of `src/core/agent-worker.ts` and the modules it calls): root `general`-role turn, tool loop, compaction, input/output guards, failure streak, mid-run steering, role prompt composition from the same `roles/<role>/prompt{,.lite}.md` files (`insta` snapshots in `tests/snapshots`). Not wired to routes yet |
+| `crates/octipus-rag` | Knowledge retrieval (port of `src/core/rag/knowledge-scope.ts` and the searches of `src/core/rag/embeddings.ts`): knowledge scopes incl. guest folders, vector-only, full-text, hybrid (BM25 + pgvector, RRF) and any-term hybrid search with Node's SQL; ranking parity with Node on a fixed corpus with fake embeddings (`tests/rag_parity.rs`, `tests/fixtures/rag-ranking.json`). Not wired to routes yet |
 | `bin/octipus` | The `octipus` binary: `octipus serve`, `octipus migrate`, `octipus seed` |
 
 ## Running

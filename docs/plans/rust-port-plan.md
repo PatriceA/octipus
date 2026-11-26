@@ -4815,3 +4815,97 @@ A first clippy run exited 101 (two `doc_markdown`, one
 `needless_pass_by_value` in the new code); fixed before the run above.
 No native routes added; proxy table unchanged. No containers left; no pushes
 or GitHub actions.
+
+## Item #42 handoff: 3b RAG hybrid search library — 2026-11-26
+
+### Completed scope
+
+New crate `rust/crates/octipus-rag` (library only; no route uses it yet):
+
+- `scope.rs` — `KnowledgeScope` (personal, space with optional guest
+  folders, install) and `scopePredicate(scope, 'read')` with unaliased
+  columns, as the searches use it; `guestRowsSql` (note folders slugified and
+  deduplicated, file prefixes under `filesRoot`); ports of the wikilink
+  `slugify` and of Node's POSIX `path.join` normalisation.
+- `search.rs` — `vector_search` (`search`), `fts_search` (`ftsSearch`),
+  `hybrid_search` (`hybridSearch`: 50-row keyword and vector legs, RRF with
+  k = 60, `rrf × freshness` order, raw cosine reported, keyword hits kept
+  under `min_similarity`; no query embedding = Node's keyword-only fallback),
+  `hybrid_search_any_term` (`hybridSearchAnyTerm`: capped any-term keyword leg
+  ranked by `ts_rank`, optional per-source cap in each leg and the result,
+  matched lexemes, embedding error reported), `keyword_leg_lexemes`,
+  `query_lexemes`, `record_access` (background, logged on failure) and the
+  `withFilteredVectorScan` settings (HNSW iterative scan / `ef_search`,
+  optional statement timeout). The statements are Node's text, including
+  numeric-typed RRF weights and the vector search's unparenthesised
+  `1 - (d) * freshness` order (see deviations).
+- Embedding the query stays with the caller (model client); the searches take
+  the vector, or its absence.
+
+### Verification
+
+Run on `a0868eb1` plus this change. Logs (git-ignored): `conformance/runs/i42-*.log`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo test` (rust/) | 0 | 506 passed, 0 failed, 6 ignored (497 before; +6 unit, +3 parity) |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | 14 + 205 passed; no conformance file changed |
+
+RAG ranking fixture (`tests/rag_parity.rs`): a 14-row corpus with
+hand-written 4-dimensional embeddings (personal, other user, product docs,
+space, guest-folder note and files, archived note, two chunks of one source,
+ages 1–400 days, one recently re-verified row) and 13 searches covering every
+function: personal / workspace / install / space / guest scopes, purpose
+filters, `global_docs_only`, `min_similarity`, alpha 0.4–0.7, the embedding
+failure fallback, per-source caps 1 and 2, product-docs exclusion and an
+all-stopword query.
+
+- `rust_ranks_like_node`: Node's `EmbeddingService` (`tests/rag-peer.ts`,
+  `generateEmbedding` replaced by the op's vector) and the crate on the same
+  database give equal results — ids, order, scores to the last bit, ages,
+  metadata, section paths, matched lexemes. Node's answer also equals the
+  recorded fixture.
+- `rust_ranks_like_the_recorded_fixture`: the crate alone against
+  `tests/fixtures/rag-ranking.json` (Node's answer recorded with
+  `RECORD_RAG_FIXTURE=1`; verification times masked), so the check survives
+  Phase 6. `fixture_is_not_degenerate` guards the fixture's coverage.
+
+Two intermediate parity failures were test-side, not ranking: serde_json's
+default float parser was 1 ulp off on Node's JSON (dev-dependency now uses
+`float_roundtrip`; a probe confirmed Postgres's text form and postgres.js
+both give the exact value), and JavaScript's `0` vs serde's `0.0` (numbers
+now compare as f64). Order was identical in every run. No container left
+(`docker ps -a --filter label=octipus-rust-test=1` and
+`label=octipus-conformance=1` empty); the two throwaway probe containers
+were removed. No push, no GitHub action.
+
+### Proxy table
+
+Unchanged (no route went native in this item).
+
+### Deviations (open)
+
+- Scope of 3b narrowed to the RAG search library: memory (extractor,
+  retrieval, repository), work plans and artifacts are follow-up items.
+  Indexing (`indexText`, chunking, abstracts), `getAncestorHeadings`,
+  `hasReadableRows`, `readById`/`listAll`/stats/cleanup and the KB health
+  check are not ported here; `octipus-api` keeps its own knowledge-read SQL.
+- Kept for parity: Node's vector search orders by `1 - (d) * freshness`
+  (Drizzle splices the similarity expression without parentheses), not
+  `(1 - d) * freshness`; `search` ignores `global_docs_only` as in Node.
+- `withFilteredVectorScan`: Node caches the HNSW index list for five minutes
+  and the pgvector version for the process; Rust reads both per search (one
+  catalog query) and always opens a transaction for the hybrid searches.
+  Node skips the statement timeout on PGlite; Rust always applies it (D1
+  embedded Postgres is a real server).
+- `hybrid_search_any_term`'s timeout is the statement budget the caller has
+  left after embedding; Node subtracts the embedding time itself. Abort
+  signals are the caller's (drop the future).
+- `fts_search` reports `ts_rank_cd` (a real) via its shortest text form, as
+  Node parses it; `last_verified_at`/`age_days` are `None` there, matching
+  the fields Node does not select.
+- `tests/rag-peer.ts` and the live comparison are deleted with `src/` in
+  Phase 6; the recorded-fixture test stays.

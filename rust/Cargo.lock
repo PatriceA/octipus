@@ -1745,6 +1745,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "octipus-rag"
+version = "0.1.0"
+dependencies = [
+ "octipus-db",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "octipus-security"
 version = "0.1.0"
 dependencies = [

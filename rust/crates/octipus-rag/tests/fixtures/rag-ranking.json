@@ -1,0 +1,1146 @@
+[
+  [
+    {
+      "abstract": null,
+      "ageDays": 10.0,
+      "content": "Invoice payment terms are thirty days net for every customer invoice.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9938837488013375,
+      "sourceId": "note:n1"
+    },
+    {
+      "abstract": null,
+      "ageDays": 12.0,
+      "content": "Net thirty days invoice payment applies to wholesale accounts too.",
+      "headingLevel": 2.0,
+      "id": "00000000-0000-4000-8000-000000000012",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": [
+        "Billing",
+        "Terms"
+      ],
+      "similarity": 0.990830161956623,
+      "sourceId": "note:n1"
+    },
+    {
+      "abstract": null,
+      "ageDays": 3.0,
+      "content": "Invoice invoice invoice payment payment.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000013",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.10910895231818951,
+      "sourceId": "doc:big"
+    },
+    {
+      "abstract": null,
+      "ageDays": 5.0,
+      "content": "Lesson: always attach the invoice number INV2024 to payment reminders.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000004",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "lesson",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.2156655553005139,
+      "sourceId": "note:n4"
+    },
+    {
+      "abstract": null,
+      "ageDays": 50.0,
+      "content": "Octipus billing docs: invoice export and payment settings.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000008",
+      "lastVerifiedAt": null,
+      "metadata": {
+        "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9701424669809969,
+      "sourceId": "docs/billing.md"
+    },
+    {
+      "abstract": null,
+      "ageDays": 400.0,
+      "content": "Payment reminders go out after the invoice is overdue.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000002",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9113223816005996,
+      "sourceId": "note:n2"
+    },
+    {
+      "abstract": null,
+      "ageDays": 1.0,
+      "content": "The contract defines payment milestones and penalties.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000003",
+      "lastVerifiedAt": "<set>",
+      "metadata": {
+        "title": "Contract"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.5773502691896258,
+      "sourceId": "/docs/contract.pdf"
+    },
+    {
+      "abstract": null,
+      "ageDays": 100.0,
+      "content": "Unrelated gardening tips about tomatoes.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000014",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9986178325864166,
+      "sourceId": "note:n14"
+    },
+    {
+      "abstract": null,
+      "ageDays": 2.0,
+      "content": "We talked about holiday plans and the weather.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000005",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "message",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.0,
+      "sourceId": "chat:1"
+    }
+  ],
+  [
+    {
+      "abstract": null,
+      "ageDays": 5.0,
+      "content": "Lesson: always attach the invoice number INV2024 to payment reminders.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000004",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "lesson",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9057952904844855,
+      "sourceId": "note:n4"
+    },
+    {
+      "abstract": null,
+      "ageDays": 10.0,
+      "content": "Invoice payment terms are thirty days net for every customer invoice.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.684675494799969,
+      "sourceId": "note:n1"
+    },
+    {
+      "abstract": null,
+      "ageDays": 12.0,
+      "content": "Net thirty days invoice payment applies to wholesale accounts too.",
+      "headingLevel": 2.0,
+      "id": "00000000-0000-4000-8000-000000000012",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": [
+        "Billing",
+        "Terms"
+      ],
+      "similarity": 0.7025886785996386,
+      "sourceId": "note:n1"
+    },
+    {
+      "abstract": null,
+      "ageDays": 400.0,
+      "content": "Payment reminders go out after the invoice is overdue.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000002",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.859246865713996,
+      "sourceId": "note:n2"
+    }
+  ],
+  [
+    {
+      "abstract": null,
+      "ageDays": 50.0,
+      "content": "Octipus billing docs: invoice export and payment settings.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000008",
+      "lastVerifiedAt": null,
+      "metadata": {
+        "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9701424669809969,
+      "sourceId": "docs/billing.md"
+    }
+  ],
+  [
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "Invoice payment terms are thirty days net for every customer invoice.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.11111111,
+      "sourceId": "note:n1"
+    },
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "Net thirty days invoice payment applies to wholesale accounts too.",
+      "headingLevel": 2.0,
+      "id": "00000000-0000-4000-8000-000000000012",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": [
+        "Billing",
+        "Terms"
+      ],
+      "similarity": 0.1,
+      "sourceId": "note:n1"
+    },
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "Invoice invoice invoice payment payment.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000013",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "doc:big"
+    },
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "Octipus billing docs: invoice export and payment settings.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000008",
+      "lastVerifiedAt": null,
+      "metadata": {
+        "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.033333335,
+      "sourceId": "docs/billing.md"
+    },
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "Lesson: always attach the invoice number INV2024 to payment reminders.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000004",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "lesson",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.025,
+      "sourceId": "note:n4"
+    }
+  ],
+  [
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "Invoice invoice invoice payment payment.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000013",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.2,
+      "sourceId": "doc:big"
+    },
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "Payment reminders go out after the invoice is overdue.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000002",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "note:n2"
+    },
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "The contract defines payment milestones and penalties.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000003",
+      "lastVerifiedAt": null,
+      "metadata": {
+        "title": "Contract"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "/docs/contract.pdf"
+    },
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "Invoice payment terms are thirty days net for every customer invoice.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "note:n1"
+    },
+    {
+      "abstract": null,
+      "ageDays": null,
+      "content": "Octipus billing docs: invoice export and payment settings.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000008",
+      "lastVerifiedAt": null,
+      "metadata": {
+        "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "docs/billing.md"
+    }
+  ],
+  [
+    {
+      "abstract": null,
+      "ageDays": 100.0,
+      "content": "Unrelated gardening tips about tomatoes.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000014",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9986178325864166,
+      "sourceId": "note:n14"
+    },
+    {
+      "abstract": null,
+      "ageDays": 10.0,
+      "content": "Invoice payment terms are thirty days net for every customer invoice.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9938837488013375,
+      "sourceId": "note:n1"
+    },
+    {
+      "abstract": null,
+      "ageDays": 12.0,
+      "content": "Net thirty days invoice payment applies to wholesale accounts too.",
+      "headingLevel": 2.0,
+      "id": "00000000-0000-4000-8000-000000000012",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": [
+        "Billing",
+        "Terms"
+      ],
+      "similarity": 0.990830161956623,
+      "sourceId": "note:n1"
+    },
+    {
+      "abstract": null,
+      "ageDays": 50.0,
+      "content": "Octipus billing docs: invoice export and payment settings.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000008",
+      "lastVerifiedAt": null,
+      "metadata": {
+        "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9701424669809969,
+      "sourceId": "docs/billing.md"
+    },
+    {
+      "abstract": null,
+      "ageDays": 400.0,
+      "content": "Payment reminders go out after the invoice is overdue.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000002",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9113223816005996,
+      "sourceId": "note:n2"
+    },
+    {
+      "abstract": null,
+      "ageDays": 1.0,
+      "content": "The contract defines payment milestones and penalties.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000003",
+      "lastVerifiedAt": "<set>",
+      "metadata": {
+        "title": "Contract"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.5773502691896258,
+      "sourceId": "/docs/contract.pdf"
+    }
+  ],
+  [
+    {
+      "abstract": null,
+      "ageDays": 1.0,
+      "content": "The contract defines payment milestones and penalties.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000003",
+      "lastVerifiedAt": "<set>",
+      "metadata": {
+        "title": "Contract"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.8660254209908174,
+      "sourceId": "/docs/contract.pdf"
+    },
+    {
+      "abstract": null,
+      "ageDays": 3.0,
+      "content": "Invoice invoice invoice payment payment.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000013",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.6546537171608368,
+      "sourceId": "doc:big"
+    },
+    {
+      "abstract": null,
+      "ageDays": 50.0,
+      "content": "Octipus billing docs: invoice export and payment settings.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000008",
+      "lastVerifiedAt": null,
+      "metadata": {
+        "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.6063390448748416,
+      "sourceId": "docs/billing.md"
+    }
+  ],
+  [
+    {
+      "abstract": null,
+      "ageDays": 8.0,
+      "content": "Beta invoice draft.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000011",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9938837488013375,
+      "sourceId": "/srv/octipus/spaces/bbbbbbbb/files/beta/x.md"
+    },
+    {
+      "abstract": null,
+      "ageDays": 20.0,
+      "content": "Space alpha invoice checklist for the team.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000009",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9847835832888187,
+      "sourceId": "note:dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    },
+    {
+      "abstract": null,
+      "ageDays": 15.0,
+      "content": "Team alpha payment plan document for the invoice run.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000010",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.8320502949736656,
+      "sourceId": "/srv/octipus/spaces/bbbbbbbb/files/alpha/plan.md"
+    },
+    {
+      "abstract": null,
+      "ageDays": 50.0,
+      "content": "Octipus billing docs: invoice export and payment settings.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000008",
+      "lastVerifiedAt": null,
+      "metadata": {
+        "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9701424669809969,
+      "sourceId": "docs/billing.md"
+    }
+  ],
+  [
+    {
+      "abstract": null,
+      "ageDays": 15.0,
+      "content": "Team alpha payment plan document for the invoice run.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000010",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.983282019882649,
+      "sourceId": "/srv/octipus/spaces/bbbbbbbb/files/alpha/plan.md"
+    },
+    {
+      "abstract": null,
+      "ageDays": 50.0,
+      "content": "Octipus billing docs: invoice export and payment settings.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000008",
+      "lastVerifiedAt": null,
+      "metadata": {
+        "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9872410940493128,
+      "sourceId": "docs/billing.md"
+    },
+    {
+      "abstract": null,
+      "ageDays": 20.0,
+      "content": "Space alpha invoice checklist for the team.",
+      "headingLevel": null,
+      "id": "00000000-0000-4000-8000-000000000009",
+      "lastVerifiedAt": null,
+      "metadata": {},
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.9051589673811279,
+      "sourceId": "note:dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    }
+  ],
+  {
+    "candidates": [
+      {
+        "abstract": null,
+        "ageDays": 5.0,
+        "content": "Lesson: always attach the invoice number INV2024 to payment reminders.",
+        "cosine": 0.32151971689747083,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000004",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "inv2024",
+          "invoic",
+          "payment",
+          "remind"
+        ],
+        "metadata": {},
+        "purpose": "lesson",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.32151971689747083,
+        "sourceId": "note:n4"
+      },
+      {
+        "abstract": null,
+        "ageDays": 1.0,
+        "content": "The contract defines payment milestones and penalties.",
+        "cosine": 0.6375767390162896,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000003",
+        "lastVerifiedAt": "<set>",
+        "matchedLexemes": [
+          "payment"
+        ],
+        "metadata": {
+          "title": "Contract"
+        },
+        "purpose": "document",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.6375767390162896,
+        "sourceId": "/docs/contract.pdf"
+      },
+      {
+        "abstract": null,
+        "ageDays": 3.0,
+        "content": "Invoice invoice invoice payment payment.",
+        "cosine": 0.12049067705664485,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000013",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment"
+        ],
+        "metadata": {},
+        "purpose": "document",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.12049067705664485,
+        "sourceId": "doc:big"
+      },
+      {
+        "abstract": null,
+        "ageDays": 10.0,
+        "content": "Invoice payment terms are thirty days net for every customer invoice.",
+        "cosine": 1.0,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000001",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment"
+        ],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 1.0,
+        "sourceId": "note:n1"
+      },
+      {
+        "abstract": null,
+        "ageDays": 400.0,
+        "content": "Payment reminders go out after the invoice is overdue.",
+        "cosine": 0.9488793794896069,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000002",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment",
+          "remind"
+        ],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.9488793794896069,
+        "sourceId": "note:n2"
+      },
+      {
+        "abstract": null,
+        "ageDays": 2.0,
+        "content": "We talked about holiday plans and the weather.",
+        "cosine": 0.0,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000005",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [],
+        "metadata": {},
+        "purpose": "message",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.0,
+        "sourceId": "chat:1"
+      },
+      {
+        "abstract": null,
+        "ageDays": 100.0,
+        "content": "Unrelated gardening tips about tomatoes.",
+        "cosine": 0.9983141737111424,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000014",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.9983141737111424,
+        "sourceId": "note:n14"
+      }
+    ],
+    "embeddingError": null,
+    "keywordLexemes": [
+      "inv2024",
+      "wholesal",
+      "account",
+      "payment",
+      "invoic",
+      "remind",
+      "check",
+      "pleas"
+    ],
+    "queryLexemes": [
+      "account",
+      "check",
+      "inv2024",
+      "invoic",
+      "payment",
+      "pleas",
+      "remind",
+      "wholesal"
+    ]
+  },
+  {
+    "candidates": [
+      {
+        "abstract": null,
+        "ageDays": 5.0,
+        "content": "Lesson: always attach the invoice number INV2024 to payment reminders.",
+        "cosine": null,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000004",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "inv2024",
+          "invoic",
+          "payment",
+          "remind"
+        ],
+        "metadata": {},
+        "purpose": "lesson",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.0,
+        "sourceId": "note:n4"
+      },
+      {
+        "abstract": null,
+        "ageDays": 12.0,
+        "content": "Net thirty days invoice payment applies to wholesale accounts too.",
+        "cosine": null,
+        "headingLevel": 2.0,
+        "id": "00000000-0000-4000-8000-000000000012",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "account",
+          "invoic",
+          "payment",
+          "wholesal"
+        ],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": [
+          "Billing",
+          "Terms"
+        ],
+        "similarity": 0.0,
+        "sourceId": "note:n1"
+      },
+      {
+        "abstract": null,
+        "ageDays": 3.0,
+        "content": "Invoice invoice invoice payment payment.",
+        "cosine": null,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000013",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment"
+        ],
+        "metadata": {},
+        "purpose": "document",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.0,
+        "sourceId": "doc:big"
+      },
+      {
+        "abstract": null,
+        "ageDays": 10.0,
+        "content": "Invoice payment terms are thirty days net for every customer invoice.",
+        "cosine": null,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000001",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment"
+        ],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.0,
+        "sourceId": "note:n1"
+      },
+      {
+        "abstract": null,
+        "ageDays": 1.0,
+        "content": "The contract defines payment milestones and penalties.",
+        "cosine": null,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000003",
+        "lastVerifiedAt": "<set>",
+        "matchedLexemes": [
+          "payment"
+        ],
+        "metadata": {
+          "title": "Contract"
+        },
+        "purpose": "document",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.0,
+        "sourceId": "/docs/contract.pdf"
+      },
+      {
+        "abstract": null,
+        "ageDays": 50.0,
+        "content": "Octipus billing docs: invoice export and payment settings.",
+        "cosine": null,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000008",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment"
+        ],
+        "metadata": {
+          "source": "octipus-docs"
+        },
+        "purpose": "document",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.0,
+        "sourceId": "docs/billing.md"
+      },
+      {
+        "abstract": null,
+        "ageDays": 400.0,
+        "content": "Payment reminders go out after the invoice is overdue.",
+        "cosine": null,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000002",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment",
+          "remind"
+        ],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.0,
+        "sourceId": "note:n2"
+      }
+    ],
+    "embeddingError": "provider down",
+    "keywordLexemes": [
+      "inv2024",
+      "wholesal",
+      "account",
+      "payment",
+      "invoic",
+      "remind",
+      "check",
+      "pleas"
+    ],
+    "queryLexemes": [
+      "account",
+      "check",
+      "inv2024",
+      "invoic",
+      "payment",
+      "pleas",
+      "remind",
+      "wholesal"
+    ]
+  },
+  {
+    "candidates": [
+      {
+        "abstract": null,
+        "ageDays": 12.0,
+        "content": "Net thirty days invoice payment applies to wholesale accounts too.",
+        "cosine": 0.7961621935455574,
+        "headingLevel": 2.0,
+        "id": "00000000-0000-4000-8000-000000000012",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "account",
+          "invoic",
+          "payment",
+          "wholesal"
+        ],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": [
+          "Billing",
+          "Terms"
+        ],
+        "similarity": 0.7961621935455574,
+        "sourceId": "note:n1"
+      },
+      {
+        "abstract": null,
+        "ageDays": 15.0,
+        "content": "Team alpha payment plan document for the invoice run.",
+        "cosine": 0.9805806374754699,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000010",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment"
+        ],
+        "metadata": {},
+        "purpose": "document",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.9805806374754699,
+        "sourceId": "/srv/octipus/spaces/bbbbbbbb/files/alpha/plan.md"
+      },
+      {
+        "abstract": null,
+        "ageDays": 10.0,
+        "content": "Invoice payment terms are thirty days net for every customer invoice.",
+        "cosine": 0.7808688412287743,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000001",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment"
+        ],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.7808688412287743,
+        "sourceId": "note:n1"
+      },
+      {
+        "abstract": null,
+        "ageDays": 1.0,
+        "content": "The contract defines payment milestones and penalties.",
+        "cosine": 0.8164965809277261,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000003",
+        "lastVerifiedAt": "<set>",
+        "matchedLexemes": [
+          "payment"
+        ],
+        "metadata": {
+          "title": "Contract"
+        },
+        "purpose": "document",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.8164965809277261,
+        "sourceId": "/docs/contract.pdf"
+      },
+      {
+        "abstract": null,
+        "ageDays": 3.0,
+        "content": "Invoice invoice invoice payment payment.",
+        "cosine": 0.15430336014470292,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000013",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment"
+        ],
+        "metadata": {},
+        "purpose": "document",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.15430336014470292,
+        "sourceId": "doc:big"
+      },
+      {
+        "abstract": null,
+        "ageDays": 1.0,
+        "content": "Another user's invoice payment secret.",
+        "cosine": 0.7141421301161274,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000007",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [
+          "invoic",
+          "payment"
+        ],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.7141421301161274,
+        "sourceId": "note:u2"
+      }
+    ],
+    "embeddingError": null,
+    "keywordLexemes": [
+      "inv2024",
+      "wholesal",
+      "account",
+      "payment",
+      "invoic",
+      "remind",
+      "check",
+      "pleas"
+    ],
+    "queryLexemes": [
+      "account",
+      "check",
+      "inv2024",
+      "invoic",
+      "payment",
+      "pleas",
+      "remind",
+      "wholesal"
+    ]
+  },
+  {
+    "candidates": [
+      {
+        "abstract": null,
+        "ageDays": 10.0,
+        "content": "Invoice payment terms are thirty days net for every customer invoice.",
+        "cosine": 0.9938837488013375,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000001",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.9938837488013375,
+        "sourceId": "note:n1"
+      },
+      {
+        "abstract": null,
+        "ageDays": 12.0,
+        "content": "Net thirty days invoice payment applies to wholesale accounts too.",
+        "cosine": 0.990830161956623,
+        "headingLevel": 2.0,
+        "id": "00000000-0000-4000-8000-000000000012",
+        "lastVerifiedAt": null,
+        "matchedLexemes": [],
+        "metadata": {},
+        "purpose": "note",
+        "repoId": null,
+        "sectionPath": [
+          "Billing",
+          "Terms"
+        ],
+        "similarity": 0.990830161956623,
+        "sourceId": "note:n1"
+      },
+      {
+        "abstract": null,
+        "ageDays": 1.0,
+        "content": "The contract defines payment milestones and penalties.",
+        "cosine": 0.5773502691896258,
+        "headingLevel": null,
+        "id": "00000000-0000-4000-8000-000000000003",
+        "lastVerifiedAt": "<set>",
+        "matchedLexemes": [],
+        "metadata": {
+          "title": "Contract"
+        },
+        "purpose": "document",
+        "repoId": null,
+        "sectionPath": null,
+        "similarity": 0.5773502691896258,
+        "sourceId": "/docs/contract.pdf"
+      }
+    ],
+    "embeddingError": null,
+    "keywordLexemes": [],
+    "queryLexemes": []
+  }
+]
