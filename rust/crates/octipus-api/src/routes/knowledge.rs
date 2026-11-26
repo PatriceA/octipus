@@ -92,8 +92,9 @@ pub(crate) async fn to_node(
 /// The request-shape half of [`to_node`]: escaped paths, query strings Node
 /// could read differently (bad escapes, repeated keys), a `limit`/`offset`
 /// that is not plain digits (`parseInt` of anything else reaches the
-/// database as `NaN`, a negative or a fraction) and a search body that is not
-/// JSON.
+/// database as `NaN`, a negative or a fraction), a decoded NUL (the database
+/// rejects it in text, and Node's error body is its own) and a search body
+/// that is not JSON.
 fn shape_to_node(
     method: &Method,
     rest: &str,
@@ -115,10 +116,9 @@ fn shape_to_node(
                 && !v.is_empty()
                 && !(v.len() <= 15 && v.bytes().all(|c| c.is_ascii_digit()))
         };
-        if pairs
-            .iter()
-            .any(|(k, v)| !seen.insert(k.as_str()) || odd_number(k, v))
-        {
+        if pairs.iter().any(|(k, v)| {
+            !seen.insert(k.as_str()) || odd_number(k, v) || v.contains('\0') || k.contains('\0')
+        }) {
             return true;
         }
     }
@@ -449,6 +449,9 @@ mod tests {
         assert!(get("", Some("limit=1234567890123456")));
         assert!(get("", Some("limit=1&limit=2")));
         assert!(get("", Some("purpose=%zz")));
+        assert!(get("", Some("purpose=%00")));
+        assert!(get("", Some("purpose=a%00b&scope=install")));
+        assert!(get("", Some("%00=x")));
         assert!(get("/a%2Db", None));
         assert!(!get("/cleanup-history", Some("limit=0")));
         let post =

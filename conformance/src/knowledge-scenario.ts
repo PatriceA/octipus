@@ -137,6 +137,8 @@ export async function testKnowledgeNative(runner: TestRunner, _client: APIClient
   await step('list: negative', 'GET', '/knowledge?limit=-1');
   await step('list: trailing text', 'GET', '/knowledge?limit=2x');
   await step('list: repeated key', 'GET', '/knowledge?limit=1&limit=2');
+  // A decoded NUL is rejected by PostgreSQL; the error body is Node's (review of f5a13405).
+  await step('list: NUL purpose', 'GET', '/knowledge?purpose=%00');
   await step('list: another personal workspace', 'GET', '/knowledge', undefined, is(200), undefined, { 'X-Octipus-Workspace': KB_WS });
   await step('list: default workspace by header', 'GET', '/knowledge', undefined, is(200), undefined, { 'X-Octipus-Workspace': 'default' });
   await step('space: list', 'GET', '/knowledge', undefined, is(200), undefined, space);

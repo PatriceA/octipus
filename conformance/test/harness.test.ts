@@ -171,6 +171,10 @@ describe('normalize: every rule, positive and negative', () => {
     'todo-anchor': { masks: ['- [ ] draft ^todo-tk2dduga', '- [ ] draft ^todo-<anchor:1>'], keeps: '- [ ] draft ^todo-…' },
     'latency-ms': { masks: ['Cached: no | Latency: 47ms', 'Cached: no | Latency: <num>ms'], keeps: 'Latency: 47s' },
     'attr-duration': { masks: ['<R durationMs="51">', '<R durationMs="<num>">'], keeps: '<R count="51">' },
+    'knowledge-list-sql': {
+      masks: ['Failed to list knowledge entries: Failed query: SELECT count(*)\nparams: x', 'Failed to list knowledge entries: Failed query: <racing sql>'],
+      keeps: 'Failed to list notes: Failed query: SELECT 1',
+    },
     hex: { masks: [`sha ${'ab'.repeat(16)}`, 'sha <hex>'], keeps: `sha ${'ab'.repeat(15)}` },
     'b64-secret': { masks: [`k ${'xY7'.repeat(15)}`, 'k <b64>'], keeps: `k ${'xy'.repeat(30)}` },
   };

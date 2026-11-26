@@ -4023,3 +4023,43 @@ embedding off. Space requests, embedding-on answers and all knowledge writes
 remain proxied. Existing implementation deviations remain unchanged; no new
 deviation found. Follow-up `a1e3b253` still owns embedding-backed conformance
 with a fake embedding model. D1–D5 remain fixed.
+
+## Item 37 review fix: decoded NUL in the knowledge query — 2026-11-26
+
+The read-only review of `f5a13405` reproduced an unrecorded mismatch:
+`GET /api/knowledge?purpose=%00` reached the native list query, and
+PostgreSQL's rejection of a NUL byte in a text parameter produced a Rust
+error body that differed from Node's 500 (Node's body embeds the failed SQL
+text and its parameters). Rust must not reproduce that disclosure, so the fix
+widens the existing exceptional-input delegation instead:
+`shape_to_node` in `rust/crates/octipus-api/src/routes/knowledge.rs` now hands
+any query whose decoded key or value contains NUL to Node, next to bad escapes,
+repeated keys and non-digit paging. Unit assertions cover `purpose=%00`, a NUL
+inside a longer value and a NUL key.
+
+The knowledge scenario gained the step `list: NUL purpose`, recorded against
+Node; the baseline re-recording is additive: `37-knowledge-native.json` gains
+that one 500 response plus the identifier renumbering that its two newly seen
+UUIDs cause, `index.json` moves knowledge-native from 92 to 93 tests, and the
+baseline files 00–36 are unchanged. The first Node compare after recording showed that
+Node's own answer races: `listAll` (src/core/rag/embeddings.ts) runs the page
+query and the count query through `Promise.all`, and the error message quotes
+whichever rejects first. The new normalization pattern `knowledge-list-sql`
+(conformance/src/normalize.ts, with a harness case) masks the quoted SQL after
+`Failed to list knowledge entries: Failed query: ` only, so status, error prefix
+and every other SQL-bearing body (settings, MCP tools) still compare exactly; the
+baseline was recorded again with the pattern in place. The scenarios listed by the baseline run as
+having failing assertions are the same pre-existing set as before (their index
+entries are unchanged).
+
+Proxy table delta: none beyond NUL-bearing knowledge queries, which are now
+proxied. Deviations: none new. The Node SQL-error disclosure stays an
+out-of-scope Node observation; follow-up item `6db81c92` audits the same NUL
+class in the other native groups (notes, notifications, persona,
+recurring-tasks, settings, skills, tasks). Verification: after the final recording, two `npm run compare`
+and two `CONFORMANCE_TARGET=rust npm run compare` exit 0 with `No differences
+from the baseline`; `npm run coverage` exits 0 (knowledge 9/9); `npm test`,
+lint and typecheck exit 0; `cargo fmt --check`, `cargo clippy --all-targets
+--all-features -- -D warnings`, `cargo test` (442 passed, 0 failed) and
+`cargo deny check` exit 0. Local, git-ignored logs:
+`conformance/runs/rv37-*.log`.

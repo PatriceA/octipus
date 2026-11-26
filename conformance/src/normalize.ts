@@ -51,6 +51,9 @@ export const RULES = {
     // The MCP chat tool's footer (`… | Latency: 47ms`, mcp-server/src/tools/chat.ts).
     { name: 'latency-ms', re: /\bLatency: \d+ms\b/g, as: 'Latency: <num>ms' },
     { name: 'attr-duration', re: /\b(\w*(?:Ms|_ms|[Dd]uration))="\d+"/g, as: '$1="<num>"' },
+    // A failing knowledge list (`GET /api/knowledge?purpose=%00`) reports whichever of its two concurrent queries
+    // rejects first (src/core/rag/embeddings.ts listAll, Promise.all of the page and the count): the SQL text races.
+    { name: 'knowledge-list-sql', re: /(Failed to list knowledge entries: Failed query: )[\s\S]*/g, as: '$1<racing sql>' },
     { name: 'hex', re: /\b[0-9a-f]{32,}\b/gi, as: '<hex>' },
     { name: 'b64-secret', re: /\b(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Z])[A-Za-z0-9+/_-]{43,}={0,2}(?![A-Za-z0-9])/g, as: '<b64>' },
   ] as Array<{ name: string; re: RegExp; as?: string }>,
