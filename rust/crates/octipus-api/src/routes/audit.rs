@@ -17,6 +17,7 @@ use axum::Extension;
 use axum::extract::{RawQuery, State};
 use serde_json::json;
 use sqlx::{AssertSqlSafe, PgPool};
+use tokio::sync::OnceCell;
 
 use super::notes::{escapes_ok, rows};
 use super::notifications::{js_parse_int, query_map};
@@ -74,12 +75,27 @@ pub(crate) async fn to_node(db: &PgPool, rest: &str, query: Option<&str>) -> boo
     let Some(action) = q.get("action").filter(|a| !a.is_empty()) else {
         return false;
     };
-    let known: Result<bool, _> =
-        sqlx::query_scalar("SELECT $1 = ANY(enum_range(NULL::audit_action)::text[])")
-            .bind(action)
-            .fetch_one(db)
-            .await;
-    !known.unwrap_or(false)
+    labels(db).await.is_none_or(|known| !known.contains(action))
+}
+
+/// The `audit_action` labels, read once per process: the routing decision
+/// runs before authentication and rate limiting, so a per-request lookup
+/// would let anonymous callers drive database load. A failed read is not
+/// cached (that request goes to Node, the next one retries).
+// ponytail: labels added by a later migration while this process runs stay
+// unknown here, so those requests go to Node (correct, one hop slower);
+// Postgres cannot drop enum labels, so the cache never wrongly says known.
+async fn labels(db: &PgPool) -> Option<&'static HashSet<String>> {
+    static LABELS: OnceCell<HashSet<String>> = OnceCell::const_new();
+    LABELS
+        .get_or_try_init(|| async {
+            sqlx::query_scalar::<_, String>("SELECT unnest(enum_range(NULL::audit_action))::text")
+                .fetch_all(db)
+                .await
+                .map(|v| v.into_iter().collect())
+        })
+        .await
+        .ok()
 }
 
 /// `GET /api/admin/audit?limit&userId&action`.

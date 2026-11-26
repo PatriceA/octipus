@@ -4218,3 +4218,24 @@ Both `docker ps -a --filter label=octipus-conformance=1 --format
 No arena container touched. No push or GitHub action. Local ignored logs:
 `conformance/runs/a38-qa-*.log`; background command exit codes are also saved
 as `a38-qa-*.exit`.
+
+### Review follow-up: audit label lookup off the request path
+
+The review noted that the routing decision for `GET /api/admin/audit?action=…`
+ran a database lookup of the `audit_action` labels on every request, before
+authentication and rate limiting, so anonymous callers could drive database
+load. `routes/audit.rs` now reads the label set once per process into a
+`tokio::sync::OnceCell` (a failed read is not cached; that request goes to
+Node and the next one retries). New test
+`audit_action_labels_are_read_once_not_per_denied_request` covers anonymous
+requests with known and unknown labels and proves no per-request lookup.
+
+Deviation (recorded): a label added by a migration while the Rust process runs
+is unknown to it until restart, so such requests go to Node; the answer is
+still Node's, only one hop slower. Postgres cannot drop enum labels, so the
+cache never wrongly treats a label as known. No proxy-table delta.
+
+Checks: `cargo fmt --check` 0; `cargo clippy --all-targets --all-features --
+-D warnings` 0; `cargo test --workspace` 0 (449 passed, 5 ignored);
+`cargo deny check` 0; `CONFORMANCE_TARGET=rust npm run compare` twice, 0 / 0,
+"No differences from the baseline". Conformance sources unchanged.

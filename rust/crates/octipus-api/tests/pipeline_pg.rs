@@ -3120,6 +3120,31 @@ async fn audit_log_read_is_native_for_admins_and_hands_node_its_error_answers() 
 }
 
 #[tokio::test]
+async fn audit_action_labels_are_read_once_not_per_denied_request() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    // Anonymous: a known label stays native (401 from the guard), an unknown
+    // one goes to Node; both decided from the process-wide label set.
+    assert_eq!(
+        w.call("GET", "/api/admin/audit?action=login", &[]).await.2,
+        None
+    );
+    let (_, _, kind, _) = w.call("GET", "/api/admin/audit?action=qa_late", &[]).await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    // A label added after the set was read is not seen: no per-request lookup.
+    w.exec("ALTER TYPE audit_action ADD VALUE 'qa_late'").await;
+    w.session("al-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer al-admin")];
+    let (_, _, kind, _) = w
+        .call("GET", "/api/admin/audit?action=qa_late", &admin)
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (status, _, kind, _) = w.call("GET", "/api/admin/audit?action=login", &admin).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+}
+
+#[tokio::test]
 async fn audit_log_caps_real_rows_preserves_filter_precedence_and_proxies_other_methods() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
