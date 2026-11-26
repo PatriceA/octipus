@@ -5375,3 +5375,72 @@ Routes are unchanged. In the item 47 topic table, the `schedule` hook row now ha
 - String `workflowData` is spread per character, while JS spreads UTF-16 units (they differ only outside the BMP). Integer-like keys keep insertion order, while JS orders them first.
 - n8n configuration is read on every run. Node reads it at boot and on settings changes, so the vault access count and audit row of `n8n_api_key` are written once per run here and once per load in Node. The vault-sourced key is not covered by the interop test (the env path is).
 - No `traceparent` header is sent (`OCTIPUS_TRACE_PROPAGATE_OUTBOUND`); this waits for the Rust tracing exporter. Node sends none by default either.
+
+## Item #48 independent QA — 2026-11-26
+
+Scope: outbound webhook/n8n schedule actions at `f4aafa17`, on `rust-port`.
+Four deterministic correctness tests and one opt-in delivery benchmark added:
+
+- `ssrf.rs`: CIDR boundary neighbours for RFC1918 172.16/12, CGNAT,
+  link-local and benchmark ranges; resolver errors fail closed; mixed public
+  IPv4/private IPv6 answers refused in either order.
+- `tests/cron_fire_interop.rs`: five redirects succeed, a sixth returns the
+  unconsumed 302, loopback/link-local redirect targets refused with Node's
+  exact text. Node and Rust leave identical hooks/executions/notifications
+  and send identical requests, with explicit nonempty outcome/count checks.
+- Same integration file: injected DNS answer changes from the public test
+  bridge to private 10.0.0.1 between hops; exactly one request reaches the
+  receiver, and the second lookup is refused before connecting.
+- Opt-in `benchmark_successful_webhook_batch`: 32 isolated due hooks through
+  claim, real HTTP POST delivery and successful execution writes. Verifies
+  all responses, request count, persisted successes and no repeated due slot.
+  Setup/migrations excluded; no machine-dependent timing assertion.
+
+Completed verification (cwd `rust/`, except conformance commands):
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test` (baseline) | 0 | 559 passed, 0 failed, 7 ignored |
+| `cargo test` (final, all QA additions) | 0 | 563 passed, 0 failed, 8 ignored; interop target has 7 passed and 2 opt-in benchmarks ignored |
+| `cargo test -p octipus-api --test cron_fire_interop` (baseline) | 0 | 5 passed, 0 failed, 1 ignored |
+| Same interop command after correctness additions | 0 | 7 passed, 0 failed, 1 ignored; benchmark added afterwards |
+| `cargo test -p octipus-api --lib ssrf::tests` | 0 | 8 passed, 0 failed, 123 filtered out |
+| `cargo test -p octipus-api --test cron_fire_interop benchmark_successful_webhook_batch -- --ignored --nocapture` | 0 | 1 passed; `cron claim+fire+webhook delivery: 32 hooks in 694.323756ms` |
+| `cargo fmt --all --check` | 0 | No output |
+| `cargo clippy --all-targets --all-features -- -D warnings` (after all test additions) | 0 | Finished dev profile; no warnings |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `npm test` (`conformance/`) | 0 | 205 passed, 0 failed |
+| `npm run lint` (`conformance/`) | 0 | 53 files checked; no fixes applied |
+| `npm run typecheck` (`conformance/`) | 0 | TypeScript check passed |
+| `npm run coverage` (`conformance/`) | 0 | HTTP 212/796 (26.6%); WS client 4/26 (15.4%); WS server 6/24 (25.0%); MCP 88/88 (100%); native-group coverage gate passed |
+
+An initial additional background interop launch returned only a PID; it is
+excluded from gate evidence. The foreground baseline returned exit 0.
+Conformance npm commands emitted `Unknown env config "store-dir"`; each
+returned exit 0. No product-code fix was needed by the new tests.
+
+Limits: timing is a Rust-only local batch measurement, not proof of comparative
+latency or throughput under load. Rust line/branch coverage was not collected.
+The new differential cases supplement the existing webhook/n8n cases; no full
+HTTP/WS/MCP differential compare or web E2E was run in this item. The previous
+item's deviations remain open, including vault-sourced n8n-key audit behaviour,
+DNS source, Date/UTF-16/JSON-error details, other network/header error text and
+trace propagation. Node's egress checks return immediately without a tool-call
+subject (`src/security/egress-policy.ts`); this QA does not certify the later
+tool-call egress evaluator.
+
+Proxy table unchanged by QA: webhook and n8n schedule actions remain native;
+notify delivery, execute_tool and spawn_agent remain with their later items.
+`git diff --exit-code f4aafa17 -- src/ mcp-server/ web/` returned 0. No push,
+GitHub action, live database operation or arena-container operation performed.
+
+Cleanup: all tests from this stage completed. Six disposable Postgres
+containers `octipus-rust-db-test-3419766-{0..5}` remained from before this
+stage (created 14:15:51 UTC; stage started 14:16:19 UTC). PID 3419766 no
+longer existed (`ps` exited 1); inspection confirmed the test label on all
+six. Removed only those exact containers and their anonymous volumes with
+`docker rm -f -v` (exit 0). Final `docker ps -a` queries filtered separately
+by `label=octipus-rust-test=1`, `name=octipus-rust-db-test-` and
+`label=octipus-conformance=1`, plus `docker network ls` filtered by
+`label=octipus-rust-test=1`, each exited 0 with empty stdout.
+`git diff --check` exited 0. No user decision required for this QA item.

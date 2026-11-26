@@ -446,6 +446,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn private_ipv4_range_boundaries() {
+        // Both ends of each CIDR and their public neighbours. These are
+        // local parser checks: no network or external DNS is involved.
+        for (before, first, last, after) in [
+            (
+                "172.15.255.255",
+                "172.16.0.0",
+                "172.31.255.255",
+                "172.32.0.0",
+            ),
+            (
+                "100.63.255.255",
+                "100.64.0.0",
+                "100.127.255.255",
+                "100.128.0.0",
+            ),
+            (
+                "169.253.255.255",
+                "169.254.0.0",
+                "169.254.255.255",
+                "169.255.0.0",
+            ),
+            (
+                "198.17.255.255",
+                "198.18.0.0",
+                "198.19.255.255",
+                "198.20.0.0",
+            ),
+        ] {
+            assert!(!is_private_ip(ip(before)), "{before}");
+            assert!(is_private_ip(ip(first)), "{first}");
+            assert!(is_private_ip(ip(last)), "{last}");
+            assert!(!is_private_ip(ip(after)), "{after}");
+        }
+    }
+
+    #[tokio::test]
+    async fn resolver_failures_and_mixed_ipv6_answers_fail_closed() {
+        let failed = |_: String| async { Err(io::Error::other("fixture resolver failure")) };
+        assert_eq!(
+            validate_external_url("https://failed.invalid/", &failed).await,
+            Err("Could not resolve hostname: failed.invalid".into())
+        );
+        for answers in [
+            vec![ip("8.8.8.8"), ip("::1")],
+            vec![ip("::1"), ip("8.8.8.8")],
+        ] {
+            let mixed = |_: String| {
+                let answers = answers.clone();
+                async move { Ok(answers) }
+            };
+            assert_eq!(
+                validate_external_url("https://mixed.invalid/", &mixed).await,
+                Err("IP ::1 is in a private/reserved range".into())
+            );
+        }
+    }
+
     async fn none(_: String) -> io::Result<Vec<IpAddr>> {
         Ok(Vec::new())
     }

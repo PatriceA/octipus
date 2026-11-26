@@ -94,6 +94,32 @@ async fn test_server(ip: IpAddr) -> (SocketAddr, Seen) {
                     "/redirect-ok" => {
                         (StatusCode::FOUND, [(header::LOCATION, "/ok?hop=2")]).into_response()
                     }
+                    "/redirect-loopback" => (
+                        StatusCode::FOUND,
+                        [(header::LOCATION, "http://127.0.0.1:9/never")],
+                    )
+                        .into_response(),
+                    "/redirect-link-local" => (
+                        StatusCode::FOUND,
+                        [(header::LOCATION, "http://169.254.1.1/never")],
+                    )
+                        .into_response(),
+                    path if path.starts_with("/redirect-chain/") => {
+                        let left: u8 = path
+                            .strip_prefix("/redirect-chain/")
+                            .unwrap()
+                            .parse()
+                            .unwrap();
+                        if left == 0 {
+                            (StatusCode::OK, "chain complete").into_response()
+                        } else {
+                            (
+                                StatusCode::FOUND,
+                                [(header::LOCATION, format!("/redirect-chain/{}", left - 1))],
+                            )
+                                .into_response()
+                        }
+                    }
                     "/api/v1/workflows/w-ok/execute" => {
                         json(StatusCode::OK, json!({"executionId": "e1", "data": [1, 2]}))
                     }
@@ -707,6 +733,109 @@ async fn n8n_workflows_match_node() {
     assert_eq!(numeric["body"]["1"], "b");
 }
 
+/// Redirect budget counts hops, and every followed hop must pass the guard.
+/// Compare both the persisted outcomes and the exact requests against Node.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn outbound_redirect_boundaries_match_node() {
+    let net = PublicNet::create(36);
+    let (server, seen) = test_server(net.gateway).await;
+    let seeds: Vec<Seed> = [
+        (1, "five-redirects", "/redirect-chain/5"),
+        (2, "six-redirects", "/redirect-chain/6"),
+        (3, "redirect-loopback", "/redirect-loopback"),
+        (4, "redirect-link-local", "/redirect-link-local"),
+    ]
+    .into_iter()
+    .map(|(n, name, path)| Seed {
+        n,
+        name,
+        action_config: leak(json!({"webhookUrl": format!("http://{server}{path}")}).to_string()),
+        ..BASE
+    })
+    .collect();
+    let (node_snap, rust_snap, node_seen, rust_seen, outcomes) =
+        node_and_rust(&seeds, &[], Env::new(), &seen).await;
+    assert_eq!(rust_snap, node_snap, "Rust rows differ from Node's");
+    assert_eq!(rust_seen, node_seen, "Rust sent other requests than Node");
+    assert_eq!(
+        outcomes.iter().filter(|o| **o == Outcome::Success).count(),
+        1
+    );
+    assert_eq!(
+        outcomes.iter().filter(|o| **o == Outcome::Failed).count(),
+        3
+    );
+    let execs = rust_snap["executions"].as_array().unwrap();
+    let exec = |n: u8| execs.iter().find(|e| e[0] == id(n)).unwrap();
+    assert_eq!(exec(1)[5], json!({"status": 200, "body": "chain complete"}));
+    assert_eq!(exec(2)[5], json!({"status": 302, "body": ""}));
+    let hooks = rust_snap["hooks"].as_array().unwrap();
+    for (n, ip) in [(3, "127.0.0.1"), (4, "169.254.1.1")] {
+        let hook = hooks.iter().find(|h| h[0] == id(n)).unwrap();
+        assert_eq!(
+            hook[6],
+            format!(
+                "Webhook URL blocked: URL blocked (SSRF guard): IP {ip} is in a private/reserved range"
+            )
+        );
+    }
+    for name in ["five-redirects", "six-redirects"] {
+        assert_eq!(
+            rust_seen
+                .iter()
+                .filter(|r| r["body"]["schedule"]["hookName"] == name)
+                .count(),
+            6,
+            "one initial request plus at most five followed redirects"
+        );
+    }
+    assert_eq!(
+        rust_seen.len(),
+        14,
+        "no request reaches refused redirect targets"
+    );
+}
+
+/// A DNS answer changes between requests to the same name. The second hop
+/// must resolve again and refuse the new private address before connecting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guarded_fetch_rechecks_dns_on_redirect() {
+    let net = PublicNet::create(37);
+    let (server, seen) = test_server(net.gateway).await;
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let resolve = |host: String| {
+        assert_eq!(host, "rebind.invalid");
+        let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let address = if n == 0 {
+            net.gateway
+        } else {
+            "10.0.0.1".parse().unwrap()
+        };
+        async move { Ok(vec![address]) }
+    };
+    let req = ssrf::Request {
+        method: "POST".into(),
+        headers: vec![],
+        body: Some(b"payload".to_vec()),
+    };
+    let result = ssrf::fetch_guarded(
+        &format!("http://rebind.invalid:{}/redirect-ok", server.port()),
+        &req,
+        5,
+        &resolve,
+    )
+    .await;
+    assert_eq!(
+        result,
+        Err("URL blocked (SSRF guard): IP 10.0.0.1 is in a private/reserved range".into())
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let received = drain(&seen);
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0]["uri"], "/redirect-ok");
+    assert_eq!(received[0]["body"], "payload");
+}
+
 /// `fetchGuarded` on a DNS name: the connect goes to the vetted address (the
 /// name resolves nowhere else), Host keeps the name, and a resolver that
 /// answers with a private address anywhere in its list is refused.
@@ -894,6 +1023,53 @@ async fn ownership_guard_ignores_disabled_and_non_schedule_hooks() {
 
 /// Local timing signal; correctness is asserted without a machine-dependent
 /// threshold. Setup/migrations are excluded from the timed claim/fire path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "opt-in successful webhook delivery timing; no machine-dependent pass threshold"]
+async fn benchmark_successful_webhook_batch() {
+    let net = PublicNet::create(38);
+    let (server, seen) = test_server(net.gateway).await;
+    let (_pg, _url, db) = start_pg().await;
+    seed_users(&db).await;
+    let config = leak(json!({"webhookUrl": format!("http://{server}/ok")}).to_string());
+    let seeds: Vec<Seed> = (1..=32)
+        .map(|n| Seed {
+            n,
+            name: "outbound-benchmark",
+            action_config: config,
+            ..BASE
+        })
+        .collect();
+    seed(&db, &seeds).await;
+    let started = Instant::now();
+    let outcomes = cron::tick(&db, &no_env(), Utc::now()).await.unwrap();
+    assert_eq!(outcomes.len(), seeds.len());
+    for outcome in outcomes {
+        assert_eq!(outcome.await.unwrap(), Outcome::Success);
+    }
+    let elapsed = started.elapsed();
+    let received = drain(&seen);
+    assert_eq!(received.len(), 32);
+    assert!(
+        received
+            .iter()
+            .all(|r| r["uri"] == "/ok" && r["method"] == "POST")
+    );
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM hook_executions WHERE status = 'success'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(count, 32);
+    assert!(
+        cron::tick(&db, &no_env(), Utc::now())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    eprintln!("cron claim+fire+webhook delivery: {count} hooks in {elapsed:?}");
+}
+
+/// Timing for the configuration-error path, without outbound delivery.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "opt-in cron batch timing; no machine-dependent pass threshold"]
 async fn benchmark_claim_and_fire_batch() {
