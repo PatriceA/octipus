@@ -5039,3 +5039,36 @@ Unchanged (no route went native in this item).
   and `swarm_nodes` persistence, events and the orphan reaper; the pipeline
   manager's effects (walker, persistence, validation of templates, status).
 - `ChildResult.spawnedChildren` is omitted: Node always returns `[]`.
+
+## Item #43 independent QA handoff — 2026-11-26
+
+Verified `21b400fd` on `rust-port`, initially clean. Baseline `cargo test`
+exited 0: 521 passed, zero failed, six ignored. Added seven deterministic
+public-API tests in `rust/crates/octipus-agent/tests/swarm_edges.rs` for
+aborted-task slot/spend settlement, monotonic usage, cumulative provider-retry
+accounting on the same node, final-error settlement, the rounded reserve's
+4,000/3,999-token boundary, independent QA/audit edges inside a compiled loop,
+and pipeline projection boundaries. An informational 1,000-spawn benchmark
+took 87.215712 ms in the focused debug run (no timing assertion).
+
+Final `cargo test` exited 0: 528 passed, zero failed, six ignored. Focused
+swarm/edge/parity command passed all 17 tests, including concurrent siblings
+and live Node/recorded-fixture parity. `cargo fmt --all --check`,
+`cargo clippy --all-targets --all-features -- -D warnings`, `cargo deny check`
+and conformance `npm test`, `npm run lint`, `npm run typecheck`,
+`npm run coverage` all exited 0. Exact commands, evidence, warnings and
+coverage limits: `rust/QA-item43-swarm.md`.
+
+No production defect found in exercised paths. Proxy table, Node reference,
+baseline, native registry and existing deviations unchanged. Contract coverage
+remains HTTP 212/796, WS 4/26 + 6/24, MCP 88/88. Rust line/branch coverage
+was not measured; full-stack E2E and backend compares were not rerun for this
+library-only item. Both labelled test-container listings empty after final
+suite; no push, GitHub action or arena-container access.
+
+The prior handoff deferred work without explicit library owners. QA added
+four pending items before gateway cutover: spawn policies/limits/scopes
+`329d17fc`, routing/scorers/receipts `07450f90`, lifecycle/persistence/live
+defaults/pause accounting `c98c595d`, pipeline manager effects `42bdb916`.
+These must complete before claiming full swarm/pipeline runtime parity;
+item #43's bounded budget/cancel/error/concurrency acceptance is verified.
