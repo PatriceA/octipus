@@ -1785,6 +1785,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "octipus-tools"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "fancy-regex 0.20.2",
+ "libc",
+ "octipus-agent",
+ "octipus-models",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

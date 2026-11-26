@@ -1,0 +1,30 @@
+[package]
+name = "octipus-tools"
+version = "0.1.0"
+description = "Built-in tools (wave 1: filesystem) and the tool executor's call and result shaping"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+# The search pattern is a JavaScript RegExp in Node: backreferences and
+# lookaround included, which the `regex` crate refuses.
+fancy-regex = "0.20"
+# Node's fs errors name the errno (`ENOENT: …`); the code comes from libc.
+libc = "0.2"
+octipus-agent = { path = "../octipus-agent" }
+octipus-models.workspace = true
+# Results are serialised as JSON.stringify did: in key order.
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process"] }
+
+[lints]
+workspace = true

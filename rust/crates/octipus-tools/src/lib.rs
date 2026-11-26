@@ -1,0 +1,162 @@
+//! Built-in tools (Node's `src/tools/*`) and the parts of the tool executor
+//! (`src/core/tool-executor.ts`, `src/tools/base-tool.ts`) that shape a call
+//! and its result. Plan §5 Phase 3, wave 1; this item ports `filesystem`.
+//!
+//! A tool group answers a call with `Ok(result)` (a JSON value, which may
+//! itself be `{ "error": … }` as Node's handlers return it) or a
+//! [`ToolError`] (Node's thrown errors). The permission, approval, audit,
+//! hook and action-recovery middleware of `BaseTool.executeWithMiddleware`
+//! is not here yet; [`call`] runs only the checks that precede it.
+
+pub mod diff;
+pub mod filesystem;
+pub mod format;
+pub mod paths;
+pub mod workspace_fs;
+
+use serde_json::{Map, Value};
+
+pub use filesystem::Filesystem;
+pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
+
+/// The fields of Node's `AgentContext` the wave-1 tools read.
+#[derive(Debug, Clone, Default)]
+pub struct ToolContext {
+    pub agent_id: String,
+    pub user_id: String,
+    /// Empty for API-driven calls (no session).
+    pub session_id: String,
+    pub topic: Option<String>,
+    pub role: String,
+    /// `metadata.projectPath`.
+    pub project_path: Option<String>,
+    /// The workspace row's `files_dir`; `None` = `default` (no workspace).
+    pub workspace_segment: Option<String>,
+}
+
+/// A call that threw in Node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolError {
+    /// `ToolNotExecutedError`: refused before anything ran (a definite no-op).
+    NotExecuted(String),
+    /// Any other error: the message Node's `Error` carries.
+    Failed(String),
+}
+
+impl ToolError {
+    #[must_use]
+    pub fn message(&self) -> &str {
+        match self {
+            Self::NotExecuted(m) | Self::Failed(m) => m,
+        }
+    }
+}
+
+impl std::fmt::Display for ToolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for ToolError {}
+
+/// One function of a tool group, as `BaseTool.registerTool` declares it.
+#[derive(Debug, Clone)]
+pub struct Handler {
+    /// Bare name (`read_file`); the model sees `<group>__<name>`.
+    pub name: &'static str,
+    pub description: &'static str,
+    /// `createParameterSchema` output.
+    pub parameters: Value,
+    /// The manifest permission the call is checked against.
+    pub permission_action: &'static str,
+}
+
+/// A built-in tool group (Node's `BaseTool` subclass).
+pub trait ToolGroup: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn handlers(&self) -> &[Handler];
+    /// The handler body, after the base checks.
+    ///
+    /// # Errors
+    /// What Node's handler throws.
+    fn run(
+        &self,
+        name: &str,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError>;
+}
+
+/// `createParameterSchema`: `(name, type, description, required, default)`.
+#[must_use]
+pub fn parameter_schema(params: &[(&str, &str, &str, bool, Option<Value>)]) -> Value {
+    let mut properties = Map::new();
+    let mut required = Vec::new();
+    for (name, ty, description, req, default) in params {
+        let mut prop = Map::new();
+        prop.insert("type".into(), Value::from(*ty));
+        prop.insert("description".into(), Value::from(*description));
+        if let Some(d) = default {
+            prop.insert("default".into(), d.clone());
+        }
+        properties.insert((*name).into(), Value::Object(prop));
+        if *req {
+            required.push(Value::from(*name));
+        }
+    }
+    serde_json::json!({ "type": "object", "properties": properties, "required": required })
+}
+
+/// `missingRequiredParams`: required names the call left out or set to null.
+#[must_use]
+pub fn missing_required_params(parameters: &Value, args: &Map<String, Value>) -> Vec<String> {
+    let Some(required) = parameters.get("required").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    required
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|n| args.get(*n).is_none_or(Value::is_null))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A handler call through `BaseTool`'s checks that precede the middleware:
+/// unknown name, then the schema's `required` list (answered as a result
+/// `{ error }`, as Node does), then the handler.
+///
+/// # Errors
+/// What the handler throws.
+pub fn call(
+    group: &dyn ToolGroup,
+    name: &str,
+    args: &Map<String, Value>,
+    ctx: &ToolContext,
+) -> Result<Value, ToolError> {
+    let Some(handler) = group.handlers().iter().find(|h| h.name == name) else {
+        return Ok(
+            serde_json::json!({ "error": format!("Tool '{}__{name}' not found", group.id()) }),
+        );
+    };
+    let missing = missing_required_params(&handler.parameters, args);
+    if !missing.is_empty() {
+        let s = if missing.len() > 1 { "s" } else { "" };
+        return Ok(
+            serde_json::json!({ "error": format!("Missing required parameter{s}: {}", missing.join(", ")) }),
+        );
+    }
+    group.run(name, args, ctx)
+}
+
+/// JavaScript truthiness of a JSON value.
+#[must_use]
+pub fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
+}

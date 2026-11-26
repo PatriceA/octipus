@@ -1,0 +1,1110 @@
+[
+  {
+    "result": {
+      "content": "hi\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt",
+      "size": 3
+    }
+  },
+  {
+    "error": "ENOENT: no such file or directory, open '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/missing.txt'"
+  },
+  {
+    "error": "EISDIR: illegal operation on a directory, read '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub'"
+  },
+  {
+    "notExecuted": "Path '/etc/hostname' is outside allowed workspace directories"
+  },
+  {
+    "notExecuted": "Path '/etc/passwd' is outside allowed workspace directories"
+  },
+  {
+    "notExecuted": "Path '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/link-out' is outside allowed workspace directories"
+  },
+  {
+    "notExecuted": "Missing required parameter \"path\". The tool call arguments may have been truncated or malformed."
+  },
+  {
+    "result": {
+      "error": "Missing required parameter: path"
+    }
+  },
+  {
+    "result": {
+      "error": "Missing required parameter: path"
+    }
+  },
+  {
+    "result": {
+      "content": "hié�\u0000\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/bin.dat",
+      "size": 6
+    }
+  },
+  {
+    "result": {
+      "content": "hiÃ©ÿ\u0000\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/bin.dat",
+      "size": 7
+    }
+  },
+  {
+    "result": {
+      "content": "hiC)\u0000\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/bin.dat",
+      "size": 7
+    }
+  },
+  {
+    "result": {
+      "content": "aGnDqf8ACg==",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/bin.dat",
+      "size": 12
+    }
+  },
+  {
+    "result": {
+      "content": "aGnDqf8ACg",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/bin.dat",
+      "size": 10
+    }
+  },
+  {
+    "result": {
+      "content": "6869c3a9ff000a",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/bin.dat",
+      "size": 14
+    }
+  },
+  {
+    "result": {
+      "content": "hié�\u0000\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/bin.dat",
+      "size": 6
+    }
+  },
+  {
+    "error": "The argument 'encoding' is invalid encoding. Received 'bogus'"
+  },
+  {
+    "error": "The argument 'encoding' is invalid encoding. Received 'bogus'"
+  },
+  {
+    "result": {
+      "content": "hi\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt",
+      "size": 3
+    }
+  },
+  {
+    "result": {
+      "content": "hi\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt",
+      "size": 3
+    }
+  },
+  {
+    "error": "agent context has no real user (system); a system job passes { system: true, root }"
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files",
+      "entries": [
+        {
+          "name": "a.txt",
+          "path": "a.txt",
+          "isDirectory": false,
+          "size": 3
+        },
+        {
+          "name": "big.txt",
+          "path": "big.txt",
+          "isDirectory": false,
+          "size": 307200
+        },
+        {
+          "name": "bin.dat",
+          "path": "bin.dat",
+          "isDirectory": false,
+          "size": 7
+        },
+        {
+          "name": "broken",
+          "path": "broken",
+          "isDirectory": true
+        },
+        {
+          "name": "link-out",
+          "path": "link-out",
+          "isDirectory": false,
+          "size": 4
+        },
+        {
+          "name": "notes.md",
+          "path": "notes.md",
+          "isDirectory": false,
+          "size": 33
+        },
+        {
+          "name": "repo",
+          "path": "repo",
+          "isDirectory": true
+        },
+        {
+          "name": "sub",
+          "path": "sub",
+          "isDirectory": true
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub",
+      "entries": [
+        {
+          "name": "deep",
+          "path": "sub/deep",
+          "isDirectory": true
+        },
+        {
+          "name": "x.log",
+          "path": "sub/deep/x.log",
+          "isDirectory": false,
+          "size": 4
+        },
+        {
+          "name": "inner.txt",
+          "path": "sub/inner.txt",
+          "isDirectory": false,
+          "size": 6
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub",
+      "entries": [
+        {
+          "name": "deep",
+          "path": "sub/deep",
+          "isDirectory": true
+        },
+        {
+          "name": "x.log",
+          "path": "sub/deep/x.log",
+          "isDirectory": false,
+          "size": 4
+        },
+        {
+          "name": "inner.txt",
+          "path": "sub/inner.txt",
+          "isDirectory": false,
+          "size": 6
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files",
+      "entries": [
+        {
+          "name": ".hidden",
+          "path": ".hidden",
+          "isDirectory": false,
+          "size": 7
+        },
+        {
+          "name": "a.txt",
+          "path": "a.txt",
+          "isDirectory": false,
+          "size": 3
+        },
+        {
+          "name": "big.txt",
+          "path": "big.txt",
+          "isDirectory": false,
+          "size": 307200
+        },
+        {
+          "name": "bin.dat",
+          "path": "bin.dat",
+          "isDirectory": false,
+          "size": 7
+        },
+        {
+          "name": "broken",
+          "path": "broken",
+          "isDirectory": true
+        },
+        {
+          "name": "link-out",
+          "path": "link-out",
+          "isDirectory": false,
+          "size": 4
+        },
+        {
+          "name": "notes.md",
+          "path": "notes.md",
+          "isDirectory": false,
+          "size": 33
+        },
+        {
+          "name": "repo",
+          "path": "repo",
+          "isDirectory": true
+        },
+        {
+          "name": "sub",
+          "path": "sub",
+          "isDirectory": true
+        }
+      ]
+    }
+  },
+  {
+    "error": "ENOTDIR: not a directory, scandir '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt'"
+  },
+  {
+    "error": "ENOENT: no such file or directory, stat '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/broken/dangling'"
+  },
+  {
+    "error": "ENOENT: no such file or directory, scandir '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/nope'"
+  },
+  {
+    "error": "The \"path\" argument must be of type string. Received type number (5)"
+  },
+  {
+    "notExecuted": "Path '/' is outside allowed workspace directories"
+  },
+  {
+    "notExecuted": "Path '/tmp' is outside allowed workspace directories"
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt",
+      "name": "a.txt",
+      "isFile": true,
+      "isDirectory": false,
+      "size": 3,
+      "created": "<time>",
+      "modified": "<time>",
+      "permissions": "644"
+    }
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub",
+      "name": "sub",
+      "isFile": false,
+      "isDirectory": true,
+      "size": "<dir size>",
+      "created": "<time>",
+      "modified": "<time>",
+      "permissions": "755"
+    }
+  },
+  {
+    "error": "ENOENT: no such file or directory, stat '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/missing'"
+  },
+  {
+    "error": "The \"path\" argument must be of type string. Received type boolean (true)"
+  },
+  {
+    "result": {
+      "pattern": "*.txt",
+      "results": [
+        "a.txt",
+        "big.txt",
+        "sub/inner.txt"
+      ]
+    }
+  },
+  {
+    "result": {
+      "pattern": "\\.log$",
+      "results": [
+        "sub/deep/x.log"
+      ]
+    }
+  },
+  {
+    "result": {
+      "pattern": "deep/*.LOG",
+      "results": []
+    }
+  },
+  {
+    "result": {
+      "pattern": "sub/x?log",
+      "results": [
+        "sub/deep/x.log"
+      ]
+    }
+  },
+  {
+    "result": {
+      "pattern": "(",
+      "results": [],
+      "error": "Invalid or too complex regex pattern"
+    }
+  },
+  {
+    "result": {
+      "pattern": "^(a+)+$",
+      "results": [],
+      "error": "Invalid or too complex regex pattern"
+    }
+  },
+  {
+    "result": {
+      "pattern": "a.*.*.*b",
+      "results": [],
+      "error": "Invalid or too complex regex pattern"
+    }
+  },
+  {
+    "result": {
+      "pattern": "(?<=n)ner",
+      "results": [
+        "sub/inner.txt"
+      ]
+    }
+  },
+  {
+    "result": {
+      "pattern": ".",
+      "results": [
+        ".hidden",
+        "a.txt"
+      ]
+    }
+  },
+  {
+    "result": {
+      "pattern": ".",
+      "results": [
+        ".hidden",
+        "a.txt",
+        "big.txt"
+      ]
+    }
+  },
+  {
+    "error": "ENOENT: no such file or directory, scandir '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/nope'"
+  },
+  {
+    "result": {
+      "pattern": "t",
+      "results": [
+        "sub/inner.txt"
+      ]
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/new.txt",
+      "bytesWritten": 6,
+      "__workStream": {
+        "diff": {
+          "patch": "+hello\n+",
+          "added": 2,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt",
+      "bytesWritten": 9,
+      "__workStream": {
+        "diff": {
+          "patch": " hi\n+there\n ",
+          "added": 1,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/nested/x/y.txt",
+      "bytesWritten": 1,
+      "__workStream": {
+        "diff": {
+          "patch": "+y",
+          "added": 1,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "error": "ENOENT: no such file or directory, open '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/nested2/z.txt'"
+  },
+  {
+    "error": "EISDIR: illegal operation on a directory, open '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub'"
+  },
+  {
+    "notExecuted": "Missing required parameter \"content\". The tool call arguments may have been truncated or malformed."
+  },
+  {
+    "notExecuted": "Path '/etc/evil' is outside allowed workspace directories"
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/big.txt",
+      "bytesWritten": 5
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/uni.txt",
+      "bytesWritten": 6,
+      "__workStream": {
+        "diff": {
+          "patch": "+ünï😀\n+",
+          "added": 2,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<tmp>/t.txt",
+      "bytesWritten": 7,
+      "__workStream": {
+        "diff": {
+          "patch": "+scratch",
+          "added": 1,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "content": "scratch",
+      "path": "<tmp>/t.txt",
+      "size": 7
+    }
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files",
+      "entries": [
+        {
+          "name": "a.txt",
+          "path": "a.txt",
+          "isDirectory": false,
+          "size": 9
+        },
+        {
+          "name": "big.txt",
+          "path": "big.txt",
+          "isDirectory": false,
+          "size": 5
+        },
+        {
+          "name": "bin.dat",
+          "path": "bin.dat",
+          "isDirectory": false,
+          "size": 7
+        },
+        {
+          "name": "broken",
+          "path": "broken",
+          "isDirectory": true
+        },
+        {
+          "name": "link-out",
+          "path": "link-out",
+          "isDirectory": false,
+          "size": 4
+        },
+        {
+          "name": "nested",
+          "path": "nested",
+          "isDirectory": true
+        },
+        {
+          "name": "new.txt",
+          "path": "new.txt",
+          "isDirectory": false,
+          "size": 6
+        },
+        {
+          "name": "notes.md",
+          "path": "notes.md",
+          "isDirectory": false,
+          "size": 33
+        },
+        {
+          "name": "repo",
+          "path": "repo",
+          "isDirectory": true
+        },
+        {
+          "name": "sub",
+          "path": "sub",
+          "isDirectory": true
+        },
+        {
+          "name": "uni.txt",
+          "path": "uni.txt",
+          "isDirectory": false,
+          "size": 10
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sessions/<date>-Parity-run---abcdef12/out.md",
+      "bytesWritten": 6,
+      "requestedPath": "out.md",
+      "redirected": true,
+      "reason": "No project context for this session, so the write went to the session output directory instead of the workspace root. To write into a real project, use a path starting with the project directory, or run with a project selected.",
+      "__workStream": {
+        "diff": {
+          "patch": "+# Out\n+",
+          "added": 2,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/repo/src/new.ts",
+      "bytesWritten": 20,
+      "__workStream": {
+        "diff": {
+          "patch": "+export const n = 1;\n+",
+          "added": 2,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sessions/<date>-Parity-run---abcdef12/abs.txt",
+      "bytesWritten": 3,
+      "requestedPath": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/abs.txt",
+      "redirected": true,
+      "reason": "No project context for this session, so the write went to the session output directory instead of the workspace root. To write into a real project, use a path starting with the project directory, or run with a project selected.",
+      "__workStream": {
+        "diff": {
+          "patch": "+abs",
+          "added": 1,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/repo/abs.ts",
+      "bytesWritten": 3,
+      "__workStream": {
+        "diff": {
+          "patch": "+abs",
+          "added": 1,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "content": "# Out\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sessions/<date>-Parity-run---abcdef12/out.md",
+      "size": 6
+    }
+  },
+  {
+    "result": {
+      "content": "hi\nthere\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt",
+      "size": 9
+    }
+  },
+  {
+    "result": {
+      "content": "hello\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/new.txt",
+      "size": 6
+    }
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sessions/<date>-Parity-run---abcdef12",
+      "entries": [
+        {
+          "name": "abs.txt",
+          "path": "sessions/<date>-Parity-run---abcdef12/abs.txt",
+          "isDirectory": false,
+          "size": 3
+        },
+        {
+          "name": "out.md",
+          "path": "sessions/<date>-Parity-run---abcdef12/out.md",
+          "isDirectory": false,
+          "size": 6
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sessions/<date>-Parity-run---abcdef12/made"
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sessions/<date>-Parity-run---abcdef12/out.md",
+      "__workStream": {
+        "diff": {
+          "patch": " # Out\n+more\n ",
+          "added": 1,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "pattern": "*.md",
+      "results": [
+        "sessions/<date>-Parity-run---abcdef12/out.md"
+      ]
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/repo/src/p.ts",
+      "bytesWritten": 1,
+      "__workStream": {
+        "diff": {
+          "patch": "+p",
+          "added": 1,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "content": "{\"name\":\"repo\"}\n",
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/repo/package.json",
+      "size": 16
+    }
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/repo/src",
+      "entries": [
+        {
+          "name": "app.ts",
+          "path": "repo/src/app.ts",
+          "isDirectory": false,
+          "size": 11
+        },
+        {
+          "name": "new.ts",
+          "path": "repo/src/new.ts",
+          "isDirectory": false,
+          "size": 20
+        },
+        {
+          "name": "p.ts",
+          "path": "repo/src/p.ts",
+          "isDirectory": false,
+          "size": 1
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/notes.md",
+      "replacements": 1,
+      "snippet": "1: # Notes\n2: \n3: ALPHA\n4:   beta\n5: gamma",
+      "__workStream": {
+        "diff": {
+          "patch": " # Notes\n \n-alpha\n+ALPHA\n   beta\n gamma\n beta",
+          "added": 1,
+          "removed": 1
+        }
+      }
+    }
+  },
+  {
+    "notExecuted": "old_string was not found in <root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/notes.md (nothing was changed). Copy the text exactly as it is now, whitespace included.\nNearest match, lines 4-6 as they are now:\n4:   beta\n5: gamma\n6: beta"
+  },
+  {
+    "notExecuted": "old_string was not found in <root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/notes.md (nothing was changed). Copy the text exactly as it is now, whitespace included."
+  },
+  {
+    "notExecuted": "old_string matches 2 places in <root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/notes.md (nothing was changed). Include more surrounding lines so it is unique, or set replace_all: true."
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/notes.md",
+      "replacements": 2,
+      "snippet": "2: \n3: ALPHA\n4:   B\n5: B2\n6: gamma\n7: B",
+      "__workStream": {
+        "diff": {
+          "patch": " # Notes\n \n ALPHA\n-  beta\n+  B\n+B2\n gamma\n-beta\n+B\n+B2\n ",
+          "added": 4,
+          "removed": 2
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/notes.md",
+      "replacements": 1,
+      "snippet": "4:   B\n5: B2\n6: B\n7: B2\n8: ",
+      "__workStream": {
+        "diff": {
+          "patch": " ALPHA\n   B\n B2\n-gamma\n B\n B2\n ",
+          "added": 0,
+          "removed": 1
+        }
+      }
+    }
+  },
+  {
+    "notExecuted": "old_string and new_string are identical — nothing to change."
+  },
+  {
+    "error": "ENOENT: no such file or directory, open '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/missing.md'"
+  },
+  {
+    "notExecuted": "Missing required parameter \"old_string\". The tool call arguments may have been truncated or malformed."
+  },
+  {
+    "result": {
+      "error": "Missing required parameter: new_string"
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt",
+      "__workStream": {
+        "diff": {
+          "patch": " hi\n there\n+more\n ",
+          "added": 1,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/fresh.txt",
+      "__workStream": {
+        "diff": {
+          "patch": "+first\n+",
+          "added": 2,
+          "removed": 0
+        }
+      }
+    }
+  },
+  {
+    "error": "EISDIR: illegal operation on a directory, read '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub'"
+  },
+  {
+    "notExecuted": "Missing required parameter \"content\". The tool call arguments may have been truncated or malformed."
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/newdir/inner"
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub"
+    }
+  },
+  {
+    "error": "EEXIST: file already exists, mkdir '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt'"
+  },
+  {
+    "error": "ENOTDIR: not a directory, mkdir '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt/x'"
+  },
+  {
+    "error": "ENOENT: no such file or directory, mkdir '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/q/r'"
+  },
+  {
+    "error": "EEXIST: file already exists, mkdir '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub'"
+  },
+  {
+    "result": {
+      "success": true,
+      "source": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt",
+      "destination": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/copy.txt"
+    }
+  },
+  {
+    "error": "ENOENT: no such file or directory, copyfile '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/missing' -> '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/copy2.txt'"
+  },
+  {
+    "error": "EISDIR: illegal operation on a directory, copyfile '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub' -> '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/copy3'"
+  },
+  {
+    "error": "EISDIR: illegal operation on a directory, copyfile '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/a.txt' -> '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub'"
+  },
+  {
+    "error": "ENOENT: no such file or directory, copyfile '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/missing' -> '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub'"
+  },
+  {
+    "notExecuted": "Path '/etc/hostname' is outside allowed workspace directories"
+  },
+  {
+    "result": {
+      "success": true,
+      "source": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/copy.txt",
+      "destination": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/moved.txt"
+    }
+  },
+  {
+    "error": "ENOENT: no such file or directory, rename '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/missing' -> '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/m.txt'"
+  },
+  {
+    "error": "EISDIR: illegal operation on a directory, rename '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/moved.txt' -> '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub'"
+  },
+  {
+    "result": {
+      "success": true,
+      "source": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/fresh.txt",
+      "destination": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/newdir/fresh.txt"
+    }
+  },
+  {
+    "error": "The \"options.recursive\" property must be of type boolean. Received undefined"
+  },
+  {
+    "error": "The \"options.recursive\" property must be of type boolean. Received type string ('yes')"
+  },
+  {
+    "error": "The \"options.recursive\" property must be of type boolean. Received null"
+  },
+  {
+    "error": "The \"options.recursive\" property must be of type boolean. Received type number (0)"
+  },
+  {
+    "error": "ENOENT: no such file or directory, lstat '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/missing'"
+  },
+  {
+    "error": "Path is a directory: rm returned EISDIR (is a directory) <root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub"
+  },
+  {
+    "notExecuted": "Path '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/link-out' is outside allowed workspace directories"
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/broken/dangling"
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/new.txt"
+    }
+  },
+  {
+    "result": {
+      "success": true,
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/nested"
+    }
+  },
+  {
+    "result": {
+      "path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files",
+      "entries": [
+        {
+          "name": "a.txt",
+          "path": "a.txt",
+          "isDirectory": false,
+          "size": 14
+        },
+        {
+          "name": "big.txt",
+          "path": "big.txt",
+          "isDirectory": false,
+          "size": 5
+        },
+        {
+          "name": "bin.dat",
+          "path": "bin.dat",
+          "isDirectory": false,
+          "size": 7
+        },
+        {
+          "name": "broken",
+          "path": "broken",
+          "isDirectory": true
+        },
+        {
+          "name": "link-out",
+          "path": "link-out",
+          "isDirectory": false,
+          "size": 4
+        },
+        {
+          "name": "moved.txt",
+          "path": "moved.txt",
+          "isDirectory": false,
+          "size": 14
+        },
+        {
+          "name": "newdir",
+          "path": "newdir",
+          "isDirectory": true
+        },
+        {
+          "name": "fresh.txt",
+          "path": "newdir/fresh.txt",
+          "isDirectory": false,
+          "size": 6
+        },
+        {
+          "name": "inner",
+          "path": "newdir/inner",
+          "isDirectory": true
+        },
+        {
+          "name": "notes.md",
+          "path": "notes.md",
+          "isDirectory": false,
+          "size": 27
+        },
+        {
+          "name": "repo",
+          "path": "repo",
+          "isDirectory": true
+        },
+        {
+          "name": "abs.ts",
+          "path": "repo/abs.ts",
+          "isDirectory": false,
+          "size": 3
+        },
+        {
+          "name": "package.json",
+          "path": "repo/package.json",
+          "isDirectory": false,
+          "size": 16
+        },
+        {
+          "name": "src",
+          "path": "repo/src",
+          "isDirectory": true
+        },
+        {
+          "name": "app.ts",
+          "path": "repo/src/app.ts",
+          "isDirectory": false,
+          "size": 11
+        },
+        {
+          "name": "new.ts",
+          "path": "repo/src/new.ts",
+          "isDirectory": false,
+          "size": 20
+        },
+        {
+          "name": "p.ts",
+          "path": "repo/src/p.ts",
+          "isDirectory": false,
+          "size": 1
+        },
+        {
+          "name": "sessions",
+          "path": "sessions",
+          "isDirectory": true
+        },
+        {
+          "name": "<date>-Parity-run---abcdef12",
+          "path": "sessions/<date>-Parity-run---abcdef12",
+          "isDirectory": true
+        },
+        {
+          "name": "abs.txt",
+          "path": "sessions/<date>-Parity-run---abcdef12/abs.txt",
+          "isDirectory": false,
+          "size": 3
+        },
+        {
+          "name": "made",
+          "path": "sessions/<date>-Parity-run---abcdef12/made",
+          "isDirectory": true
+        },
+        {
+          "name": "out.md",
+          "path": "sessions/<date>-Parity-run---abcdef12/out.md",
+          "isDirectory": false,
+          "size": 11
+        },
+        {
+          "name": "sub",
+          "path": "sub",
+          "isDirectory": true
+        },
+        {
+          "name": "deep",
+          "path": "sub/deep",
+          "isDirectory": true
+        },
+        {
+          "name": "x.log",
+          "path": "sub/deep/x.log",
+          "isDirectory": false,
+          "size": 4
+        },
+        {
+          "name": "inner.txt",
+          "path": "sub/inner.txt",
+          "isDirectory": false,
+          "size": 6
+        },
+        {
+          "name": "uni.txt",
+          "path": "uni.txt",
+          "isDirectory": false,
+          "size": 10
+        }
+      ]
+    }
+  }
+]

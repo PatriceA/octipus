@@ -5642,3 +5642,115 @@ empty. No arena container was touched, and no push or GitHub action happened.
 Open deviation: Node coerces a non-numeric `timeoutMs` (for example the string
 `"100"`) through `setTimeout`. Rust treats a non-number as absent (5000 ms).
 Producers only store numbers.
+
+## Item #50 handoff: 3e-1 tool executor core + filesystem tool group — 2026-11-26
+
+### Completed scope
+
+Item #50 named the executor and all nine wave-1 groups. This stage delivers the
+executor core and the `filesystem` group; the rest of wave 1 is split into
+items 3e-2 to 3e-6 (`7ed3caee`, `7f70f8dc`, `bd859d92`, `bff8a89d`,
+`2bea9267`), each with acceptance criteria.
+
+New crate `rust/crates/octipus-tools` (library; no route uses it yet):
+
+- `lib.rs`: `ToolGroup` (Node's `BaseTool`), `Handler` (`registerTool`
+  declarations), `parameter_schema` (`createParameterSchema`),
+  `missing_required_params` and `call`, which answers an unknown name and a
+  missing required argument as a result `{ error }`, as Node does, and
+  otherwise runs the handler. `ToolError::NotExecuted` is Node's
+  `ToolNotExecutedError`; `ToolError::Failed` is any other thrown error.
+- `format.rs`: `stripBinaryBlobs`, `boundedLevenshtein`, `resolveToolName`
+  (bare sub-name, then edit distance 2, a tie only hinted),
+  `stripWorkStreamMeta`, `sanitizeToolOutput` (with `JSON.stringify` from
+  `octipus_models::js`), `FILE_CHANGE_TOOLS`, and `model_text`, the tool
+  message text of `buildToolMessages` without spill and envelope.
+  `agent_tools` hands a group to `octipus_agent::Agent`, with calls on the
+  blocking pool.
+- `workspace_fs.rs`: `WorkspaceFS.forAgent` for a personal workspace
+  (`<rootPath>/users/<user>/workspaces/<segment>/files`, `additionalPaths`,
+  `/tmp/assistant-` and `$TMPDIR/assistant-`, `projectPath`) and the
+  two-phase `resolve` (lexical check, then real path of the nearest existing
+  ancestor).
+- `paths.rs`: Node's POSIX `path.resolve`, `relative`, `dirname`, `basename`
+  and `isInside` on strings. `diff.rs`: `computeLineDiff`.
+- `filesystem.rs`: all eleven handlers (`read_file` with Node's encodings,
+  `write_file`, `edit_file`, `append_file`, `list_directory`, `file_info`,
+  `create_directory`, `delete_file`, `copy_file`, `move_file`,
+  `search_files`). Covered: session-directory anchoring and the
+  `redirected` notice, the first-segment project escape, `projectPath`, the
+  sandbox refusal, the `__workStream` diff, Node's fs error texts
+  (`ENOENT: no such file or directory, open '…'`, `copyfile 'a' -> 'b'`),
+  the `rm` option type error, and libuv's sorted `readdir`.
+
+### Verification
+
+Run in this stage on `0eeb1acc` plus this change. Logs (git-ignored):
+`conformance/runs/i50-*.log`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo test` (rust/) | 0 | 590 passed, 0 failed, 9 ignored (581 before: +5 unit, +3 `filesystem_parity`, +1 `agent_runtime`) |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | 14 + 205 tests pass; HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; no conformance file changed |
+
+The Rust-runtime harness for the tool scenarios:
+
+- `tests/filesystem_parity.rs::rust_matches_node` runs 113 calls through
+  Node's own filesystem handlers (`tests/filesystem-peer.ts` captures them
+  at registration, so they run without the database-backed middleware) and
+  through the crate. Each side gets a fresh copy of one fixture tree at the
+  same path. The 113 answers are equal, and so are the trees afterwards
+  (every entry under the data root and the `/tmp/assistant-` scratch
+  directory: kind, bytes, link target). The calls include both `tools.ts`
+  e2e calls verbatim (`read_file /etc/hostname`, `list_directory /tmp`; both
+  refused as outside the workspace, as in the `08-tools` baseline). Node's answers are recorded in
+  `tests/fixtures/filesystem.json` (`RECORD_FS_FIXTURE=1`), and
+  `rust_matches_the_recorded_fixture` replays them without Node, so the
+  check outlives `src/`. `fixture_is_not_degenerate` requires a result and
+  a failure for every handler.
+- `tests/agent_runtime.rs` runs `filesystem__write_file` and a refused
+  `filesystem__read_file` through `octipus_agent::Agent` against the
+  conformance fake provider. The tool messages are Node's executor text,
+  with the work-stream metadata stripped and the refusal verbatim.
+- Before the `readdir` sort was added, the parity test failed on op 21
+  (entry order). That shows the comparison catches ordering defects.
+
+The `08-tools` route scenarios (`GET /api/tools…`,
+`POST /api/tools/:id/tools/:name/execute`) stay proxied. The execute route
+needs the permission/audit middleware (3e-2), and the listing needs every
+group's manifest. No route went native, and no new differential recording
+was made.
+
+No container was created, and `/tmp/assistant-octipus-tools-*` is removed by
+the tests. `docker ps -a` filtered by `octipus-rust-test=1` and
+`octipus-conformance=1` is empty. No push, no GitHub action.
+
+### Proxy table
+
+Unchanged.
+
+### Deviations (open)
+
+- `BaseTool.executeWithMiddleware` (permission check, approval, audit rows,
+  `tool:before`/`tool:after`, action recovery, egress subject, module and
+  capability gates) and the executor's spill, untrusted envelope, transcript
+  rows and `file_change` events are not ported. `call` runs the required-
+  parameter check and the handler. This work belongs to 3e-2.
+- Filesystem: no SSH execution environment, no space roots, leases or
+  agent-configuration refusal, and no RAG auto-index of written prose files.
+- `findProjectRoot` has no 60 s per-process cache: Rust always sees the
+  current markers, where Node can answer from a cache up to a minute old.
+- `withFileMutationQueue` is one process-wide lock in Rust, not one lock
+  per path (marked `ponytail:`).
+- `search_files` compiles patterns with `fancy-regex`. It accepts lookaround
+  and backreferences like JavaScript. Where the two dialects differ (`\d`
+  Unicode vs ASCII, a lone `{` that JavaScript treats as a literal), Rust may
+  refuse or match differently.
+- `utf16le`/`ucs2` reads replace lone surrogates with U+FFFD, where Node
+  keeps them in the string. A non-string truthy `encoding` gets a
+  best-effort message.
+- `file_info.created` falls back to `ctime` when the file system reports no
+  birth time.
