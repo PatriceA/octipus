@@ -4244,7 +4244,7 @@ Checks: `cargo fmt --check` 0; `cargo clippy --all-targets --all-features --
 
 ### Completed scope
 
-- Scenario `vault-native` (conformance/src/vault-scenario.ts, 130 tests,
+- Scenario `vault-native` (conformance/src/vault-scenario.ts, 113 tests,
   0 failing against Node) covers all 8 operations of the `vault` tag:
   route schemas (422), anonymous 401, admin-only system writes and the
   reserved name (403), create (value required, login fields refused, a
