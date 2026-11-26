@@ -6159,3 +6159,90 @@ is not registered as a native `ToolGroup` until spawning is ported (plan item
   proof, so Rust keeps the guard where Node does.
 - `prepare_*` truncate the refused command at 200 UTF-16 units; a cut
   through a surrogate pair drops the half Node keeps.
+
+## Item #52 independent policy QA — 2026-11-26
+
+QA base: `a17f72d8`, local `rust-port`. Added
+`rust/crates/octipus-tools/tests/shell_boundaries.rs` with five deterministic
+tests and one explicitly invoked observational benchmark:
+
+- Account authority bypasses the content policy but does not bypass the
+  foreground/background metacharacter guard. A permitted plain command is
+  also accepted.
+- Invalid timeout JSON types, zero/negative values, fractional positive
+  values, and values immediately below/at/above the 30-minute floor;
+  string versus non-string `pipelineId`, including an empty string.
+- All six shell-feature/network-grant combinations.
+- Relative quoted `cd` resolves against cwd and preserves quoted argv;
+  background refuses the foreground rewrite; explicit shell mode preserves
+  the original command and cwd.
+- Browser mounts and host-service grants run in a child test process with a
+  cleared environment and a fresh tempfile cache. Profiles, malformed names,
+  regular files and symlinks are excluded; valid runtimes are sorted and
+  deduplicated across the default/configured cache. Existing mounts and env
+  entries survive; only boolean `true` grants host services.
+
+No production code or reference files changed. No fixture re-recording or
+native route registration. The original network/host-services decision
+cases remain covered by `shell_parity` and the new boundary tests; actual
+sandbox/egress enforcement remains unimplemented in this item and belongs
+to `a53b156f` (3e-3b), as recorded in the implementation handoff.
+
+Initial new-test run exited 101 (4 passed, 1 failed, 1 ignored): the test
+incorrectly assumed `curl ... | sh` was content-policy-blocked. Replaced
+that input with a known blocked command string (`printf hello; shutdown`),
+without executing either string. The corrected run exited 0 (5 passed,
+0 failed, 1 ignored). No production defect was established.
+
+The baseline `cargo test` through Octipus outlived codemode's 300000 ms
+deadline (`Error: Execution timed out after 300000 ms`). Recovered its
+durable `shell__run` completion via `get_agent_activity`: exit code 0,
+duration 411896 ms. The wrapper failure is not counted as a passing test;
+the underlying process exit is the baseline evidence. Final full-suite
+verification uses a persistent log under `conformance/runs/i52-qa/`.
+
+### QA verification
+
+Commands ran in `rust/` unless marked otherwise. All exits below are actual
+process exits from this stage, not the codemode wrapper status.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | Empty output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `cargo test` | 0 | 633 passed, 0 failed, 10 ignored across 57 result summaries; `conformance/runs/i52-qa/cargo-test.log` |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test -p octipus-tools --test shell_parity` | 0 | 2 passed: live Node peer and recorded fixture |
+| `cargo test -p octipus-tools --test shell_boundaries -- --nocapture` (corrected run) | 0 | 5 passed, 0 failed, 1 ignored |
+| `cargo test -p octipus-tools --test shell_boundaries policy_throughput -- --ignored --nocapture` | 0 | 1 passed; 30000 decisions in 11.359392579 s (debug, observational, no deadline assertion) |
+| `npm test` (`conformance/`) | 0 | Runner: 205 passed, 0 failed; security child separately reports 14 passed, 0 failed |
+| `npm run lint` (`conformance/`) | 0 | 53 files checked, no fixes |
+| `npm run typecheck` (`conformance/`) | 0 | No TypeScript errors |
+| `npm run coverage` (`conformance/`) | 0 | Native coverage gate passes; HTTP 212/796, WS client 4/26, WS server 6/24, MCP 88/88 |
+
+Contract coverage and native registry are unchanged. Rust line/branch
+coverage was not measured. npm emits its existing advisory about unknown
+env config `store-dir`; it does not fail any gate. The two host-dependent
+Node shell-suite failures described in the implementation handoff were not
+re-run or diagnosed here; the live peer compares policy outputs without
+spawning commands.
+
+### QA acceptance, proxy table and cleanup
+
+- Node-peer policy decisions and refusal corpus: pass, zero differences.
+- `sandbox-network.test.ts` decision cases: pass (network independent of
+  shell features, explicit host-service grants and browser-runtime mounts).
+  This is not proof of live sandbox or egress enforcement.
+- Four required Rust gates: pass on the final test source.
+
+Proxy table unchanged: shell execution stays with Node; no native shell
+`ToolGroup` or API route was added. Existing implementation deviations
+(execution/sandbox/egress scope and UTF-16 refusal-preview boundary) remain
+recorded above. No full-stack browser or route-differential run is claimed
+for this policy-only QA item.
+
+After the final suite, both `docker ps -a --filter label=octipus-rust-test=1`
+and `docker ps -a --filter label=octipus-conformance=1` returned empty lists
+with exit 0. Test containers were removed by their lifecycle guards; no
+`octipus-arena-*` operation, push, or GitHub action occurred. Only the new
+test file and this handoff are committed in QA.
