@@ -31,6 +31,9 @@ export const RULES = {
     { name: 'http-date', re: /\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT\b/g, as: '<http-date>' },
     // Prompt clock line ("Tuesday, November 24, 2026 10:10 (UTC)").
     { name: 'long-date', re: /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [A-Z][a-z]+ \d{1,2}, \d{4} \d{1,2}:\d{2}( \([A-Za-z/_+-]+\))?/g, as: '<long-date>' },
+    // Trajectory runs log to `<workspace>/trajectories/<UTC date>.jsonl` (src/core/trajectories/recorder.ts trajectoryPath);
+    // the date is the recording day, not behaviour. Masked in DB rows too, so it never feeds the canonical id order.
+    { name: 'trajectory-date', re: /(\/trajectories\/)\d{4}-\d{2}-\d{2}\.jsonl\b/g, as: '$1<date>.jsonl' },
     { name: 'iso-ts', re: /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?\b/g, as: '<ts>' },
     { name: 'epoch-ms', re: /\b1[6-9]\d{11}\b/g, as: '<epoch>' },
     // Direct tool executions are audited as agent `api-<Date.now() base36>` (src/api/routes/tools.ts).
@@ -72,6 +75,13 @@ export const RULES = {
    */
   clockOrderKeys: /^(sortOrder|sort_order)$/,
   clockOrderWindowMs: 86_400_000,
+  /**
+   * Prompt-composition sections whose text starts with the worker clock line `CURRENT DATE/TIME: <long-date>` (a Brief
+   * is the worker's user text, src/core/agent-worker.ts measureRootRequest): its length follows the weekday and month
+   * names, so that section's chars/tokens and the totals they add to (tokens, turnTokens) are masked. Every other
+   * section and prefixTokens still diff. Ceiling: a Brief length change that is not the clock is invisible in these counts.
+   */
+  clockSections: ['Brief'],
   /**
    * A string the app truncated (ends in `…` / `...`) was cut at a raw length; masking volatile parts before the
    * cut (a 2- vs 3-digit duration becomes `<num>`) shifts where the cut lands, so it is compared up to its raw
@@ -145,6 +155,22 @@ export function runReplacements(run: { work: string; repo: string; providerUrl: 
   return [[run.work, '<work>'], [run.repo, '<repo>'], [run.providerUrl, '<provider>'], [run.backendOrigin, '<backend>'], [`127.0.0.1:${run.port}`, '<backend-host>'], [run.dbUrl, '<db>']];
 }
 
+const CLOCK_PATTERNS = RULES.patterns.filter((p) => p.name === 'long-date' || p.name === 'http-date');
+
+/** Clock texts masked before a raw cut (fake provider log): their length varies with the date and would move the cut. */
+export function maskClocks(s: string): string {
+  return CLOCK_PATTERNS.reduce((out, p) => out.replace(p.re, p.as ?? '<x>'), s);
+}
+
+/** `clockSections` applied to a prompt composition `{ sections, totals }`; any other object is returned as is. */
+function maskClockSections(o: Record<string, unknown>): Record<string, unknown> {
+  const { sections, totals } = o;
+  const isClock = (sec: unknown) => Boolean(sec) && RULES.clockSections.includes(String((sec as { label?: unknown }).label));
+  if (!Array.isArray(sections) || !totals || typeof totals !== 'object' || !sections.some(isClock)) return o;
+  const num = (x: Record<string, unknown>, keys: string[]) => ({ ...x, ...Object.fromEntries(keys.filter((k) => typeof x[k] === 'number').map((k) => [k, '<num>'])) });
+  return { ...o, sections: sections.map((sec) => (isClock(sec) ? num(sec as Record<string, unknown>, ['chars', 'tokens']) : sec)), totals: num(totals as Record<string, unknown>, ['tokens', 'turnTokens']) };
+}
+
 const HAS_UUID = new RegExp(RULES.patterns[0].re.source, 'i');
 
 function label(value: string, ctx: NormalizeContext, kind: string): string {
@@ -197,8 +223,8 @@ export function normalize(value: unknown, ctx: NormalizeContext, key = ''): unkn
   }
   if (Array.isArray(value)) return value.map((v) => normalize(v, ctx));
   if (typeof value === 'object') {
-    return Object.fromEntries(Object.keys(value as object).sort().map((k) =>
-      [normString(k, ctx), normalize((value as Record<string, unknown>)[k], ctx, k)]));
+    const obj = maskClockSections(value as Record<string, unknown>);
+    return Object.fromEntries(Object.keys(obj).sort().map((k) => [normString(k, ctx), normalize(obj[k], ctx, k)]));
   }
   return value;
 }

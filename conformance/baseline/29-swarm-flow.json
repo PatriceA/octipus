@@ -758,7 +758,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 0,
@@ -767,7 +767,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 1,
@@ -776,7 +776,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 10,
@@ -785,7 +785,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 11,
@@ -794,7 +794,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 12,
@@ -803,7 +803,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 13,
@@ -812,7 +812,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 14,
@@ -821,7 +821,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 15,
@@ -830,7 +830,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 16,
@@ -839,7 +839,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 17,
@@ -848,7 +848,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 18,
@@ -857,7 +857,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 19,
@@ -866,7 +866,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 2,
@@ -875,7 +875,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 20,
@@ -884,7 +884,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 21,
@@ -893,7 +893,7 @@
   {
    "afterTool": true,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 3,
@@ -902,7 +902,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 4,
@@ -911,7 +911,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 6,
@@ -920,7 +920,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 6,
@@ -929,7 +929,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 7,
@@ -938,7 +938,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 7,
@@ -947,7 +947,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 8,
@@ -956,7 +956,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as rela",
+   "lastUser": "\n\nCURRENT DATE/TIME: <long-date>. Treat any time-relative phrasing (\"today\", \"yesterday\", \"this week\", \"latest\", \"current\") as relative to this — do not assume ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 8,
@@ -965,7 +965,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 9,
@@ -5662,7 +5662,7 @@
   },
   "agent_events": {
    "count": 246,
-   "sha": "7787dd95c64ff838",
+   "sha": "c90482c1c7fa017d",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -6081,7 +6081,7 @@
       "type": "iteration_update"
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6093,8 +6093,8 @@
       "iteration": 1,
       "type": "iteration_update"
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6133,7 +6133,7 @@
       "type": "iteration_update"
      },
      "run_id": "run_<uuid:392>",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:393>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6145,8 +6145,8 @@
       "iteration": 1,
       "type": "iteration_update"
      },
-     "run_id": "run_<uuid:393>",
-     "session_id": "<uuid:394>",
+     "run_id": "run_<uuid:394>",
+     "session_id": "<uuid:389>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6652,7 +6652,7 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:193>",
+     "run_id": "run_<uuid:195>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -6667,6 +6667,19 @@
      },
      "run_id": "run_<uuid:219>",
      "session_id": "<uuid:220>",
+     "type": "thought",
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 3,
+      "model": "fake-model"
+     },
+     "run_id": "run_<uuid:340>",
+     "session_id": "<uuid:341>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6704,8 +6717,8 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6717,33 +6730,7 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
-     "type": "thought",
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "agent_id": "<hex>",
-     "created_at": "<time>",
-     "data": {
-      "messageCount": 3,
-      "model": "fake-model"
-     },
-     "run_id": "run_<uuid:388>",
-     "session_id": "<uuid:389>",
-     "type": "thought",
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "agent_id": "<hex>",
-     "created_at": "<time>",
-     "data": {
-      "messageCount": 3,
-      "model": "fake-model"
-     },
-     "run_id": "run_<uuid:392>",
+     "run_id": "run_<uuid:390>",
      "session_id": "<uuid:391>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -6756,8 +6743,21 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:393>",
-     "session_id": "<uuid:394>",
+     "run_id": "run_<uuid:392>",
+     "session_id": "<uuid:393>",
+     "type": "thought",
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 3,
+      "model": "fake-model"
+     },
+     "run_id": "run_<uuid:394>",
+     "session_id": "<uuid:389>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6860,7 +6860,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:195>",
+     "run_id": "run_<uuid:193>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -6873,7 +6873,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:340>",
+     "run_id": "run_<uuid:346>",
      "session_id": "<uuid:341>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -6886,8 +6886,8 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:390>",
-     "session_id": "<uuid:391>",
+     "run_id": "run_<uuid:388>",
+     "session_id": "<uuid:389>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7221,7 +7221,7 @@
       "result": "Conformance fake reply."
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7232,8 +7232,8 @@
      "data": {
       "result": "Conformance fake reply."
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7269,7 +7269,7 @@
       "result": "Conformance fake reply."
      },
      "run_id": "run_<uuid:392>",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:393>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7280,8 +7280,8 @@
      "data": {
       "result": "Conformance fake reply."
      },
-     "run_id": "run_<uuid:393>",
-     "session_id": "<uuid:394>",
+     "run_id": "run_<uuid:394>",
+     "session_id": "<uuid:389>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8163,7 +8163,7 @@
       "status": "completed"
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8174,8 +8174,8 @@
      "data": {
       "status": "completed"
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8211,7 +8211,7 @@
       "status": "completed"
      },
      "run_id": "run_<uuid:392>",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:393>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8222,8 +8222,8 @@
      "data": {
       "status": "completed"
      },
-     "run_id": "run_<uuid:393>",
-     "session_id": "<uuid:394>",
+     "run_id": "run_<uuid:394>",
+     "session_id": "<uuid:389>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8523,7 +8523,7 @@
       "status": "running"
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8534,8 +8534,8 @@
      "data": {
       "status": "running"
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8571,7 +8571,7 @@
       "status": "running"
      },
      "run_id": "run_<uuid:392>",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:393>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8582,8 +8582,8 @@
      "data": {
       "status": "running"
      },
-     "run_id": "run_<uuid:393>",
-     "session_id": "<uuid:394>",
+     "run_id": "run_<uuid:394>",
+     "session_id": "<uuid:389>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -9008,7 +9008,7 @@
       "truncated": false
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -9020,8 +9020,8 @@
       "text": "Conformance fake reply.",
       "truncated": false
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -9060,7 +9060,7 @@
       "truncated": false
      },
      "run_id": "run_<uuid:392>",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:393>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -9072,8 +9072,8 @@
       "text": "Conformance fake reply.",
       "truncated": false
      },
-     "run_id": "run_<uuid:393>",
-     "session_id": "<uuid:394>",
+     "run_id": "run_<uuid:394>",
+     "session_id": "<uuid:389>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -9199,7 +9199,7 @@
   },
   "agents": {
    "count": 25,
-   "sha": "b138b00d0092646b",
+   "sha": "dba7c65588e704a1",
    "rows": [
     {
      "billable_tokens": 125,
@@ -9358,18 +9358,18 @@
         },
         {
          "category": "conversation",
-         "chars": 2336,
+         "chars": "<num>",
          "label": "Brief",
          "tier": "volatile",
-         "tokens": 584
+         "tokens": "<num>"
         }
        ],
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
         "prefixTokens": 7481,
-        "tokens": 8065,
-        "turnTokens": 584
+        "tokens": "<num>",
+        "turnTokens": "<num>"
        },
        "version": 1
       },
@@ -9533,18 +9533,18 @@
         },
         {
          "category": "conversation",
-         "chars": 2194,
+         "chars": "<num>",
          "label": "Brief",
          "tier": "volatile",
-         "tokens": 549
+         "tokens": "<num>"
         }
        ],
        "toolCount": 9,
        "totals": {
         "historyTokens": 0,
         "prefixTokens": 4143,
-        "tokens": 4692,
-        "turnTokens": 549
+        "tokens": "<num>",
+        "turnTokens": "<num>"
        },
        "version": 1
       },
@@ -9587,7 +9587,7 @@
         },
         "dispatchId": "<uuid:455>",
         "endedAt": "<time>",
-        "executionId": "<uuid:487>",
+        "executionId": "<uuid:488>",
         "requestedModel": "fake-model",
         "route": "primary",
         "selectedModel": "fake-model",
@@ -9724,18 +9724,18 @@
         },
         {
          "category": "conversation",
-         "chars": 2075,
+         "chars": "<num>",
          "label": "Brief",
          "tier": "volatile",
-         "tokens": 519
+         "tokens": "<num>"
         }
        ],
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
         "prefixTokens": 7488,
-        "tokens": 8007,
-        "turnTokens": 519
+        "tokens": "<num>",
+        "turnTokens": "<num>"
        },
        "version": 1
       },
@@ -9915,18 +9915,18 @@
         },
         {
          "category": "conversation",
-         "chars": 2035,
+         "chars": "<num>",
          "label": "Brief",
          "tier": "volatile",
-         "tokens": 509
+         "tokens": "<num>"
         }
        ],
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
         "prefixTokens": 7606,
-        "tokens": 8115,
-        "turnTokens": 509
+        "tokens": "<num>",
+        "turnTokens": "<num>"
        },
        "version": 1
       },
@@ -10106,18 +10106,18 @@
         },
         {
          "category": "conversation",
-         "chars": 2830,
+         "chars": "<num>",
          "label": "Brief",
          "tier": "volatile",
-         "tokens": 708
+         "tokens": "<num>"
         }
        ],
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
         "prefixTokens": 7532,
-        "tokens": 8240,
-        "turnTokens": 708
+        "tokens": "<num>",
+        "turnTokens": "<num>"
        },
        "version": 1
       },
@@ -10297,18 +10297,18 @@
         },
         {
          "category": "conversation",
-         "chars": 2313,
+         "chars": "<num>",
          "label": "Brief",
          "tier": "volatile",
-         "tokens": 579
+         "tokens": "<num>"
         }
        ],
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
         "prefixTokens": 7481,
-        "tokens": 8060,
-        "turnTokens": 579
+        "tokens": "<num>",
+        "turnTokens": "<num>"
        },
        "version": 1
       },
@@ -10488,18 +10488,18 @@
         },
         {
          "category": "conversation",
-         "chars": 2807,
+         "chars": "<num>",
          "label": "Brief",
          "tier": "volatile",
-         "tokens": 702
+         "tokens": "<num>"
         }
        ],
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
         "prefixTokens": 7532,
-        "tokens": 8234,
-        "turnTokens": 702
+        "tokens": "<num>",
+        "turnTokens": "<num>"
        },
        "version": 1
       },
@@ -10542,7 +10542,7 @@
         },
         "dispatchId": "<uuid:483>",
         "endedAt": "<time>",
-        "executionId": "<uuid:488>",
+        "executionId": "<uuid:487>",
         "requestedModel": "fake-model",
         "route": "primary",
         "selectedModel": "fake-model",
@@ -10679,18 +10679,18 @@
         },
         {
          "category": "conversation",
-         "chars": 2052,
+         "chars": "<num>",
          "label": "Brief",
          "tier": "volatile",
-         "tokens": 513
+         "tokens": "<num>"
         }
        ],
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
         "prefixTokens": 7488,
-        "tokens": 8001,
-        "turnTokens": 513
+        "tokens": "<num>",
+        "turnTokens": "<num>"
        },
        "version": 1
       },
@@ -11061,7 +11061,7 @@
      },
      "parent_agent_id": null,
      "role": "general",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:348>",
      "source": "chat",
      "status": "completed",
      "swarm_node_id": null,
@@ -11228,18 +11228,18 @@
         },
         {
          "category": "conversation",
-         "chars": 2845,
+         "chars": "<num>",
          "label": "Brief",
          "tier": "volatile",
-         "tokens": 712
+         "tokens": "<num>"
         }
        ],
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
         "prefixTokens": 7532,
-        "tokens": 8244,
-        "turnTokens": 712
+        "tokens": "<num>",
+        "turnTokens": "<num>"
        },
        "version": 1
       },
@@ -11426,7 +11426,7 @@
   },
   "audit_log": {
    "count": 281,
-   "sha": "cda1cdafe93433c6",
+   "sha": "7eba690d802e98ab",
    "rows": [
     {
      "action": "agent_completed",
@@ -11444,7 +11444,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11465,7 +11465,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11507,7 +11507,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11528,7 +11528,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:477>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11675,7 +11675,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:345>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11759,7 +11759,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:348>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11780,7 +11780,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:389>",
+     "session_id": "<uuid:391>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11801,7 +11801,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:394>",
+     "session_id": "<uuid:393>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11822,7 +11822,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:396>",
+     "session_id": "<uuid:389>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11843,7 +11843,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:389>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11864,7 +11864,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:396>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11990,7 +11990,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:460>",
+     "session_id": "<uuid:477>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12011,7 +12011,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:460>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12032,7 +12032,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12069,7 +12069,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12101,7 +12101,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12117,7 +12117,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12133,7 +12133,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12149,7 +12149,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12165,7 +12165,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12181,7 +12181,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:477>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12261,7 +12261,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:343>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12277,7 +12277,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:345>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12293,7 +12293,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:348>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12325,7 +12325,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:341>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12341,7 +12341,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:389>",
+     "session_id": "<uuid:391>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12357,7 +12357,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:396>",
+     "session_id": "<uuid:393>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12373,7 +12373,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:394>",
+     "session_id": "<uuid:396>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12389,7 +12389,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:389>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12405,7 +12405,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:389>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12421,7 +12421,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:460>",
+     "session_id": "<uuid:479>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12437,7 +12437,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:479>",
+     "session_id": "<uuid:460>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12517,7 +12517,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12533,7 +12533,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12709,7 +12709,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:417>",
+     "id": "<uuid:408>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "sessions",
@@ -12745,11 +12745,11 @@
      "details": {
       "duration": "<num>",
       "method": "DELETE",
-      "path": "/api/sessions/<uuid:394>",
+      "path": "/api/sessions/<uuid:393>",
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:418>",
+     "id": "<uuid:417>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "sessions",
@@ -12769,7 +12769,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:408>",
+     "id": "<uuid:418>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "sessions",
@@ -16726,7 +16726,7 @@
   },
   "cost_log": {
    "count": 40,
-   "sha": "b874b487af9fa93b",
+   "sha": "371371c87bf17b1f",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -16968,7 +16968,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17003,7 +17003,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:348>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17038,7 +17038,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17073,7 +17073,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:341>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17108,7 +17108,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:345>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17143,7 +17143,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:396>",
+     "session_id": "<uuid:393>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17178,7 +17178,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:394>",
+     "session_id": "<uuid:391>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17213,7 +17213,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:389>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17248,7 +17248,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:391>",
+     "session_id": "<uuid:389>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17283,7 +17283,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:389>",
+     "session_id": "<uuid:396>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17302,7 +17302,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 2,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17337,7 +17337,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 2,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17388,7 +17388,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17407,7 +17407,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 2,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17423,7 +17423,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17442,7 +17442,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 2,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17458,7 +17458,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17493,7 +17493,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:479>",
+     "session_id": "<uuid:477>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17512,7 +17512,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 3,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17563,7 +17563,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:460>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17598,7 +17598,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:460>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17610,41 +17610,6 @@
      "created_at": "<time>",
      "funding": "own",
      "id": "<uuid:571>",
-     "input_tokens": 100,
-     "metadata": {
-      "actualModel": "fake-model",
-      "costSource": "unknown",
-      "estimatedCacheSavings": null,
-      "estimatedCost": null,
-      "incomplete": false,
-      "iteration": 1,
-      "pricingSnapshot": {
-       "input": 0,
-       "output": 0
-      },
-      "pricingSource": "model configuration",
-      "provider": "custom-openai",
-      "reasoningTokens": 0,
-      "reportedCostSource": null,
-      "requestId": "chatcmpl-fake",
-      "unattributed": false,
-      "usageAvailable": true
-     },
-     "model_name": "custom-openai fake-model",
-     "output_tokens": 25,
-     "request_type": "chat",
-     "session_id": "<uuid:450>",
-     "total_cost": 0,
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "agent_id": "<hex>",
-     "cache_creation_tokens": 0,
-     "cached_input_tokens": 0,
-     "created_at": "<time>",
-     "funding": "own",
-     "id": "<uuid:572>",
      "input_tokens": 100,
      "metadata": {
       "actualModel": "fake-model",
@@ -17679,7 +17644,7 @@
      "cached_input_tokens": 0,
      "created_at": "<time>",
      "funding": "own",
-     "id": "<uuid:573>",
+     "id": "<uuid:572>",
      "input_tokens": 100,
      "metadata": {
       "actualModel": "fake-model",
@@ -17687,7 +17652,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 3,
+      "iteration": 2,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17704,6 +17669,41 @@
      "output_tokens": 25,
      "request_type": "chat",
      "session_id": "<uuid:477>",
+     "total_cost": 0,
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "agent_id": "<hex>",
+     "cache_creation_tokens": 0,
+     "cached_input_tokens": 0,
+     "created_at": "<time>",
+     "funding": "own",
+     "id": "<uuid:573>",
+     "input_tokens": 100,
+     "metadata": {
+      "actualModel": "fake-model",
+      "costSource": "unknown",
+      "estimatedCacheSavings": null,
+      "estimatedCost": null,
+      "incomplete": false,
+      "iteration": 2,
+      "pricingSnapshot": {
+       "input": 0,
+       "output": 0
+      },
+      "pricingSource": "model configuration",
+      "provider": "custom-openai",
+      "reasoningTokens": 0,
+      "reportedCostSource": null,
+      "requestId": "chatcmpl-fake",
+      "unattributed": false,
+      "usageAvailable": true
+     },
+     "model_name": "custom-openai fake-model",
+     "output_tokens": 25,
+     "request_type": "chat",
+     "session_id": "<uuid:450>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17738,7 +17738,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:479>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17757,7 +17757,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 3,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17808,7 +17808,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17843,7 +17843,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17862,7 +17862,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 2,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17878,7 +17878,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17913,7 +17913,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:460>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17932,7 +17932,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 3,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17948,7 +17948,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:460>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17983,7 +17983,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:460>",
+     "session_id": "<uuid:450>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -18002,7 +18002,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 3,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -18037,7 +18037,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 2,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -18072,7 +18072,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 3,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -18088,7 +18088,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:450>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -18123,7 +18123,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:460>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -18248,7 +18248,7 @@
   },
   "messages": {
    "count": 42,
-   "sha": "fe9b4a84e29af559",
+   "sha": "585e78f319efe1e6",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -18283,7 +18283,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:451>\" dispatchId=\"<uuid:451>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:587>",
+     "id": "<uuid:594>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:454>",
@@ -18296,7 +18296,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:455>\" dispatchId=\"<uuid:455>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:591>",
+     "id": "<uuid:592>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:450>",
@@ -18309,7 +18309,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:457>\" dispatchId=\"<uuid:457>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:593>",
+     "id": "<uuid:595>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:460>",
@@ -18322,7 +18322,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:461>\" dispatchId=\"<uuid:461>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:588>",
+     "id": "<uuid:589>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:454>",
@@ -18335,7 +18335,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:463>\" dispatchId=\"<uuid:463>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:592>",
+     "id": "<uuid:591>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:450>",
@@ -18348,7 +18348,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:473>\" dispatchId=\"<uuid:473>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:595>",
+     "id": "<uuid:593>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:477>",
@@ -18361,7 +18361,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:481>\" dispatchId=\"<uuid:481>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:589>",
+     "id": "<uuid:588>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:477>",
@@ -18374,7 +18374,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:483>\" dispatchId=\"<uuid:483>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:594>",
+     "id": "<uuid:587>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:477>",
@@ -18424,7 +18424,7 @@
     {
      "agent_id": "<hex>",
      "author_user_id": null,
-     "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:447>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:447>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:471>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:463>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:463>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:485>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:455>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:455>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:487>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
+     "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:447>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:447>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:471>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:463>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:463>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:485>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:455>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:455>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:488>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
      "created_at": "<time>",
      "id": "<uuid:599>",
      "metadata": {},
@@ -18437,7 +18437,7 @@
     {
      "agent_id": "<hex>",
      "author_user_id": null,
-     "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:473>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:473>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:474>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:481>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:481>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:486>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:483>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:483>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:488>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
+     "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:473>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:473>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:474>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:481>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:481>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:486>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:483>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:483>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:487>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
      "created_at": "<time>",
      "id": "<uuid:600>",
      "metadata": {},
@@ -18708,7 +18708,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:341>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -18723,7 +18723,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:348>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -18738,7 +18738,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:345>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -18753,7 +18753,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -18768,7 +18768,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:341>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -20750,7 +20750,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -20934,7 +20934,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:341>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -21118,7 +21118,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:348>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -21693,7 +21693,7 @@
   },
   "sessions": {
    "count": 13,
-   "sha": "17a354fa62f7fb00",
+   "sha": "fe8bc9aaee160190",
    "rows": [
     {
      "channel_id": "<id:210>",
@@ -21906,7 +21906,7 @@
      "native_conversation": {
       "acknowledged": {
        "createdAt": "<time>",
-       "id": "<uuid:376>"
+       "id": "<uuid:373>"
       },
       "generation": "",
       "lane": "everyday",
@@ -21914,7 +21914,7 @@
        {
         "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nhi",
         "role": "user",
-        "sourceMessageId": "<uuid:379>",
+        "sourceMessageId": "<uuid:380>",
         "timestamp": "<time>"
        },
        {
@@ -21983,7 +21983,7 @@
      "native_conversation": {
       "acknowledged": {
        "createdAt": "<time>",
-       "id": "<uuid:373>"
+       "id": "<uuid:376>"
       },
       "generation": "",
       "lane": "everyday",
@@ -21991,7 +21991,7 @@
        {
         "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nhi",
         "role": "user",
-        "sourceMessageId": "<uuid:380>",
+        "sourceMessageId": "<uuid:379>",
         "timestamp": "<time>"
        },
        {
@@ -22049,7 +22049,7 @@
      "native_conversation": {
       "acknowledged": {
        "createdAt": "<time>",
-       "id": "<uuid:377>"
+       "id": "<uuid:375>"
       },
       "generation": "",
       "lane": "everyday",
@@ -22108,14 +22108,14 @@
      "created_at": "<time>",
      "flow_label": null,
      "group_channel_id": null,
-     "id": "<uuid:347>",
+     "id": "<uuid:348>",
      "kind": "chat",
      "message_count": 3,
      "metadata": {},
      "native_conversation": {
       "acknowledged": {
        "createdAt": "<time>",
-       "id": "<uuid:375>"
+       "id": "<uuid:374>"
       },
       "generation": "",
       "lane": "everyday",
@@ -22254,7 +22254,7 @@
         ]
        },
        {
-        "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:447>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:447>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:471>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:463>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:463>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:485>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:455>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:455>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:487>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
+        "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:447>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:447>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:471>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:463>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:463>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:485>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:455>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:455>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:488>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
         "role": "tool",
         "timestamp": "<time>",
         "toolCallId": "<id:472>"
@@ -22456,7 +22456,7 @@
         ]
        },
        {
-        "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:473>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:473>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:474>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:481>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:481>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:486>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:483>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:483>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:488>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
+        "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:473>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:473>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:474>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:481>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:481>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:486>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:483>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:483>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:487>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
         "role": "tool",
         "timestamp": "<time>",
         "toolCallId": "<id:475>"
@@ -22921,7 +22921,7 @@
   },
   "swarm_nodes": {
    "count": 28,
-   "sha": "5658aed0fa78f09b",
+   "sha": "e190a588769ed042",
    "rows": [
     {
      "brief_hash": "<redacted>",
@@ -23814,11 +23814,41 @@
      "planned": false,
      "result": null,
      "role": "general",
-     "root_session_id": "<uuid:347>",
+     "root_session_id": "<uuid:348>",
      "spawn_mode": "await",
      "status": "completed",
      "subtopic": null,
      "task_brief_preview": "hi",
+     "token_cap": "<redacted>",
+     "tokens_used": "<redacted>",
+     "topic_path": "root",
+     "user_id": null,
+     "wall_clock_cap_ms": "<num>",
+     "workspace_id": null
+    },
+    {
+     "brief_hash": "<redacted>",
+     "cache_hits": 0,
+     "collected_at": null,
+     "completed_at": "<time>",
+     "created_at": "<time>",
+     "depth": 0,
+     "error": null,
+     "expert_id": null,
+     "fan_out_cap": 6,
+     "fan_out_used": 0,
+     "id": "<hex>",
+     "kind": "root",
+     "model": "fake-model",
+     "parent_node_id": null,
+     "planned": false,
+     "result": null,
+     "role": "general",
+     "root_session_id": "<uuid:389>",
+     "spawn_mode": "await",
+     "status": "completed",
+     "subtopic": null,
+     "task_brief_preview": "​",
      "token_cap": "<redacted>",
      "tokens_used": "<redacted>",
      "topic_path": "root",
@@ -23904,37 +23934,7 @@
      "planned": false,
      "result": null,
      "role": "general",
-     "root_session_id": "<uuid:391>",
-     "spawn_mode": "await",
-     "status": "completed",
-     "subtopic": null,
-     "task_brief_preview": "​",
-     "token_cap": "<redacted>",
-     "tokens_used": "<redacted>",
-     "topic_path": "root",
-     "user_id": null,
-     "wall_clock_cap_ms": "<num>",
-     "workspace_id": null
-    },
-    {
-     "brief_hash": "<redacted>",
-     "cache_hits": 0,
-     "collected_at": null,
-     "completed_at": "<time>",
-     "created_at": "<time>",
-     "depth": 0,
-     "error": null,
-     "expert_id": null,
-     "fan_out_cap": 6,
-     "fan_out_used": 0,
-     "id": "<hex>",
-     "kind": "root",
-     "model": "fake-model",
-     "parent_node_id": null,
-     "planned": false,
-     "result": null,
-     "role": "general",
-     "root_session_id": "<uuid:394>",
+     "root_session_id": "<uuid:393>",
      "spawn_mode": "await",
      "status": "completed",
      "subtopic": null,
@@ -24162,14 +24162,14 @@
   },
   "trajectory_runs": {
    "count": 19,
-   "sha": "07f647cd9c9be272",
+   "sha": "db700490b0c231f3",
    "rows": [
     {
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:211>",
      "jsonl_line": 2,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -24182,7 +24182,7 @@
      "ended_at": "<time>",
      "id": "<uuid:212>",
      "jsonl_line": 1,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -24195,7 +24195,7 @@
      "ended_at": "<time>",
      "id": "<uuid:228>",
      "jsonl_line": 3,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:220>",
      "started_at": "<time>",
@@ -24208,7 +24208,7 @@
      "ended_at": "<time>",
      "id": "<uuid:339>",
      "jsonl_line": 4,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -24220,10 +24220,10 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:383>",
-     "jsonl_line": 8,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_line": 7,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:347>",
+     "root_session_id": "<uuid:341>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -24234,7 +24234,7 @@
      "ended_at": "<time>",
      "id": "<uuid:384>",
      "jsonl_line": 6,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:341>",
      "started_at": "<time>",
@@ -24246,21 +24246,8 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:385>",
-     "jsonl_line": 7,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
-     "outcome": "success",
-     "root_session_id": "<uuid:341>",
-     "started_at": "<time>",
-     "total_tokens": 0,
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "created_at": "<time>",
-     "ended_at": "<time>",
-     "id": "<uuid:386>",
-     "jsonl_line": 5,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_line": 8,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:345>",
      "started_at": "<time>",
@@ -24271,9 +24258,9 @@
     {
      "created_at": "<time>",
      "ended_at": "<time>",
-     "id": "<uuid:387>",
-     "jsonl_line": 9,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "id": "<uuid:386>",
+     "jsonl_line": 5,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:343>",
      "started_at": "<time>",
@@ -24284,11 +24271,11 @@
     {
      "created_at": "<time>",
      "ended_at": "<time>",
-     "id": "<uuid:442>",
-     "jsonl_line": 13,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "id": "<uuid:387>",
+     "jsonl_line": 9,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:391>",
+     "root_session_id": "<uuid:348>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -24297,9 +24284,9 @@
     {
      "created_at": "<time>",
      "ended_at": "<time>",
-     "id": "<uuid:443>",
-     "jsonl_line": 10,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "id": "<uuid:442>",
+     "jsonl_line": 13,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:389>",
      "started_at": "<time>",
@@ -24310,9 +24297,9 @@
     {
      "created_at": "<time>",
      "ended_at": "<time>",
-     "id": "<uuid:444>",
-     "jsonl_line": 11,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "id": "<uuid:443>",
+     "jsonl_line": 12,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:396>",
      "started_at": "<time>",
@@ -24323,11 +24310,24 @@
     {
      "created_at": "<time>",
      "ended_at": "<time>",
-     "id": "<uuid:445>",
-     "jsonl_line": 12,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "id": "<uuid:444>",
+     "jsonl_line": 14,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:394>",
+     "root_session_id": "<uuid:389>",
+     "started_at": "<time>",
+     "total_tokens": 0,
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "created_at": "<time>",
+     "ended_at": "<time>",
+     "id": "<uuid:445>",
+     "jsonl_line": 11,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
+     "outcome": "success",
+     "root_session_id": "<uuid:393>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -24337,8 +24337,8 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:446>",
-     "jsonl_line": 14,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_line": 10,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:391>",
      "started_at": "<time>",
@@ -24350,21 +24350,8 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:611>",
-     "jsonl_line": 17,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
-     "outcome": "success",
-     "root_session_id": "<uuid:454>",
-     "started_at": "<time>",
-     "total_tokens": 0,
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "created_at": "<time>",
-     "ended_at": "<time>",
-     "id": "<uuid:612>",
      "jsonl_line": 19,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:479>",
      "started_at": "<time>",
@@ -24375,9 +24362,22 @@
     {
      "created_at": "<time>",
      "ended_at": "<time>",
+     "id": "<uuid:612>",
+     "jsonl_line": 16,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
+     "outcome": "success",
+     "root_session_id": "<uuid:450>",
+     "started_at": "<time>",
+     "total_tokens": 0,
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "created_at": "<time>",
+     "ended_at": "<time>",
      "id": "<uuid:613>",
      "jsonl_line": 15,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:460>",
      "started_at": "<time>",
@@ -24389,10 +24389,10 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:614>",
-     "jsonl_line": 16,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_line": 18,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:450>",
+     "root_session_id": "<uuid:477>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -24402,10 +24402,10 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:615>",
-     "jsonl_line": 18,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_line": 17,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:477>",
+     "root_session_id": "<uuid:454>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -24480,7 +24480,7 @@
   },
   "verification_evidence": {
    "count": 9,
-   "sha": "19439742730f6992",
+   "sha": "216354063aff45f0",
    "rows": [
     {
      "confidence": null,
@@ -24490,6 +24490,21 @@
       "scorers": 1
      },
      "id": "<uuid:616>",
+     "kind": "side_effect",
+     "node_id": "<hex>",
+     "passed": true,
+     "pipeline_id": null,
+     "session_id": "<uuid:454>",
+     "stage": "security"
+    },
+    {
+     "confidence": null,
+     "created_at": "<time>",
+     "detail": {
+      "failures": [],
+      "scorers": 1
+     },
+     "id": "<uuid:617>",
      "kind": "side_effect",
      "node_id": "<hex>",
      "passed": true,
@@ -24504,28 +24519,13 @@
       "failures": [],
       "scorers": 1
      },
-     "id": "<uuid:617>",
-     "kind": "side_effect",
-     "node_id": "<hex>",
-     "passed": true,
-     "pipeline_id": null,
-     "session_id": "<uuid:477>",
-     "stage": "security"
-    },
-    {
-     "confidence": null,
-     "created_at": "<time>",
-     "detail": {
-      "failures": [],
-      "scorers": 1
-     },
      "id": "<uuid:618>",
      "kind": "side_effect",
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:477>",
-     "stage": "devops"
+     "session_id": "<uuid:460>",
+     "stage": "research"
     },
     {
      "confidence": null,
@@ -24539,8 +24539,8 @@
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:450>",
-     "stage": "devops"
+     "session_id": "<uuid:454>",
+     "stage": "data"
     },
     {
      "confidence": null,
@@ -24569,8 +24569,8 @@
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:454>",
-     "stage": "data"
+     "session_id": "<uuid:450>",
+     "stage": "devops"
     },
     {
      "confidence": null,
@@ -24584,7 +24584,7 @@
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "stage": "security"
     },
     {
@@ -24599,8 +24599,8 @@
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:460>",
-     "stage": "research"
+     "session_id": "<uuid:450>",
+     "stage": "security"
     },
     {
      "confidence": null,
@@ -24614,8 +24614,8 @@
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:450>",
-     "stage": "security"
+     "session_id": "<uuid:477>",
+     "stage": "devops"
     }
    ]
   },

@@ -3624,3 +3624,58 @@ prerequisites of item #34's acceptance. Item #34 stays unaccepted until two
 fresh Node and two fresh Rust comparisons exit 0 after those items land. No
 baseline, normalizer, registry or Rust change in this step; no push or GitHub
 action.
+
+## Items 9469b78f + 5bcdf1de — date-stable recordings; item #34 accepted (2026-11-26)
+
+A baseline recorded on one UTC day now reproduces on another. Four date-bound
+values were found; each is fixed at its source in `conformance/`:
+
+- `trajectory_runs.jsonl_path` (`<work>/workspace/trajectories/<UTC date>.jsonl`):
+  new pattern `trajectory-date` masks the date in the file name. Because it is
+  masked inside DB rows before `normalizeTables` computes colours, the uuid
+  label order no longer depends on the date (the cascade into sessions,
+  audit_log, messages, agents, cost_log, … labels and table digests).
+- Fake provider log: `lastUser` was cut at 160 raw characters before the prompt
+  clock line was masked, so the weekday/month name length moved the cut. The
+  clock patterns (`long-date`, `http-date`) are now applied before the cut
+  (`maskClocks`).
+- `agents.metadata.promptComposition`: the worker `Brief` section's size
+  includes the clock line. New rule `clockSections` masks chars/tokens of
+  `Brief` sections and the totals they add to (`tokens`, `turnTokens`); other
+  sections and `prefixTokens` still diff.
+- Task countdown (5bcdf1de): fixture due dates are now relative to the run's
+  UTC day (`dueIn(6|7|10, hour)`, the same offsets the 2026-11-25 baseline had),
+  and the tasks scenario waits past UTC midnight when it would start within
+  five minutes of it (`midnightWait`).
+
+Tests: `conformance/test/date-stability.test.ts` (countdown and bucket on five
+simulated UTC clocks including both sides of midnight and month/year ends;
+a changed due date and a one-day backend clock move still diff; midnight
+guard; trajectory-date positive/negative and date-independent DB labels;
+clock cut and Brief masking positive/negative) plus a `trajectory-date` case in
+`test/harness.test.ts`.
+
+Baseline re-recorded (2026-11-26) because the normalised form changed: the
+diff is only `jsonl_path` → `<date>`, uuid label renumbering (every changed
+line has a symmetric counterpart), the longer provider `lastUser` cut and the
+masked `Brief` counts. `index.json` and `coverage.json` unchanged.
+
+Faked-clock proof (README "Recording on another date"): harness and Node
+backend under `scripts/shift-clock.mjs`, Postgres from `scripts/faketime-pg`
+(libfaketime), all shifted −2 h so the run happened on 2026-11-25 (trajectory
+file `2026-11-25.jsonl`) against the baseline recorded on 2026-11-26:
+`npm run record -- runs/node-shifted` exit 0, `npm run compare -- runs/node-shifted`
+exit 0, "No differences from the baseline". A first attempt with only the JS
+clock shifted showed Postgres/JS skew artifacts (notes order by `updated_at`,
+swarm timeline assertion) and is why the DB is shifted too.
+
+Item #34 acceptance, fresh runs on the real clock: `npm run compare` exit 0
+twice and `CONFORMANCE_TARGET=rust npm run compare` exit 0 twice, each "No
+differences from the baseline" over 36 recordings. Coverage: notes 22/22,
+tasks 21/21, MCP 88/88, HTTP 178/796; `npm run coverage` exit 0. Conformance
+`npm test` 193/193 and 14/14, lint and typecheck exit 0. Rust: `cargo fmt
+--check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo
+test` (426 passed) and `cargo deny check` exit 0. No Rust, registry or proxy
+change: the item #34 proxy table and deviations stand as recorded above.
+Conformance containers: none left (`label=octipus-conformance=1` empty). No
+push or GitHub action.

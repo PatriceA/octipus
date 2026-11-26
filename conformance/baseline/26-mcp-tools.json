@@ -20939,7 +20939,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 0,
@@ -21422,7 +21422,7 @@
   },
   "agent_events": {
    "count": 36,
-   "sha": "5122147aef6ff312",
+   "sha": "17d65dbc4435ba89",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -21535,7 +21535,7 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:193>",
+     "run_id": "run_<uuid:195>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -21561,7 +21561,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:195>",
+     "run_id": "run_<uuid:193>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -27414,14 +27414,14 @@
   },
   "trajectory_runs": {
    "count": 4,
-   "sha": "b06848b443811c27",
+   "sha": "74e44d427647bb6c",
    "rows": [
     {
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:211>",
      "jsonl_line": 2,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -27434,7 +27434,7 @@
      "ended_at": "<time>",
      "id": "<uuid:212>",
      "jsonl_line": 1,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -27447,7 +27447,7 @@
      "ended_at": "<time>",
      "id": "<uuid:228>",
      "jsonl_line": 3,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:220>",
      "started_at": "<time>",
@@ -27460,7 +27460,7 @@
      "ended_at": "<time>",
      "id": "<uuid:339>",
      "jsonl_line": 4,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",

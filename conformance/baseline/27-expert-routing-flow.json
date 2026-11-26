@@ -313,7 +313,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 0,
@@ -322,7 +322,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 0,
@@ -331,7 +331,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 0,
@@ -340,7 +340,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 0,
@@ -349,7 +349,7 @@
   {
    "afterTool": false,
    "api": "openai",
-   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Wo",
+   "lastUser": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results ",
    "model": "fake-model",
    "path": "/v1/chat/completions",
    "rule": 0,
@@ -2174,7 +2174,7 @@
   },
   "agent_events": {
    "count": 66,
-   "sha": "2985f02c35eb702a",
+   "sha": "b33450ff58619e77",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -2275,7 +2275,7 @@
       "type": "iteration_update"
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2287,8 +2287,8 @@
       "iteration": 1,
       "type": "iteration_update"
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2352,7 +2352,7 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:193>",
+     "run_id": "run_<uuid:195>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -2367,6 +2367,19 @@
      },
      "run_id": "run_<uuid:219>",
      "session_id": "<uuid:220>",
+     "type": "thought",
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "agent_id": "<hex>",
+     "created_at": "<time>",
+     "data": {
+      "messageCount": 3,
+      "model": "fake-model"
+     },
+     "run_id": "run_<uuid:340>",
+     "session_id": "<uuid:341>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2404,21 +2417,8 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
-     "type": "thought",
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "agent_id": "<hex>",
-     "created_at": "<time>",
-     "data": {
-      "messageCount": 3,
-      "model": "fake-model"
-     },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2430,7 +2430,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:195>",
+     "run_id": "run_<uuid:193>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -2443,7 +2443,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:340>",
+     "run_id": "run_<uuid:346>",
      "session_id": "<uuid:341>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -2553,7 +2553,7 @@
       "result": "Conformance fake reply."
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2564,8 +2564,8 @@
      "data": {
       "result": "Conformance fake reply."
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2685,7 +2685,7 @@
       "status": "completed"
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2696,8 +2696,8 @@
      "data": {
       "status": "completed"
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2817,7 +2817,7 @@
       "status": "running"
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2828,8 +2828,8 @@
      "data": {
       "status": "running"
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2957,7 +2957,7 @@
       "truncated": false
      },
      "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2969,8 +2969,8 @@
       "text": "Conformance fake reply.",
       "truncated": false
      },
-     "run_id": "run_<uuid:348>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:347>",
+     "session_id": "<uuid:348>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -3005,7 +3005,7 @@
   },
   "agents": {
    "count": 11,
-   "sha": "674aa8f64e97d347",
+   "sha": "bae4e50d464cbc5a",
    "rows": [
     {
      "billable_tokens": 125,
@@ -3325,7 +3325,7 @@
      },
      "parent_agent_id": null,
      "role": "general",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:348>",
      "source": "chat",
      "status": "completed",
      "swarm_node_id": null,
@@ -3379,7 +3379,7 @@
   },
   "audit_log": {
    "count": 172,
-   "sha": "77ca10e9a8904502",
+   "sha": "b03d4cf17ebc93ed",
    "rows": [
     {
      "action": "agent_completed",
@@ -3523,7 +3523,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:345>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -3607,7 +3607,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:348>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -3687,7 +3687,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:343>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -3703,7 +3703,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:345>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -3719,7 +3719,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:348>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -3751,7 +3751,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:341>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -6787,7 +6787,7 @@
   },
   "cost_log": {
    "count": 11,
-   "sha": "11f76245586ab936",
+   "sha": "4de749341d389cfe",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -7029,7 +7029,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7064,7 +7064,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:348>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7099,7 +7099,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:341>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7134,7 +7134,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:341>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7169,7 +7169,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:345>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7294,7 +7294,7 @@
   },
   "messages": {
    "count": 18,
-   "sha": "867184c615222e70",
+   "sha": "35a55c5fa5b876c3",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -7351,7 +7351,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:341>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -7366,7 +7366,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:348>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -7381,7 +7381,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:345>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -7396,7 +7396,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -7411,7 +7411,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:341>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -8591,7 +8591,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -8775,7 +8775,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:341>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -8959,7 +8959,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:347>",
+     "session_id": "<uuid:348>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -9316,7 +9316,7 @@
   },
   "sessions": {
    "count": 8,
-   "sha": "361c480e9ed75e29",
+   "sha": "af2a558e1616b0d8",
    "rows": [
     {
      "channel_id": "<id:210>",
@@ -9538,7 +9538,7 @@
      "native_conversation": {
       "acknowledged": {
        "createdAt": "<time>",
-       "id": "<uuid:376>"
+       "id": "<uuid:373>"
       },
       "generation": "",
       "lane": "everyday",
@@ -9546,7 +9546,7 @@
        {
         "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nhi",
         "role": "user",
-        "sourceMessageId": "<uuid:379>",
+        "sourceMessageId": "<uuid:380>",
         "timestamp": "<time>"
        },
        {
@@ -9617,7 +9617,7 @@
      "native_conversation": {
       "acknowledged": {
        "createdAt": "<time>",
-       "id": "<uuid:373>"
+       "id": "<uuid:376>"
       },
       "generation": "",
       "lane": "everyday",
@@ -9625,7 +9625,7 @@
        {
         "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nhi",
         "role": "user",
-        "sourceMessageId": "<uuid:380>",
+        "sourceMessageId": "<uuid:379>",
         "timestamp": "<time>"
        },
        {
@@ -9685,7 +9685,7 @@
      "native_conversation": {
       "acknowledged": {
        "createdAt": "<time>",
-       "id": "<uuid:377>"
+       "id": "<uuid:375>"
       },
       "generation": "",
       "lane": "everyday",
@@ -9746,14 +9746,14 @@
      "created_at": "<time>",
      "flow_label": null,
      "group_channel_id": null,
-     "id": "<uuid:347>",
+     "id": "<uuid:348>",
      "kind": "chat",
      "message_count": 3,
      "metadata": {},
      "native_conversation": {
       "acknowledged": {
        "createdAt": "<time>",
-       "id": "<uuid:375>"
+       "id": "<uuid:374>"
       },
       "generation": "",
       "lane": "everyday",
@@ -9857,7 +9857,7 @@
   },
   "swarm_nodes": {
    "count": 9,
-   "sha": "d2aaa50a2c519a88",
+   "sha": "4ca6fedeb5e3cf3f",
    "rows": [
     {
      "brief_hash": "<redacted>",
@@ -10117,7 +10117,7 @@
      "planned": false,
      "result": null,
      "role": "general",
-     "root_session_id": "<uuid:347>",
+     "root_session_id": "<uuid:348>",
      "spawn_mode": "await",
      "status": "completed",
      "subtopic": null,
@@ -10165,14 +10165,14 @@
   },
   "trajectory_runs": {
    "count": 9,
-   "sha": "d02109c93bcec053",
+   "sha": "5dad875f7b7f6582",
    "rows": [
     {
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:211>",
      "jsonl_line": 2,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -10185,7 +10185,7 @@
      "ended_at": "<time>",
      "id": "<uuid:212>",
      "jsonl_line": 1,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -10198,7 +10198,7 @@
      "ended_at": "<time>",
      "id": "<uuid:228>",
      "jsonl_line": 3,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:220>",
      "started_at": "<time>",
@@ -10211,7 +10211,7 @@
      "ended_at": "<time>",
      "id": "<uuid:339>",
      "jsonl_line": 4,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:194>",
      "started_at": "<time>",
@@ -10223,10 +10223,10 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:383>",
-     "jsonl_line": 8,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_line": 7,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:347>",
+     "root_session_id": "<uuid:341>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -10237,7 +10237,7 @@
      "ended_at": "<time>",
      "id": "<uuid:384>",
      "jsonl_line": 6,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:341>",
      "started_at": "<time>",
@@ -10249,21 +10249,8 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:385>",
-     "jsonl_line": 7,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
-     "outcome": "success",
-     "root_session_id": "<uuid:341>",
-     "started_at": "<time>",
-     "total_tokens": 0,
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "created_at": "<time>",
-     "ended_at": "<time>",
-     "id": "<uuid:386>",
-     "jsonl_line": 5,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "jsonl_line": 8,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:345>",
      "started_at": "<time>",
@@ -10274,11 +10261,24 @@
     {
      "created_at": "<time>",
      "ended_at": "<time>",
-     "id": "<uuid:387>",
-     "jsonl_line": 9,
-     "jsonl_path": "<work>/workspace/trajectories/2026-11-25.jsonl",
+     "id": "<uuid:386>",
+     "jsonl_line": 5,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:343>",
+     "started_at": "<time>",
+     "total_tokens": 0,
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "created_at": "<time>",
+     "ended_at": "<time>",
+     "id": "<uuid:387>",
+     "jsonl_line": 9,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
+     "outcome": "success",
+     "root_session_id": "<uuid:348>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",

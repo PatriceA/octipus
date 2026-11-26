@@ -41,6 +41,27 @@ const WORK_SPACE_TASK = '4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d';
 const MESSAGE_HOOK = '4e4e4e4e-4e4e-4e4e-8e4e-4e4e4e4e4e4e';
 const BOB_HOOK = '4f4f4f4f-4f4f-4f4f-8f4f-4f4f4f4f4f4f';
 
+const DAY_MS = 86_400_000;
+
+/**
+ * A fixture due date `days` UTC days after the run's day, at `hour` UTC. Ranking reports whole calendar days
+ * (`due in 6 days`, src/core/tasks/rank.ts) against the backend clock, so a fixed date would change the recording
+ * every day; dueAt itself is masked, the countdown is not.
+ */
+export function dueIn(days: number, hour: number, nowMs = Date.now()): string {
+  return new Date(Math.floor(nowMs / DAY_MS) * DAY_MS + days * DAY_MS + hour * 3_600_000).toISOString();
+}
+
+/**
+ * How long to wait so the scenario does not straddle UTC midnight (the conformance backends run with TZ=UTC and
+ * the scenario reports tz=UTC): within `marginMs` of midnight it waits until just past it, else 0.
+ * Ceiling: a scenario running longer than `marginMs` can still cross midnight.
+ */
+export function midnightWait(nowMs = Date.now(), marginMs = 5 * 60_000): number {
+  const left = DAY_MS - (nowMs % DAY_MS);
+  return left < marginMs ? left + 1000 : 0;
+}
+
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(message);
 }
@@ -84,6 +105,10 @@ export async function testTasksNative(runner: TestRunner, _client: APIClient): P
     step(`bob: ${name}`, method, path, body, ok, undefined, BOB_TOKEN);
   const ok200 = (s: number) => s === 200;
 
+  const wait = midnightWait();
+  if (wait) await new Promise((r) => setTimeout(r, wait));
+  const now = Date.now();
+
   // ── seed: user-level, other-workspace, bob's, space and assigned tasks; notes to link; hooks ──
   await runner.test('seed tasks outside the API', async () => {
     const admin = "(SELECT id FROM users WHERE username = 'conformance_user')";
@@ -91,7 +116,7 @@ export async function testTasksNative(runner: TestRunner, _client: APIClient): P
       INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind)
         SELECT '${OTHER_WS}', id, 'tasks-side', 'Tasks side', 'tasks-side', false, 'personal' FROM users WHERE username = 'conformance_user';
       INSERT INTO tasks (id, user_id, workspace_id, title, category, priority, due_at, created_at, updated_at)
-        VALUES ('${USER_LEVEL}', ${admin}, NULL, 'User-level task', 'Errands', 2, '2026-12-01T10:00:00Z', '2026-11-01T08:00:00Z', '2026-11-01T08:00:00Z');
+        VALUES ('${USER_LEVEL}', ${admin}, NULL, 'User-level task', 'Errands', 2, '${dueIn(6, 10, now)}', '2026-11-01T08:00:00Z', '2026-11-01T08:00:00Z');
       INSERT INTO tasks (id, user_id, workspace_id, title, category, created_at, updated_at)
         VALUES ('${OTHER_WS_TASK}', ${admin}, '${OTHER_WS}', 'Side task', 'Side', '2026-11-01T08:01:00Z', '2026-11-01T08:01:00Z');
       INSERT INTO tasks (id, user_id, workspace_id, title, category, created_at, updated_at)
@@ -101,7 +126,7 @@ export async function testTasksNative(runner: TestRunner, _client: APIClient): P
       INSERT INTO tasks (id, user_id, workspace_id, title, assignee_kind, assignee_ref, priority, created_at, updated_at)
         SELECT '${WORK_TASK}', id, NULL, 'Assigned to me', 'user', id::text, 1, '2026-11-01T08:04:00Z', '2026-11-01T08:04:00Z' FROM users WHERE username = 'conformance_user';
       INSERT INTO tasks (id, user_id, workspace_id, title, assignee_kind, assignee_ref, due_at, created_at, updated_at)
-        SELECT '${WORK_SPACE_TASK}', '${BOB}', '${SPACE}', 'Team work for me', 'user', id::text, '2026-12-02T10:00:00Z', '2026-11-01T08:05:00Z', '2026-11-01T08:05:00Z' FROM users WHERE username = 'conformance_user';
+        SELECT '${WORK_SPACE_TASK}', '${BOB}', '${SPACE}', 'Team work for me', 'user', id::text, '${dueIn(7, 10, now)}', '2026-11-01T08:05:00Z', '2026-11-01T08:05:00Z' FROM users WHERE username = 'conformance_user';
       INSERT INTO task_comments (task_id, user_id, author_kind, author_ref, body, created_at)
         VALUES ('${BOB_TASK}', '${BOB}', 'user', '${BOB}', 'Bob comments on his task', '2026-11-01T09:00:00Z');
       INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256)
@@ -141,7 +166,7 @@ export async function testTasksNative(runner: TestRunner, _client: APIClient): P
   ] as const) {
     await step(`POST /tasks: ${name}`, 'POST', '/tasks', body, (s) => s === 400 || s === 422);
   }
-  const alpha = await take('POST /tasks: alpha', 'POST', '/tasks', { title: 'Alpha to-do', notes: 'Some notes', priority: 3, category: 'Work', estimate: 'M', dueAt: '2026-12-05T12:00:00Z' }, 200);
+  const alpha = await take('POST /tasks: alpha', 'POST', '/tasks', { title: 'Alpha to-do', notes: 'Some notes', priority: 3, category: 'Work', estimate: 'M', dueAt: dueIn(10, 12, now) }, 200);
   const alphaId = String(alpha.id ?? '');
   const beta = await take('POST /tasks: beta in a list, starred', 'POST', '/tasks', { title: 'Beta to-do', category: 'shopping', important: true, sortOrder: 5 }, 200);
   const betaId = String(beta.id ?? '');

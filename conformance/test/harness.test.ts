@@ -157,6 +157,7 @@ describe('normalize: every rule, positive and negative', () => {
     'http-date': { masks: ['Date: Tue, 24 Nov 2026 10:04:51 GMT', 'Date: <http-date>'], keeps: 'Tue, 24 Nov' },
     'long-date': { masks: ['Now: Tuesday, November 24, 2026 10:10 (UTC)', 'Now: <long-date>'], keeps: 'Tuesday, November' },
     'iso-ts': { masks: ['at 2026-11-24T10:00:00.123Z.', 'at <ts>.'], keeps: 'version 2026-11' },
+    'trajectory-date': { masks: ['<work>/workspace/trajectories/2026-11-25.jsonl', '<work>/workspace/trajectories/<date>.jsonl'], keeps: 'daily/2026-11-25.jsonl' },
     'epoch-ms': { masks: ['t=1790000000000', 't=<epoch>'], keeps: 't=179000000000' },
     'api-agent': { masks: ['agent api-mi3k2x9a', 'agent api-<time36>'], keeps: 'agent api-short' },
     'mcp-channel': { masks: ['channel mcp-mwvnflca', 'channel mcp-<time36>'], keeps: 'channel mcp-short' },

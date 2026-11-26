@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fakeEmbedder } from '../../src/test-helpers/fake-embedding.ts';
+import { maskClocks } from './normalize.ts';
 
 export type Api = 'openai' | 'anthropic' | 'ollama' | 'ollama-generate';
 
@@ -301,7 +302,8 @@ export async function startFakeProvider(initial: ProviderScript = { rules: [] },
   const chat = async (api: Api, path: string, body: Json, res: ServerResponse) => {
     const view = chatView(api, body);
     const index = script.rules.findIndex((r, i) => (r.times === undefined || uses[i] < r.times) && ruleMatches(r, view));
-    state.log.push({ api, path, model: view.model, rule: index < 0 ? null : index, lastUser: view.lastUser.slice(0, 160), afterTool: view.afterTool, tools: view.tools.length });
+    // The clock line is masked before the cut: its length follows the date and would move the cut.
+    state.log.push({ api, path, model: view.model, rule: index < 0 ? null : index, lastUser: maskClocks(view.lastUser).slice(0, 160), afterTool: view.afterTool, tools: view.tools.length });
     if (index < 0) {
       state.unmatched.push({ path, view });
       process.stderr.write(`[fake-provider] UNMATCHED ${api} ${path} model=${view.model} lastUser=${JSON.stringify(view.lastUser.slice(0, 120))}\n`);

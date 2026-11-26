@@ -182,6 +182,36 @@ The `session.stats` gateway event is dropped everywhere: it is published after
 the turn without ordering against the client's next step, and its numbers are
 compared through the cost log in the DB snapshot.
 
+### Recording on another date
+
+A baseline must reproduce on any later UTC day. Date-bound values are handled
+at their source: the trajectory file name (`trajectory-date`), the prompt clock
+line inside the fake provider's 160-character `lastUser` cut (`maskClocks`
+runs before the cut), and the worker `Brief` prompt section whose size includes
+that clock line (`clockSections`). Task fixtures take due dates relative to the
+run's UTC day (`dueIn` in `src/tasks-scenario.ts`) and wait past midnight when
+a run would start within five minutes of it (`midnightWait`).
+
+To prove a change keeps this property without waiting a day, record with the
+whole stack on a shifted clock and compare. The harness and the Node backend
+load `scripts/shift-clock.mjs`; Postgres runs from the image in
+`scripts/faketime-pg/` (libfaketime). Shift both by the same amount, far
+enough to land on another UTC date:
+
+```bash
+docker build -t octipus-conformance-pg-faketime:local --build-arg SHIFT_SECONDS=-7200 scripts/faketime-pg
+R="$(cd .. && pwd)"; SHIFT=-7200000
+CONFORMANCE_PG_IMAGE=octipus-conformance-pg-faketime:local CONFORMANCE_CLOCK_SHIFT_MS=$SHIFT \
+NODE_OPTIONS="--import=$(node -p 'require("url").pathToFileURL("scripts/shift-clock.mjs").href')" \
+CONFORMANCE_START_CMD="CONFORMANCE_CLOCK_SHIFT_MS=$SHIFT \"$R/node_modules/.bin/tsx\" --import \"$R/scripts/md-loader.mjs\" --import \"$PWD/scripts/shift-clock.mjs\" \"$R/src/index.ts\"" \
+npm run record -- runs/node-shifted
+npm run compare -- runs/node-shifted
+```
+
+A shift of the JS clock alone is not enough: Postgres `now()` would then
+disagree with the backend (row order by `updated_at`, the swarm timeline).
+The Rust front cannot be shifted this way; it is checked on the real date.
+
 ## Fake provider
 
 `src/fake-provider.ts` serves the OpenAI-compatible (`/v1/chat/completions`,
