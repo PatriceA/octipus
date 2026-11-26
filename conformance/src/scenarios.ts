@@ -100,4 +100,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: the full tasks and recurring-tasks groups incl. the space scope and the non-admin's isolation
   // (src/tasks-scenario.ts). After notes-native; last, so no earlier recording changes.
   { name: 'tasks-native', load: async () => [(await import('./tasks-scenario.ts')).testTasksNative] },
+  // Conformance-owned: the full skills group incl. org visibility, topic assignments and non-admin refusals
+  // (src/skills-scenario.ts). After tasks-native; last, so no earlier recording changes.
+  { name: 'skills-native', load: async () => [(await import('./skills-scenario.ts')).testSkillsNative] },
 ];

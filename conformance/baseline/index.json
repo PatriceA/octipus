@@ -210,6 +210,12 @@
    "tests": 223,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "skills-native",
+   "tests": 128,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }
