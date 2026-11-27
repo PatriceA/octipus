@@ -18,6 +18,8 @@ libc = "0.2"
 octipus-agent = { path = "../octipus-agent" }
 octipus-db.workspace = true
 octipus-models.workspace = true
+# `slugify` for binding past meeting links to a new profile.
+octipus-rag = { path = "../octipus-rag" }
 # Inline `node -e` source is parsed to prove a temporary-directory cleanup is
 # the probe's own (Node uses acorn). Pinned: 0.153+ needs rustc 1.98.
 oxc_allocator = "=0.152.0"

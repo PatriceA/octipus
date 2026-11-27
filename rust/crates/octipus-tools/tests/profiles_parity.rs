@@ -1,0 +1,400 @@
+//! Profiles tool parity: the same calls run through Node's handlers
+//! (tests/profiles-peer.ts, src/tools/profiles/index.ts) and through
+//! [`octipus_tools::Profiles`], each against its own copy of one migrated and
+//! seeded database. Answers and the resulting `profiles` and
+//! `knowledge_links` rows must be equal, with new ids and fresh times masked
+//! (seeded times are kept, so the millisecond cut of a `Date` is checked).
+//! `fixtures/profiles.json` is Node's result, recorded with
+//! `RECORD_PROFILES_FIXTURE=1`, so the check outlives src/.
+//!
+//! The deliberate fixes (known issues #23 caller scoping, #10 no SQL in
+//! errors) are checked by `rust_fixes_node_defects`; the live test also
+//! asserts that Node still shows the defect.
+//!
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
+//! comparison also needs the repository's `node_modules`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::needless_pass_by_value
+)]
+
+#[path = "../../octipus-api/tests/common/mod.rs"]
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use octipus_tools::{Profiles, ToolContext, ToolGroup, call};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+const U1: &str = "11111111-1111-4111-8111-111111111111";
+const U2: &str = "22222222-2222-4222-8222-222222222222";
+const U3: &str = "33333333-3333-4333-8333-333333333333";
+const P1: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const P2: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
+const P3: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
+const P4: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4";
+const ABSENT: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9";
+
+const SEED: &str = r#"
+INSERT INTO users (id, username, preferences) VALUES
+  ('11111111-1111-4111-8111-111111111111', 'u1', '{}'),
+  ('22222222-2222-4222-8222-222222222222', 'u2', '{}'),
+  ('33333333-3333-4333-8333-333333333333', 'u3', '{}');
+INSERT INTO profiles (id, name, relationship, category, facts, user_id, is_user_profile, created_at, updated_at) VALUES
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', 'Patrice', 'self', 'person',
+   '[{"key": "city", "value": "Berlin", "source": "user told us", "learnedAt": "2020-01-01T00:00:00.000Z"}, {"key": "pet", "value": "cat"}]',
+   '11111111-1111-4111-8111-111111111111', true, '2020-01-01 10:00:00.123456+00', '2020-01-01 10:00:00.123999+00'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', 'Alan Turing', 'colleague', 'person', '[]',
+   '11111111-1111-4111-8111-111111111111', false, '2020-01-02 10:00:00+00', '2020-01-02 10:00:00+00'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3', 'Alan Kay', 'friend', 'person', NULL,
+   '22222222-2222-4222-8222-222222222222', NULL, '2020-01-03 10:00:00+00', '2020-01-03 10:00:00+00'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4', 'Alana', NULL, 'pet', '[]',
+   '11111111-1111-4111-8111-111111111111', false, '2020-01-04 10:00:00+00', '2020-01-04 10:00:00+00');
+INSERT INTO knowledge_links (id, user_id, from_type, from_id, to_ref, link_type, origin, confidence, created_at, updated_at) VALUES
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', '11111111-1111-4111-8111-111111111111', 'note', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'grace-hopper', 'mentions', 'wikilink', 0.5, '2020-01-01', '2020-01-01'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2', '11111111-1111-4111-8111-111111111111', 'note', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'grace-hopper', 'tagged', 'wikilink', NULL, '2020-01-01', '2020-01-01'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3', '22222222-2222-4222-8222-222222222222', 'note', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'grace-hopper', 'mentions', 'wikilink', NULL, '2020-01-01', '2020-01-01'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4', '11111111-1111-4111-8111-111111111111', 'note', 'cccccccc-cccc-4ccc-8ccc-ccccccccccc4', 'grace-hopper', 'mentions', 'agent', 0.7, '2020-01-01', '2020-01-01');
+"#;
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/profiles.json")
+}
+
+fn op(user: &str, tool: &str, args: Value) -> Value {
+    json!({ "ctx": { "userId": user }, "tool": tool, "args": args })
+}
+
+fn ops() -> Vec<Value> {
+    vec![
+        op(U1, "list_profiles", json!({})),
+        op(U3, "list_profiles", json!({})),
+        op(U2, "list_profiles", json!({})),
+        op(U1, "get_profile", json!({})),
+        op(U1, "get_profile", json!({ "id": P1 })),
+        op(U1, "get_profile", json!({ "id": ABSENT })),
+        op(U1, "get_profile", json!({ "name": "ala" })),
+        op(U1, "get_profile", json!({ "name": "zzz" })),
+        op(U1, "get_profile", json!({ "id": "", "name": "Turing" })),
+        op(U1, "get_profile", json!({ "name": "a_a" })),
+        op(U1, "create_profile", json!({ "name": "Grace  Hopper" })),
+        op(
+            U1,
+            "create_profile",
+            json!({ "name": "Me", "is_user_profile": true }),
+        ),
+        op(U1, "create_profile", json!({})),
+        op(
+            U1,
+            "create_profile",
+            json!({ "name": "Acme", "category": "organization", "relationship": "vendor" }),
+        ),
+        op(
+            U3,
+            "create_profile",
+            json!({ "name": "Self", "is_user_profile": true, "category": "" }),
+        ),
+        op(U1, "create_profile", json!({ "name": "!!!" })),
+        op(U1, "update_profile", json!({ "id": P2 })),
+        op(
+            U1,
+            "update_profile",
+            json!({ "id": P2, "name": "Alan M. Turing", "category": "" }),
+        ),
+        op(U1, "update_profile", json!({ "id": ABSENT, "name": "x" })),
+        op(
+            U1,
+            "add_fact",
+            json!({ "id": P2, "key": "job", "value": "mathematician" }),
+        ),
+        op(
+            U1,
+            "add_fact",
+            json!({ "id": P2, "key": "job", "value": "cryptanalyst", "source": "book" }),
+        ),
+        op(
+            U1,
+            "add_fact",
+            json!({ "id": P1, "key": "city", "value": "Frankfurt" }),
+        ),
+        op(U1, "add_fact", json!({ "id": P1, "key": "x" })),
+        op(
+            U1,
+            "add_fact",
+            json!({ "id": ABSENT, "key": "k", "value": "v" }),
+        ),
+        op(U1, "remove_fact", json!({ "id": P1, "key": "pet" })),
+        op(U1, "remove_fact", json!({ "id": P1, "key": "missing" })),
+        op(U1, "search_profiles", json!({ "query": "crypt" })),
+        op(U1, "search_profiles", json!({ "query": "ORGAN" })),
+        op(U1, "search_profiles", json!({ "query": "nobody" })),
+        op(U1, "delete_profile", json!({ "id": P4 })),
+        op(U1, "delete_profile", json!({ "id": P4 })),
+        op(U1, "list_profiles", json!({})),
+        op(U2, "get_profile", json!({ "id": P3 })),
+        op("system", "list_profiles", json!({})),
+        op("", "search_profiles", json!({ "query": "a" })),
+        op(U1, "nope", json!({})),
+    ]
+}
+
+/// Calls where Rust deliberately differs from Node: `(op, Rust's answer)`.
+fn fixed() -> Vec<(Value, Value)> {
+    let missing = json!({ "result": { "error": "Profile not found." } });
+    vec![
+        (op(U2, "get_profile", json!({ "id": P1 })), missing.clone()),
+        (
+            op(U2, "update_profile", json!({ "id": P1, "name": "taken" })),
+            missing.clone(),
+        ),
+        (
+            op(
+                U2,
+                "add_fact",
+                json!({ "id": P1, "key": "k", "value": "v" }),
+            ),
+            missing.clone(),
+        ),
+        (
+            op(U2, "remove_fact", json!({ "id": P1, "key": "city" })),
+            missing.clone(),
+        ),
+        (
+            op(U2, "delete_profile", json!({ "id": P2 })),
+            missing.clone(),
+        ),
+        (
+            op(U1, "get_profile", json!({ "id": "e975a9be" })),
+            missing.clone(),
+        ),
+        (
+            op(U1, "delete_profile", json!({ "id": "e975a9be" })),
+            missing,
+        ),
+    ]
+}
+
+/// New ids, fresh times and `learnedAt` stamps masked; seeded (2020) kept.
+fn mask(v: &Value) -> Value {
+    let time = fancy_regex::Regex::new(r"20(?!20-)\d\d-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z").unwrap();
+    let id = fancy_regex::Regex::new(
+        r"(?!(?:11111111|22222222|33333333|aaaaaaaa|bbbbbbbb|cccccccc)-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    )
+    .unwrap();
+    let text = v.to_string();
+    let text = time.replace_all(&text, "<time>");
+    serde_json::from_str(&id.replace_all(&text, "<new>")).unwrap()
+}
+
+fn node(url: &str, ops: &[Value]) -> Vec<Value> {
+    let root = common::repo();
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(root.join("node_modules/.bin/tsx"))
+        .arg("--import")
+        .arg(root.join("scripts/md-loader.mjs"))
+        .arg(root.join("rust/crates/octipus-tools/tests/profiles-peer.ts"))
+        .arg(Value::Array(ops.to_vec()).to_string())
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home.path())
+        .env("TMPDIR", "/tmp")
+        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env(
+            "SESSION_SECRET",
+            "test-only-session-secret-0123456789abcdef",
+        )
+        .env("NODE_ENV", "test")
+        .env("TZ", "UTC")
+        .env("LOG_LEVEL", "fatal")
+        .env("STORAGE_MODE", "external")
+        .env("DATABASE_URL", url)
+        .output()
+        .expect("the repository's node_modules (tsx) is required");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "profiles peer failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
+}
+
+async fn rust(db: &PgPool, ops: &[Value]) -> Vec<Value> {
+    let group: Arc<dyn ToolGroup> = Arc::new(Profiles::new(db.clone()));
+    let mut answers = Vec::new();
+    for op in ops {
+        let ctx = ToolContext {
+            agent_id: "agent-1".into(),
+            user_id: op["ctx"]["userId"].as_str().unwrap().into(),
+            role: "general".into(),
+            ..ToolContext::default()
+        };
+        let (g, name, args) = (
+            Arc::clone(&group),
+            op["tool"].as_str().unwrap().to_owned(),
+            op["args"].as_object().cloned().unwrap(),
+        );
+        let answer = tokio::task::spawn_blocking(move || call(g.as_ref(), &name, &args, &ctx))
+            .await
+            .unwrap();
+        answers.push(match answer {
+            Ok(result) => json!({ "result": result }),
+            Err(e) => json!({ "error": e.message() }),
+        });
+    }
+    answers
+}
+
+async fn rows(db: &PgPool) -> Value {
+    let q = |sql: &'static str| async move {
+        sqlx::query_scalar::<_, String>(sql)
+            .fetch_all(db)
+            .await
+            .unwrap()
+    };
+    mask(&json!({
+        "profiles": q(r#"SELECT concat_ws(' | ', id::text, user_id::text, name, coalesce(relationship, '-'), category,
+                coalesce(facts::text, 'null'), coalesce(is_user_profile::text, 'null'),
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), updated_at = created_at)
+            FROM profiles ORDER BY name, user_id"#).await,
+        "links": q(r"SELECT concat_ws(' | ', id::text, user_id::text, to_ref, coalesce(to_type, '-'), coalesce(to_id::text, '-'),
+                coalesce(confidence::text, '-'), origin, link_type, updated_at > '2020-12-31')
+            FROM knowledge_links ORDER BY id").await,
+    }))
+}
+
+/// One seeded database per side, copied from the migrated one.
+async fn databases(url: &str, pool: PgPool) -> (String, String) {
+    pool.close().await;
+    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
+        .await
+        .unwrap();
+    for name in ["node_side", "rust_side"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE DATABASE {name} TEMPLATE octipus"
+        )))
+        .execute(&admin)
+        .await
+        .unwrap();
+        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
+            .await
+            .unwrap();
+        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+        db.close().await;
+    }
+    admin.close().await;
+    (
+        url.replace("/octipus", "/node_side"),
+        url.replace("/octipus", "/rust_side"),
+    )
+}
+
+fn recorded() -> Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(fixture())
+            .expect("fixtures/profiles.json (record with RECORD_PROFILES_FIXTURE=1)"),
+    )
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rust_matches_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let ops = ops();
+
+    let node_answers: Vec<Value> = node(&node_url, &ops).iter().map(mask).collect();
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let node_rows = rows(&node_db).await;
+
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let rust_answers: Vec<Value> = rust(&rust_db, &ops).await.iter().map(mask).collect();
+    let rust_rows = rows(&rust_db).await;
+
+    assert_eq!(node_answers.len(), ops.len());
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(
+            rust_answers[i], node_answers[i],
+            "op {i} differs from Node: {op}"
+        );
+    }
+    assert_eq!(rust_rows, node_rows, "the rows differ");
+
+    // Node still has the defects Rust fixes (#23 reads/writes any user's
+    // profile by id, #10 leaks the query).
+    let (defects, _): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
+    let node_defects = node(&node_url, &defects);
+    assert_eq!(node_defects[0]["result"]["id"], P1, "{}", node_defects[0]);
+    assert_eq!(node_defects[1]["result"]["updated"], true);
+    assert!(
+        node_defects[5]["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("Failed query")),
+        "{}",
+        node_defects[5]
+    );
+
+    let got = json!({ "answers": node_answers, "rows": node_rows });
+    if std::env::var_os("RECORD_PROFILES_FIXTURE").is_some() {
+        let text = serde_json::to_string_pretty(&got).unwrap();
+        std::fs::write(fixture(), format!("{text}\n")).unwrap();
+    }
+    assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
+}
+
+/// The recorded Node result, replayed against Rust alone (no Node needed).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rust_matches_the_recorded_fixture() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let answers: Vec<Value> = rust(&db, &ops()).await.iter().map(mask).collect();
+    assert_eq!(
+        json!({ "answers": answers, "rows": rows(&db).await }),
+        recorded()
+    );
+}
+
+/// Known issues #23 and #10: no access to another user's profile by id,
+/// no SQL in an answer, and the other user's rows untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rust_fixes_node_defects() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let before = rows(&db).await;
+    let (ops, expected): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
+    assert_eq!(rust(&db, &ops).await, expected);
+    assert_eq!(rows(&db).await, before, "a refused call wrote");
+}
+
+/// The fixture exercises every outcome the test claims to cover.
+#[test]
+fn fixture_is_not_degenerate() {
+    let text = recorded().to_string();
+    for needle in [
+        "linkedMeetings",
+        "already exists",
+        "Missing required parameter",
+        "No fields to update",
+        "cryptanalyst",
+        "Profile deleted.",
+        "Profile not found.",
+        "Found 2 profiles",
+        "Expected a user id (uuid), got \\\"system\\\"",
+        "No profiles found matching the query.",
+        "2020-01-01T10:00:00.123Z",
+        "<time>",
+        "<new>",
+    ] {
+        assert!(text.contains(needle), "fixture lacks {needle}");
+    }
+}

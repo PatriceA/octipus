@@ -6520,3 +6520,88 @@ The pipeline's Code Review stage for item #53 (git tool group) was refused by th
 | `npm run test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | |
 
 Verdict: no open blocking finding after `1ef25932`. The item proceeds to QA.
+
+## Item #54 handoff: 3e-5 profiles tool group (tasks, notes, knowledge split off) — 2026-11-27
+
+### Completed scope
+
+Item #54 named four tool groups. Their Node sources total about 1,900 lines
+and reach into embeddings, the Yjs `DocHub`, the knowledge graph, the file
+indexer and the in-process task event bus. This stage therefore delivers the
+`profiles` group and the database-backed Node-peer parity pattern. The other
+three groups are split into new plan items 3e-5b tasks (`770527e1`), 3e-5c
+notes (`872c410d`) and 3e-5d knowledge (`11a4c485`), each with acceptance
+criteria.
+
+- `octipus-tools::profiles` (`rust/crates/octipus-tools/src/profiles.rs`):
+  `Profiles::new(PgPool)` ports the eight handlers of
+  `src/tools/profiles/index.ts` over `ProfileRepository`. It keeps Node's
+  schemas, permission (`manage`, ALLOW), answers, key order and error texts,
+  the millisecond cut of a `Date`, `requireRealUserId` and the
+  `resolveAttendeeLinks` backfill on create (ghost `knowledge_links` edges of
+  the slug bind to the new profile in the personal scope; tagged edges are
+  left alone; a failure is logged, not answered). Handlers block on the
+  runtime from the blocking pool, as `middleware::run_handler` calls them.
+  `octipus-rag` is a new path dependency (for `slugify`).
+- Known issue 23 (new): Node's by-id profile calls act on any user's
+  profile. Rust scopes them to the caller. Known issue 10 applied here too:
+  a malformed id answers `Profile not found.`, and a database error answers
+  `Profile query failed.` instead of Drizzle's `Failed query: …`.
+
+### Verification
+
+Logs (git-ignored): `conformance/runs/i54/`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test` | `rust/` | 0 | 655 passed, 0 failed, 12 ignored (640 before: +2 unit, +4 `profiles_parity`, plus tests added since #53) |
+| `RECORD_PROFILES_FIXTURE=1 cargo test -p octipus-tools --test profiles_parity rust_matches_node` | `rust/` | 0 | 1 passed |
+| `cargo test -p octipus-tools --test profiles_parity` | `rust/` | 0 | 4 passed |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | 14 + 205 pass; HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; native groups unchanged |
+
+- `tests/profiles_parity.rs::rust_matches_node` copies one migrated database
+  (Docker, label `octipus-rust-test=1`) twice, applies one seed to each copy
+  (three users, four profiles including null `facts`/`is_user_profile` and a
+  microsecond timestamp, four `knowledge_links` edges), then runs 36 calls
+  through Node's handlers (`tests/profiles-peer.ts`, captured at
+  registration) and through `Profiles`. Answers and the resulting
+  `profiles`/`knowledge_links` rows are equal. New ids and fresh times are
+  masked, and seeded times are kept. The calls cover every handler's results
+  and refusals: missing parameters, the user-profile duplicate, `ILIKE`
+  wildcards, fact replace and remove, the meeting-link backfill
+  (`linkedMeetings: 2`), delete twice, and `system`/empty callers.
+- Two bugs that showed up while building the test were fixed before the
+  first green run: a seed collision, and a missing `::uuid` cast on
+  `to_id`. The cast bug had hidden the backfill because its error is only
+  logged. The comparison caught it (`linkedMeetings` missing on op 10).
+- The live test also runs the deviation calls on Node and asserts that the
+  defects are still there: Node returns another user's profile and updates
+  it, and leaks `Failed query`. `rust_fixes_node_defects` asserts Rust's
+  `Profile not found.` for 7 calls and unchanged rows.
+- `fixtures/profiles.json` (Node's answers and rows) is replayed by
+  `rust_matches_the_recorded_fixture` without Node.
+  `fixture_is_not_degenerate` checks that every outcome is present.
+
+No push, no GitHub action. Test containers are removed on drop.
+
+### Proxy table
+
+Unchanged. `Profiles` is not registered on a native route. The native
+tool-execute route stays filesystem-only.
+
+### Deviations (open)
+
+- Known issues 23 and 10, as above (deliberate).
+- A truthy non-boolean `is_user_profile` counts as `true`. Node hands it to
+  Postgres' boolean parser, which accepts `yes` and rejects `abc`.
+- Non-string argument values: numbers and booleans are stringified as
+  JavaScript does. Objects and arrays become JSON, where Node gives
+  `[object Object]` or an array literal (`ponytail:` in the source). Fact
+  keys compare as JSON values: `1.0` and `1` differ, where JavaScript's
+  `!==` treats them as equal.
+- `update_profile` now needs a real caller id (scoping), where Node updated
+  without one.
+- Not done in this item: tasks, notes and knowledge (items 3e-5b/c/d).

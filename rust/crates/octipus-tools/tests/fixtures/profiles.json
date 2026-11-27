@@ -1,0 +1,501 @@
+{
+  "answers": [
+    {
+      "result": {
+        "profiles": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4",
+            "name": "Alana",
+            "relationship": null,
+            "category": "pet",
+            "isUserProfile": false,
+            "factCount": 0,
+            "updatedAt": "2020-01-04T10:00:00.000Z"
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+            "name": "Alan Turing",
+            "relationship": "colleague",
+            "category": "person",
+            "isUserProfile": false,
+            "factCount": 0,
+            "updatedAt": "2020-01-02T10:00:00.000Z"
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            "name": "Patrice",
+            "relationship": "self",
+            "category": "person",
+            "isUserProfile": true,
+            "factCount": 2,
+            "updatedAt": "2020-01-01T10:00:00.123Z"
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "profiles": [],
+        "message": "No profiles found. Use create_profile to add people you know."
+      }
+    },
+    {
+      "result": {
+        "profiles": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+            "name": "Alan Kay",
+            "relationship": "friend",
+            "category": "person",
+            "isUserProfile": null,
+            "factCount": 0,
+            "updatedAt": "2020-01-03T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "error": "Provide either id or name."
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "name": "Patrice",
+        "relationship": "self",
+        "category": "person",
+        "isUserProfile": true,
+        "facts": [
+          {
+            "key": "city",
+            "value": "Berlin",
+            "source": "user told us",
+            "learnedAt": "2020-01-01T00:00:00.000Z"
+          },
+          {
+            "key": "pet",
+            "value": "cat"
+          }
+        ],
+        "createdAt": "2020-01-01T10:00:00.123Z",
+        "updatedAt": "2020-01-01T10:00:00.123Z"
+      }
+    },
+    {
+      "result": {
+        "error": "Profile not found."
+      }
+    },
+    {
+      "result": {
+        "message": "Found 2 profiles matching \"ala\". Be more specific or use the ID.",
+        "profiles": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+            "name": "Alan Turing",
+            "relationship": "colleague"
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4",
+            "name": "Alana",
+            "relationship": null
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "error": "No profile found matching \"zzz\"."
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+        "name": "Alan Turing",
+        "relationship": "colleague",
+        "category": "person",
+        "isUserProfile": false,
+        "facts": [],
+        "createdAt": "2020-01-02T10:00:00.000Z",
+        "updatedAt": "2020-01-02T10:00:00.000Z"
+      }
+    },
+    {
+      "result": {
+        "message": "Found 2 profiles matching \"a_a\". Be more specific or use the ID.",
+        "profiles": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+            "name": "Alan Turing",
+            "relationship": "colleague"
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4",
+            "name": "Alana",
+            "relationship": null
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "created": true,
+        "profile": {
+          "id": "<new>",
+          "name": "Grace  Hopper",
+          "relationship": null,
+          "category": "person",
+          "isUserProfile": false,
+          "facts": [],
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        },
+        "linkedMeetings": 2
+      }
+    },
+    {
+      "result": {
+        "error": "User profile already exists: \"Patrice\" (ID: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1). Use update_profile instead."
+      }
+    },
+    {
+      "result": {
+        "error": "Missing required parameter: name"
+      }
+    },
+    {
+      "result": {
+        "created": true,
+        "profile": {
+          "id": "<new>",
+          "name": "Acme",
+          "relationship": "vendor",
+          "category": "organization",
+          "isUserProfile": false,
+          "facts": [],
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        }
+      }
+    },
+    {
+      "result": {
+        "created": true,
+        "profile": {
+          "id": "<new>",
+          "name": "Self",
+          "relationship": "self",
+          "category": "person",
+          "isUserProfile": true,
+          "facts": [],
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        }
+      }
+    },
+    {
+      "result": {
+        "created": true,
+        "profile": {
+          "id": "<new>",
+          "name": "!!!",
+          "relationship": null,
+          "category": "person",
+          "isUserProfile": false,
+          "facts": [],
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        }
+      }
+    },
+    {
+      "result": {
+        "error": "No fields to update. Provide name, relationship, or category."
+      }
+    },
+    {
+      "result": {
+        "updated": true,
+        "profile": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+          "name": "Alan M. Turing",
+          "relationship": "colleague",
+          "category": "person",
+          "isUserProfile": false,
+          "facts": [],
+          "createdAt": "2020-01-02T10:00:00.000Z",
+          "updatedAt": "<time>"
+        }
+      }
+    },
+    {
+      "result": {
+        "error": "Profile not found."
+      }
+    },
+    {
+      "result": {
+        "updated": true,
+        "profile": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+          "name": "Alan M. Turing",
+          "relationship": "colleague",
+          "category": "person",
+          "isUserProfile": false,
+          "facts": [
+            {
+              "key": "job",
+              "value": "mathematician",
+              "source": "user told us",
+              "learnedAt": "<time>"
+            }
+          ],
+          "createdAt": "2020-01-02T10:00:00.000Z",
+          "updatedAt": "<time>"
+        }
+      }
+    },
+    {
+      "result": {
+        "updated": true,
+        "profile": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+          "name": "Alan M. Turing",
+          "relationship": "colleague",
+          "category": "person",
+          "isUserProfile": false,
+          "facts": [
+            {
+              "key": "job",
+              "value": "cryptanalyst",
+              "source": "book",
+              "learnedAt": "<time>"
+            }
+          ],
+          "createdAt": "2020-01-02T10:00:00.000Z",
+          "updatedAt": "<time>"
+        }
+      }
+    },
+    {
+      "result": {
+        "updated": true,
+        "profile": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+          "name": "Patrice",
+          "relationship": "self",
+          "category": "person",
+          "isUserProfile": true,
+          "facts": [
+            {
+              "key": "pet",
+              "value": "cat"
+            },
+            {
+              "key": "city",
+              "value": "Frankfurt",
+              "source": "user told us",
+              "learnedAt": "<time>"
+            }
+          ],
+          "createdAt": "2020-01-01T10:00:00.123Z",
+          "updatedAt": "<time>"
+        }
+      }
+    },
+    {
+      "result": {
+        "error": "Missing required parameter: value"
+      }
+    },
+    {
+      "result": {
+        "error": "Profile not found."
+      }
+    },
+    {
+      "result": {
+        "updated": true,
+        "profile": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+          "name": "Patrice",
+          "relationship": "self",
+          "category": "person",
+          "isUserProfile": true,
+          "facts": [
+            {
+              "key": "city",
+              "value": "Frankfurt",
+              "source": "user told us",
+              "learnedAt": "<time>"
+            }
+          ],
+          "createdAt": "2020-01-01T10:00:00.123Z",
+          "updatedAt": "<time>"
+        }
+      }
+    },
+    {
+      "result": {
+        "updated": true,
+        "profile": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+          "name": "Patrice",
+          "relationship": "self",
+          "category": "person",
+          "isUserProfile": true,
+          "facts": [
+            {
+              "key": "city",
+              "value": "Frankfurt",
+              "source": "user told us",
+              "learnedAt": "<time>"
+            }
+          ],
+          "createdAt": "2020-01-01T10:00:00.123Z",
+          "updatedAt": "<time>"
+        }
+      }
+    },
+    {
+      "result": {
+        "profiles": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+            "name": "Alan M. Turing",
+            "relationship": "colleague",
+            "category": "person",
+            "facts": [
+              {
+                "key": "job",
+                "value": "cryptanalyst"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "profiles": [
+          {
+            "id": "<new>",
+            "name": "Acme",
+            "relationship": "vendor",
+            "category": "organization",
+            "facts": []
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "profiles": [],
+        "message": "No profiles found matching the query."
+      }
+    },
+    {
+      "result": {
+        "deleted": true,
+        "message": "Profile deleted."
+      }
+    },
+    {
+      "result": {
+        "error": "Profile not found."
+      }
+    },
+    {
+      "result": {
+        "profiles": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            "name": "Patrice",
+            "relationship": "self",
+            "category": "person",
+            "isUserProfile": true,
+            "factCount": 1,
+            "updatedAt": "<time>"
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+            "name": "Alan M. Turing",
+            "relationship": "colleague",
+            "category": "person",
+            "isUserProfile": false,
+            "factCount": 1,
+            "updatedAt": "<time>"
+          },
+          {
+            "id": "<new>",
+            "name": "!!!",
+            "relationship": null,
+            "category": "person",
+            "isUserProfile": false,
+            "factCount": 0,
+            "updatedAt": "<time>"
+          },
+          {
+            "id": "<new>",
+            "name": "Acme",
+            "relationship": "vendor",
+            "category": "organization",
+            "isUserProfile": false,
+            "factCount": 0,
+            "updatedAt": "<time>"
+          },
+          {
+            "id": "<new>",
+            "name": "Grace  Hopper",
+            "relationship": null,
+            "category": "person",
+            "isUserProfile": false,
+            "factCount": 0,
+            "updatedAt": "<time>"
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+        "name": "Alan Kay",
+        "relationship": "friend",
+        "category": "person",
+        "isUserProfile": null,
+        "facts": [],
+        "createdAt": "2020-01-03T10:00:00.000Z",
+        "updatedAt": "2020-01-03T10:00:00.000Z"
+      }
+    },
+    {
+      "error": "Expected a user id (uuid), got \"system\""
+    },
+    {
+      "error": "Expected a user id (uuid), got \"\""
+    },
+    {
+      "result": {
+        "error": "Tool 'profiles__nope' not found"
+      }
+    }
+  ],
+  "rows": {
+    "profiles": [
+      "<new> | 11111111-1111-4111-8111-111111111111 | !!! | - | person | [] | false | <time> | t",
+      "<new> | 11111111-1111-4111-8111-111111111111 | Acme | vendor | organization | [] | false | <time> | t",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3 | 22222222-2222-4222-8222-222222222222 | Alan Kay | friend | person | null | null | 2020-01-03T10:00:00.000Z | t",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2 | 11111111-1111-4111-8111-111111111111 | Alan M. Turing | colleague | person | [{\"key\": \"job\", \"value\": \"cryptanalyst\", \"source\": \"book\", \"learnedAt\": \"<time>\"}] | false | 2020-01-02T10:00:00.000Z | f",
+      "<new> | 11111111-1111-4111-8111-111111111111 | Grace  Hopper | - | person | [] | false | <time> | t",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1 | 11111111-1111-4111-8111-111111111111 | Patrice | self | person | [{\"key\": \"city\", \"value\": \"Frankfurt\", \"source\": \"user told us\", \"learnedAt\": \"<time>\"}] | true | 2020-01-01T10:00:00.123Z | f",
+      "<new> | 33333333-3333-4333-8333-333333333333 | Self | self | person | [] | true | <time> | t"
+    ],
+    "links": [
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1 | 11111111-1111-4111-8111-111111111111 | grace-hopper | profile | <new> | - | wikilink | mentions | t",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2 | 11111111-1111-4111-8111-111111111111 | grace-hopper | - | - | - | wikilink | tagged | f",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3 | 22222222-2222-4222-8222-222222222222 | grace-hopper | - | - | - | wikilink | mentions | f",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4 | 11111111-1111-4111-8111-111111111111 | grace-hopper | profile | <new> | 0.7 | agent | mentions | t"
+    ]
+  }
+}

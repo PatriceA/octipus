@@ -22,6 +22,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 | 12 | Pipeline: a model provider's safety refusal fails the whole run | open | Phase 3 (pipelines, model routing) |
 | 13 | Models: a streamed zero-argument Claude tool call throws | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
 | 14 | Models: streamed Ollama reasoning is cut to its last piece | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
+| 23 | Profiles tool: any user's profile can be read and changed by id | fixed in Rust (3e-5, profiles tool) | Phase 3 (3e-5, octipus-tools) |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -216,3 +217,13 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Root cause:** `localReceivePack` filters receivers with the conservative egress parser. That parser marks whitespace unjudgeable, although git accepts whitespace in local paths. Skipping that receiver also skips its guards.
 - **Rust fix:** classify local push destinations using git's colon/slash rule and the file scheme, independently of the policy parser. Keep egress refusals unchanged. The regression checks safe push, two config refusals, and absence of program markers in a private directory containing spaces and an apostrophe.
 - **Node status:** frozen reference unchanged. Proposed fix and regression saved in `docs/plans/upstream/git-local-receiver-whitespace.patch`; `git apply --check` exits 0, but the patch has not been applied or its Node test executed. Formal decision item `0f600298-4dae-4f39-baa6-3e72538781bf` controls any upstream action. Git API routes remain proxied, so this Node defect remains reachable there.
+
+## 23. The profiles tool reads and changes any user's profile by id
+
+- **Severity:** high (cross-tenant read and write).
+- **Symptom:** `profiles__get_profile` with an `id`, and `update_profile`, `add_fact`, `remove_fact` and `delete_profile`, act on the profile with that id whoever owns it. A caller who learns another user's profile id can read its facts, rename it, add or remove facts, or delete it.
+- **Evidence:** plan item 3e-5 (2026-11-27), `rust/crates/octipus-tools/tests/profiles_parity.rs::rust_matches_node`: with user `22222222-…` as caller, Node's `get_profile` returns user `11111111-…`'s profile `aaaaaaaa-…-aaaaaaaaaaa1` and `update_profile` answers `updated: true` for it. The same test shows known issue 10 here: `get_profile` with id `e975a9be` throws `Failed query: select … from "profiles" …`.
+- **Root cause:** `src/db/repositories/profile-repository.ts` `findById`, `update`, `addFact`, `removeFact` and `delete` filter on `profiles.id` only, and `src/tools/profiles/index.ts` calls them without the caller's user id (only `list_profiles`, `get_profile` by name, `create_profile` and `search_profiles` pass it).
+- **Required in Rust:** every by-id profile call is limited to the caller's own profiles (`user_id` = the real caller id, `requireRealUserId` first); another user's or a malformed id answers `Profile not found.` and writes nothing; database errors never reach the answer. `rust/crates/octipus-tools/src/profiles.rs` does this.
+- **Test:** `profiles_parity.rs::rust_fixes_node_defects` (cross-user get, update, add/remove fact, delete and two malformed ids answer `Profile not found.`; both tables unchanged).
+- **Node status:** frozen reference unchanged; no upstream patch written. No API route uses `ProfileRepository`; the tool stays reachable through Node's executor until tool execution goes native.

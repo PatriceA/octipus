@@ -1896,6 +1896,7 @@ dependencies = [
  "octipus-agent",
  "octipus-db",
  "octipus-models",
+ "octipus-rag",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",

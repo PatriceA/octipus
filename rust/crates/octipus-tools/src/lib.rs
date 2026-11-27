@@ -15,6 +15,7 @@ pub mod git;
 pub mod middleware;
 pub mod paths;
 pub mod permissions;
+pub mod profiles;
 pub mod recovery;
 pub mod shell;
 pub mod spill;
@@ -24,6 +25,7 @@ use serde_json::{Map, Value};
 
 pub use filesystem::Filesystem;
 pub use git::Git;
+pub use profiles::Profiles;
 pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
 
 /// The fields of Node's `AgentContext` the wave-1 tools read.
