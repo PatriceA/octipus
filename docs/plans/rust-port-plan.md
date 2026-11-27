@@ -7966,3 +7966,84 @@ push and no GitHub action.
 Unchanged. Neither group is on a native route or in a native executor, and
 Node has no HTTP route for them. The browser-extension WS endpoint stays
 with the gateway (item #65).
+
+## Item #60 independent QA — 2026-11-27
+
+### Completed scope and regression
+
+- Added six isolated tests in
+  `rust/crates/octipus-tools/tests/browser_boundaries.rs`: bridge reply
+  correlation with reversed responses; unknown, duplicate and late replies;
+  zero-duration timeout and closed send-channel cleanup; a 1,000-command
+  observational benchmark; proxy policy refusal before DNS and invalid
+  protocol/authority inputs; empty and mixed public/private DNS answers
+  (IPv4 and IPv6); and pinned HTTP forwarding with target Host/path/query
+  preservation and hop-by-hop header stripping. All peers are local, every
+  listener uses an ephemeral port, and state is private to its test.
+- Found and fixed a shutdown hang in `browser.rs`. A sequential full-suite
+  browser replay stopped making progress with an exited, unreaped Chromium
+  child. Chromiumoxide's `Browser::close` waits for a one-shot acknowledgement
+  without its normal CDP request timeout. Closing and waiting now each have
+  a five-second grace, followed by forced termination/reaping on failure;
+  failures are logged. Existing parity fixtures and assertions are unchanged.
+- Added Linux unit regression
+  `shutdown_reaps_a_browser_that_cannot_acknowledge_close`: launch a private
+  Chromium, obtain its owned child PID, send SIGSTOP, invoke the production
+  shutdown helper and verify the child is reaped. The test cleans up its child
+  even on the pre-fix failure. Before the fix it exited 101 after 8.27 seconds:
+  `shutdown waited indefinitely for the close acknowledgement`. After the fix
+  it passed in 5.19 seconds (exit 0), and passed again in the full suite.
+- Bridge benchmark: 1,000 roundtrips took 22.015148 ms in the standalone
+  boundary test run. This is observational, with no speed threshold.
+
+### Verification
+
+Final gate logs and exit files: `conformance/runs/i60-qa/` (git-ignored).
+Rust commands run from `rust/`; npm commands run from `conformance/`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | final source formatted |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | all targets and features |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo test` (fresh final run) | 0 | 766 passed, 0 failed, 17 ignored, summed over 69 result summaries; includes all seven new tests |
+| `cargo test -p octipus-tools --test browser_boundaries -- --nocapture` | 0 | 6 passed, 0 failed; benchmark above |
+| `cargo test -p octipus-tools shutdown_reaps_a_browser_that_cannot_acknowledge_close --lib -- --nocapture` | 101 before fix, 0 after | deterministic stopped-child regression |
+| `cargo test -p octipus-tools --test browser_parity --test browser_ext_parity` (two serial final runs) | 0, 0 | 3 + 3 passed each run; Node-peer and recorded-fixture comparisons, 114 browser ops and 77 extension ops |
+| `pgrep -fa '[c]hrome-linux64/chrome'` after each final parity run | 1, 1 | both outputs empty: no matching processes |
+| `npm test` (initial), `npm run test` (final) | 0, 0 | 205 passed, 0 failed in each top-level run; security child suite also reports 14 passed, 0 failed |
+| `npm run lint` | 0 | 53 files checked, no fixes |
+| `npm run typecheck` | 0 | no diagnostics |
+| `npm run coverage` | 0 | native-group coverage ratchet passed |
+
+Earlier checks must not be mistaken for passing gates: the first Octipus
+`cargo test` wrapper returned `Execution timed out after 300000 ms`, without
+a process exit result. A retry overlapped that still-running suite: the
+targeted parity command exited 101 (4 passed, 2 failed) because the global
+cleanup probe saw the other run's Chromium. The native full-suite retry then
+hung in recorded browser replay and was terminated for diagnosis (cargo exit
+101, child SIGTERM). All fresh final tests above ran serially and passed.
+Initial fmt, clippy, deny and conformance checks also exited 0; clippy was
+rechecked after adding the tests and after the shutdown fix, both exit 0.
+The npm runs warn `Unknown env config "store-dir"`; their exits remain 0.
+
+### Coverage, proxy table, cleanup and remaining work
+
+- Contract coverage unchanged: HTTP 212/796 (26.6%), WS client-to-server
+  4/26 (15.4%), WS server-to-client 6/24 (25.0%), MCP 88/88 (100%). Rust line
+  coverage was not measured.
+- Proxy table unchanged: neither browser group is registered with a native
+  route/executor; the browser-extension WS endpoint stays with item #65.
+  Node reference directories `src/`, `mcp-server/`, and `web/` are unchanged.
+- Final Docker listings by test label and `octipus-rust` name show only six
+  pre-existing `octipus-rust-db-test-2403948-*` containers, created at
+  22:35:40 CET before this stage. They were left untouched. Every container
+  created by this stage's tests was removed. No arena container was touched.
+- Low-severity harness isolation issue tracked as plan item
+  `cd121396-b93a-4151-b8f0-64dcce40a67f` (#146): the leak assertion scans global
+  profile prefixes while its SERIAL mutex covers only one test binary.
+  Until that follow-up is fixed, run browser test binaries serially. The
+  follow-up must retain detection of leaks owned by each individual run.
+- Existing selector/actionability/HTML5-drag and websearch-sharing gaps remain
+  item `9601fe8b`; address-based egress judging remains the recorded deviation.
+  No other scope was implemented. No push or GitHub action was performed.

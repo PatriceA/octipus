@@ -964,15 +964,44 @@ async fn idle_watch(state: Weak<Mutex<State>>, idle: Duration) {
 }
 
 async fn close_running(mut running: Running) {
-    if let Err(err) = running.browser.close().await {
-        tracing::error!(%err, "Closing the headless browser failed");
-        let _ = running.browser.kill().await;
-    }
-    if let Err(err) = running.browser.wait().await {
-        tracing::error!(%err, "Reaping the headless browser failed");
-    }
+    close_browser(&mut running.browser).await;
     running.handler.abort();
     tracing::info!("Headless browser closed");
+}
+
+async fn close_browser(browser: &mut chromiumoxide::Browser) {
+    // Browser::close waits on a one-shot acknowledgement, without the CDP
+    // request timeout. Chromium may exit before answering or stop responding.
+    let grace = Duration::from_secs(5);
+    match tokio::time::timeout(grace, browser.close()).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => {
+            tracing::error!(%err, "Closing the headless browser failed");
+            kill_browser(browser).await;
+        }
+        Err(err) => {
+            tracing::error!(%err, "Closing the headless browser timed out");
+            kill_browser(browser).await;
+        }
+    }
+    match tokio::time::timeout(grace, browser.wait()).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => {
+            tracing::error!(%err, "Reaping the headless browser failed");
+            kill_browser(browser).await;
+        }
+        Err(err) => {
+            tracing::error!(%err, "Waiting for the headless browser timed out");
+            kill_browser(browser).await;
+        }
+    }
+}
+
+async fn kill_browser(browser: &mut chromiumoxide::Browser) {
+    // chromiumoxide's kill also reaps the child.
+    if let Some(Err(err)) = browser.kill().await {
+        tracing::error!(%err, "Killing the headless browser failed");
+    }
 }
 
 impl<H: BrowserHost> ToolGroup for Browser<H> {
@@ -1939,6 +1968,58 @@ fn with_enum(mut schema: Value, prop: &str, values: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    async fn shutdown_reaps_a_browser_that_cannot_acknowledge_close() {
+        let chromium = std::env::var_os("OCTIPUS_TEST_CHROMIUM").map_or_else(
+            || {
+                PathBuf::from(std::env::var_os("HOME").unwrap())
+                    .join(".cache/ms-playwright/chromium-1254/chrome-linux64/chrome")
+            },
+            PathBuf::from,
+        );
+        let profile = tempfile::Builder::new()
+            .prefix("octipus-shutdown-test-")
+            .tempdir()
+            .unwrap();
+        let config = chromiumoxide::BrowserConfig::builder()
+            .chrome_executable(chromium)
+            .new_headless_mode()
+            .user_data_dir(profile.path())
+            .build()
+            .unwrap();
+        let (mut browser, mut handler) = chromiumoxide::Browser::launch(config).await.unwrap();
+        let handler = tokio::spawn(async move { while handler.next().await.is_some() {} });
+        let pid = browser
+            .get_mut_child()
+            .unwrap()
+            .as_mut_inner()
+            .id()
+            .unwrap();
+        let stopped = std::process::Command::new("kill")
+            .args(["-STOP", &pid.to_string()])
+            .status()
+            .unwrap();
+        assert!(stopped.success());
+        let closed =
+            tokio::time::timeout(Duration::from_secs(8), close_browser(&mut browser)).await;
+        // Always clean up the test's child, including on the pre-fix failure.
+        if closed.is_err() {
+            browser.kill().await.unwrap().unwrap();
+        }
+        handler.abort();
+        let _ = handler.await;
+        assert!(
+            browser.try_wait().unwrap().is_some(),
+            "Chromium must be reaped"
+        );
+        assert!(
+            closed.is_ok(),
+            "shutdown waited indefinitely for the close acknowledgement"
+        );
+    }
 
     #[test]
     fn keys_and_paper_follow_playwright() {
