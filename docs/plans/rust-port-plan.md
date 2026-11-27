@@ -7239,3 +7239,58 @@ a patch under `docs/plans/upstream/` and a user decision.
 
 Proxy table and native route registry unchanged. GitHub stays unregistered
 for space sessions until 3g-1e. No push, no GitHub action, no containers.
+
+## Item #58 (3g-1b): docker tool group — 2026-11-27
+
+Ported `src/tools/docker/index.ts`, `compose-policy.ts` and the argv
+conventions of `src/security/docker-isolation.ts` to
+`rust/crates/octipus-tools/src/docker.rs` (`Docker`, `DockerConfig`), over
+the `docker` CLI with the credential-free child environment, a per-call
+deadline (SIGTERM, SIGKILL after 5 s) and the `docker_project_owners`
+reservation (`claimDockerProject`, advisory lock, ownership never transfers).
+The raw Compose file is parsed with `yaml-rust2` (js-yaml 5 behaviour: empty
+stream, several documents and duplicate keys are invalid). `ToolContext` gained
+`workspace_id`, `account_authority` and `host_services` (the caller resolves
+the execution environment; that resolution is not ported here).
+`WorkspaceFs::refusal_message` gives Node's `WorkspaceFsError` texts.
+
+- `rust/crates/octipus-tools/tests/docker_parity.rs` + `docker-peer.ts`:
+  122 ops (manifest, every handler, every compose-policy refusal, raw and
+  normalised configuration checks, `.env`, ownership, claims, account and
+  host-services paths, isolation on/off) against a fake `docker` on PATH and
+  one migrated Postgres per side. Answers, 208 logged docker runs (argv, cwd,
+  captured snapshot files and modes) and `docker_project_owners` rows are
+  equal between Node and Rust. `fixtures/docker.json` replays without Node
+  (`rust_matches_the_recorded_fixture`).
+- `docker_runs_past_their_deadline_are_terminated` (Rust only: the remaining
+  milliseconds in the message are not deterministic).
+
+**Deviations:**
+- Security, intentional: known issue 25 (merge keys hide `extends`,
+  `env_file` and build paths from the raw guard). Rust applies `<<` before the
+  checks; `rust_fixes_node_defects` (live with
+  `OCTIPUS_DOCKER_PARITY_NODE_DEFECTS=1`) asserts Rust refuses and Node still
+  executes. No upstream patch written.
+- Node's isolation `docker inspect` gets the whole process environment; Rust
+  uses the credential-free environment for every docker run. The parity test
+  compares the secret marker separately.
+- A non-string `container`/`command`/`path` is coerced with `String()` in
+  Rust; Node passes it to `spawn`, which throws `ERR_INVALID_ARG_TYPE`. Not
+  in the scenarios.
+- Personal `WorkspaceFS` of a non-default workspace and non-account
+  environment roots are not modelled (the existing `WorkspaceFs` scope).
+
+| Command | cwd | Exit | Result |
+|---|---|---|---|
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 713 passed, 0 failed, 17 ignored, 64 summaries; log `conformance/runs/i58/cargo-test.log` |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test -p octipus-tools --test docker_parity` | repo root | 0 | 4 passed, 1 ignored (child) |
+| `OCTIPUS_DOCKER_PARITY_NODE_DEFECTS=1 cargo test … rust_fixes_node_defects` | repo root | 0 | Node still shows issue 25 |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | `conformance/` | 0 / 0 / 0 / 0 | mcp 88/88; native groups unchanged |
+
+Proxy table and native route registry unchanged; the group is not yet
+registered with an executor (as for the other wave-3 groups). Test Postgres
+containers removed (`docker ps -a --filter label=octipus-rust-test=1` empty).
+No push, no GitHub action.

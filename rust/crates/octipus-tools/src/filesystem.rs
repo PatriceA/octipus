@@ -328,7 +328,12 @@ fn js_trim(s: &str) -> &str {
 }
 
 /// A Node fs error: `ENOENT: no such file or directory, open '<path>'`.
-fn fs_error(err: &io::Error, syscall: &str, path: &str, dest: Option<&str>) -> ToolError {
+pub(crate) fn fs_error(
+    err: &io::Error,
+    syscall: &str,
+    path: &str,
+    dest: Option<&str>,
+) -> ToolError {
     let (code, text) = match err.raw_os_error() {
         Some(libc::ENOENT) => ("ENOENT", "no such file or directory"),
         Some(libc::EACCES) => ("EACCES", "permission denied"),

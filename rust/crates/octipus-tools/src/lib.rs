@@ -10,6 +10,7 @@
 
 pub mod cron_date;
 pub mod diff;
+pub mod docker;
 pub mod filesystem;
 pub mod format;
 pub mod git;
@@ -28,6 +29,7 @@ pub mod workspace_fs;
 
 use serde_json::{Map, Value};
 
+pub use docker::{Docker, DockerConfig};
 pub use filesystem::Filesystem;
 pub use git::Git;
 pub use github::Github;
@@ -57,6 +59,14 @@ pub struct ToolContext {
     /// `space.scope` is set: a guest's turn in a space, which sees the rows
     /// of its own turns only.
     pub own_turns_only: bool,
+    /// `workspaceId`: the workspace row the agent runs in (`None` = personal).
+    pub workspace_id: Option<String>,
+    /// `hasAccountAuthority`: the selected execution environment grants the
+    /// owner's account authority (never for a remote trigger).
+    pub account_authority: bool,
+    /// The selected execution environment is a host one with host services
+    /// (Node's `activeHostServiceEnvironment` during a tool call).
+    pub host_services: bool,
 }
 
 /// A call that threw in Node.

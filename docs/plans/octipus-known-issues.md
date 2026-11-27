@@ -237,3 +237,13 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Required in Rust:** skip the revision when the projected title, goal, details and steps equal the stored ones by value. `rust/crates/octipus-agent/src/work_plan.rs` ports Node's behaviour (always revises) for now, so the plan-tool parity test can compare `sessions.metadata` with Node; the value comparison goes in when Node parity for the work-plan store ends (item 3b-3 or Phase 6).
 - **Test:** two identical `plan__update_item` calls leave `workPlan.revision` unchanged after the second.
 - **Node status:** frozen reference unchanged; no upstream patch written.
+
+## 25. Compose merge keys hide `extends`, env files and build paths from the raw-file guard
+
+- **Severity:** high (host file read outside the approved repository without account authority).
+- **Symptom:** `docker__compose_project` without account authority vets the raw Compose file before `docker compose config` reads anything: no `include`, no `extends`, literal `env_file` and build paths, every host file inside the repository. A service that takes these keys from a YAML merge (`<<: *anchor`, the usual `x-` fragment pattern) passes the guard, and `docker compose` applies the merge, so `extends: {file: /outside.yaml}` or `env_file: /home/user/secret.env` are read from outside the repository and their values end up in the captured configuration and the container.
+- **Evidence:** plan item 3g-1b (2026-11-27), `rust/crates/octipus-tools/tests/docker_parity.rs::rust_fixes_node_defects` with `OCTIPUS_DOCKER_PARITY_NODE_DEFECTS=1`: repository `merge` (`x-base: &b {extends: {service: z}}`, `services.web: {<<: *b, image: x}`) runs `up` in Node (`executed: true`). js-yaml 5.5.0 keeps `<<` as an ordinary key (checked with `node -e`: `{"c":{"<<":{"x":1},"y":2}}`), while Compose's YAML loader merges it.
+- **Root cause:** `src/tools/docker/compose-policy.ts` `validateRawCompose` inspects the js-yaml document, whose merge semantics differ from the Compose loader the guard protects.
+- **Required in Rust:** the raw guard sees the merged document (explicit keys win, earlier merged maps win), so a merged `extends`, `env_file` or build path is refused exactly like a literal one. `rust/crates/octipus-tools/src/docker.rs` `yaml_to_json` applies merge keys before the checks.
+- **Test:** `docker_parity.rs::rust_fixes_node_defects` (Rust refuses with `Compose extends is unsupported; …` and runs no docker command; the live variant also asserts Node still executes).
+- **Node status:** frozen reference unchanged; no upstream patch written.

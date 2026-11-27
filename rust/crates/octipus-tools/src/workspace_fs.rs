@@ -159,6 +159,30 @@ impl WorkspaceFs {
         Ok(real)
     }
 
+    /// Node's `WorkspaceFsError` message for a path [`Self::resolve`]
+    /// refused.
+    #[must_use]
+    pub fn refusal_message(&self, user_path: &str) -> String {
+        if user_path.contains('\0') {
+            return "path contains a null byte".into();
+        }
+        let lexical = resolve(&[&self.root, user_path]);
+        let real_root = real_path_best_effort(&self.root);
+        if !is_inside(&self.root, &lexical)
+            && !is_inside(&real_root, &lexical)
+            && !self.in_extra_allowed(&lexical)
+        {
+            return format!("path resolves outside workspace: {lexical}");
+        }
+        let real = real_path_best_effort(&lexical);
+        let target = if !is_inside(&real_root, &real) && !self.in_extra_allowed(&real) {
+            real
+        } else {
+            followed_path(&lexical)
+        };
+        format!("path resolves to a target outside workspace via symlink: {target}")
+    }
+
     fn in_extra_allowed(&self, absolute: &str) -> bool {
         self.extra_allowed.iter().any(|p| {
             is_inside(p, absolute) || (is_transient(p) && absolute.starts_with(p.as_str()))
