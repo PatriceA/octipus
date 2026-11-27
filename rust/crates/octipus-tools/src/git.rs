@@ -488,9 +488,10 @@ pub trait EgressJudge: Send + Sync {
     }
 }
 
-fn egress_denied(
+pub(crate) fn egress_denied(
     judge: &dyn EgressJudge,
     ctx: &ToolContext,
+    tool: &str,
     host: &str,
     port: u32,
     scheme: &str,
@@ -500,23 +501,18 @@ fn egress_denied(
         .role(ctx)
         .map(|r| format!(" as role {r}"))
         .unwrap_or_default();
-    tracing::warn!(
-        host,
-        port,
-        scheme,
-        tool = ID,
-        rule,
-        "Egress refused by policy"
-    );
+    tracing::warn!(host, port, scheme, tool, rule, "Egress refused by policy");
     ToolError::Failed(format!(
-        "Network access to {host}:{port} ({scheme}) is denied by the operator's egress policy for tool {ID}{as_role} — {rule}. Do not retry this host; use an allowed source or ask the user."
+        "Network access to {host}:{port} ({scheme}) is denied by the operator's egress policy for tool {tool}{as_role} — {rule}. Do not retry this host; use an allowed source or ask the user."
     ))
 }
 
-/// `enforceGitRemotes`, judged by name.
-fn enforce_git_remotes(
+/// `enforceGitRemotes`, judged by name, for the call's tool (`git`, or
+/// `github` for `repo_clone`).
+pub(crate) fn enforce_git_remotes(
     judge: &dyn EgressJudge,
     ctx: &ToolContext,
+    tool: &str,
     urls: &[String],
 ) -> Result<(), ToolError> {
     for url in urls {
@@ -527,6 +523,7 @@ fn enforce_git_remotes(
                 return Err(egress_denied(
                     judge,
                     ctx,
+                    tool,
                     &host,
                     0,
                     "ssh",
@@ -538,6 +535,7 @@ fn enforce_git_remotes(
                     return Err(egress_denied(
                         judge,
                         ctx,
+                        tool,
                         &d.host,
                         target.port,
                         target.scheme,
@@ -553,7 +551,7 @@ fn enforce_git_remotes(
 // ─── Arguments ──────────────────────────────────────────────────────────────
 
 /// JavaScript `String(v)` for the JSON values a call can carry.
-fn js_string(v: &Value) -> String {
+pub(crate) fn js_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Number(n) => js::number_to_string(n.as_f64().unwrap_or(f64::NAN)),
@@ -714,6 +712,13 @@ fn lines(out: &str) -> Vec<String> {
 /// configuration (`GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`/`PARAMETERS`).
 #[must_use]
 pub fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    child_env_keeping(&[])
+}
+
+/// [`child_env`], keeping the named variables even when they look like
+/// credentials (`buildChildEnv`'s `keep`).
+#[must_use]
+pub fn child_env_keeping(keep: &[&str]) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     const EXACT: [&str; 6] = [
         "MASTER_KEY",
         "JWT_SECRET",
@@ -740,7 +745,7 @@ pub fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     std::env::vars_os()
         .filter(|(k, _)| {
             let k = k.to_string_lossy();
-            !sensitive(&k) && !git_config(&k)
+            keep.contains(&k.as_ref()) || (!sensitive(&k) && !git_config(&k))
         })
         .collect()
 }
@@ -1386,7 +1391,7 @@ impl Call<'_> {
                 urls.extend(rewrite_insteadof(remote, &rules));
             }
         }
-        enforce_git_remotes(judge, self.ctx, &urls)
+        enforce_git_remotes(judge, self.ctx, ID, &urls)
     }
 
     /// `localReceivePack`: for a push into a repository on this machine, the

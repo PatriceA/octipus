@@ -7022,3 +7022,118 @@ with `RECORD_SCHEDULING_FIXTURE=1`; both rows store `max_executions` 3 and
 the jsonb holds `"agentPrompt": 2`. The re-record adds these two hooks; ids
 numbered after them and the listed hook order shift accordingly. No new deviation; proxy table and
 native route registry unchanged; scheduling stays unregistered.
+
+## Item #57 handoff: 3g-1 wave-3a tools — github group (others split off) — 2026-11-27
+
+### Completed scope
+
+Item #57 named seven tool groups (about 3,500 lines of Node plus the
+browser egress proxy, the image-generation lane, model vision calls and
+screenshot capture behind them). This stage delivers the `github` group
+with the Node-peer parity pattern of item #53 (git). The rest are new plan
+items, each with acceptance criteria: 3g-1b docker (`d9eb3b8f`), 3g-1c
+imagegen + vision/visual (`d0397ced`), 3g-1d browser + browser-ext with
+chromiumoxide (`22abd7e8`), and 3g-1e github in spaces and execution
+environments (`ca506efd`).
+
+- `octipus-tools::github` (`rust/crates/octipus-tools/src/github.rs`):
+  `Github::new()` / `Github::with_egress(judge)` ports all 33 handlers of
+  `src/tools/github/index.ts` with Node's schemas, descriptions,
+  permission actions (`read` ALLOW; `write`, `manage`, `delete` ASK) and
+  answers. Like GitHubTool's `registerTool` wrapper, every call first runs
+  `validateGhArgs` (the 24 argument rules in Node's table order, with
+  Node's `ToolNotExecutedError` versus plain `Error` split). Under an egress
+  policy it then judges the host a string `repo` names (or gh's default
+  host: `GH_HOST`, else the single host in gh's `hosts.yml`, else
+  `github.com`). `repo_clone` also judges the clone URLs gh will fetch:
+  `gh repo view`, then `git_protocol` for the host (port kept), then a
+  fork's parent. Handlers keep Node's truthiness and `??` distinctions,
+  `JSON.parse` number and key order (`js::normalize`), `undefined` fields
+  dropped from answers, `Buffer.from(…, 'base64')`'s lenient decoding,
+  `encodeURIComponent`, the UTF-16 200k diff cap and `tailLines`.
+- `runGh`: `gh` runs with the host environment minus credentials, with
+  `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and
+  `GITHUB_ENTERPRISE_TOKEN` kept. The caller's `GIT_CONFIG_*` entries are
+  dropped, `GIT_PAGER=cat` is set and the six hardened git settings go in
+  as `GIT_CONFIG_KEY/VALUE_0..5`. The error is the trimmed stderr, or
+  `gh command failed with code N`; `pr_checks` accepts exit codes 1 and 8.
+- `git.rs`: `egress_denied` and `enforce_git_remotes` take the tool name
+  (Node's egress subject names `github` for a `repo_clone` refusal);
+  `child_env_keeping(keep)` is `buildChildEnv`'s `keep`; `js_string` is
+  crate-visible. Git behaviour is unchanged (`git_parity` live + fixture
+  pass).
+
+### Verification
+
+Logs (git-ignored): `conformance/runs/i57/`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test` | `rust/` | 0 | 701 passed, 0 failed, 15 ignored, 63 summaries (694 at #56 QA: +5 unit, +2 `github_parity`); `git_parity` 4 passed |
+| `RECORD_GITHUB_FIXTURE=1 cargo test -p octipus-tools --test github_parity` then without the variable | `rust/` | 0 | `rust_matches_node` and `rust_matches_the_recorded_fixture` pass |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | 205 passed; HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; native groups unchanged |
+
+- `tests/github_parity.rs::rust_matches_node` runs 118 calls plus the
+  manifest through Node's handlers (`tests/github-peer.ts`, which captures
+  GitHubTool's wrapped handlers by replacing `BaseTool.prototype.registerTool`
+  before initialisation, so the argument rules and egress judgement run as in
+  Node) and through `Github`. Both sides run in an isolated child
+  environment against one fake `gh` (a python3 script first on PATH). The
+  fake answers by rules and logs each argv with the gh-relevant environment.
+  Answers are equal for all 119 entries; the 72 gh runs are equal in argv
+  and environment. `assert_gh_environment` checks that every run kept
+  `GH_TOKEN`, did not see `OCTI_TEST_SECRET` or the caller's
+  `GIT_CONFIG_*`, and had the six hardened settings and `GIT_PAGER=cat`.
+- Covered: every handler, each argument rule's refusal (repo forms, safe
+  integers, limit, lines, enums, ref names incl. `..`/`.lock`/`@`/spaces,
+  head `owner:branch`, org, name, workflow, thread_id, path), missing
+  required parameters, the gh stderr and silent-failure errors, get_file's
+  base64/dir/raw-blob/no-content/escape paths, the review-thread summary,
+  review comments and replies, thread resolve/reopen, pr_checks exit codes
+  8/1/2, job_log clamping and failed-only defaults, milestones, and ten
+  egress-policy calls (named host, gh's default host from `hosts.yml`, URL,
+  scp and `ext::` clone repos, a denied fork parent, ssh protocol with a
+  port).
+- The fixture (`fixtures/github.json`, 105 KB) stores strings over 4096
+  characters as length plus SHA-256 (the 200k capped diff);
+  `rust_matches_the_recorded_fixture` replays it without Node.
+- The first live run failed: Node's peer exited before stdout drained, so
+  the JSON was truncated at 73,728 bytes. The peer now exits in the write
+  callback. The first workspace Clippy run exited 101 on `format_collect` in
+  the new test; fixed, and the rerun exited 0.
+
+No push, no GitHub action (the fake gh answered every call). No containers
+created; `docker ps -a --filter label=octipus-rust-test=1` is empty.
+
+### Proxy table
+
+Unchanged. `Github` is not registered on a native route or in a native
+agent runtime. Node has no HTTP route for this tool group.
+
+### Deviations (open)
+
+- No space or execution-environment support (item 3g-1e `ca506efd`): a
+  space session in Node refuses without the space's own GitHub connection
+  and never uses the host gh login; Rust has no space field in
+  `ToolContext` and would use the host's. The group must not be registered
+  for space sessions before 3g-1e.
+- Egress is judged by name through `EgressJudge`; Node also resolves the
+  host and judges its addresses (`lookup` + `enforceEgress`). The judge
+  owns DNS when the policy evaluator goes native (as for git).
+- Non-JSON gh output answers `gh did not answer JSON: …` (serde's text)
+  where Node throws V8's `SyntaxError` text; empty output matches Node
+  (`Unexpected end of JSON input`). A non-object element in `pr_checks`,
+  a non-array milestone list or review-thread `nodes`, or `null` graphql
+  data is skipped/defaulted where Node throws a `TypeError`.
+- Text arguments that are not strings (a numeric `title`, `body`, `path`)
+  are stringified; Node's `spawn` throws `ERR_INVALID_ARG_TYPE` and
+  get_file throws `args.path.replace is not a function`.
+- `capText` cuts at a UTF-16 boundary rounded to a whole character; Node's
+  `slice` can leave a lone surrogate.
+- `checkAvailability` (`gh auth status`) is not ported; availability
+  belongs to the registry item.
+- Not done in this item: docker, imagegen, vision/visual, browser,
+  browser-ext (items 3g-1b to 3g-1d).

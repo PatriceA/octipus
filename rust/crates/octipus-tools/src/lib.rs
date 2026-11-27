@@ -13,6 +13,7 @@ pub mod diff;
 pub mod filesystem;
 pub mod format;
 pub mod git;
+pub mod github;
 pub mod middleware;
 pub mod paths;
 pub mod permissions;
@@ -29,6 +30,7 @@ use serde_json::{Map, Value};
 
 pub use filesystem::Filesystem;
 pub use git::Git;
+pub use github::Github;
 pub use plan::Plan;
 pub use profiles::Profiles;
 pub use scheduling::Scheduling;
