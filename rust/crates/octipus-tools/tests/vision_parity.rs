@@ -1043,6 +1043,87 @@ fn rust_matches_the_recorded_fixture() {
     assert_side(&ops, &recorded, rust(&world, &ops), "the fixture");
 }
 
+/// Invalid crops do not spend a view or pay a provider. Paths with identical
+/// source bytes share the cap; crops and another agent have independent caps.
+#[test]
+fn crop_boundaries_and_alias_view_caps_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let env = json!({
+        "rows": { "blind": row("blind", "openai", "gpt-text", false) },
+        "topics": { "vision": lane("vopenai", "openai", "gpt-4o") },
+        "secrets": { "openai_api_key": "sk-vault" },
+    });
+    let mut ops = Vec::new();
+    for (x, y, width, height) in [
+        (-0.5001, 0.0, 1.0, 1.0),
+        (0.0, -0.5001, 1.0, 1.0),
+        (0.0, 0.0, 0.4999, 1.0),
+        (0.0, 0.0, 1.0, 0.4999),
+        (6.5, 0.0, 1.0, 1.0),
+        (0.0, 4.5, 1.0, 1.0),
+    ] {
+        ops.push(with(
+            view(
+                json!({ "source": "photo.jpg", "region": {
+            "x": x, "y": y, "width": width, "height": height,
+        } }),
+                Some("blind"),
+                env.clone(),
+            ),
+            "agent",
+            json!("boundary"),
+        ));
+    }
+    for source in ["photo.jpg", "Scan.JPG", "./photo.jpg", "Scan.JPG"] {
+        ops.push(with(
+            view(json!({ "source": source }), Some("blind"), env.clone()),
+            "agent",
+            json!("boundary"),
+        ));
+    }
+    // A crop at the last pixel fits exactly. Repeating it hits its own cap.
+    for _ in 0..4 {
+        ops.push(with(
+            view(
+                json!({ "source": "photo.jpg", "region": {
+            "x": 6, "y": 4, "width": 1, "height": 1,
+        } }),
+                Some("blind"),
+                env.clone(),
+            ),
+            "agent",
+            json!("boundary"),
+        ));
+    }
+    ops.push(with(
+        view(json!({ "source": "photo.jpg" }), Some("blind"), env),
+        "agent",
+        json!("other"),
+    ));
+    let world = World::new();
+    let (answers, requests, files) = node(&world, &ops);
+    let expected = json!({ "answers": answers, "requests": requests, "files": files });
+    assert_side(&ops, &expected, rust(&world, &ops), "Node boundary cases");
+    let answers = expected["answers"].as_array().unwrap();
+    for (i, answer) in answers.iter().enumerate() {
+        let refused = i < 6 || i == 9 || i == 13;
+        assert_eq!(
+            answer["notExecuted"].is_string(),
+            refused,
+            "op {i}: {answer}"
+        );
+        assert_eq!(
+            answer["usage"].as_array().unwrap().len(),
+            usize::from(!refused),
+            "op {i}"
+        );
+        assert_eq!(answer["extract"], json!([]));
+    }
+    assert_eq!(expected["requests"].as_array().unwrap().len(), 7);
+}
+
 /// Everything refused (a `notExecuted` answer) reached no provider, read no
 /// document and recorded no usage; the refusals of the item's acceptance
 /// (bad region, path outside, missing, too large, not an image, the per-run

@@ -7745,3 +7745,61 @@ Logs are in `conformance/runs/i59-vision/` (ignored by Git).
 
 No containers created; no push or GitHub action. Open: visual `6fccd4f5`
 (after browser `22abd7e8`), foreign-origin image fetch `c621e634`.
+
+## Item 59 imagegen + vision QA — 2026-11-27
+
+Scope follows the recorded user decision: close item 59 with imagegen and
+vision; visual remains item `6fccd4f5`, after browser `22abd7e8`.
+
+Added three media unit tests and one live Node/Rust vision parity test:
+
+- Exact-fit and last-pixel crops, JavaScript half rounding, rounded-empty
+  regions, and horizontal/vertical overflow.
+- Exactly 25 MiB accepted; one byte more refused without creating a cache.
+- Fifteen extra live parity operations: invalid crops consume no view or
+  provider call; three path aliases for identical bytes share the view cap;
+  cropped bytes and another agent have independent caps. Seven valid calls
+  produce exactly seven provider requests and usage records.
+- An isolated cache benchmark checks 1,000 repeated normalizations and one
+  cache file, without a wall-clock pass threshold. Focused measurement:
+  `30.747311ms` (observational).
+
+Production behavior, recorded fixtures, the proxy table, native-route
+registry, and frozen Node directories are unchanged. Existing deviations
+from the imagegen and vision handoffs remain; no new mismatch was found.
+No Rust line-coverage measurement was made. Contract coverage remains HTTP
+212/796 (26.6%), WS client 4/26 (15.4%), WS server 6/24 (25.0%), MCP 88/88
+(100%); the native-group coverage ratchet passes.
+
+### Verification
+
+Rust commands ran in `rust/`; npm commands in `conformance/`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test --workspace` (initial baseline) | 101 | Six Docker parity self-spawn failures at `docker_parity.rs:674`: `Os { code: 2, kind: NotFound, message: "No such file or directory" }` |
+| `cargo test -p octipus-tools --test imagegen_parity --test vision_parity` (before additions) | 0 | 4 + 3 passed |
+| `cargo test -p octipus-models --lib media::tests -- --nocapture` | 0 | 6 passed; benchmark measurement above |
+| `cargo test -p octipus-tools --test vision_parity crop_boundaries_and_alias_view_caps_match_node -- --nocapture` | 0 | 1 passed; zero diff against Node |
+| `cargo fmt --check` | 0 | clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | clean |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace` (final) | 0 | 749 passed, 0 failed, 17 ignored; imagegen 4/4 and vision 4/4 |
+| `npm test` | 0 | 205 passed, 0 failed |
+| `npm run lint` | 0 | 53 files checked |
+| `npm run typecheck` | 0 | clean |
+| `npm run coverage` | 0 | contract coverage and native-group ratchet above |
+| `git diff --check` | 0 | clean |
+
+The initial full-suite run overlapped a Cargo rebuild. Replacement of its
+running self-spawning test executable is the suspected cause of the
+`NotFound` errors, not a proven product defect. The final run had no
+overlapping rebuilds, and all six Docker parity cases passed without code
+changes. Both attempts and exit codes are retained under
+`conformance/runs/i59-vision-qa/` (ignored by Git).
+
+npm emitted `Unknown env config "store-dir"`; all npm commands still exited
+0. Tests created disposable database containers; the final
+`docker ps -a --filter name=octipus-rust` listing was empty. No push or
+GitHub action occurred. Open follow-ups stay visual `6fccd4f5` and shared
+guarded-fetch integration `c621e634`.

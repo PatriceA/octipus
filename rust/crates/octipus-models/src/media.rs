@@ -340,4 +340,89 @@ mod tests {
         let bytes = std::fs::read(out.path).unwrap();
         assert_eq!(crate::images::image_dimensions(&bytes), Some((2048, 68)));
     }
+
+    #[test]
+    fn crop_edges_accept_exact_fit_and_refuse_rounded_empty_or_overflow() {
+        let src = png(40, 20, false);
+        for (x, y, width, height, expected) in [
+            (0.0, 0.0, 40.0, 20.0, (40, 20)),
+            (39.0, 19.0, 1.0, 1.0, (1, 1)),
+            (-0.5, -0.5, 0.5, 0.5, (1, 1)),
+        ] {
+            let bytes = crop_image_bytes(
+                &src,
+                ImageRegion {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+            )
+            .unwrap();
+            assert_eq!(crate::images::image_dimensions(&bytes), Some(expected));
+        }
+        for (x, y, width, height) in [
+            (-0.5001, 0.0, 1.0, 1.0),
+            (0.0, -0.5001, 1.0, 1.0),
+            (0.0, 0.0, 0.4999, 1.0),
+            (0.0, 0.0, 1.0, 0.4999),
+            (39.5, 0.0, 1.0, 1.0),
+            (0.0, 19.5, 1.0, 1.0),
+        ] {
+            assert_eq!(
+                crop_image_bytes(
+                    &src,
+                    ImageRegion {
+                        x,
+                        y,
+                        width,
+                        height
+                    }
+                ),
+                Err(MediaError::Refused(
+                    "The region is outside the image, which is 40×20 pixels.".into()
+                )),
+                "region: {x}, {y}, {width}, {height}"
+            );
+        }
+    }
+
+    #[test]
+    fn source_size_limit_is_inclusive_and_refusal_creates_no_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let accepted = dir.path().join("accepted").to_string_lossy().into_owned();
+        let refused = dir.path().join("refused").to_string_lossy().into_owned();
+        let mut src = png(40, 20, false);
+        src.resize(usize::try_from(MAX_SOURCE_IMAGE_BYTES).unwrap(), 0);
+        let out = normalize_image_bytes(&src, &accepted).unwrap();
+        assert_eq!(
+            crate::images::image_dimensions(&std::fs::read(out.path).unwrap()),
+            Some((40, 20))
+        );
+        src.push(0);
+        assert_eq!(
+            normalize_image_bytes(&src, &refused),
+            Err(MediaError::Refused(
+                "Image is 25 MB; the limit is 25 MB.".into()
+            ))
+        );
+        assert!(!Path::new(&refused).exists());
+    }
+
+    #[test]
+    fn benchmark_cached_normalization_without_timing_threshold() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().to_string_lossy().into_owned();
+        let src = png(40, 20, true);
+        let expected = normalize_image_bytes(&src, &cache).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            assert_eq!(normalize_image_bytes(&src, &cache).unwrap(), expected);
+        }
+        eprintln!(
+            "1000 cached image normalizations: {:?} (observational)",
+            start.elapsed()
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }
