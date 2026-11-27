@@ -15,6 +15,7 @@ mod runner;
 mod steering;
 pub mod swarm;
 mod text;
+pub mod work_plan;
 
 pub use compaction::{
     AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CONTEXT_OVERFLOW_TRUNCATED_MARKER, CompactionOptions,

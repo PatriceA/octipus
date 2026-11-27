@@ -1,0 +1,882 @@
+{
+  "result": {
+    "answers": [
+      {
+        "result": {
+          "error": "Not running inside a pipeline — there is no plan to read."
+        }
+      },
+      {
+        "result": {
+          "error": "Not running inside a pipeline — there is no plan to add to."
+        }
+      },
+      {
+        "result": {
+          "error": "Not running inside a pipeline — there is no plan to update."
+        }
+      },
+      {
+        "result": [
+          {
+            "id": "77777777-7777-4777-8777-7777777777a1",
+            "ordinal": 0,
+            "title": "Port plan tool",
+            "detail": "the plan group",
+            "acceptance": [
+              "equal answers"
+            ],
+            "status": "done"
+          },
+          {
+            "id": "77777777-7777-4777-8777-7777777777a2",
+            "ordinal": 1,
+            "title": "Port task state",
+            "detail": null,
+            "status": "running"
+          },
+          {
+            "id": "77777777-7777-4777-8777-7777777777a3",
+            "ordinal": 2,
+            "title": "Gate",
+            "detail": null,
+            "acceptance": "x",
+            "status": "failed"
+          },
+          {
+            "id": "77777777-7777-4777-8777-7777777777a4",
+            "ordinal": 3,
+            "title": "Write   Docs",
+            "detail": "docs",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "result": {
+          "added": 3,
+          "duplicates": 2,
+          "items": [
+            {
+              "id": "<new 1>",
+              "ordinal": 4,
+              "title": "New string item"
+            },
+            {
+              "id": "<new 2>",
+              "ordinal": 5,
+              "title": "Object item"
+            },
+            {
+              "id": "<new 3>",
+              "ordinal": 6,
+              "title": "12"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "added": 0,
+          "duplicates": 2,
+          "items": []
+        }
+      },
+      {
+        "result": {
+          "error": "Coordinator-only acceptance criterion: Visible plan step g12 is done. Ask the coordinator to update the visible plan; item acceptance must describe work the stage can verify."
+        }
+      },
+      {
+        "result": {
+          "error": "No items with a title were provided."
+        }
+      },
+      {
+        "result": {
+          "error": "No items with a title were provided."
+        }
+      },
+      {
+        "result": {
+          "error": "Missing required parameter: items"
+        }
+      },
+      {
+        "result": {
+          "added": 2,
+          "items": [
+            {
+              "id": "<new 4>",
+              "ordinal": 1,
+              "title": "Prerequisite one"
+            },
+            {
+              "id": "<new 5>",
+              "ordinal": 2,
+              "title": "Prerequisite two"
+            }
+          ]
+        }
+      },
+      {
+        "error": "Unknown insertion target: 77777777-7777-4777-8777-777777777799"
+      },
+      {
+        "result": {
+          "added": 1,
+          "items": [
+            {
+              "id": "<new 6>",
+              "ordinal": 9,
+              "title": "Number before is ignored"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "error": "No plan item '77777777-7777-4777-8777-7777777777c1' on this pipeline."
+        }
+      },
+      {
+        "result": {
+          "error": "Plan item '77777777-7777-4777-8777-7777777777a1' is already done and cannot be reopened."
+        }
+      },
+      {
+        "result": {
+          "error": "Plan item '77777777-7777-4777-8777-7777777777a3' is already failed and cannot be reopened."
+        }
+      },
+      {
+        "result": {
+          "error": "Nothing to update."
+        }
+      },
+      {
+        "result": {
+          "error": "Nothing to update."
+        }
+      },
+      {
+        "result": {
+          "id": "77777777-7777-4777-8777-7777777777a4",
+          "title": "Docs",
+          "status": "pending"
+        }
+      },
+      {
+        "result": {
+          "id": "77777777-7777-4777-8777-7777777777a2",
+          "title": "Port task state",
+          "status": "skipped"
+        }
+      },
+      {
+        "result": {
+          "id": "77777777-7777-4777-8777-7777777777a2",
+          "title": "Port task state",
+          "status": "pending"
+        }
+      },
+      {
+        "result": [
+          {
+            "id": "77777777-7777-4777-8777-7777777777a1",
+            "ordinal": 0,
+            "title": "Port plan tool",
+            "detail": "the plan group",
+            "acceptance": [
+              "equal answers"
+            ],
+            "status": "done"
+          },
+          {
+            "id": "<new 4>",
+            "ordinal": 1,
+            "title": "Prerequisite one",
+            "detail": null,
+            "status": "pending"
+          },
+          {
+            "id": "<new 5>",
+            "ordinal": 2,
+            "title": "Prerequisite two",
+            "detail": null,
+            "status": "pending"
+          },
+          {
+            "id": "77777777-7777-4777-8777-7777777777a2",
+            "ordinal": 3,
+            "title": "Port task state",
+            "detail": "",
+            "status": "pending"
+          },
+          {
+            "id": "77777777-7777-4777-8777-7777777777a3",
+            "ordinal": 4,
+            "title": "Gate",
+            "detail": null,
+            "acceptance": "x",
+            "status": "failed"
+          },
+          {
+            "id": "77777777-7777-4777-8777-7777777777a4",
+            "ordinal": 5,
+            "title": "Docs",
+            "detail": "docs",
+            "status": "pending"
+          },
+          {
+            "id": "<new 1>",
+            "ordinal": 6,
+            "title": "New string item",
+            "detail": null,
+            "status": "pending"
+          },
+          {
+            "id": "<new 2>",
+            "ordinal": 7,
+            "title": "Object item",
+            "detail": "42",
+            "acceptance": [
+              "passes"
+            ],
+            "status": "pending"
+          },
+          {
+            "id": "<new 3>",
+            "ordinal": 8,
+            "title": "12",
+            "detail": null,
+            "acceptance": [
+              "one criterion"
+            ],
+            "status": "pending"
+          },
+          {
+            "id": "<new 6>",
+            "ordinal": 9,
+            "title": "Number before is ignored",
+            "detail": null,
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "result": {
+          "added": 1,
+          "items": [
+            {
+              "id": "<new 7>",
+              "ordinal": 0,
+              "title": "In plan mode"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "added": 1,
+          "items": [
+            {
+              "id": "<new 8>",
+              "ordinal": 1,
+              "title": "Second linked"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "added": 1,
+          "items": [
+            {
+              "id": "<new 9>",
+              "ordinal": 0,
+              "title": "Intruding item"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "id": "77777777-7777-4777-8777-777777000005",
+          "title": "Item 5",
+          "status": "skipped"
+        }
+      },
+      {
+        "result": {
+          "id": "77777777-7777-4777-8777-7777777777b1",
+          "title": "Blocked env",
+          "status": "skipped"
+        }
+      },
+      {
+        "result": [
+          {
+            "id": "77777777-7777-4777-8777-7777777777b1",
+            "ordinal": 0,
+            "title": "Blocked env",
+            "detail": null,
+            "status": "skipped"
+          },
+          {
+            "id": "77777777-7777-4777-8777-7777777777b2",
+            "ordinal": 1,
+            "title": "Queued skip",
+            "detail": null,
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "result": {
+          "error": "Tool 'plan__nope' not found"
+        }
+      },
+      {
+        "result": {
+          "count": 5,
+          "tasks": [
+            {
+              "id": "<new 10>",
+              "owner_agent": "writer",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:06.000Z",
+              "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888884",
+              "owner_agent": "coding",
+              "task_kind": "finding",
+              "status": "in_progress",
+              "updated_at": "2020-01-01T10:00:04.000Z",
+              "output_preview": "{\"text\":5}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888883",
+              "owner_agent": "coding",
+              "task_kind": "review",
+              "status": "failed",
+              "updated_at": "2020-01-01T10:00:03.000Z",
+              "output_preview": "{}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888882",
+              "owner_agent": "research",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:02.000Z",
+              "output_preview": "{\"1\":\"one\",\"2\":null,\"a\":{\"y\":2,\"z\":1},\"b\":[1,2.5]}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888881",
+              "owner_agent": "coding",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:02.999Z",
+              "output_preview": "short"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 2,
+          "tasks": [
+            {
+              "id": "<new 10>",
+              "owner_agent": "writer",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:06.000Z",
+              "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888884",
+              "owner_agent": "coding",
+              "task_kind": "finding",
+              "status": "in_progress",
+              "updated_at": "2020-01-01T10:00:04.000Z",
+              "output_preview": "{\"text\":5}"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 1,
+          "tasks": [
+            {
+              "id": "<new 10>",
+              "owner_agent": "writer",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:06.000Z",
+              "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 3,
+          "tasks": [
+            {
+              "id": "<new 10>",
+              "owner_agent": "writer",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:06.000Z",
+              "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888882",
+              "owner_agent": "research",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:02.000Z",
+              "output_preview": "{\"1\":\"one\",\"2\":null,\"a\":{\"y\":2,\"z\":1},\"b\":[1,2.5]}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888881",
+              "owner_agent": "coding",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:02.999Z",
+              "output_preview": "short"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 3,
+          "tasks": [
+            {
+              "id": "88888888-8888-4888-8888-888888888884",
+              "owner_agent": "coding",
+              "task_kind": "finding",
+              "status": "in_progress",
+              "updated_at": "2020-01-01T10:00:04.000Z",
+              "output_preview": "{\"text\":5}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888883",
+              "owner_agent": "coding",
+              "task_kind": "review",
+              "status": "failed",
+              "updated_at": "2020-01-01T10:00:03.000Z",
+              "output_preview": "{}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888881",
+              "owner_agent": "coding",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:02.999Z",
+              "output_preview": "short"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 1,
+          "tasks": [
+            {
+              "id": "<new 10>",
+              "owner_agent": "writer",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:06.000Z",
+              "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 5,
+          "tasks": [
+            {
+              "id": "<new 10>",
+              "owner_agent": "writer",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:06.000Z",
+              "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888884",
+              "owner_agent": "coding",
+              "task_kind": "finding",
+              "status": "in_progress",
+              "updated_at": "2020-01-01T10:00:04.000Z",
+              "output_preview": "{\"text\":5}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888883",
+              "owner_agent": "coding",
+              "task_kind": "review",
+              "status": "failed",
+              "updated_at": "2020-01-01T10:00:03.000Z",
+              "output_preview": "{}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888882",
+              "owner_agent": "research",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:02.000Z",
+              "output_preview": "{\"1\":\"one\",\"2\":null,\"a\":{\"y\":2,\"z\":1},\"b\":[1,2.5]}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888881",
+              "owner_agent": "coding",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:02.999Z",
+              "output_preview": "short"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 0,
+          "tasks": []
+        }
+      },
+      {
+        "result": {
+          "count": 1,
+          "tasks": [
+            {
+              "id": "88888888-8888-4888-8888-888888888882",
+              "owner_agent": "research",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:02.000Z",
+              "output_preview": "{\"1\":\"one\",\"2\":null,\"a\":{\"y\":2,\"z\":1},\"b\":[1,2.5]}"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 3,
+          "tasks": [
+            {
+              "id": "<new 10>",
+              "owner_agent": "writer",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:06.000Z",
+              "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888884",
+              "owner_agent": "coding",
+              "task_kind": "finding",
+              "status": "in_progress",
+              "updated_at": "2020-01-01T10:00:04.000Z",
+              "output_preview": "{\"text\":5}"
+            },
+            {
+              "id": "88888888-8888-4888-8888-888888888881",
+              "owner_agent": "coding",
+              "task_kind": "agent_output",
+              "status": "done",
+              "updated_at": "2020-01-01T10:00:02.999Z",
+              "output_preview": "short"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 1,
+          "tasks": [
+            {
+              "id": "88888888-8888-4888-8888-888888888883",
+              "owner_agent": "coding",
+              "task_kind": "review",
+              "status": "failed",
+              "updated_at": "2020-01-01T10:00:03.000Z",
+              "output_preview": "{}"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "count": 0,
+          "tasks": []
+        }
+      },
+      {
+        "result": {
+          "id": "88888888-8888-4888-8888-888888888881",
+          "owner_agent": "coding",
+          "task_kind": "agent_output",
+          "status": "done",
+          "inputs": {
+            "task": "x"
+          },
+          "outputs": {
+            "text": "short"
+          },
+          "error": null,
+          "created_at": "2020-01-01T10:00:01.123Z",
+          "updated_at": "2020-01-01T10:00:02.999Z"
+        }
+      },
+      {
+        "result": {
+          "id": "88888888-8888-4888-8888-888888888881",
+          "owner_agent": "coding",
+          "task_kind": "agent_output",
+          "status": "done",
+          "inputs": {
+            "task": "x"
+          },
+          "outputs": {
+            "text": "short"
+          },
+          "error": null,
+          "created_at": "2020-01-01T10:00:01.123Z",
+          "updated_at": "2020-01-01T10:00:02.999Z"
+        }
+      },
+      {
+        "result": {
+          "error": "Task is not in the current session."
+        }
+      },
+      {
+        "result": {
+          "id": "88888888-8888-4888-8888-888888888883",
+          "owner_agent": "coding",
+          "task_kind": "review",
+          "status": "failed",
+          "inputs": {},
+          "outputs": {},
+          "error": "boom",
+          "created_at": "2020-01-01T10:00:03.000Z",
+          "updated_at": "2020-01-01T10:00:03.000Z"
+        }
+      },
+      {
+        "result": {
+          "error": "Task is not in the current session."
+        }
+      },
+      {
+        "result": {
+          "id": "88888888-8888-4888-8888-888888888882",
+          "owner_agent": "research",
+          "task_kind": "agent_output",
+          "status": "done",
+          "inputs": {},
+          "outputs": {
+            "1": "one",
+            "2": null,
+            "a": {
+              "y": 2,
+              "z": 1
+            },
+            "b": [
+              1,
+              2.5
+            ]
+          },
+          "error": null,
+          "created_at": "2020-01-01T10:00:02.000Z",
+          "updated_at": "2020-01-01T10:00:02.000Z"
+        }
+      },
+      {
+        "result": {
+          "error": "Task not found."
+        }
+      },
+      {
+        "result": {
+          "error": "Missing required parameter: id"
+        }
+      },
+      {
+        "result": {
+          "error": "Tool 'task_state__nope' not found"
+        }
+      }
+    ],
+    "rows": {
+      "plan_items": [
+        "77777777-7777-4777-8777-777777000000 | 66666666-6666-4666-8666-666666666660 | 0 | Item 0 | - | null | done | - | f | f",
+        "77777777-7777-4777-8777-777777000001 | 66666666-6666-4666-8666-666666666660 | 1 | Item 1 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000002 | 66666666-6666-4666-8666-666666666660 | 2 | Item 2 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000003 | 66666666-6666-4666-8666-666666666660 | 3 | Item 3 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000004 | 66666666-6666-4666-8666-666666666660 | 4 | Item 4 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000005 | 66666666-6666-4666-8666-666666666660 | 5 | Item 5 | - | null | skipped | - | t | f",
+        "77777777-7777-4777-8777-777777000006 | 66666666-6666-4666-8666-666666666660 | 6 | Item 6 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000007 | 66666666-6666-4666-8666-666666666660 | 7 | Item 7 | - | null | done | - | f | f",
+        "77777777-7777-4777-8777-777777000008 | 66666666-6666-4666-8666-666666666660 | 8 | Item 8 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000009 | 66666666-6666-4666-8666-666666666660 | 9 | Item 9 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000010 | 66666666-6666-4666-8666-666666666660 | 10 | Item 10 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000011 | 66666666-6666-4666-8666-666666666660 | 11 | Item 11 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000012 | 66666666-6666-4666-8666-666666666660 | 12 | Item 12 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000013 | 66666666-6666-4666-8666-666666666660 | 13 | Item 13 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000014 | 66666666-6666-4666-8666-666666666660 | 14 | Item 14 | - | null | done | - | f | f",
+        "77777777-7777-4777-8777-777777000015 | 66666666-6666-4666-8666-666666666660 | 15 | Item 15 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000016 | 66666666-6666-4666-8666-666666666660 | 16 | Item 16 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000017 | 66666666-6666-4666-8666-666666666660 | 17 | Item 17 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000018 | 66666666-6666-4666-8666-666666666660 | 18 | Item 18 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000019 | 66666666-6666-4666-8666-666666666660 | 19 | Item 19 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000020 | 66666666-6666-4666-8666-666666666660 | 20 | Item 20 | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000021 | 66666666-6666-4666-8666-666666666660 | 21 | Item 21 | - | null | done | - | f | f",
+        "77777777-7777-4777-8777-7777777777b1 | 66666666-6666-4666-8666-666666666661 | 0 | Blocked env | - | null | skipped | - | t | f",
+        "77777777-7777-4777-8777-7777777777b2 | 66666666-6666-4666-8666-666666666661 | 1 | Queued skip | - | null | pending | - | f | f",
+        "77777777-7777-4777-8777-7777777777a1 | 66666666-6666-4666-8666-66666666666a | 0 | Port plan tool | the plan group | [\"equal answers\"] | done | - | f | f",
+        "<new 4> | 66666666-6666-4666-8666-66666666666a | 1 | Prerequisite one | - | null | pending | planner | t | t",
+        "<new 5> | 66666666-6666-4666-8666-66666666666a | 2 | Prerequisite two | - | null | pending | planner | t | t",
+        "77777777-7777-4777-8777-7777777777a2 | 66666666-6666-4666-8666-66666666666a | 3 | Port task state |  | [] | pending | - | t | f",
+        "77777777-7777-4777-8777-7777777777a3 | 66666666-6666-4666-8666-66666666666a | 4 | Gate | - | \"x\" | failed | - | f | f",
+        "77777777-7777-4777-8777-7777777777a4 | 66666666-6666-4666-8666-66666666666a | 5 | Docs | docs | null | pending | - | t | f",
+        "<new 1> | 66666666-6666-4666-8666-66666666666a | 6 | New string item | - | null | pending | planner | t | t",
+        "<new 2> | 66666666-6666-4666-8666-66666666666a | 7 | Object item | 42 | [\"passes\"] | pending | planner | t | t",
+        "<new 3> | 66666666-6666-4666-8666-66666666666a | 8 | 12 | - | [\"one criterion\"] | pending | planner | t | t",
+        "<new 6> | 66666666-6666-4666-8666-66666666666a | 9 | Number before is ignored | - | null | pending | planner | t | t",
+        "<new 7> | 66666666-6666-4666-8666-66666666666b | 0 | In plan mode | - | null | pending | planner | t | t",
+        "77777777-7777-4777-8777-7777777777c1 | 66666666-6666-4666-8666-66666666666c | 0 | Step one | - | null | pending | - | f | f",
+        "<new 8> | 66666666-6666-4666-8666-66666666666c | 1 | Second linked | - | null | pending | planner | t | t",
+        "<new 9> | 66666666-6666-4666-8666-66666666666d | 0 | Intruding item | - | null | pending | planner | t | t"
+      ],
+      "pipelines": [
+        "66666666-6666-4666-8666-666666666660 | {}",
+        "66666666-6666-4666-8666-666666666661 | {\"pendingItemEdits\": [{\"skip\": [\"77777777-7777-4777-8777-7777777777b2\"], \"evidence\": \"user asked\"}]}",
+        "66666666-6666-4666-8666-66666666666a | {}",
+        "66666666-6666-4666-8666-66666666666b | {}",
+        "66666666-6666-4666-8666-66666666666c | {\"workPlanId\": \"wp-1\"}",
+        "66666666-6666-4666-8666-66666666666d | {}",
+        "66666666-6666-4666-8666-66666666666f | {}"
+      ],
+      "sessions": [
+        "55555555-5555-4555-8555-555555555551 | {\"workPlan\": {\"current\": {\"id\": \"66666666-6666-4666-8666-66666666666d\", \"goal\": \"Intruder\", \"kind\": \"execution\", \"steps\": [{\"id\": \"<new 9>\", \"title\": \"Intruding item\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"<new 9>\", \"pipelineSnapshot\": {\"title\": \"Intruding item\", \"status\": \"pending\", \"evidence\": \"\"}}], \"title\": \"Intruder\", \"details\": \"- [pending] Intruding item\", \"history\": [{\"at\": \"<time>\", \"summary\": \"Updated from pipeline execution.\", \"revision\": 7}], \"feedback\": [], \"revision\": 7, \"updatedAt\": \"<time>\", \"sourcePipelineId\": \"66666666-6666-4666-8666-66666666666d\"}, \"previous\": [{\"id\": \"66666666-6666-4666-8666-66666666666a\", \"goal\": \"First line of goal\", \"kind\": \"execution\", \"steps\": [{\"id\": \"77777777-7777-4777-8777-7777777777a1\", \"title\": \"Port plan tool\", \"status\": \"done\", \"evidence\": \"Did it\", \"pipelineItemId\": \"77777777-7777-4777-8777-7777777777a1\", \"pipelineSnapshot\": {\"title\": \"Port plan tool\", \"status\": \"done\", \"evidence\": \"Did it\"}}, {\"id\": \"<new 4>\", \"title\": \"Prerequisite one\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"<new 4>\", \"pipelineSnapshot\": {\"title\": \"Prerequisite one\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"<new 5>\", \"title\": \"Prerequisite two\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"<new 5>\", \"pipelineSnapshot\": {\"title\": \"Prerequisite two\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-7777777777a2\", \"title\": \"Port task state\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-7777777777a2\", \"pipelineSnapshot\": {\"title\": \"Port task state\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-7777777777a3\", \"title\": \"Gate\", \"status\": \"blocked\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-7777777777a3\", \"pipelineSnapshot\": {\"title\": \"Gate\", \"status\": \"blocked\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-7777777777a4\", \"title\": \"Docs\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-7777777777a4\", \"pipelineSnapshot\": {\"title\": \"Docs\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"<new 1>\", \"title\": \"New string item\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"<new 1>\", \"pipelineSnapshot\": {\"title\": \"New string item\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"<new 2>\", \"title\": \"Object item\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"<new 2>\", \"pipelineSnapshot\": {\"title\": \"Object item\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"<new 3>\", \"title\": \"12\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"<new 3>\", \"pipelineSnapshot\": {\"title\": \"12\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"<new 6>\", \"title\": \"Number before is ignored\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"<new 6>\", \"pipelineSnapshot\": {\"title\": \"Number before is ignored\", \"status\": \"pending\", \"evidence\": \"\"}}], \"title\": \"Port the tools\", \"details\": \"- [done] Port plan tool\\nthe plan group\\n- [pending] Prerequisite one\\n\\n- [pending] Prerequisite two\\n\\n- [pending] Port task state\\n\\n- [failed] Gate\\n\\n- [pending] Docs\\ndocs\\n- [pending] New string item\\n\\n- [pending] Object item\\n42\\n- [pending] 12\\n\\n- [pending] Number before is ignored\", \"history\": [{\"at\": \"<time>\", \"summary\": \"Updated from pipeline execution.\", \"revision\": 1}, {\"at\": \"<time>\", \"summary\": \"Updated from pipeline execution.\", \"revision\": 2}, {\"at\": \"<time>\", \"summary\": \"Updated from pipeline execution.\", \"revision\": 3}, {\"at\": \"<time>\", \"summary\": \"Updated from pipeline execution.\", \"revision\": 4}, {\"at\": \"<time>\", \"summary\": \"Updated from pipeline execution.\", \"revision\": 5}, {\"at\": \"<time>\", \"summary\": \"Updated from pipeline execution.\", \"revision\": 6}], \"feedback\": [], \"revision\": 6, \"updatedAt\": \"<time>\", \"sourcePipelineId\": \"66666666-6666-4666-8666-66666666666a\"}], \"revision\": 7}} | t",
+        "55555555-5555-4555-8555-555555555552 | null | f",
+        "55555555-5555-4555-8555-555555555553 | {\"keep\": 1, \"workPlan\": {\"current\": {\"id\": \"wp-1\", \"goal\": \"Ship it\", \"kind\": \"execution\", \"steps\": [{\"id\": \"s1\", \"title\": \"Step one\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-7777777777c1\", \"pipelineSnapshot\": {\"title\": \"Step one\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"<new 8>\", \"title\": \"Second linked\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"<new 8>\", \"pipelineSnapshot\": {\"title\": \"Second linked\", \"status\": \"pending\", \"evidence\": \"\"}}], \"title\": \"Coordinator plan\", \"details\": \"- [pending] Step one\\n\\n- [pending] Second linked\", \"history\": [{\"at\": \"2020-01-01T00:00:00.000Z\", \"summary\": \"made\", \"revision\": 4}, {\"at\": \"<time>\", \"summary\": \"Updated from pipeline execution.\", \"revision\": 5}], \"feedback\": [{\"id\": \"f1\", \"text\": \"please\", \"status\": \"pending\", \"createdAt\": \"2020-01-01T00:00:00.000Z\"}], \"revision\": 5, \"updatedAt\": \"<time>\", \"sourcePipelineId\": \"66666666-6666-4666-8666-66666666666c\"}, \"previous\": [], \"revision\": 5}} | t",
+        "55555555-5555-4555-8555-555555555554 | {} | f",
+        "55555555-5555-4555-8555-555555555555 | {\"workPlan\": {\"current\": {\"id\": \"66666666-6666-4666-8666-666666666660\", \"goal\": \"New run\", \"kind\": \"execution\", \"steps\": [{\"id\": \"77777777-7777-4777-8777-777777000000\", \"title\": \"Item 0\", \"status\": \"done\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000000\", \"pipelineSnapshot\": {\"title\": \"Item 0\", \"status\": \"done\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000001\", \"title\": \"Item 1\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000001\", \"pipelineSnapshot\": {\"title\": \"Item 1\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000002\", \"title\": \"Item 2\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000002\", \"pipelineSnapshot\": {\"title\": \"Item 2\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000003\", \"title\": \"Item 3\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000003\", \"pipelineSnapshot\": {\"title\": \"Item 3\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000004\", \"title\": \"Item 4\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000004\", \"pipelineSnapshot\": {\"title\": \"Item 4\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"x\", \"title\": \"Item 5\", \"status\": \"skipped\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000005\", \"pipelineSnapshot\": {\"title\": \"Item 5\", \"status\": \"skipped\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000006\", \"title\": \"Item 6\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000006\", \"pipelineSnapshot\": {\"title\": \"Item 6\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000007\", \"title\": \"Item 7\", \"status\": \"done\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000007\", \"pipelineSnapshot\": {\"title\": \"Item 7\", \"status\": \"done\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000008\", \"title\": \"Item 8\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000008\", \"pipelineSnapshot\": {\"title\": \"Item 8\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000009\", \"title\": \"Item 9\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000009\", \"pipelineSnapshot\": {\"title\": \"Item 9\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000010\", \"title\": \"Item 10\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000010\", \"pipelineSnapshot\": {\"title\": \"Item 10\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000011\", \"title\": \"Item 11\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000011\", \"pipelineSnapshot\": {\"title\": \"Item 11\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000012\", \"title\": \"Item 12\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000012\", \"pipelineSnapshot\": {\"title\": \"Item 12\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000013\", \"title\": \"Item 13\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000013\", \"pipelineSnapshot\": {\"title\": \"Item 13\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000014\", \"title\": \"Item 14\", \"status\": \"done\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000014\", \"pipelineSnapshot\": {\"title\": \"Item 14\", \"status\": \"done\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000015\", \"title\": \"Item 15\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000015\", \"pipelineSnapshot\": {\"title\": \"Item 15\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000016\", \"title\": \"Item 16\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000016\", \"pipelineSnapshot\": {\"title\": \"Item 16\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000017\", \"title\": \"Item 17\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000017\", \"pipelineSnapshot\": {\"title\": \"Item 17\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"77777777-7777-4777-8777-777777000018\", \"title\": \"Item 18\", \"status\": \"pending\", \"evidence\": \"\", \"pipelineItemId\": \"77777777-7777-4777-8777-777777000018\", \"pipelineSnapshot\": {\"title\": \"Item 18\", \"status\": \"pending\", \"evidence\": \"\"}}, {\"id\": \"remaining-items\", \"title\": \"3 additional pipeline items (see details)\", \"status\": \"pending\", \"evidence\": \"1 done; 0 skipped.\"}], \"title\": \"New run\", \"details\": \"- [done] Item 0\\n\\n- [pending] Item 1\\n\\n- [pending] Item 2\\n\\n- [pending] Item 3\\n\\n- [pending] Item 4\\n\\n- [skipped] Item 5\\n\\n- [pending] Item 6\\n\\n- [done] Item 7\\n\\n- [pending] Item 8\\n\\n- [pending] Item 9\\n\\n- [pending] Item 10\\n\\n- [pending] Item 11\\n\\n- [pending] Item 12\\n\\n- [pending] Item 13\\n\\n- [done] Item 14\\n\\n- [pending] Item 15\\n\\n- [pending] Item 16\\n\\n- [pending] Item 17\\n\\n- [pending] Item 18\\n\\n- [pending] Item 19\\n\\n- [pending] Item 20\\n\\n- [done] Item 21\", \"history\": [{\"at\": \"<time>\", \"summary\": \"Updated from pipeline execution.\", \"revision\": 3}], \"feedback\": [], \"revision\": 3, \"updatedAt\": \"<time>\", \"sourcePipelineId\": \"66666666-6666-4666-8666-666666666660\"}, \"previous\": [{\"id\": \"66666666-6666-4666-8666-66666666666f\", \"goal\": \"g\", \"kind\": \"execution\", \"steps\": [{\"id\": \"x\", \"title\": \"Item 5\", \"status\": \"pending\", \"evidence\": \"\"}], \"title\": \"Old run\", \"history\": [], \"feedback\": [], \"revision\": 2, \"updatedAt\": \"2020-01-01T00:00:00.000Z\", \"sourcePipelineId\": \"66666666-6666-4666-8666-66666666666f\"}], \"revision\": 3}} | t"
+      ]
+    }
+  },
+  "schemas": {
+    "plan": {
+      "add_items": {
+        "description": "Append work items to the plan of the pipeline you are running in. Use this when you are the planning step, and use it again whenever you DISCOVER work that is out of scope for the item you were given — the loop picks up appended items in the same run. Each item should be one independently completable piece of work.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "beforeItemId": {
+              "type": "string",
+              "description": "Insert these prerequisites before an existing item in this pipeline, instead of appending after later phases."
+            },
+            "items": {
+              "type": "array",
+              "description": "Items to append. Each is `{ \"title\": string, \"detail\"?: string, \"acceptance\"?: string[] }`. `acceptance` lists what \"done\" means for the item, one checkable statement each — the QA stage must report every one as met or not met, with evidence. A plain string is accepted and read as the title.",
+              "items": {
+                "type": "object"
+              }
+            }
+          },
+          "required": [
+            "items"
+          ]
+        }
+      },
+      "list_items": {
+        "description": "List the plan of the pipeline you are running in, with each item’s status. Use it to check what is already planned before appending something that is a duplicate.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      },
+      "update_item": {
+        "description": "Change one plan item — its title, its detail, or its status. Mark an item `skipped` when it turns out to be unnecessary; do NOT mark an item `done` yourself, the pipeline does that when the item has actually been carried through the loop.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Plan item id (from list_items)"
+            },
+            "title": {
+              "type": "string",
+              "description": "New title"
+            },
+            "detail": {
+              "type": "string",
+              "description": "New detail"
+            },
+            "status": {
+              "type": "string",
+              "description": "New status: 'pending' or 'skipped'",
+              "enum": [
+                "pending",
+                "skipped"
+              ]
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      }
+    },
+    "task_state": {
+      "list_recent_session_tasks": {
+        "description": "Discover what sibling agents have produced in this session. Use this BEFORE re-doing work a peer already finished — task_kind=\"agent_output\" rows from role X mean role X already ran. Returns newest first; output is a preview only, call read_task_state for the full payload. Returns [] when no peers have completed (you may be the first specialist).",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number",
+              "description": "Max rows to return (default 20, max 100)",
+              "default": 20
+            },
+            "status": {
+              "type": "string",
+              "description": "Filter to a single status. Omit for all."
+            },
+            "owner_agent": {
+              "type": "string",
+              "description": "Filter to one role id. Omit for all."
+            }
+          },
+          "required": []
+        }
+      },
+      "read_task_state": {
+        "description": "Read the full inputs and outputs of a single task_state row. Use this after list_recent_session_tasks identifies a sibling result worth examining in depth.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "The task_state.id from list_recent_session_tasks"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      }
+    }
+  }
+}

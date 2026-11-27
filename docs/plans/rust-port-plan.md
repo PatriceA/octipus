@@ -6634,3 +6634,111 @@ approve open deviations for final cutover. Tasks, notes and knowledge are
 verified pending plan items `770527e1`, `872c410d`, `11a4c485`. Accepting
 profiles does not certify completion of the original four-group umbrella.
 Continue only under the coordinator's chosen scope. No push or GitHub action.
+
+## Item #55 handoff: 3e-6 plan + task-state tool groups — 2026-11-27
+
+### Completed scope
+
+- `octipus-tools::plan` (`rust/crates/octipus-tools/src/plan.rs`):
+  `Plan::new(PgPool)` ports `add_items`, `list_items` and `update_item` of
+  `src/tools/plan/index.ts` with Node's schemas, descriptions, permissions
+  (`read`/`write`, ALLOW), answers and error texts. It includes the
+  plan-item part of `pipeline-repository.ts` that the tool calls:
+  `getPlanItems`, `nextPlanOrdinal`, `addPlanItems` (with `beforeItemId`:
+  pipeline row lock, insert, renumber), `updatePlanItem`,
+  `clearSettledEnvironmentBlock` and `syncWorkPlan`, each write in one
+  transaction as in Node. `withoutDuplicates`, `normalizeAcceptance`,
+  `coordinatorCriterion` (JavaScript regex semantics via `regress`) and
+  `assertNoCredentialTemplates` on the rows (the node key is not an
+  argument, so the middleware check does not cover it) are ported.
+- `octipus-tools::task_state` (`src/task_state.rs`): `TaskState::new(PgPool)`
+  ports `list_recent_session_tasks` and `read_task_state` of
+  `src/tools/task-state/index.ts` over `task-state-repository.ts`, including
+  the guest rule (`space.scope` → own turns only), JavaScript limit
+  clamping (a `NaN` limit means no `LIMIT`, as Drizzle drops it), the
+  filter-after-limit quirk, and the 240-unit UTF-16 preview with
+  `JSON.stringify` key order.
+- `octipus-agent::work_plan` (`rust/crates/octipus-agent/src/work_plan.rs`):
+  the stored work-plan types (read as `workPlanStateSchema.parse` reads
+  them) and `project_pipeline_plan` (`projectPipelinePlan` plus the
+  `reviseWorkPlan` path it uses). This is the part of item 3b-3 (`6b9df8ce`)
+  the plan tool needs, done here because 3b-3 was still pending and the
+  tool's database parity includes `sessions.metadata.workPlan`. Still open
+  for 3b-3: `expandWorkPlanPatch`, the completed-step guard and feedback
+  replies of `reviseWorkPlan`, `addPlanFeedback`, `formatWorkPlan`.
+- `ToolContext` has three new fields: `pipeline_id` and `node_key`
+  (`metadata.pipelineId`/`nodeKey`), and `own_turns_only` (`space.scope`
+  set). Existing constructors use `..ToolContext::default()`.
+  `octipus_models::js::{utf16_len, utf16_to_byte}` and the middleware's
+  credential-template check are now visible to the crate that needs them.
+- Known issue 24 (new): Node's no-change guard in `projectPipelinePlan`
+  never holds, so every plan-item write bumps the visible plan's revision.
+  Rust ports this behaviour for parity. The fix is recorded as a Rust
+  requirement for when the work-plan store leaves Node parity.
+
+### Verification
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test` | `rust/` | 0 | 674 passed, 0 failed, 13 ignored (655 at #54: +3 `plan_parity`, +6 unit, plus tests added since) |
+| `RECORD_PLAN_FIXTURE=1 cargo test -p octipus-tools --test plan_parity` | `rust/` | 0 | 2 passed; the fixture test failed in that run only because it ran in parallel before the fixture file existed |
+| `cargo test -p octipus-tools --test plan_parity` | `rust/` | 0 | 3 passed |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | MCP 88/88; native groups unchanged |
+
+- `tests/plan_parity.rs::rust_matches_node` copies one migrated database
+  twice and seeds each copy with two users, five sessions (plain, plan mode,
+  a coordinator plan linked through `workPlanId` with pending feedback, a
+  task-state room, a plan sourced by a completed pipeline), seven pipelines
+  (including a failed one with a summary, a newer one that takes the
+  session's plan over, an `environmentBlock` and `pendingItemEdits`), 29
+  plan items (22 on one pipeline, so the projection folds into 19 steps plus
+  `remaining-items`) and six `task_state` rows (microsecond times, integer
+  object keys, a 390-unit preview). It runs 50 calls through Node's handlers
+  (`tests/plan-peer.ts`) and through `Plan`/`TaskState`. Answers, both
+  groups' handler descriptions and parameter schemas, and the
+  `plan_items`, `pipelines.metadata` and `sessions.metadata` rows are equal.
+  New ids are numbered by first appearance and fresh times are masked.
+  `assert_projection` checks the facts the recorded result must show:
+  plan-mode session untouched, linked plan updated in place with its id,
+  title and pending feedback, takeover by the newer pipeline with the old
+  plan moved to `previous`, the 20-step fold, prerequisites at ordinals 1
+  and 2, and the cleared environment block.
+- The live test also runs the deviation calls on Node and asserts that each
+  one still answers `Failed query …`. `rust_fixes_node_defects` asserts
+  Rust's plain answers without SQL. `fixtures/plan.json` (Node's answers,
+  rows and schemas) is replayed by `rust_matches_the_recorded_fixture`
+  without Node.
+
+No push, no GitHub action. Test containers are removed on drop.
+
+### Proxy table
+
+Unchanged. `Plan` and `TaskState` are not registered on a native route.
+They are tool groups for the native agent runtime; Node has no HTTP route
+for them.
+
+### Deviations (open)
+
+- Known issue 10 applied: a session id or a task id that is not a uuid, or
+  a fractional limit, answers `Task state query failed.` / `Task not
+  found.` where Node throws `Failed query: …` with the SQL. A pipeline id
+  in the context that is not a uuid answers `Plan query failed.` before any
+  check. Node would answer `No items with a title were provided.` for an
+  empty batch first. Pipeline ids come from the pipeline manager and are
+  always uuids.
+- When `planUpdateSchema.parse` rejects the projected plan (a blank title
+  or goal after trimming, duplicate step ids), Rust errors with a short
+  message, where Node throws a ZodError whose message is the issue JSON.
+- A UTF-16 cut inside a surrogate pair keeps whole characters in Rust.
+  JavaScript keeps a lone surrogate there. This affects step titles,
+  evidence and details at 240, 2000 and 50,000 units, and the task preview
+  at 240 units.
+- The stored work plan's length limits are not checked again when it is
+  read (`ponytail:` in `work_plan.rs`). A `pendingItemEdits` that is not
+  an array, or whose `skip` is a string, is treated as empty. Node throws
+  on the first and matches substrings on the second.
+- An array or object `limit` is treated as `NaN` (no `LIMIT`). JavaScript
+  coerces `[5]` to 5.

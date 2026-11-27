@@ -251,6 +251,7 @@ async fn rust(world: &World, db: &PgPool, ops: &[Value]) -> Vec<Value> {
             role: "general".into(),
             project_path: None,
             workspace_segment: None,
+            ..ToolContext::default()
         };
         if let Some(text) = op["spill"].as_str() {
             let fs = WorkspaceFs::for_agent(&config, &ctx).unwrap();

@@ -15,17 +15,21 @@ pub mod git;
 pub mod middleware;
 pub mod paths;
 pub mod permissions;
+pub mod plan;
 pub mod profiles;
 pub mod recovery;
 pub mod shell;
 pub mod spill;
+pub mod task_state;
 pub mod workspace_fs;
 
 use serde_json::{Map, Value};
 
 pub use filesystem::Filesystem;
 pub use git::Git;
+pub use plan::Plan;
 pub use profiles::Profiles;
+pub use task_state::TaskState;
 pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
 
 /// The fields of Node's `AgentContext` the wave-1 tools read.
@@ -41,6 +45,13 @@ pub struct ToolContext {
     pub project_path: Option<String>,
     /// The workspace row's `files_dir`; `None` = `default` (no workspace).
     pub workspace_segment: Option<String>,
+    /// `metadata.pipelineId`: the pipeline a stage worker runs in.
+    pub pipeline_id: Option<String>,
+    /// `metadata.nodeKey`: the pipeline node of that worker.
+    pub node_key: Option<String>,
+    /// `space.scope` is set: a guest's turn in a space, which sees the rows
+    /// of its own turns only.
+    pub own_turns_only: bool,
 }
 
 /// A call that threw in Node.

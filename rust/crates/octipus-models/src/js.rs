@@ -28,13 +28,15 @@ pub fn trim(s: &str) -> &str {
 }
 
 /// JavaScript's `s.length` (UTF-16 code units).
-pub(crate) fn utf16_len(s: &str) -> usize {
+#[must_use]
+pub fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
 /// The byte offset of UTF-16 offset `n` in `s` (clamped to `s.len()`), for
 /// porting `s.slice(0, n)`. Offsets inside a surrogate pair round up.
-pub(crate) fn utf16_to_byte(s: &str, n: usize) -> usize {
+#[must_use]
+pub fn utf16_to_byte(s: &str, n: usize) -> usize {
     let mut units = 0;
     for (i, c) in s.char_indices() {
         if units >= n {

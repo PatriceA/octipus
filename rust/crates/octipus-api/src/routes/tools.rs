@@ -212,6 +212,7 @@ pub(crate) async fn execute(
         role: "general".into(),
         project_path: None,
         workspace_segment: segment,
+        ..ToolContext::default()
     };
     let rules = Rules::from_setting(Some(&settings.permission_rules));
     match dispatch(&native.db, &rules, &group, &name, &args, &caller, &ctx).await {

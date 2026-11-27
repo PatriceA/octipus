@@ -227,3 +227,13 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Required in Rust:** every by-id profile call is limited to the caller's own profiles (`user_id` = the real caller id, `requireRealUserId` first); another user's or a malformed id answers `Profile not found.` and writes nothing; database errors never reach the answer. `rust/crates/octipus-tools/src/profiles.rs` does this.
 - **Test:** `profiles_parity.rs::rust_fixes_node_defects` (cross-user get, update, add/remove fact, delete and two malformed ids answer `Profile not found.`; both tables unchanged).
 - **Node status:** frozen reference unchanged; no upstream patch written. No API route uses `ProfileRepository`; the tool stays reachable through Node's executor until tool execution goes native.
+
+## 24. Every plan-item write bumps the visible work plan's revision, even when nothing changed
+
+- **Severity:** low (revision churn; a coordinator's `update_work_plan` hits `Plan changed: the current revision is N` more often than needed).
+- **Symptom:** `syncWorkPlan` writes a new revision and a history entry to `sessions.metadata.workPlan` on every plan-item insert, update or delete of the owning pipeline, also when the projected steps and details are identical to the stored ones.
+- **Evidence:** plan item 3e-6 (2026-11-27): `workPlanStateSchema.parse` returns steps in schema key order (`pipelineItemId`, `pipelineSnapshot`, `id`, …; checked with tsx on the stored shape), while `projectPipelinePlan` builds steps starting with `id`. Its no-change guard `JSON.stringify(current.steps) === JSON.stringify(steps)` therefore never holds for a pipeline step.
+- **Root cause:** `src/db/repositories/pipeline-work-plan.ts` compares two serialisations whose key order differs, instead of comparing the values.
+- **Required in Rust:** skip the revision when the projected title, goal, details and steps equal the stored ones by value. `rust/crates/octipus-agent/src/work_plan.rs` ports Node's behaviour (always revises) for now, so the plan-tool parity test can compare `sessions.metadata` with Node; the value comparison goes in when Node parity for the work-plan store ends (item 3b-3 or Phase 6).
+- **Test:** two identical `plan__update_item` calls leave `workPlan.revision` unchanged after the second.
+- **Node status:** frozen reference unchanged; no upstream patch written.

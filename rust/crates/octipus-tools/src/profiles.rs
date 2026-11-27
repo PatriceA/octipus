@@ -164,7 +164,7 @@ fn handlers() -> Vec<Handler> {
 }
 
 /// `USER_ID_RE` of src/security/principal.ts.
-fn is_uuid(s: &str) -> bool {
+pub(crate) fn is_uuid(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 36
         && b.iter().enumerate().all(|(i, c)| {

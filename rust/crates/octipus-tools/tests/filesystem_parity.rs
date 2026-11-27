@@ -637,6 +637,7 @@ fn rust(world: &World, ops: &[Value]) -> Vec<Value> {
                 role: "general".into(),
                 project_path: c["projectPath"].as_str().map(Into::into),
                 workspace_segment: None,
+                ..ToolContext::default()
             };
             let args: Map<String, Value> = op["args"].as_object().cloned().unwrap();
             match call(&group, op["tool"].as_str().unwrap(), &args, &ctx) {
