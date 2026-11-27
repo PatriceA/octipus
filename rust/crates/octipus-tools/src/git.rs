@@ -77,7 +77,6 @@ fn re(pattern: &str, flags: &str) -> Regex {
 
 struct Patterns {
     status_branch: Regex,
-    config_line: Regex,
     refused_key: Regex,
     rerouting_key: Regex,
     credential_helper: Regex,
@@ -92,7 +91,6 @@ static RE: LazyLock<Patterns> = LazyLock::new(|| Patterns {
         r"## ([^\s.]+)(?:\.\.\.(\S+?)(?:\s+\[ahead (\d+)(?:, behind (\d+))?\])?)?\s*$",
         "",
     ),
-    config_line: re(r"^(\w+)\t([^=]+)=(.*)$", ""),
     refused_key: re(
         r"^(?:core\.(?:gitproxy|alternaterefscommand)|remote\..+\.(?:vcs|uploadpack|receivepack)|gpg\.ssh\.defaultkeycommand|hook\..+\.(?:command|event))$",
         "",
@@ -140,22 +138,30 @@ pub struct ConfigEntry {
     pub value: String,
 }
 
-/// `parseConfigListing`: keys lower-cased as git normalises them (section
-/// and variable; a subsection kept as written).
+/// `git config --list --show-scope -z` as entries: records are
+/// `scope NUL key LF value NUL` (a bare key has no LF). Keys lower-cased as git
+/// normalises them (section and variable; a subsection kept as written).
+///
+/// `-z` is required: in the line-based listing a value containing a newline
+/// (`"x\nglobal\tcredential.helper=…"` in `.git/config`) forges a whole
+/// operator-scope line, which `neutralizing_args` then puts back as the
+/// operator's own program. Node's line parser has the same flaw.
 #[must_use]
 pub fn parse_config_listing(listing: &str) -> Vec<ConfigEntry> {
-    listing
-        .split('\n')
-        .filter_map(|line| {
-            let m = RE.config_line.find(line)?;
-            let group = |i| m.group(i).map_or("", |r| &line[r]);
-            Some(ConfigEntry {
-                scope: group(1).to_owned(),
-                key: lower_key(group(2)),
-                value: group(3).to_owned(),
-            })
-        })
-        .collect()
+    let mut parts = listing.split('\0');
+    let mut out = Vec::new();
+    while let (Some(scope), Some(kv)) = (parts.next(), parts.next()) {
+        let (key, value) = kv.split_once('\n').unwrap_or((kv, ""));
+        if scope.is_empty() || key.is_empty() {
+            continue;
+        }
+        out.push(ConfigEntry {
+            scope: scope.to_owned(),
+            key: lower_key(key),
+            value: value.to_owned(),
+        });
+    }
+    out
 }
 
 fn lower_key(key: &str) -> String {
@@ -1082,7 +1088,7 @@ fn hardened(rest: impl IntoIterator<Item = String>) -> Vec<String> {
 // ponytail: needs git ≥ 2.26 (`--show-scope`); Node's per-file fallback for
 // older git is not ported (refuse there if such a git ever has to be served).
 fn repo_config(cwd: Option<&str>) -> Vec<ConfigEntry> {
-    let args = hardened(["config", "--list", "--show-scope"].map(String::from));
+    let args = hardened(["config", "--list", "--show-scope", "-z"].map(String::from));
     match run_git(&args, cwd) {
         Ok(out) => parse_config_listing(&out),
         Err(e) => {
@@ -1525,6 +1531,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn newline_in_a_repo_value_cannot_forge_operator_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_string_lossy().into_owned();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q", &repo])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let config = dir.path().join(".git/config");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str(concat!(
+            "[foo]\n\tbar = \"x\\nglobal\\tcredential.helper=!forged-helper",
+            "\\nglobal\\tcore.sshcommand=forged-ssh\"\n",
+            "[credential]\n\thelper = repo-helper\n",
+            "[core]\n\tsshCommand = repo-ssh\n",
+        ));
+        std::fs::write(&config, text).unwrap();
+        let entries = repo_config(Some(&repo));
+        let bar = entries.iter().find(|e| e.key == "foo.bar").unwrap();
+        assert_eq!(bar.scope, "local");
+        assert!(bar.value.contains("forged-helper"));
+        let args = neutralizing_args(&entries).join(" ");
+        assert!(!args.contains("forged"), "{args}");
+        assert!(args.contains("credential.helper="), "{args}");
+    }
+
+    #[test]
     fn status_parses_branch_tracking_and_files() {
         assert_eq!(
             parse_status(""),
@@ -1585,7 +1620,7 @@ mod tests {
     #[test]
     fn neutralising_puts_the_operators_values_back() {
         let entries = parse_config_listing(
-            "global\tcredential.helper=op\nlocal\tcredential.helper=repo\nlocal\tfilter.lfs.required=true\nlocal\tpull.rebase=I\nlocal\tcore.sshCommand=x\nlocal\tremote.o.uploadpack=x",
+            "global\0credential.helper\nop\0local\0credential.helper\nrepo\0local\0filter.lfs.required\ntrue\0local\0pull.rebase\nI\0local\0core.sshCommand\nx\0local\0remote.o.uploadpack\nx\0",
         );
         assert_eq!(
             neutralizing_args(&entries),

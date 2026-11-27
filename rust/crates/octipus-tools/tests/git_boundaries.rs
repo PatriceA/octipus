@@ -9,9 +9,21 @@ use octipus_tools::git::{
 use octipus_tools::{Git, ToolError, ToolGroup};
 use serde_json::json;
 
+/// The old line format (`scope TAB key=value`) as `git config -z` prints it.
+fn z(lines: &str) -> String {
+    lines
+        .lines()
+        .filter_map(|l| {
+            let (scope, kv) = l.split_once('\t')?;
+            let (k, v) = kv.split_once('=')?;
+            Some(format!("{scope}\0{k}\n{v}\0"))
+        })
+        .collect()
+}
+
 #[test]
 fn config_scopes_preserve_subsections_and_deduplicate_only_repository_keys() {
-    let entries = parse_config_listing(concat!(
+    let entries = parse_config_listing(&z(concat!(
         "not a config entry\n",
         "global\tCore.GitProxy=operator\n",
         "local\tRemote.MixedCase.UploadPack=first\n",
@@ -20,7 +32,7 @@ fn config_scopes_preserve_subsections_and_deduplicate_only_repository_keys() {
         "worktree\tHTTP.Proxy=proxy\n",
         "local\tHTTP.Proxy=duplicate\n",
         "local\tcredential.https://MixedCase.Helper=\n",
-    ));
+    )));
     assert_eq!(entries.len(), 7);
     assert_eq!(entries[1].key, "remote.MixedCase.uploadpack");
     assert_eq!(entries[6].key, "credential.https://MixedCase.helper");
@@ -32,7 +44,7 @@ fn config_scopes_preserve_subsections_and_deduplicate_only_repository_keys() {
 
 #[test]
 fn worktree_overrides_reset_helpers_and_restore_operator_precedence() {
-    let entries = parse_config_listing(concat!(
+    let entries = parse_config_listing(&z(concat!(
         "system\tcredential.helper=system-helper\n",
         "global\tcredential.helper=global-helper\n",
         "worktree\tcredential.helper=repo-helper\n",
@@ -45,7 +57,7 @@ fn worktree_overrides_reset_helpers_and_restore_operator_precedence() {
         "worktree\tcore.sshcommand=repo-ssh\n",
         "local\tpull.rebase=true\n",
         "worktree\tpull.rebase= Interactive \n",
-    ));
+    )));
     assert_eq!(
         neutralizing_args(&entries),
         [
@@ -66,9 +78,9 @@ fn worktree_overrides_reset_helpers_and_restore_operator_precedence() {
         ]
     );
     assert!(
-        neutralizing_args(&parse_config_listing(
+        neutralizing_args(&parse_config_listing(&z(
             "global\tcore.sshcommand=operator\nlocal\tpull.rebase=true\n"
-        ))
+        )))
         .is_empty()
     );
 }
