@@ -1310,7 +1310,11 @@ impl ToolGroup for Github {
             ctx,
             egress: self.egress.as_deref(),
         };
-        if let (Some(judge), Some(Value::String(repo))) = (call.egress, args.get("repo")) {
+        // Without a string `repo` (repo_list, repo_create, pr_resolve_thread)
+        // gh still calls its default host, so that host is judged. Node only
+        // judges a string `repo` — a recorded security deviation.
+        if let Some(judge) = call.egress {
+            let repo = args.get("repo").and_then(Value::as_str).unwrap_or("");
             call.judge_repo_host(judge, repo)?;
         }
         call.dispatch(name)

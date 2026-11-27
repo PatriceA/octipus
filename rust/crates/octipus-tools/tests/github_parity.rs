@@ -731,6 +731,42 @@ fn invalid_boundaries_match_node_without_spawning_gh() {
     }
 }
 
+/// Node judges only a string `repo`, so its repo-less handlers reach gh's
+/// default host under a deny-all policy (security deviation, plan handoff).
+/// Rust judges that host and never launches gh.
+#[test]
+fn repo_less_handlers_judge_the_default_host() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let deny_all = json!({ "default": "deny", "rules": [] });
+    let ops = [
+        with_policy("repo_list", json!({}), &deny_all),
+        with_policy("repo_create", json!({ "name": "x" }), &deny_all),
+        with_policy(
+            "pr_resolve_thread",
+            json!({ "thread_id": "PRRT_kwDOabc" }),
+            &deny_all,
+        ),
+    ];
+    let (answers, log) = rust(&world, &ops);
+    assert!(log.is_empty(), "denied call spawned gh: {log:?}");
+    for answer in &answers {
+        let error = answer["error"].as_str().unwrap_or_default();
+        assert!(
+            error.starts_with("Network access to ghe.example:443 (https) is denied"),
+            "{answer}"
+        );
+    }
+    // The allowed default host still runs gh.
+    let allow =
+        json!({ "rules": [{ "action": "allow", "host": "ghe.example" }], "default": "deny" });
+    let (answers, log) = rust(&world, &[with_policy("repo_list", json!({}), &allow)]);
+    assert!(answers[0].get("error").is_none(), "{}", answers[0]);
+    assert_eq!(log.len(), 1, "{log:?}");
+}
+
 #[test]
 fn valid_boundaries_and_unicode_match_node_as_literal_argv() {
     let _serial = SERIAL

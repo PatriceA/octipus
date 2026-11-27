@@ -7202,3 +7202,40 @@ After the final gate, `docker ps -a --filter label=octipus-rust-test=1`,
 `docker ps -a --filter label=octipus-conformance=1` all return empty with
 exit 0. Test containers and networks were removed; no arena containers were
 touched.
+
+## Item #57 review fix: default-host egress for repo-less GitHub handlers — 2026-11-27
+
+Review of `4a5e6161` reproduced an egress bypass shared by Node and Rust:
+GitHubTool's wrapper judges a host only when `args.repo` is a string, so
+`repo_list`, `repo_create` and `pr_resolve_thread` (no `repo` argument) ran
+gh against its default host (`GH_HOST`, the single `hosts.yml` host, else
+`github.com`) even under a deny-all policy.
+
+- `rust/crates/octipus-tools/src/github.rs` (`Tool::run`): with an active
+  egress judge every call is judged; a call without a string `repo` is
+  judged against `default_gh_host()`, the host gh contacts. Non-string
+  `repo` values are still refused by the argument rules first.
+- `rust/crates/octipus-tools/tests/github_parity.rs`:
+  `repo_less_handlers_judge_the_default_host` runs the three handlers under
+  a deny-all policy (Rust side only) and asserts the egress refusal for
+  `ghe.example:443` and an empty gh log; an allow rule for the default host
+  still launches gh once.
+- The recorded fixture and `rust_matches_node` are unchanged and still pass:
+  no Node parity scenario exercises a repo-less handler under a policy.
+
+**Deviation (security, intentional):** under a policy that refuses gh's
+default host, Node runs the three repo-less handlers; Rust refuses them with
+the standard egress error. Node (`src/tools/github/index.ts:211`) stays
+frozen; no upstream patch was written in this stage. Fixing Node would need
+a patch under `docs/plans/upstream/` and a user decision.
+
+| Command | cwd | Exit | Result |
+|---|---|---|---|
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 707 passed, 0 failed, 16 ignored, 63 summaries; log `conformance/runs/i57/fix-cargo-test.log`, exit in `fix-cargo-test.exit` |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | `conformance/` | 0 / 0 / 0 / 0 | mcp 88/88; native groups unchanged |
+
+Proxy table and native route registry unchanged. GitHub stays unregistered
+for space sessions until 3g-1e. No push, no GitHub action, no containers.
