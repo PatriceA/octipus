@@ -7137,3 +7137,68 @@ agent runtime. Node has no HTTP route for this tool group.
   belongs to the registry item.
 - Not done in this item: docker, imagegen, vision/visual, browser,
   browser-ext (items 3g-1b to 3g-1d).
+
+## Item #57 independent QA: GitHub boundaries and child environment — 2026-11-27
+
+Added six tests (three unit tests, two Node-peer integration tests and one
+opt-in diagnostic benchmark). Production behavior and the recorded fixture
+are unchanged.
+
+- `rust/crates/octipus-tools/src/github.rs`: inclusive limit and length
+  boundaries, unsafe numeric ids, all 24 constrained arguments rejecting
+  booleans/arrays/objects (72 cases), Unicode contents-path/ref encoding,
+  UTF-16 caps at whole-character boundaries and mixed-newline log tails.
+- `rust/crates/octipus-tools/tests/github_parity.rs`: 16 invalid boundary
+  scenarios produce the same Node/Rust errors and never spawn gh; ten valid
+  scenarios compare answers, argv and environment, including maximum safe
+  integer ids, Unicode whitespace, maximum login/repo/workflow lengths,
+  Unicode titles and multiline bodies containing literal shell syntax.
+  The original 118 calls plus manifest still match Node and the fixture.
+- Every logged gh execution now checks all six hardened git setting names
+  and values, not only `core.hooksPath`. An injected caller setting at
+  `GIT_CONFIG_KEY/VALUE_7` must disappear. Every peer uses the existing
+  isolated HOME and fake gh first on PATH; no live GitHub API is used.
+- `benchmark_fake_gh_read_flow` is ignored by default and has no timing
+  threshold. Its one explicit run observed 25 fake `repo_view` calls in
+  810.827725 ms (32.433109 ms/call), including child startup. This is a local
+  fake-CLI diagnostic, not production latency or a Node/Rust speed comparison.
+
+Commands below run in `rust/`, except the four conformance commands.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-tools --test github_parity` | 0 | 4 passed, 0 failed, 2 ignored; both original comparisons and both new boundary comparisons pass |
+| `cargo test -p octipus-tools --lib github::tests` | 0 | 8 passed, 0 failed |
+| `cargo test -p octipus-tools --test github_parity benchmark_fake_gh_read_flow -- --ignored --exact --nocapture` | 0 | 1 passed, 0 failed; timing above |
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | no findings |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test` | 0 | 706 passed, 0 failed, 16 ignored across 63 test summaries |
+| `conformance/`: `npm test` | 0 | 205 passed, 0 failed |
+| `conformance/`: `npm run lint` | 0 | Checked 53 files; no fixes applied |
+| `conformance/`: `npm run typecheck` | 0 | no diagnostics |
+| `conformance/`: `npm run coverage` | 0 | HTTP 212/796; WS 4/26 + 6/24; MCP 88/88; native group ratchet passes |
+
+The first expanded parity run exited 101: a test assertion checked only
+top-level errors, but missing `number` returns the same `result.error`
+envelope on both peers. The assertion now accepts that existing contract;
+the rerun exits 0. No implementation defect was reproduced. npm still warns
+`Unknown env config "store-dir"`. Instrumented Rust line/branch coverage was
+not measured; contract coverage is unchanged.
+
+The earlier interrupted QA run had no full-suite exit result. In this retry,
+the initial full run exited 0; the final run has its own log and exit file
+under `conformance/runs/i57/qa-final-cargo-test.{log,exit}` (git-ignored).
+Conformance test stdout is `qa-conformance-test.log` in that directory.
+
+Proxy table and native route registry are unchanged. GitHub remains
+unregistered in the native runtime. All deviations in the preceding handoff
+remain open, especially space/execution-environment authority (3g-1e),
+DNS ownership, malformed gh responses, non-string free text, UTF-16 surrogate
+cuts and registry availability. No push or GitHub action.
+
+After the final gate, `docker ps -a --filter label=octipus-rust-test=1`,
+`docker network ls --filter label=octipus-rust-test=1` and
+`docker ps -a --filter label=octipus-conformance=1` all return empty with
+exit 0. Test containers and networks were removed; no arena containers were
+touched.

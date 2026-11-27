@@ -384,7 +384,9 @@ fn isolated(cmd: &mut Command, d: &Path) {
         .env("OCTI_TEST_SECRET", "must-not-reach-gh")
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "core.sshCommand")
-        .env("GIT_CONFIG_VALUE_0", "touch pwned");
+        .env("GIT_CONFIG_VALUE_0", "touch pwned")
+        .env("GIT_CONFIG_KEY_7", "core.editor")
+        .env("GIT_CONFIG_VALUE_7", "must-not-reach-gh");
 }
 
 struct World {
@@ -596,7 +598,24 @@ fn assert_gh_environment(log: &[Value]) {
         assert_eq!(env["GH_TOKEN"], "gho_parity", "{run}");
         assert!(env.get("OCTI_TEST_SECRET").is_none(), "{run}");
         assert_eq!(env["GIT_CONFIG_COUNT"], "6", "{run}");
-        assert_eq!(env["GIT_CONFIG_KEY_0"], "core.hooksPath", "{run}");
+        for (i, (key, value)) in [
+            ("core.hooksPath", "/dev/null"),
+            ("core.fsmonitor", "false"),
+            ("core.pager", "cat"),
+            ("core.editor", "true"),
+            ("sequence.editor", "true"),
+            ("protocol.ext.allow", "never"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(env[format!("GIT_CONFIG_KEY_{i}")], *key, "{run}");
+            assert_eq!(env[format!("GIT_CONFIG_VALUE_{i}")], *value, "{run}");
+        }
+        for i in 6..8 {
+            assert!(env.get(format!("GIT_CONFIG_KEY_{i}")).is_none(), "{run}");
+            assert!(env.get(format!("GIT_CONFIG_VALUE_{i}")).is_none(), "{run}");
+        }
         assert_eq!(env["GIT_PAGER"], "cat", "{run}");
     }
 }
@@ -662,4 +681,110 @@ fn rust_matches_the_recorded_fixture() {
         "gh runs differ from the fixture"
     );
     assert_gh_environment(&rust_log);
+}
+
+/// Compare new boundary scenarios without changing the original recording.
+fn compare_boundary_ops(ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
+    let world = World::new();
+    let (node_answers, node_log) = node(&world, ops);
+    let (rust_answers, rust_log) = rust(&world, ops);
+    assert_eq!(node_answers.len(), ops.len());
+    assert_eq!(rust_answers, node_answers, "boundary answers differ");
+    assert_eq!(rust_log, node_log, "boundary gh argv/environment differ");
+    (rust_answers, rust_log)
+}
+
+#[test]
+fn invalid_boundaries_match_node_without_spawning_gh() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut ops = Vec::new();
+    for limit in [
+        json!(1001),
+        json!(9_007_199_254_740_991_u64),
+        json!("1e309"),
+    ] {
+        ops.push(json!({ "tool": "repo_list", "args": { "limit": limit } }));
+    }
+    for number in [json!(-1), json!(9_007_199_254_740_992_u64), json!(null)] {
+        ops.push(json!({ "tool": "issue_view", "args": { "repo": "o/r", "number": number } }));
+    }
+    for base in ["a\u{0}b", "a\u{7f}b", "a\u{a0}b", "a@{b", "a//b", "a/.b"] {
+        ops.push(json!({ "tool": "pr_list", "args": { "repo": "o/r", "base": base } }));
+    }
+    ops.extend([
+        json!({ "tool": "repo_fork", "args": { "repo": "o/r", "org": "a".repeat(40) } }),
+        json!({ "tool": "repo_create", "args": { "name": "a".repeat(101) } }),
+        json!({ "tool": "workflow_run", "args": { "repo": "o/r", "workflow": "a".repeat(201) } }),
+        json!({ "tool": "get_file", "args": { "repo": "o/r", "path": "a\u{0}b" } }),
+    ]);
+    let (answers, log) = compare_boundary_ops(&ops);
+    assert!(log.is_empty(), "rejected input spawned gh: {log:?}");
+    for answer in answers {
+        assert!(
+            answer.get("error").is_some()
+                || answer.get("notExecuted").is_some()
+                || answer["result"].get("error").is_some(),
+            "{answer}"
+        );
+    }
+}
+
+#[test]
+fn valid_boundaries_and_unicode_match_node_as_literal_argv() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let title = "Überprüfung 🦞 文";
+    let body = "--help\n$(touch should-never-run) `literal` 'quoted' \\\n第二行";
+    let ops = vec![
+        json!({ "tool": "repo_list", "args": { "limit": 1 } }),
+        json!({ "tool": "repo_list", "args": { "limit": 1000 } }),
+        json!({ "tool": "repo_list", "args": { "limit": "1e3" } }),
+        json!({ "tool": "issue_view", "args": { "repo": "o/r", "number": 9_007_199_254_740_991_u64 } }),
+        json!({ "tool": "issue_view", "args": { "repo": "o/r", "number": "\u{feff}0007\u{a0}" } }),
+        json!({ "tool": "repo_view", "args": { "repo": format!("{}/{}", "a".repeat(100), "b".repeat(100)) } }),
+        json!({ "tool": "repo_fork", "args": { "repo": "o/r", "org": "a".repeat(39) } }),
+        json!({ "tool": "workflow_run", "args": { "repo": "o/r", "workflow": "a".repeat(200) } }),
+        json!({ "tool": "issue_create", "args": { "repo": "o/r", "title": title, "body": body } }),
+        json!({ "tool": "pr_comment", "args": { "repo": "o/r", "number": 5, "body": body } }),
+    ];
+    let (answers, log) = compare_boundary_ops(&ops);
+    assert!(
+        answers.iter().all(|a| a.get("result").is_some()),
+        "{answers:?}"
+    );
+    assert_eq!(log.len(), ops.len());
+    assert_gh_environment(&log);
+    let argv = log[8]["argv"].as_array().unwrap();
+    let flag_value = |flag: &str| {
+        argv[argv.iter().position(|a| a == flag).unwrap() + 1]
+            .as_str()
+            .unwrap()
+    };
+    assert_eq!(flag_value("--title"), title);
+    assert_eq!(flag_value("--body"), body);
+}
+
+/// Opt-in timing of the read flow against the isolated fake, never a live API.
+#[test]
+#[ignore = "manual fake-gh read-flow benchmark; no machine-dependent pass threshold"]
+fn benchmark_fake_gh_read_flow() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let ops = vec![json!({ "tool": "repo_view", "args": { "repo": "o/r" } }); 25];
+    let start = std::time::Instant::now();
+    let (answers, log) = rust(&world, &ops);
+    let elapsed = start.elapsed();
+    assert_eq!(answers.len(), 25);
+    assert_eq!(log.len(), 25);
+    assert!(answers.iter().all(|a| a.get("result").is_some()));
+    assert_gh_environment(&log);
+    eprintln!(
+        "fake-gh repo_view: 25 calls in {elapsed:?} ({:?}/call)",
+        elapsed / 25
+    );
 }

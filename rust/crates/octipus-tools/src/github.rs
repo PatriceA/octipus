@@ -1901,4 +1901,76 @@ mod tests {
             ("abcd\n… [truncated: 2 more characters]".into(), true)
         );
     }
+
+    #[test]
+    fn argument_rules_enforce_inclusive_boundaries() {
+        for limit in ["1", "1000", "1e3", "0x3e8"] {
+            assert!(check_arg("limit", limit, "repo_list").is_ok(), "{limit}");
+        }
+        for limit in ["0", "1001", "1.5", "1e309", "9007199254740991"] {
+            assert!(check_arg("limit", limit, "repo_list").is_err(), "{limit}");
+        }
+        for (key, max) in [("org", 39), ("name", 100), ("workflow", 200)] {
+            assert!(check_arg(key, &"a".repeat(max), "repo_list").is_ok());
+            assert!(check_arg(key, &"a".repeat(max + 1), "repo_list").is_err());
+        }
+        assert!(assert_number(Some(&json!(9_007_199_254_740_992_u64)), "number").is_err());
+    }
+
+    #[test]
+    fn constrained_arguments_reject_non_scalar_inputs() {
+        for key in [
+            "repo",
+            "number",
+            "reply_to",
+            "line",
+            "run_id",
+            "job_id",
+            "limit",
+            "lines",
+            "state",
+            "event",
+            "method",
+            "kind",
+            "reason",
+            "side",
+            "visibility",
+            "base",
+            "head",
+            "ref",
+            "tag",
+            "org",
+            "name",
+            "workflow",
+            "thread_id",
+            "path",
+        ] {
+            for value in [json!(true), json!([]), json!({})] {
+                let args = Map::from_iter([(key.into(), value)]);
+                assert_eq!(
+                    validate_gh_args("github__repo_list", &args)
+                        .unwrap_err()
+                        .message(),
+                    format!("{key} must be a string or number"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unicode_contents_and_output_bounds_preserve_text() {
+        assert_eq!(
+            build_contents_endpoint("o/r", "/文档/🦞 #?.md", Some("分支/é")).unwrap(),
+            "repos/o/r/contents/%E6%96%87%E6%A1%A3/%F0%9F%A6%9E%20%23%3F.md?ref=%E5%88%86%E6%94%AF%2F%C3%A9",
+        );
+        assert_eq!(cap_text("é🦞文", 4), ("é🦞文".into(), false));
+        assert_eq!(
+            cap_text("é🦞文x", 4),
+            ("é🦞文\n… [truncated: 1 more characters]".into(), true),
+        );
+        assert_eq!(
+            tail_lines("é\r\n🦞\r文\n", 2.0),
+            json!({ "log": "🦞\n文", "totalLines": 3, "truncated": true }),
+        );
+    }
 }
