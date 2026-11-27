@@ -2,8 +2,10 @@
 //! (tests/profiles-peer.ts, src/tools/profiles/index.ts) and through
 //! [`octipus_tools::Profiles`], each against its own copy of one migrated and
 //! seeded database. Answers and the resulting `profiles` and
-//! `knowledge_links` rows must be equal, with new ids and fresh times masked
-//! (seeded times are kept, so the millisecond cut of a `Date` is checked).
+//! `knowledge_links` rows must be equal, with fresh times masked and new ids
+//! numbered by first appearance across answers and rows together, so a row
+//! that points at the wrong new id differs (seeded times are kept, so the
+//! millisecond cut of a `Date` is checked).
 //! `fixtures/profiles.json` is Node's result, recorded with
 //! `RECORD_PROFILES_FIXTURE=1`, so the check outlives src/.
 //!
@@ -179,7 +181,9 @@ fn fixed() -> Vec<(Value, Value)> {
     ]
 }
 
-/// New ids, fresh times and `learnedAt` stamps masked; seeded (2020) kept.
+/// Fresh times and `learnedAt` stamps masked, seeded (2020) kept. Each new id
+/// becomes `<new N>`, N counting distinct ids in order of first appearance
+/// within `v`, so identity survives: mask answers and rows as ONE document.
 fn mask(v: &Value) -> Value {
     let time = fancy_regex::Regex::new(r"20(?!20-)\d\d-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z").unwrap();
     let id = fancy_regex::Regex::new(
@@ -188,7 +192,40 @@ fn mask(v: &Value) -> Value {
     .unwrap();
     let text = v.to_string();
     let text = time.replace_all(&text, "<time>");
-    serde_json::from_str(&id.replace_all(&text, "<new>")).unwrap()
+    let mut seen: Vec<String> = Vec::new();
+    let text = id.replace_all(&text, |c: &fancy_regex::Captures<str>| {
+        let id = &c[0];
+        let n = seen.iter().position(|s| s == id).unwrap_or_else(|| {
+            seen.push(id.to_owned());
+            seen.len() - 1
+        });
+        format!("<new {}>", n + 1)
+    });
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Answers and rows masked together (see [`mask`]).
+fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
+    mask(&json!({ "answers": answers, "rows": rows }))
+}
+
+/// The backfilled `grace-hopper` links of U1 point at the profile op 10
+/// created, not merely at some new id.
+fn assert_backfill_targets_created_profile(doc: &Value) {
+    let created = doc["answers"][10]["result"]["profile"]["id"]
+        .as_str()
+        .unwrap();
+    assert!(created.starts_with("<new "), "{created}");
+    let targets: Vec<&str> = doc["rows"]["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| {
+            let cols: Vec<&str> = row.as_str().unwrap().split(" | ").collect();
+            (cols[3] == "profile").then_some(cols[4])
+        })
+        .collect();
+    assert_eq!(targets, [created, created], "backfill targets: {doc}");
 }
 
 fn node(url: &str, ops: &[Value]) -> Vec<Value> {
@@ -260,7 +297,7 @@ async fn rows(db: &PgPool) -> Value {
             .await
             .unwrap()
     };
-    mask(&json!({
+    json!({
         "profiles": q(r#"SELECT concat_ws(' | ', id::text, user_id::text, name, coalesce(relationship, '-'), category,
                 coalesce(facts::text, 'null'), coalesce(is_user_profile::text, 'null'),
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), updated_at = created_at)
@@ -268,7 +305,7 @@ async fn rows(db: &PgPool) -> Value {
         "links": q(r"SELECT concat_ws(' | ', id::text, user_id::text, to_ref, coalesce(to_type, '-'), coalesce(to_id::text, '-'),
                 coalesce(confidence::text, '-'), origin, link_type, updated_at > '2020-12-31')
             FROM knowledge_links ORDER BY id").await,
-    }))
+    })
 }
 
 /// One seeded database per side, copied from the migrated one.
@@ -311,22 +348,24 @@ async fn rust_matches_node() {
     let (node_url, rust_url) = databases(&url, pool).await;
     let ops = ops();
 
-    let node_answers: Vec<Value> = node(&node_url, &ops).iter().map(mask).collect();
+    let node_answers = node(&node_url, &ops);
     let node_db = PgPool::connect(&node_url).await.unwrap();
-    let node_rows = rows(&node_db).await;
+    let got = snapshot(node_answers, rows(&node_db).await);
 
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_answers: Vec<Value> = rust(&rust_db, &ops).await.iter().map(mask).collect();
-    let rust_rows = rows(&rust_db).await;
+    let rust_answers = rust(&rust_db, &ops).await;
+    let rust_got = snapshot(rust_answers, rows(&rust_db).await);
 
-    assert_eq!(node_answers.len(), ops.len());
+    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(
-            rust_answers[i], node_answers[i],
+            rust_got["answers"][i], got["answers"][i],
             "op {i} differs from Node: {op}"
         );
     }
-    assert_eq!(rust_rows, node_rows, "the rows differ");
+    assert_eq!(rust_got["rows"], got["rows"], "the rows differ");
+    assert_backfill_targets_created_profile(&got);
+    assert_backfill_targets_created_profile(&rust_got);
 
     // Node still has the defects Rust fixes (#23 reads/writes any user's
     // profile by id, #10 leaks the query).
@@ -342,7 +381,6 @@ async fn rust_matches_node() {
         node_defects[5]
     );
 
-    let got = json!({ "answers": node_answers, "rows": node_rows });
     if std::env::var_os("RECORD_PROFILES_FIXTURE").is_some() {
         let text = serde_json::to_string_pretty(&got).unwrap();
         std::fs::write(fixture(), format!("{text}\n")).unwrap();
@@ -356,11 +394,9 @@ async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
     let (_, rust_url) = databases(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
-    let answers: Vec<Value> = rust(&db, &ops()).await.iter().map(mask).collect();
-    assert_eq!(
-        json!({ "answers": answers, "rows": rows(&db).await }),
-        recorded()
-    );
+    let got = snapshot(rust(&db, &ops()).await, rows(&db).await);
+    assert_backfill_targets_created_profile(&got);
+    assert_eq!(got, recorded());
 }
 
 /// Known issues #23 and #10: no access to another user's profile by id,
@@ -393,10 +429,41 @@ fn fixture_is_not_degenerate() {
         "No profiles found matching the query.",
         "2020-01-01T10:00:00.123Z",
         "<time>",
-        "<new>",
+        "<new 1>",
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
+    assert_backfill_targets_created_profile(&recorded());
+}
+
+/// Regression for the review of aa83b819: a link aimed at a different new id
+/// (here another created profile) must not pass as equal, and must fail the
+/// backfill check, although both ids are "new".
+#[test]
+fn mismatched_backfill_targets_are_rejected() {
+    let (grace, other) = (
+        "e975a9be-0000-4000-8000-000000000001",
+        "e975a9be-0000-4000-8000-000000000002",
+    );
+    let doc = |target: &str| {
+        let mut answers = vec![json!(null); 12];
+        answers[10] = json!({ "result": { "profile": { "id": grace } } });
+        answers[11] = json!({ "result": { "profile": { "id": other } } });
+        let link = |n: u8| {
+            format!(
+                "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb{n} | {U1} | grace-hopper | profile | {target} | - | wikilink | mentions | t"
+            )
+        };
+        snapshot(
+            answers,
+            json!({ "profiles": [], "links": [link(1), link(4)] }),
+        )
+    };
+    let (good, bad) = (doc(grace), doc(other));
+    assert_backfill_targets_created_profile(&good);
+    assert_ne!(good["rows"], bad["rows"], "a wrong target masked as equal");
+    let caught = std::panic::catch_unwind(|| assert_backfill_targets_created_profile(&bad));
+    assert!(caught.is_err(), "a wrong backfill target passed");
 }
 
 /// A closed pool deterministically exercises real query failures without
@@ -517,15 +584,15 @@ async fn unicode_quotes_and_id_precedence_match_node() {
         ),
         op(U1, "search_profiles", json!({ "query": "' OR true --" })),
     ];
-    let node_answers: Vec<Value> = node(&node_url, &calls).iter().map(mask).collect();
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let want = snapshot(node(&node_url, &calls), rows(&node_db).await);
     let db = PgPool::connect(&rust_url).await.unwrap();
-    let answers: Vec<Value> = rust(&db, &calls).await.iter().map(mask).collect();
-    assert_eq!(answers, node_answers);
+    let got = snapshot(rust(&db, &calls).await, rows(&db).await);
+    assert_eq!(got, want);
+    let answers = &got["answers"];
     assert_eq!(answers[1]["result"]["profiles"], json!([]));
     assert_eq!(answers[3]["result"]["id"], P2);
     assert_eq!(answers[8]["result"]["profiles"], json!([]));
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    assert_eq!(rows(&db).await, rows(&node_db).await);
 }
 
 /// Null facts are legal Node-era data: adding then removing a fact must
