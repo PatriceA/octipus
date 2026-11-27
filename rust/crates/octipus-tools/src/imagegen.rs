@@ -409,6 +409,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reference_size_limit_is_inclusive() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = WorkspaceFs::with_root(&dir.path().to_string_lossy(), &[]);
+        let path = dir.path().join("boundary.png");
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\n\0").unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(MAX_SOURCE_IMAGE_BYTES).unwrap();
+        let refs = vec!["boundary.png".to_owned()];
+        let accepted = read_references(&fs, &refs).unwrap();
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0].data.len(), 25 * 1024 * 1024);
+        assert_eq!(accepted[0].mime_type, "image/png");
+        drop(accepted);
+
+        file.set_len(MAX_SOURCE_IMAGE_BYTES + 1).unwrap();
+        assert!(matches!(
+            read_references(&fs, &refs),
+            Err(ToolError::NotExecuted(message)) if message == "'boundary.png' is too large."
+        ));
+    }
+
+    #[test]
     fn node_path_and_count_rules() {
         assert_eq!(
             (

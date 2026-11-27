@@ -793,6 +793,7 @@ fn refusals_reach_no_provider() {
     let mut refused = 0;
     for op in ops() {
         let before = fake.requests().len();
+        let files_before = world.snapshot();
         let host = Host {
             env: op["env"].clone(),
             fake: fake.url.clone(),
@@ -808,7 +809,114 @@ fn refusals_reach_no_provider() {
                 compact(&op)
             );
             assert_eq!(a["usage"], json!([]), "a refusal was recorded as usage");
+            assert_eq!(a["media"], json!([]), "a refusal attached turn media");
+            assert_eq!(
+                world.snapshot(),
+                files_before,
+                "a refusal changed workspace files: {}",
+                compact(&op)
+            );
         }
     }
     assert!(refused >= 20, "only {refused} refusals exercised");
+}
+
+/// Exercise inclusive boundaries and coercion against the live Node peer,
+/// without replacing the independently recorded fixture.
+#[test]
+fn boundary_cases_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let env = ops()[1]["env"].clone();
+    let cases = vec![
+        // A later output collision must reject before creating the first file.
+        op(
+            json!({ "prompt": "cat", "n": 4, "output_path": "dog.png" }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": "cat", "reference_images": ["ref.png", "ref.jpg", "ref.png", "ref.jpg"], "output_path": "four-refs.png" }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": "cat", "reference_images": ["ref.png", "ref.png", "ref.png", "ref.png", "ref.png"] }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": "😀".repeat(2000), "output_path": "unicode-limit.png" }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": format!("{}x", "😀".repeat(2000)) }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": format!("\u{feff}{}\u{feff}", "x".repeat(4000)), "output_path": "trim-limit.png" }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": "cat", "n": 0, "output_path": "zero.png" }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": "cat", "n": -2, "output_path": "negative.png" }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": "cat", "n": 2.9, "output_path": "fraction.png" }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": "cat", "n": "2.9", "output_path": "string-fraction.png" }),
+            env.clone(),
+        ),
+        op(
+            json!({ "prompt": "cat", "n": null, "output_path": "null.png" }),
+            env,
+        ),
+    ];
+    let world = World::new();
+    let started = std::time::Instant::now();
+    let (answers, requests, files) = node(&world, &cases);
+    let node_elapsed = started.elapsed();
+    assert_eq!(
+        answers[0]["notExecuted"],
+        "'dog-2.png' already exists; generate_image writes new files only."
+    );
+    assert_eq!(answers[2]["notExecuted"], "At most 4 reference images.");
+    assert_eq!(
+        answers[4]["notExecuted"],
+        "prompt is 4001 characters; at most 4000."
+    );
+    for (index, count) in [
+        (1, 1),
+        (3, 1),
+        (5, 1),
+        (6, 1),
+        (7, 1),
+        (8, 2),
+        (9, 2),
+        (10, 1),
+    ] {
+        assert_eq!(
+            answers[index]["result"]["images"].as_array().unwrap().len(),
+            count
+        );
+    }
+    assert!(
+        files
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["path"] != "dog.png")
+    );
+    let want = json!({ "answers": answers, "requests": requests, "files": files });
+    let started = std::time::Instant::now();
+    let actual = rust(&world, &cases);
+    let rust_elapsed = started.elapsed();
+    assert_side(&cases, &want, actual, "Node boundary cases");
+    eprintln!(
+        "11 boundary flows (includes workspace reset and fake-provider startup; Node also starts Vitest): Node {node_elapsed:?}, Rust {rust_elapsed:?}; observational, no timing threshold"
+    );
 }

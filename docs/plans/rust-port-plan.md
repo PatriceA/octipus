@@ -7495,3 +7495,87 @@ Node has no HTTP route for this group.
   items, and the parity proves the lane logic and wire formats against the
   same inputs.
 - Not done in this item: vision (`0997c405`), visual (`6fccd4f5`).
+
+## Item #59 independent QA — 2026-11-27
+
+Reviewed the imagegen implementation at `1526c5fd` against
+`src/tools/imagegen/index.ts`. The existing three parity tests passed before
+changes. The refusal checks cover prompt validation, every planned output,
+reference count/model support/path/type/size, and spend refusal before paying.
+
+Extended `rust/crates/octipus-tools/tests/imagegen_parity.rs` and the unit
+tests in `rust/crates/octipus-tools/src/imagegen.rs`:
+
+- `boundary_cases_match_node` compares 11 additional calls against the live
+  Node peer: exactly four and five references, 4000 and 4001 UTF-16 units
+  with supplementary characters, trimming BOM whitespace before the prompt
+  limit, zero/negative/fractional/string/null image counts, and an existing
+  second output refusing the whole four-image request before creating its
+  first output. Answers, provider requests and workspace files must match.
+  Explicit assertions check the expected refusals and successful image counts;
+  the recorded fixture is unchanged.
+- `refusals_reach_no_provider` now also requires unchanged workspace files
+  and empty turn media for each refusal, in addition to no provider call and
+  no usage entry.
+- `reference_size_limit_is_inclusive` accepts a sniffable reference at
+  exactly 25 MiB, then refuses the same file one byte over the limit. This
+  isolated filesystem test avoids sending a large multipart request.
+- One observational benchmark of the 11 boundary flows measured Node
+  1.033197570 s and Rust 161.165482 ms. Both include workspace reset and fake
+  provider startup; Node also starts Vitest. These are diagnostic harness
+  timings, not production latency evidence or a performance threshold.
+
+Verification from this stage:
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo test -p octipus-tools --test imagegen_parity` (baseline) | `rust/` | 0 | 3 passed, 0 failed |
+| `cargo test -p octipus-tools --test imagegen_parity` (expanded) | `rust/` | 0 | 4 passed, 0 failed |
+| `cargo test -p octipus-tools --test imagegen_parity -- --nocapture` | `rust/` | 0 | 4 passed, 0 failed; benchmark above |
+| `cargo test -p octipus-tools --lib imagegen::tests` | `rust/` | 0 | 2 passed, 0 failed, 58 filtered out |
+| `cargo test` (final isolated run) | `rust/` | 0 | 730 passed, 0 failed, 17 ignored; both new test names present in log |
+| `cargo fmt --check` | `rust/` | 0 | clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | clean |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `npm test` | `conformance/` | 0 | 205 passed, 0 failed |
+| `npm run lint` | `conformance/` | 0 | 53 files checked, no fixes |
+| `npm run typecheck` | `conformance/` | 0 | clean |
+| `npm run coverage` | `conformance/` | 0 | HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; native coverage gate passed |
+
+No new imagegen defect reproduced. No line/branch coverage measured. npm
+reported its existing `Unknown env config "store-dir"` warning.
+
+The initial Octipus codemode wrapper around `cargo test` returned
+`Error: Execution timed out after 300000 ms`, reporting that its tool call
+finished afterwards. That attempt supplies no verified exit code. A fresh
+native-terminal run captures the full result under
+`conformance/runs/i59-qa/cargo-test-final.log` (ignored by Git).
+
+An intermediate logged `cargo test` exited 101 after 690 passed, 3 failed,
+and 14 ignored. All three failures were GitHub parity tests self-spawning
+at `github_parity.rs:535`, with
+`Os { code: 2, kind: NotFound, message: "No such file or directory" }`.
+The final rebuild overlapped that run; the exact cause was not established.
+All three GitHub tests pass in the isolated final run without a GitHub code
+change. The intermediate log is `conformance/runs/i59-qa/cargo-test.log`.
+The final run has exclusive build access and targets the completed source tree.
+Its captured exit code is 0; the summed test summaries are 730 passed,
+0 failed and 17 ignored. Both `boundary_cases_match_node` and
+`reference_size_limit_is_inclusive` passed in that full run.
+
+Seven pre-existing test containers named
+`octipus-rust-db-test-cron-3690950-{0,1,2,3,4,5,6}` were observed with no
+process 3690950. Their cause is unverified; they were left untouched.
+Cancellation-safe test-container cleanup and durable long-running gate
+collection are tracked in new item `3437be9a`.
+The final labelled-container listing contains exactly those same seven
+pre-existing names: no container created by this stage remains. No arena
+container was touched.
+
+Proxy table and native-route registry unchanged. `src/`, `mcp-server/`,
+`web/`, and the recorded imagegen fixture are unchanged. No push or GitHub
+action. The existing foreign-origin image URL, metadata-format, space-root
+and lane-host-service deviations remain open. Vision and visual are still
+separate pending items (`0997c405`, `6fccd4f5`), confirmed with
+`plan__list_items`; this QA does not claim their parity
+or complete the original three-group acceptance criterion.
