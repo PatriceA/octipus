@@ -282,6 +282,12 @@ fn ops() -> Vec<Value> {
         ),
         tasks(U1, S4, false, "read_task_state", json!({})),
         tasks(U1, S4, false, "nope", json!({})),
+        // Node's `if (beforeItemId)` treats "" as absent: append, no error.
+        plan(
+            Some(PA),
+            "add_items",
+            json!({ "beforeItemId": "", "items": ["Empty before appends"] }),
+        ),
     ]
 }
 
@@ -551,6 +557,11 @@ fn assert_projection(doc: &Value) {
     assert_eq!(
         (&prereq[0]["ordinal"], &prereq[1]["ordinal"]),
         (&json!(1), &json!(2))
+    );
+    let appended = doc["answers"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        appended["result"]["added"], 1,
+        "empty beforeItemId: {appended}"
     );
     let pipelines = doc["rows"]["pipelines"].to_string();
     assert!(!pipelines.contains("environmentBlock"), "{pipelines}");

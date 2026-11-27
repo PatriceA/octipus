@@ -421,7 +421,11 @@ impl Plan {
         if credential_template(&Value::Array(rows.clone())) {
             return Err(ToolError::Failed(CREDENTIAL_REFUSAL.into()));
         }
-        let before = args.get("beforeItemId").and_then(Value::as_str);
+        // `if (beforeItemId)`: an empty id appends like an absent one.
+        let before = args
+            .get("beforeItemId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
         let created = self.insert(pipeline, &rows, before).await?;
         tracing::info!(pipeline, added = created.len(), "Plan items appended");
         let mut out = json!({ "added": created.len() });

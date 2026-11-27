@@ -714,6 +714,18 @@
         "result": {
           "error": "Tool 'task_state__nope' not found"
         }
+      },
+      {
+        "result": {
+          "added": 1,
+          "items": [
+            {
+              "id": "<new 11>",
+              "ordinal": 10,
+              "title": "Empty before appends"
+            }
+          ]
+        }
       }
     ],
     "rows": {
@@ -752,6 +764,7 @@
         "<new 2> | 66666666-6666-4666-8666-66666666666a | 7 | Object item | 42 | [\"passes\"] | pending | planner | t | t",
         "<new 3> | 66666666-6666-4666-8666-66666666666a | 8 | 12 | - | [\"one criterion\"] | pending | planner | t | t",
         "<new 6> | 66666666-6666-4666-8666-66666666666a | 9 | Number before is ignored | - | null | pending | planner | t | t",
+        "<new 11> | 66666666-6666-4666-8666-66666666666a | 10 | Empty before appends | - | null | pending | planner | t | t",
         "<new 7> | 66666666-6666-4666-8666-66666666666b | 0 | In plan mode | - | null | pending | planner | t | t",
         "77777777-7777-4777-8777-7777777777c1 | 66666666-6666-4666-8666-66666666666c | 0 | Step one | - | null | pending | - | f | f",
         "<new 8> | 66666666-6666-4666-8666-66666666666c | 1 | Second linked | - | null | pending | planner | t | t",
