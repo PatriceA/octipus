@@ -1,0 +1,884 @@
+//! Image generation on the providers' own wire formats
+//! (src/models/providers/openai-images.ts, gemini-images.ts and the
+//! `generateImage` of the `OpenAI`, `OpenRouter`, Gemini and `LiteLLM` providers),
+//! plus `sniffImageType` from src/core/media/normalize.ts.
+//!
+//! An [`ImageBackend`] is one provider's `generateImage`: which wire it
+//! speaks, where, and with which key when the row brings none. The `OpenAI`
+//! wires behave as the `openai` SDK client the providers build (retries on
+//! 408/409/429/5xx with `retry-after(-ms)`, `"<status> <message>"` errors).
+
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use crate::js::{buffer_from_base64, encode_uri_component};
+
+/// What is read at all: a larger file is refused, not decoded.
+pub const MAX_SOURCE_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_FETCHED_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+
+/// `sniffImageType`: the image type of `b` by its magic number, if any.
+#[must_use]
+pub fn sniff_image_type(b: &[u8]) -> Option<&'static str> {
+    let at = |from: usize, to: usize| b.get(from..to.min(b.len())).unwrap_or_default();
+    if b.len() > 8 && b[..4] == [0x89, 0x50, 0x4e, 0x47] {
+        Some("image/png")
+    } else if b.len() > 3 && b[..3] == [0xff, 0xd8, 0xff] {
+        Some("image/jpeg")
+    } else if at(0, 4) == b"GIF8" {
+        Some("image/gif")
+    } else if at(0, 4) == b"RIFF" && at(8, 12) == b"WEBP" {
+        Some("image/webp")
+    } else if at(0, 2) == b"BM" {
+        Some("image/bmp")
+    } else if at(0, 4) == b"II*\0" || at(0, 4) == b"MM\0*" {
+        Some("image/tiff")
+    } else if at(4, 8) == b"ftyp"
+        && [&b"heic"[..], b"heix", b"hevc", b"mif1", b"msf1"].contains(&at(8, 12))
+    {
+        Some("image/heic")
+    } else if at(4, 8) == b"ftyp" && [&b"avif"[..], b"avis"].contains(&at(8, 12)) {
+        Some("image/avif")
+    } else {
+        None
+    }
+}
+
+/// The pixel size in an image's header (what `sharp(...).metadata()` reads
+/// for the formats providers return: PNG, JPEG, GIF, WebP), if readable.
+#[must_use]
+pub fn image_dimensions(b: &[u8]) -> Option<(u32, u32)> {
+    let be16 = |i: usize| {
+        Some(u32::from(u16::from_be_bytes(
+            b.get(i..i + 2)?.try_into().ok()?,
+        )))
+    };
+    let le16 = |i: usize| {
+        Some(u32::from(u16::from_le_bytes(
+            b.get(i..i + 2)?.try_into().ok()?,
+        )))
+    };
+    let be32 = |i: usize| Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let le24 = |i: usize| {
+        Some(u32::from_le_bytes([
+            *b.get(i)?,
+            *b.get(i + 1)?,
+            *b.get(i + 2)?,
+            0,
+        ]))
+    };
+    match sniff_image_type(b)? {
+        "image/png" => Some((be32(16)?, be32(20)?)),
+        "image/gif" => Some((le16(6)?, le16(8)?)),
+        "image/webp" => match b.get(12..16)? {
+            b"VP8 " => Some((le16(26)? & 0x3fff, le16(28)? & 0x3fff)),
+            b"VP8L" => {
+                let bits = u32::from_le_bytes(b.get(21..25)?.try_into().ok()?);
+                Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+            }
+            b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
+            _ => None,
+        },
+        "image/jpeg" => {
+            // Walk the segments to the first start-of-frame marker.
+            let mut i = 2;
+            while i + 9 < b.len() {
+                if b[i] != 0xff {
+                    return None;
+                }
+                let marker = b[i + 1];
+                if marker == 0xff {
+                    i += 1;
+                    continue;
+                }
+                let len = usize::try_from(be16(i + 2)?).ok()?;
+                if matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+                    return Some((be16(i + 7)?, be16(i + 5)?));
+                }
+                i += 2 + len;
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Shape of the image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageAspect {
+    Square,
+    Landscape,
+    Portrait,
+}
+
+impl ImageAspect {
+    /// `'landscape' | 'portrait'`, anything else square (the tool's coercion).
+    #[must_use]
+    pub fn from_arg(v: Option<&Value>) -> Self {
+        match v.and_then(Value::as_str) {
+            Some("landscape") => Self::Landscape,
+            Some("portrait") => Self::Portrait,
+            _ => Self::Square,
+        }
+    }
+
+    const fn ratio(self) -> &'static str {
+        match self {
+            Self::Square => "1:1",
+            Self::Landscape => "16:9",
+            Self::Portrait => "9:16",
+        }
+    }
+}
+
+/// An image with its type: a reference sent along, or one drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageData {
+    pub data: Vec<u8>,
+    pub mime_type: String,
+}
+
+/// `ImageGenerationRequest`.
+#[derive(Debug, Clone)]
+pub struct ImageRequest<'a> {
+    /// The provider's model id.
+    pub model: &'a str,
+    pub prompt: &'a str,
+    /// 1–4.
+    pub n: u32,
+    pub aspect: ImageAspect,
+    pub references: &'a [ImageData],
+    /// The row's key, already resolved under the row's owner.
+    pub api_key: Option<&'a str>,
+}
+
+/// `ImageGenerationResult`.
+#[derive(Debug, Clone, Default)]
+pub struct ImageResult {
+    pub images: Vec<ImageData>,
+    pub revised_prompt: Option<String>,
+    /// USD the provider reported (`OpenRouter`).
+    pub cost: Option<f64>,
+}
+
+/// The wire a provider draws on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageWire {
+    /// `OpenAI` Images API (`/images/generations`, `/images/edits`).
+    OpenAiImages,
+    /// A chat request with `modalities: ['image', 'text']` (`OpenRouter`).
+    ChatModality,
+    /// Google's Generative Language API (Imagen `:predict`, Gemini `:generateContent`).
+    Gemini,
+}
+
+/// One provider's `generateImage`.
+#[derive(Debug, Clone)]
+pub struct ImageBackend {
+    pub wire: ImageWire,
+    /// `OpenAI` wires: the client's `baseURL`; Gemini: the `…/v1beta/models` base.
+    pub base_url: String,
+    /// The provider's own key (env or vault) when the row brings none.
+    pub install_key: Option<String>,
+    /// The provider's error when there is no key at all; `None` sends none.
+    pub missing_key: Option<String>,
+    /// `LiteLLM` uses the proxy's key, never the row's.
+    pub ignore_row_key: bool,
+    pub timeout: Duration,
+    /// The SDK client's `maxRetries` (`OpenAI` wires only).
+    pub max_retries: u32,
+    pub headers: Vec<(String, String)>,
+}
+
+impl ImageBackend {
+    /// `OpenAIProvider.generateImage`.
+    #[must_use]
+    pub fn openai(base_url: &str, install_key: Option<String>) -> Self {
+        Self::sdk(
+            ImageWire::OpenAiImages,
+            base_url,
+            install_key,
+            "OpenAI API key not available. Set OPENAI_API_KEY or store it in the vault.",
+        )
+    }
+
+    /// `OpenRouterProvider.generateImage`.
+    #[must_use]
+    pub fn openrouter(base_url: &str, install_key: Option<String>) -> Self {
+        let mut b = Self::sdk(
+            ImageWire::ChatModality,
+            base_url,
+            install_key,
+            "OpenRouter API key not available. Set OPENROUTER_API_KEY or store it in the vault.",
+        );
+        b.headers = vec![
+            ("HTTP-Referer".into(), "https://octipus.cc".into()),
+            ("X-OpenRouter-Title".into(), "Octipus".into()),
+        ];
+        b
+    }
+
+    /// `GeminiProvider.generateImage` (`base_url` = `…/v1beta/models`).
+    #[must_use]
+    pub fn gemini(base_url: &str, install_key: Option<String>) -> Self {
+        let mut b = Self::sdk(
+            ImageWire::Gemini,
+            base_url,
+            install_key,
+            "Gemini API key not available. Set GEMINI_API_KEY or store it in the vault.",
+        );
+        b.timeout = Duration::from_mins(3);
+        b.max_retries = 0;
+        b
+    }
+
+    /// `LiteLLMProvider.generateImage`: the proxy URL and its key (`sk-litellm` when unset).
+    #[must_use]
+    pub fn litellm(proxy_url: &str, proxy_key: Option<String>) -> Self {
+        Self {
+            wire: ImageWire::OpenAiImages,
+            base_url: proxy_url.to_owned(),
+            install_key: Some(
+                proxy_key
+                    .filter(|k| !k.is_empty())
+                    .unwrap_or_else(|| "sk-litellm".into()),
+            ),
+            missing_key: None,
+            ignore_row_key: true,
+            timeout: Duration::from_mins(3),
+            max_retries: 1,
+            headers: Vec::new(),
+        }
+    }
+
+    fn sdk(wire: ImageWire, base_url: &str, install_key: Option<String>, missing: &str) -> Self {
+        Self {
+            wire,
+            base_url: base_url.to_owned(),
+            install_key,
+            missing_key: Some(missing.to_owned()),
+            ignore_row_key: false,
+            timeout: Duration::from_mins(2),
+            max_retries: 2,
+            headers: Vec::new(),
+        }
+    }
+
+    /// `generateImage(request)`.
+    ///
+    /// # Errors
+    /// The message Node's provider throws.
+    pub async fn generate(&self, req: &ImageRequest<'_>) -> Result<ImageResult, String> {
+        let row_key = if self.ignore_row_key {
+            None
+        } else {
+            req.api_key.filter(|k| !k.is_empty())
+        };
+        let key = row_key
+            .map(str::to_owned)
+            .or_else(|| self.install_key.clone().filter(|k| !k.is_empty()));
+        if key.is_none()
+            && let Some(missing) = &self.missing_key
+        {
+            return Err(missing.clone());
+        }
+        let key = key.unwrap_or_default();
+        let http = reqwest::Client::builder()
+            .timeout(self.timeout)
+            .build()
+            .map_err(|e| e.to_string())?;
+        match self.wire {
+            ImageWire::OpenAiImages => self.openai_images(&http, &key, req).await,
+            ImageWire::ChatModality => self.chat_modality_images(&http, &key, req).await,
+            ImageWire::Gemini => self.gemini_images(&http, &key, req).await,
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base_url.trim_end_matches('/'))
+    }
+
+    /// The SDK's request loop: retry what it retries, then its error text.
+    async fn sdk_send(&self, build: impl Fn() -> reqwest::RequestBuilder) -> Result<Value, String> {
+        let mut retries_left = self.max_retries;
+        loop {
+            let mut rb = build();
+            for (k, v) in &self.headers {
+                rb = rb.header(k, v);
+            }
+            let res = match rb.send().await {
+                Ok(res) => res,
+                Err(e) if retries_left > 0 => {
+                    tracing::debug!(error = %e, "image request failed; retrying");
+                    tokio::time::sleep(self.backoff(retries_left)).await;
+                    retries_left -= 1;
+                    continue;
+                }
+                Err(e) if e.is_timeout() => return Err("Request timed out.".into()),
+                Err(_) => return Err("Connection error.".into()),
+            };
+            let status = res.status().as_u16();
+            if res.status().is_success() {
+                let text = res.text().await.map_err(|e| e.to_string())?;
+                return serde_json::from_str(&text).map_err(|e| e.to_string());
+            }
+            let headers = res.headers().clone();
+            let header = |name: &str| {
+                headers
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let retry = match header("x-should-retry").as_deref() {
+                Some("true") => true,
+                Some("false") => false,
+                _ => matches!(status, 408 | 409 | 429) || status >= 500,
+            };
+            if retry && retries_left > 0 {
+                let wait = retry_after(
+                    header("retry-after-ms").as_deref(),
+                    header("retry-after").as_deref(),
+                )
+                .unwrap_or_else(|| self.backoff(retries_left));
+                tokio::time::sleep(wait).await;
+                retries_left -= 1;
+                continue;
+            }
+            let text = res.text().await.unwrap_or_default();
+            return Err(api_error_message(status, &text));
+        }
+    }
+
+    /// `calculateDefaultRetryTimeoutMillis` without its jitter.
+    // ponytail: no jitter (the SDK takes up to 25% off); add it when many clients retry in lockstep.
+    fn backoff(&self, retries_left: u32) -> Duration {
+        let n = self.max_retries.saturating_sub(retries_left);
+        Duration::from_secs_f64((0.5 * 2f64.powi(i32::try_from(n).unwrap_or(4))).min(8.0))
+    }
+
+    async fn openai_images(
+        &self,
+        http: &reqwest::Client,
+        key: &str,
+        req: &ImageRequest<'_>,
+    ) -> Result<ImageResult, String> {
+        let model = req.model;
+        let mut common = Map::new();
+        common.insert("model".into(), model.into());
+        common.insert("prompt".into(), req.prompt.into());
+        // DALL·E 3 makes one image per call.
+        let n = if model.to_lowercase().contains("dall-e-3") {
+            1
+        } else {
+            req.n
+        };
+        common.insert("n".into(), n.into());
+        common.insert("size".into(), openai_image_size(model, req.aspect).into());
+        // DALL·E only: gpt-image rejects the field; other servers' URL answers are fetched.
+        if model.to_lowercase().contains("dall-e") {
+            common.insert("response_format".into(), "b64_json".into());
+        }
+        let auth = format!("Bearer {key}");
+        let answer = if req.references.is_empty() {
+            let body = Value::Object(common).to_string();
+            self.sdk_send(|| {
+                http.post(self.url("/images/generations"))
+                    .header("authorization", &auth)
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json")
+                    .body(body.clone())
+            })
+            .await?
+        } else {
+            let boundary = format!("----octipus-{}", uuid::Uuid::new_v4().simple());
+            let body = multipart(&boundary, &common, req.references);
+            let content_type = format!("multipart/form-data; boundary={boundary}");
+            self.sdk_send(|| {
+                http.post(self.url("/images/edits"))
+                    .header("authorization", &auth)
+                    .header("content-type", &content_type)
+                    .header("accept", "application/json")
+                    .body(body.clone())
+            })
+            .await?
+        };
+        let data = answer
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut images = Vec::new();
+        for d in &data {
+            if let Some(b64) = d
+                .get("b64_json")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                let bytes = buffer_from_base64(b64);
+                let mime_type = sniff_image_type(&bytes).unwrap_or("image/png").to_owned();
+                images.push(ImageData {
+                    data: bytes,
+                    mime_type,
+                });
+            } else if let Some(url) = d
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                && let Some(img) = self.fetch_image_url(http, url).await
+            {
+                images.push(img);
+            }
+        }
+        if images.is_empty() {
+            return Err(format!("{model} returned no image"));
+        }
+        let revised_prompt = data
+            .iter()
+            .filter_map(|d| d.get("revised_prompt").and_then(Value::as_str))
+            .find(|s| !s.is_empty())
+            .map(str::to_owned);
+        Ok(ImageResult {
+            images,
+            revised_prompt,
+            cost: None,
+        })
+    }
+
+    /// An image a server returned by URL: only from the server already called.
+    /// Node fetches any other origin through the SSRF guard
+    /// (`fetchGuarded`), which lives in `octipus-api` here.
+    // ponytail: foreign-origin image URLs are skipped; fetch them through the SSRF guard once it moves to a shared crate.
+    async fn fetch_image_url(&self, http: &reqwest::Client, url: &str) -> Option<ImageData> {
+        let origin = |u: &str| {
+            url::Url::parse(u)
+                .ok()
+                .map(|u| u.origin().ascii_serialization())
+        };
+        let same = origin(url).is_some_and(|o| Some(o) == origin(&self.base_url));
+        if !same {
+            return None;
+        }
+        let mut res = http
+            .get(url)
+            .timeout(Duration::from_mins(1))
+            .send()
+            .await
+            .ok()?;
+        if !res.status().is_success()
+            || res
+                .content_length()
+                .is_some_and(|l| l > MAX_FETCHED_IMAGE_BYTES as u64)
+        {
+            return None;
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = res.chunk().await.ok()? {
+            data.extend_from_slice(&chunk);
+            if data.len() > MAX_FETCHED_IMAGE_BYTES {
+                return None;
+            }
+        }
+        let mime_type = sniff_image_type(&data)?.to_owned();
+        Some(ImageData { data, mime_type })
+    }
+
+    async fn chat_modality_images(
+        &self,
+        http: &reqwest::Client,
+        key: &str,
+        req: &ImageRequest<'_>,
+    ) -> Result<ImageResult, String> {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let mut content = vec![json!({ "type": "text", "text": req.prompt })];
+        for r in req.references {
+            content.push(json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{}", r.mime_type, b64.encode(&r.data)) } }));
+        }
+        let body = json!({
+            "model": req.model,
+            "messages": [{ "role": "user", "content": content }],
+            "modalities": ["image", "text"],
+            "image_config": { "aspect_ratio": req.aspect.ratio() },
+            "usage": { "include": true },
+        })
+        .to_string();
+        let data_url = regex::Regex::new(r"(?i)^data:(image/[a-z+.-]+);base64,(.+)$")
+            .map_err(|e| e.to_string())?;
+        let auth = format!("Bearer {key}");
+        let mut out = ImageResult::default();
+        for _ in 0..req.n {
+            let response = self
+                .sdk_send(|| {
+                    http.post(self.url("/chat/completions"))
+                        .header("authorization", &auth)
+                        .header("content-type", "application/json")
+                        .header("accept", "application/json")
+                        .body(body.clone())
+                })
+                .await?;
+            if let Some(cost) = response.pointer("/usage/cost").and_then(Value::as_f64) {
+                out.cost = Some(out.cost.unwrap_or(0.0) + cost);
+            }
+            let message = response.pointer("/choices/0/message");
+            for img in message
+                .and_then(|m| m.get("images"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let url = img
+                    .pointer("/image_url/url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if let Some(c) = data_url.captures(url) {
+                    out.images.push(ImageData {
+                        mime_type: c[1].to_owned(),
+                        data: buffer_from_base64(&c[2]),
+                    });
+                }
+            }
+            if out.revised_prompt.is_none()
+                && let Some(text) = message
+                    .and_then(|m| m.get("content"))
+                    .and_then(Value::as_str)
+                    .map(crate::js::trim)
+                    .filter(|t| !t.is_empty())
+            {
+                out.revised_prompt = Some(text.to_owned());
+            }
+        }
+        if out.images.is_empty() {
+            return Err(format!("{} returned no image", req.model));
+        }
+        Ok(out)
+    }
+
+    async fn gemini_post(
+        &self,
+        http: &reqwest::Client,
+        url: &str,
+        key: &str,
+        body: &Value,
+    ) -> Result<Value, String> {
+        let res = http
+            .post(url)
+            .header("content-type", "application/json")
+            .header("x-goog-api-key", key)
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    "The operation was aborted due to timeout".to_owned()
+                } else {
+                    "fetch failed".to_owned()
+                }
+            })?;
+        let status = res.status();
+        let json: Value = res.json().await.unwrap_or_else(|_| json!({}));
+        if !status.is_success() {
+            let message = match json.pointer("/error/message") {
+                None | Some(Value::Null) => format!("HTTP {}", status.as_u16()),
+                Some(Value::String(s)) => s.clone(),
+                Some(other) => other.to_string(),
+            };
+            return Err(format!("Gemini image generation failed: {message}"));
+        }
+        Ok(json)
+    }
+
+    /// Imagen (`:predict`): no references.
+    async fn imagen(
+        &self,
+        http: &reqwest::Client,
+        key: &str,
+        req: &ImageRequest<'_>,
+        url: &str,
+    ) -> Result<ImageResult, String> {
+        let ratio = req.aspect.ratio();
+        if !req.references.is_empty() {
+            return Err(format!("{} does not take reference images.", req.model));
+        }
+        let body = json!({ "instances": [{ "prompt": req.prompt }], "parameters": { "sampleCount": req.n, "aspectRatio": ratio } });
+        let answer = self.gemini_post(http, url, key, &body).await?;
+        let images: Vec<ImageData> = answer
+            .get("predictions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let data = p
+                    .get("bytesBase64Encoded")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())?;
+                let mime = p
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("image/png");
+                Some(ImageData {
+                    data: buffer_from_base64(data),
+                    mime_type: mime.to_owned(),
+                })
+            })
+            .collect();
+        if images.is_empty() {
+            return Err(format!(
+                "{} returned no image (the prompt may have been filtered).",
+                req.model
+            ));
+        }
+        Ok(ImageResult {
+            images,
+            ..ImageResult::default()
+        })
+    }
+
+    async fn gemini_images(
+        &self,
+        http: &reqwest::Client,
+        key: &str,
+        req: &ImageRequest<'_>,
+    ) -> Result<ImageResult, String> {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let ratio = req.aspect.ratio();
+        let model = encode_uri_component(req.model.strip_prefix("models/").unwrap_or(req.model));
+        let base = self.base_url.trim_end_matches('/');
+        let filtered = || {
+            format!(
+                "{} returned no image (the prompt may have been filtered).",
+                req.model
+            )
+        };
+        if req
+            .model
+            .get(..6)
+            .is_some_and(|p| p.eq_ignore_ascii_case("imagen"))
+        {
+            return self
+                .imagen(http, key, req, &format!("{base}/{model}:predict"))
+                .await;
+        }
+        let mut parts = vec![json!({ "text": req.prompt })];
+        for r in req.references {
+            parts.push(
+                json!({ "inline_data": { "mime_type": r.mime_type, "data": b64.encode(&r.data) } }),
+            );
+        }
+        let body = |shaped: bool| {
+            let mut config = json!({ "responseModalities": ["TEXT", "IMAGE"] });
+            if shaped {
+                config["imageConfig"] = json!({ "aspectRatio": ratio });
+            }
+            json!({ "contents": [{ "role": "user", "parts": parts }], "generationConfig": config })
+        };
+        let refuses_shape = regex::Regex::new(r"(?i)image_?config|imageConfig|aspect")
+            .map_err(|e| e.to_string())?;
+        let url = format!("{base}/{model}:generateContent");
+        let mut shaped = req.aspect != ImageAspect::Square;
+        let mut out = ImageResult::default();
+        for _ in 0..req.n {
+            let answer = match self.gemini_post(http, &url, key, &body(shaped)).await {
+                Ok(a) => a,
+                // Older image models refuse imageConfig: draw square rather than fail.
+                Err(e) if shaped && refuses_shape.is_match(&e) => {
+                    shaped = false;
+                    self.gemini_post(http, &url, key, &body(false)).await?
+                }
+                Err(e) => return Err(e),
+            };
+            for part in answer
+                .pointer("/candidates/0/content/parts")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let inline = part
+                    .get("inlineData")
+                    .filter(|v| !v.is_null())
+                    .or_else(|| part.get("inline_data"));
+                let field = |k: &str| {
+                    inline
+                        .and_then(|i| i.get(k))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                };
+                if let Some(data) = field("data") {
+                    let mime = field("mimeType")
+                        .or_else(|| field("mime_type"))
+                        .unwrap_or("image/png");
+                    out.images.push(ImageData {
+                        data: buffer_from_base64(data),
+                        mime_type: mime.to_owned(),
+                    });
+                } else if out.revised_prompt.is_none()
+                    && let Some(text) = part
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(crate::js::trim)
+                        .filter(|t| !t.is_empty())
+                {
+                    out.revised_prompt = Some(text.to_owned());
+                }
+            }
+        }
+        if out.images.is_empty() {
+            return Err(filtered());
+        }
+        Ok(out)
+    }
+}
+
+/// `openAiImageSize`: the size the model takes for an aspect.
+#[must_use]
+pub fn openai_image_size(model: &str, aspect: ImageAspect) -> &'static str {
+    let id = model.to_lowercase();
+    if id.contains("dall-e-3") {
+        return match aspect {
+            ImageAspect::Landscape => "1792x1024",
+            ImageAspect::Portrait => "1024x1792",
+            ImageAspect::Square => "1024x1024",
+        };
+    }
+    if id.contains("dall-e-2") {
+        return "1024x1024";
+    }
+    match aspect {
+        ImageAspect::Landscape => "1536x1024",
+        ImageAspect::Portrait => "1024x1536",
+        ImageAspect::Square => "1024x1024",
+    }
+}
+
+/// The form `images.edit` sends: the scalar fields in order, then each
+/// reference as `image[]` (`reference-<i>.<subtype>`).
+fn multipart(boundary: &str, fields: &Map<String, Value>, references: &[ImageData]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (name, value) in fields {
+        let text = value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned);
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{text}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    for (i, r) in references.iter().enumerate() {
+        let ext = r.mime_type.split('/').nth(1).unwrap_or("png");
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"image[]\"; filename=\"reference-{i}.{ext}\"\r\nContent-Type: {}\r\n\r\n", r.mime_type).as_bytes(),
+        );
+        body.extend_from_slice(&r.data);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    body
+}
+
+/// The wait a response asks for (`retry-after-ms`, else `retry-after`
+/// seconds), if usable (0–60 s); HTTP-date values fall back to the backoff.
+fn retry_after(ms: Option<&str>, seconds: Option<&str>) -> Option<Duration> {
+    let millis = ms.and_then(|m| m.trim().parse::<f64>().ok()).or_else(|| {
+        seconds
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .map(|s| s * 1000.0)
+    })?;
+    (millis.is_finite() && (0.0..=60_000.0).contains(&millis))
+        .then(|| Duration::from_secs_f64(millis / 1000.0))
+}
+
+/// JavaScript truthiness of a JSON value.
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+/// `APIError.makeMessage` for a status and the response text.
+fn api_error_message(status: u16, text: &str) -> String {
+    // `safeJSON`: a falsy JSON value counts as no JSON (the text is the message).
+    let (error, message) = match serde_json::from_str::<Value>(text) {
+        Ok(json) if truthy(&json) => (json.get("error").cloned().filter(|e| !e.is_null()), None),
+        _ => (None, Some(text).filter(|t| !t.is_empty())),
+    };
+    let msg = match &error {
+        Some(e) => match e.get("message") {
+            Some(Value::String(m)) if !m.is_empty() => Some(m.clone()),
+            Some(m) if truthy(m) => Some(crate::js::stringify(m)),
+            _ => Some(crate::js::stringify(e)),
+        },
+        None => message.map(str::to_owned),
+    };
+    match msg {
+        Some(m) => format!("{status} {m}"),
+        None => format!("{status} status code (no body)"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniffs_and_measures_headers() {
+        let mut png = vec![
+            0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+        ];
+        png.extend_from_slice(&30u32.to_be_bytes());
+        png.extend_from_slice(&20u32.to_be_bytes());
+        assert_eq!(sniff_image_type(&png), Some("image/png"));
+        assert_eq!(image_dimensions(&png), Some((30, 20)));
+        assert_eq!(
+            sniff_image_type(b"GIF89a\x04\x00\x03\x00"),
+            Some("image/gif")
+        );
+        assert_eq!(image_dimensions(b"GIF89a\x04\x00\x03\x00"), Some((4, 3)));
+        assert_eq!(
+            sniff_image_type(b"\x89PNG"),
+            None,
+            "a PNG needs more than 8 bytes"
+        );
+        assert_eq!(sniff_image_type(b"hello"), None);
+    }
+
+    #[test]
+    fn sizes_retry_waits_and_errors_follow_the_sdk() {
+        assert_eq!(
+            openai_image_size("DALL-E-3", ImageAspect::Portrait),
+            "1024x1792"
+        );
+        assert_eq!(
+            openai_image_size("dall-e-2", ImageAspect::Landscape),
+            "1024x1024"
+        );
+        assert_eq!(
+            openai_image_size("gpt-image-1", ImageAspect::Landscape),
+            "1536x1024"
+        );
+        assert_eq!(
+            retry_after(Some("5"), Some("9")),
+            Some(Duration::from_millis(5))
+        );
+        assert_eq!(retry_after(None, Some("2")), Some(Duration::from_secs(2)));
+        assert_eq!(retry_after(None, Some("61")), None);
+        assert_eq!(
+            api_error_message(400, r#"{"error":{"message":"bad prompt"}}"#),
+            "400 bad prompt"
+        );
+        assert_eq!(
+            api_error_message(400, r#"{"error":{"code":1}}"#),
+            r#"400 {"code":1}"#
+        );
+        assert_eq!(api_error_message(502, "upstream down"), "502 upstream down");
+        assert_eq!(api_error_message(503, ""), "503 status code (no body)");
+        assert_eq!(api_error_message(404, "{}"), "404 status code (no body)");
+    }
+}

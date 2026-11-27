@@ -238,6 +238,48 @@ fn ryu_digits(s: &str) -> (String, i64) {
     (digits, exp.parse::<i64>().unwrap_or(0) + int_len - lead)
 }
 
+/// `encodeURIComponent`.
+#[must_use]
+pub fn encode_uri_component(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// `Buffer.from(text, 'base64')`: lenient (whitespace and invalid
+/// characters skipped, URL-safe letters accepted, stops at `=`).
+#[must_use]
+pub fn buffer_from_base64(text: &str) -> Vec<u8> {
+    use base64::Engine as _;
+    let mut clean: Vec<u8> = text
+        .bytes()
+        .take_while(|&b| b != b'=')
+        .filter_map(|b| match b {
+            b'-' => Some(b'+'),
+            b'_' => Some(b'/'),
+            b if b.is_ascii_alphanumeric() || b == b'+' || b == b'/' => Some(b),
+            _ => None,
+        })
+        .collect();
+    if clean.len() % 4 == 1 {
+        clean.pop();
+    }
+    let engine = base64::engine::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64::engine::GeneralPurposeConfig::new()
+            .with_decode_allow_trailing_bits(true)
+            .with_decode_padding_mode(base64::engine::DecodePaddingMode::RequireNone),
+    );
+    engine.decode(&clean).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Image answers and references travel as base64.
+base64.workspace = true
 octipus-core.workspace = true
 regex = "1"
 # Shortest digits with round-half-even ties, as ECMAScript Number::toString.
@@ -23,6 +25,10 @@ sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+# Same-server check of an image URL (`new URL(...).origin`).
+url = "2"
+# Multipart boundary of an image edit.
+uuid.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["process"] }

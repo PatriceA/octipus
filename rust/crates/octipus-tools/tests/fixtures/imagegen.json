@@ -1,0 +1,2818 @@
+{
+  "answers": [
+    [
+      {
+        "name": "generate_image",
+        "description": "Create images from a prompt with the Image generation model. Put any text that must appear in the image in quotes in the prompt. The images are saved in the workspace and shown to the person with your answer; to check one yourself, call vision__view_image with its path. `reference_images` (workspace paths) edits or follows given images, on models that take them.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "prompt": {
+              "type": "string",
+              "description": "What to draw (at most 4000 characters)"
+            },
+            "aspect_ratio": {
+              "type": "string",
+              "description": "Shape of the image",
+              "default": "square",
+              "enum": [
+                "square",
+                "landscape",
+                "portrait"
+              ]
+            },
+            "n": {
+              "type": "number",
+              "description": "How many images (1–4)",
+              "default": 1
+            },
+            "reference_images": {
+              "type": "array",
+              "description": "Workspace paths of images to edit or follow",
+              "items": {
+                "type": "string"
+              }
+            },
+            "output_path": {
+              "type": "string",
+              "description": "Workspace path for the image (a new file); default .octipus/media/generated/<id>.png"
+            }
+          },
+          "required": [
+            "prompt"
+          ]
+        },
+        "action": "generate"
+      }
+    ],
+    {
+      "action": "generate",
+      "result": {
+        "error": "Missing required parameter: prompt"
+      }
+    },
+    {
+      "action": "generate",
+      "notExecuted": "prompt is required",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "prompt is 4001 characters; at most 4000.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "prompt is 4002 characters; at most 4000.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "error": "Image generation is not configured on this install: it needs an image generation model. An admin sets it up on the Topics page.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "error": "Image generation is not configured on this install: it needs an image generation model. An admin sets it up on the Topics page.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "revisedPrompt": "revised: revise a sign that says \"OPEN\"",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 2,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.084,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": "art/cat.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.042,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/art/cat.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "cat.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "notExecuted": "'art/cat.png' already exists; generate_image writes new files only.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "Path '../x.png' is outside allowed workspace directories",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "Path '/etc/x.png' is outside allowed workspace directories",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "'dog-2.png' already exists; generate_image writes new files only.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": "pics/./cat.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": "pics/cat-2.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 2,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.084,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/pics/cat.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "cat.png"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/pics/cat-2.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "cat-2.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": "pics/noext",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": "pics/noext-2.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": "pics/noext-3.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 3,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.126,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/pics/noext",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "noext"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/pics/noext-2.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "noext-2.png"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/pics/noext-3.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "noext-3.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".hidden",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": ".hidden-2.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 2,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.084,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.hidden",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": ".hidden"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.hidden-2.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": ".hidden-2.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "notExecuted": "'adir' already exists; generate_image writes new files only.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.042,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "notExecuted": "At most 4 reference images.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "The bound image model does not take reference images; describe the image instead.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "The bound image model does not take reference images; describe the image instead.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "No image at 'missing.png'.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "'big.png' is too large.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "'notimage.txt' is not an image.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "Path '../outside.png' is outside allowed workspace directories",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "No image at 'adir'.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "dalle",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "dall-e-3",
+          "modelConfigName": "dalle",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.04,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "notExecuted": "No image at 'null'.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "'dog-2.png' already exists; generate_image writes new files only.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 2,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.084,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.jpg",
+            "mimeType": "image/jpeg",
+            "width": 7,
+            "height": 5
+          }
+        ],
+        "model": "dalle",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "dall-e-3",
+          "modelConfigName": "dalle",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.04,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.jpg",
+          "mimeType": "image/jpeg",
+          "deliver": "attach",
+          "filename": "<uuid>.jpg"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.webp",
+            "mimeType": "image/webp",
+            "width": 7,
+            "height": 5
+          }
+        ],
+        "model": "dalle",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "dall-e-2",
+          "modelConfigName": "dalle",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.02,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.webp",
+          "mimeType": "image/webp",
+          "deliver": "attach",
+          "filename": "<uuid>.webp"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.gif",
+            "mimeType": "image/gif",
+            "width": 7,
+            "height": 5
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.gif",
+            "mimeType": "image/gif",
+            "width": 7,
+            "height": 5
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.gif",
+            "mimeType": "image/gif",
+            "width": 7,
+            "height": 5
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.gif",
+            "mimeType": "image/gif",
+            "width": 7,
+            "height": 5
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 4,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.168,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.gif",
+          "mimeType": "image/gif",
+          "deliver": "attach",
+          "filename": "<uuid>.gif"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.gif",
+          "mimeType": "image/gif",
+          "deliver": "attach",
+          "filename": "<uuid>.gif"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.gif",
+          "mimeType": "image/gif",
+          "deliver": "attach",
+          "filename": "<uuid>.gif"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.gif",
+          "mimeType": "image/gif",
+          "deliver": "attach",
+          "filename": "<uuid>.gif"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: gpt: 400 Your prompt was rejected; router: 400 No endpoints found",
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        },
+        {
+          "model": "google/gemini-2.5-flash-image",
+          "modelConfigName": "router",
+          "requestType": "image_generation",
+          "provider": "openrouter",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: gpt: 502 upstream down",
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.042,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: gpt: gpt-image-1 returned no image",
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "router",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "google/gemini-2.5-flash-image",
+          "modelConfigName": "router",
+          "requestType": "image_generation",
+          "provider": "openrouter",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "provider"
+          },
+          "reportedCost": 0.0125,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: claude: provider anthropic cannot generate images",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.042,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.jpg",
+            "mimeType": "image/jpeg",
+            "width": 7,
+            "height": 5
+          }
+        ],
+        "model": "proxy",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "flux-dev",
+          "modelConfigName": "proxy",
+          "requestType": "image_generation",
+          "provider": "litellm",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 2
+          },
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.jpg",
+          "mimeType": "image/jpeg",
+          "deliver": "attach",
+          "filename": "<uuid>.jpg"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "router",
+        "revisedPrompt": "chat says hi",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "google/gemini-2.5-flash-image",
+          "modelConfigName": "router",
+          "requestType": "image_generation",
+          "provider": "openrouter",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 2,
+            "imageCostSource": "provider"
+          },
+          "reportedCost": 0.025,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "router",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "google/gemini-2.5-flash-image",
+          "modelConfigName": "router",
+          "requestType": "image_generation",
+          "provider": "openrouter",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.039,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: router: google/gemini-2.5-flash-image returned no image",
+      "usage": [
+        {
+          "model": "google/gemini-2.5-flash-image",
+          "modelConfigName": "router",
+          "requestType": "image_generation",
+          "provider": "openrouter",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: router: 400 No endpoints found",
+      "usage": [
+        {
+          "model": "google/gemini-2.5-flash-image",
+          "modelConfigName": "router",
+          "requestType": "image_generation",
+          "provider": "openrouter",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "imagen",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "imagen-4.0-fast-generate-001",
+          "modelConfigName": "imagen",
+          "requestType": "image_generation",
+          "provider": "gemini",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 3,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.06,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "notExecuted": "The bound image model does not take reference images; describe the image instead.",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: imagen: imagen-4.0-fast-generate-001 does not take reference images.",
+      "usage": [
+        {
+          "model": "imagen-4.0-fast-generate-001",
+          "modelConfigName": "imagen",
+          "requestType": "image_generation",
+          "provider": "gemini",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: imagen: imagen-4.0-fast-generate-001 returned no image (the prompt may have been filtered).",
+      "usage": [
+        {
+          "model": "imagen-4.0-fast-generate-001",
+          "modelConfigName": "imagen",
+          "requestType": "image_generation",
+          "provider": "gemini",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: imagen: Gemini image generation failed: Imagen refused",
+      "usage": [
+        {
+          "model": "imagen-4.0-fast-generate-001",
+          "modelConfigName": "imagen",
+          "requestType": "image_generation",
+          "provider": "gemini",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: imagen: Gemini image generation failed: HTTP 503",
+      "usage": [
+        {
+          "model": "imagen-4.0-fast-generate-001",
+          "modelConfigName": "imagen",
+          "requestType": "image_generation",
+          "provider": "gemini",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.jpg",
+            "mimeType": "image/jpeg",
+            "width": 7,
+            "height": 5
+          },
+          {
+            "path": ".octipus/media/generated/<uuid>.jpg",
+            "mimeType": "image/jpeg",
+            "width": 7,
+            "height": 5
+          }
+        ],
+        "model": "gem",
+        "revisedPrompt": "gemini text",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "models/gemini-2.5-flash-image",
+          "modelConfigName": "gem",
+          "requestType": "image_generation",
+          "provider": "gemini",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 2,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.078,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.jpg",
+          "mimeType": "image/jpeg",
+          "deliver": "attach",
+          "filename": "<uuid>.jpg"
+        },
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.jpg",
+          "mimeType": "image/jpeg",
+          "deliver": "attach",
+          "filename": "<uuid>.jpg"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.webp",
+            "mimeType": "image/webp",
+            "width": 7,
+            "height": 5
+          }
+        ],
+        "model": "gem",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "models/gemini-2.5-flash-image",
+          "modelConfigName": "gem",
+          "requestType": "image_generation",
+          "provider": "gemini",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.039,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.webp",
+          "mimeType": "image/webp",
+          "deliver": "attach",
+          "filename": "<uuid>.webp"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: gem: models/gemini-2.5-flash-image returned no image (the prompt may have been filtered).",
+      "usage": [
+        {
+          "model": "models/gemini-2.5-flash-image",
+          "modelConfigName": "gem",
+          "requestType": "image_generation",
+          "provider": "gemini",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: gem: Gemini image generation failed: Gemini refused",
+      "usage": [
+        {
+          "model": "models/gemini-2.5-flash-image",
+          "modelConfigName": "gem",
+          "requestType": "image_generation",
+          "provider": "gemini",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 0,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": true
+        }
+      ],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "router",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "google/gemini-2.5-flash-image",
+          "modelConfigName": "router",
+          "requestType": "image_generation",
+          "provider": "openrouter",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "provider"
+          },
+          "reportedCost": 0.0125,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "error": "No image generation model could draw this: gpt: this conversation is at protection level 4, which stays on local models, and gpt is not local; router: this conversation is at protection level 4, which stays on local models, and router is not local",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "notExecuted": "Spend budget exceeded for user (per day): $5.00/$5.00. Agents are paused until the period rolls over. Ask an admin to raise the limit or clear the pause in Settings → System → Administration → Quotas & budgets (/admin/quotas; API: /api/admin/spend-budgets).",
+      "usage": [],
+      "media": []
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.042,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "funding": "install",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.042,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "row pricing"
+          },
+          "reportedCost": 0.5,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    },
+    {
+      "action": "generate",
+      "result": {
+        "images": [
+          {
+            "path": ".octipus/media/generated/<uuid>.png",
+            "mimeType": "image/png",
+            "width": 30,
+            "height": 20
+          }
+        ],
+        "model": "gpt",
+        "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+      },
+      "usage": [
+        {
+          "model": "gpt-image-1",
+          "modelConfigName": "gpt",
+          "requestType": "image_generation",
+          "provider": "openai",
+          "userId": "11111111-2222-3333-4444-555555555555",
+          "sessionId": "s1",
+          "agentId": "agent-1",
+          "accountingMetadata": {
+            "images": 1,
+            "imageCostSource": "list price"
+          },
+          "reportedCost": 0.042,
+          "failed": false
+        }
+      ],
+      "media": [
+        {
+          "kind": "image",
+          "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/.octipus/media/generated/<uuid>.png",
+          "mimeType": "image/png",
+          "deliver": "attach",
+          "filename": "<uuid>.png"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "revise a sign that says \"OPEN\"",
+        "n": 2,
+        "size": "1536x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 2,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 3,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 2,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-dalle"
+      },
+      "json": {
+        "model": "dall-e-3",
+        "prompt": "cat",
+        "n": 1,
+        "size": "1024x1024",
+        "response_format": "b64_json"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/edits",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "form": [
+        {
+          "name": "model",
+          "value": "gpt-image-1"
+        },
+        {
+          "name": "prompt",
+          "value": "edit it"
+        },
+        {
+          "name": "n",
+          "value": "2"
+        },
+        {
+          "name": "size",
+          "value": "1024x1024"
+        },
+        {
+          "name": "image[]",
+          "filename": "reference-0.png",
+          "type": "image/png",
+          "size": 118,
+          "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+        },
+        {
+          "name": "image[]",
+          "filename": "reference-1.jpeg",
+          "type": "image/jpeg",
+          "size": 269,
+          "sha256": "969c755d5b547aa4e908445465f20d4e36a4f8beb7533a5812db6394b3de766c"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-dalle"
+      },
+      "json": {
+        "model": "dall-e-3",
+        "prompt": "jpeg sunset",
+        "n": 1,
+        "size": "1024x1792",
+        "response_format": "b64_json"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-dalle"
+      },
+      "json": {
+        "model": "dall-e-2",
+        "prompt": "webp cat",
+        "n": 1,
+        "size": "1024x1024",
+        "response_format": "b64_json"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "gif cat",
+        "n": 4,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "fail400 cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer sk-or",
+        "http-referer": "https://octipus.cc",
+        "x-openrouter-title": "Octipus"
+      },
+      "json": {
+        "model": "google/gemini-2.5-flash-image",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "fail400 cat"
+              }
+            ]
+          }
+        ],
+        "modalities": [
+          "image",
+          "text"
+        ],
+        "image_config": {
+          "aspect_ratio": "1:1"
+        },
+        "usage": {
+          "include": true
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "failtext cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "failtext cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "failtext cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "retry cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "retry cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "empty cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer sk-or",
+        "http-referer": "https://octipus.cc",
+        "x-openrouter-title": "Octipus"
+      },
+      "json": {
+        "model": "google/gemini-2.5-flash-image",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "cat"
+              }
+            ]
+          }
+        ],
+        "modalities": [
+          "image",
+          "text"
+        ],
+        "image_config": {
+          "aspect_ratio": "1:1"
+        },
+        "usage": {
+          "include": true
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/litellm/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-litellm"
+      },
+      "json": {
+        "model": "flux-dev",
+        "prompt": "url cat",
+        "n": 4,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/files/a.png"
+    },
+    {
+      "method": "GET",
+      "path": "/files/notimage"
+    },
+    {
+      "method": "GET",
+      "path": "/files/c.jpg"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer sk-or",
+        "http-referer": "https://octipus.cc",
+        "x-openrouter-title": "Octipus"
+      },
+      "json": {
+        "model": "google/gemini-2.5-flash-image",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "talk cat"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAKElEQVQ4jWNgWMVAK8QwajTDaIAwjKaQVaNZhmG0DGEYLVRXDalaBgCsNI6A9GegowAAAABJRU5ErkJggg=="
+                }
+              }
+            ]
+          }
+        ],
+        "modalities": [
+          "image",
+          "text"
+        ],
+        "image_config": {
+          "aspect_ratio": "9:16"
+        },
+        "usage": {
+          "include": true
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer sk-or",
+        "http-referer": "https://octipus.cc",
+        "x-openrouter-title": "Octipus"
+      },
+      "json": {
+        "model": "google/gemini-2.5-flash-image",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "talk cat"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAKElEQVQ4jWNgWMVAK8QwajTDaIAwjKaQVaNZhmG0DGEYLVRXDalaBgCsNI6A9GegowAAAABJRU5ErkJggg=="
+                }
+              }
+            ]
+          }
+        ],
+        "modalities": [
+          "image",
+          "text"
+        ],
+        "image_config": {
+          "aspect_ratio": "9:16"
+        },
+        "usage": {
+          "include": true
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer sk-or",
+        "http-referer": "https://octipus.cc",
+        "x-openrouter-title": "Octipus"
+      },
+      "json": {
+        "model": "google/gemini-2.5-flash-image",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "nocost cat"
+              }
+            ]
+          }
+        ],
+        "modalities": [
+          "image",
+          "text"
+        ],
+        "image_config": {
+          "aspect_ratio": "1:1"
+        },
+        "usage": {
+          "include": true
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer sk-or",
+        "http-referer": "https://octipus.cc",
+        "x-openrouter-title": "Octipus"
+      },
+      "json": {
+        "model": "google/gemini-2.5-flash-image",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "empty cat"
+              }
+            ]
+          }
+        ],
+        "modalities": [
+          "image",
+          "text"
+        ],
+        "image_config": {
+          "aspect_ratio": "1:1"
+        },
+        "usage": {
+          "include": true
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer sk-or",
+        "http-referer": "https://octipus.cc",
+        "x-openrouter-title": "Octipus"
+      },
+      "json": {
+        "model": "google/gemini-2.5-flash-image",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "fail400 cat"
+              }
+            ]
+          }
+        ],
+        "modalities": [
+          "image",
+          "text"
+        ],
+        "image_config": {
+          "aspect_ratio": "1:1"
+        },
+        "usage": {
+          "include": true
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/imagen-4.0-fast-generate-001:predict",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "instances": [
+          {
+            "prompt": "lake"
+          }
+        ],
+        "parameters": {
+          "sampleCount": 3,
+          "aspectRatio": "16:9"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/imagen-4.0-fast-generate-001:predict",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "instances": [
+          {
+            "prompt": "filtered lake"
+          }
+        ],
+        "parameters": {
+          "sampleCount": 1,
+          "aspectRatio": "1:1"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/imagen-4.0-fast-generate-001:predict",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "instances": [
+          {
+            "prompt": "fail400 lake"
+          }
+        ],
+        "parameters": {
+          "sampleCount": 1,
+          "aspectRatio": "1:1"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/imagen-4.0-fast-generate-001:predict",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "instances": [
+          {
+            "prompt": "failcode lake"
+          }
+        ],
+        "parameters": {
+          "sampleCount": 1,
+          "aspectRatio": "1:1"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash-image:generateContent",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "noshape lake"
+              },
+              {
+                "inline_data": {
+                  "mime_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAKElEQVQ4jWNgWMVAK8QwajTDaIAwjKaQVaNZhmG0DGEYLVRXDalaBgCsNI6A9GegowAAAABJRU5ErkJggg=="
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "responseModalities": [
+            "TEXT",
+            "IMAGE"
+          ],
+          "imageConfig": {
+            "aspectRatio": "16:9"
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash-image:generateContent",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "noshape lake"
+              },
+              {
+                "inline_data": {
+                  "mime_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAKElEQVQ4jWNgWMVAK8QwajTDaIAwjKaQVaNZhmG0DGEYLVRXDalaBgCsNI6A9GegowAAAABJRU5ErkJggg=="
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "responseModalities": [
+            "TEXT",
+            "IMAGE"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash-image:generateContent",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "noshape lake"
+              },
+              {
+                "inline_data": {
+                  "mime_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAKElEQVQ4jWNgWMVAK8QwajTDaIAwjKaQVaNZhmG0DGEYLVRXDalaBgCsNI6A9GegowAAAABJRU5ErkJggg=="
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "responseModalities": [
+            "TEXT",
+            "IMAGE"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash-image:generateContent",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "snake lake"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "responseModalities": [
+            "TEXT",
+            "IMAGE"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash-image:generateContent",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "filtered lake"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "responseModalities": [
+            "TEXT",
+            "IMAGE"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash-image:generateContent",
+      "headers": {
+        "x-goog-api-key": "g-key"
+      },
+      "json": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "fail400 lake"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "responseModalities": [
+            "TEXT",
+            "IMAGE"
+          ],
+          "imageConfig": {
+            "aspectRatio": "9:16"
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer sk-or",
+        "http-referer": "https://octipus.cc",
+        "x-openrouter-title": "Octipus"
+      },
+      "json": {
+        "model": "google/gemini-2.5-flash-image",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "cat"
+              }
+            ]
+          }
+        ],
+        "modalities": [
+          "image",
+          "text"
+        ],
+        "image_config": {
+          "aspect_ratio": "1:1"
+        },
+        "usage": {
+          "include": true
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "cat",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "headers": {
+        "authorization": "Bearer sk-row"
+      },
+      "json": {
+        "model": "gpt-image-1",
+        "prompt": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+        "n": 1,
+        "size": "1024x1024"
+      }
+    }
+  ],
+  "files": [
+    {
+      "path": ".hidden",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".hidden-2.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.gif",
+      "mode": "600",
+      "sha256": "e3e2bc984adb0a20a129a3f85aab339f8c117b90f36541e02e61b449a2c4a4bf"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.gif",
+      "mode": "600",
+      "sha256": "e3e2bc984adb0a20a129a3f85aab339f8c117b90f36541e02e61b449a2c4a4bf"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.gif",
+      "mode": "600",
+      "sha256": "e3e2bc984adb0a20a129a3f85aab339f8c117b90f36541e02e61b449a2c4a4bf"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.gif",
+      "mode": "600",
+      "sha256": "e3e2bc984adb0a20a129a3f85aab339f8c117b90f36541e02e61b449a2c4a4bf"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.jpg",
+      "mode": "600",
+      "sha256": "969c755d5b547aa4e908445465f20d4e36a4f8beb7533a5812db6394b3de766c"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.jpg",
+      "mode": "600",
+      "sha256": "969c755d5b547aa4e908445465f20d4e36a4f8beb7533a5812db6394b3de766c"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.jpg",
+      "mode": "600",
+      "sha256": "969c755d5b547aa4e908445465f20d4e36a4f8beb7533a5812db6394b3de766c"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.jpg",
+      "mode": "600",
+      "sha256": "969c755d5b547aa4e908445465f20d4e36a4f8beb7533a5812db6394b3de766c"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.webp",
+      "mode": "600",
+      "sha256": "f3308b1c3ed3ebb53660c84ac414733657027391265f5807b664cebb2772d3ea"
+    },
+    {
+      "path": ".octipus/media/generated/<uuid>.webp",
+      "mode": "600",
+      "sha256": "f3308b1c3ed3ebb53660c84ac414733657027391265f5807b664cebb2772d3ea"
+    },
+    {
+      "path": "art/cat.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": "dog-2.png",
+      "mode": "644",
+      "sha256": "99341d56cc28805370b9f449c044a4cf00a1e7eb003362116c814fd96899c55c"
+    },
+    {
+      "path": "notimage.txt",
+      "mode": "644",
+      "sha256": "c9ecf5e54c7b3f2640ecca21f96d4c3625a2b7935104f41c5ede29935a9e52c9"
+    },
+    {
+      "path": "pics/cat-2.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": "pics/cat.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": "pics/noext",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": "pics/noext-2.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": "pics/noext-3.png",
+      "mode": "600",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    },
+    {
+      "path": "ref.jpg",
+      "mode": "644",
+      "sha256": "969c755d5b547aa4e908445465f20d4e36a4f8beb7533a5812db6394b3de766c"
+    },
+    {
+      "path": "ref.png",
+      "mode": "644",
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+    }
+  ]
+}

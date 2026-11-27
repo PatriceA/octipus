@@ -7381,3 +7381,117 @@ bounded above); a prompt non-zero exit is returned, not treated as timeout.
 
 Proxy table and native-route registry unchanged. No containers created, no
 pushes, no GitHub actions.
+
+## Item #59 (3g-1c): imagegen tool group and the Image generation lane — 2026-11-27
+
+### Completed scope
+
+Item #59 named three groups. This stage delivers `imagegen` with the model
+pieces behind it. `vision` and `visual` need media re-encoding (sharp), the
+`see`/`ocr` media resolver, `completeVision`, the document processor and
+screenshot capture (item 3g-1d). They are new plan items: 3g-1c-2 vision
+(`0997c405`) and 3g-1c-3 visual, after 3g-1d (`6fccd4f5`). Foreign-origin
+image URLs are tracked separately (`c621e634`).
+
+- `octipus_models::images` (`rust/crates/octipus-models/src/images.rs`):
+  `sniffImageType`, a header reader for the width and height that sharp's
+  `metadata()` reports (PNG/JPEG/GIF/WebP), `openAiImageSize`, and
+  `ImageBackend`, which is one provider's `generateImage`. It covers OpenAI
+  Images (generations as JSON, edits as multipart `image[]`, DALL·E 3 one
+  per call, `b64_json` only for DALL·E), OpenRouter chat modality (one call
+  per image, data-URL images, summed `usage.cost`, first non-blank content as
+  `revisedPrompt`), Gemini Imagen `:predict` and `:generateContent`
+  (`imageConfig` retried unshaped when refused, `inlineData`/`inline_data`),
+  and LiteLLM (the proxy's key, never the row's). The OpenAI wires behave
+  like the `openai` SDK client: they retry 408/409/429/5xx up to
+  `maxRetries`, honour `retry-after-ms`/`retry-after` (0–60 s) and
+  `x-should-retry`, and produce `APIError.makeMessage` texts.
+- `octipus_models::image_lane`: `generateImageWithLane` over a `LaneHost`
+  trait. The trait covers the topic rows, the protection level and
+  `runsLocally`, spend check, row key, provider backend and usage sink,
+  because the registry, protection, spend and key services are not native
+  yet. It ports `boundTo`, candidate dedupe, `imageGenerationTakesReferences`,
+  the list-price table, `pricePerImage`, the `provider`/`row pricing`/`list
+  price` cost source, the backup fallthrough, the `allowHosted` denial and
+  Node's error texts.
+- `octipus_tools::imagegen::ImageGen`: Node's schema, description and
+  permission (`generate`, ALLOW). Everything that can be refused is refused
+  before the lane is called: the prompt (empty, more than 4000 UTF-16
+  units), every planned output path (outside the workspace, already exists,
+  `<stem>-<i><ext|.png>` naming with Node's POSIX `path` rules), the
+  reference count, references the model does not take, and missing,
+  oversized or non-image references. Files are written with `wx` and mode
+  0600, and generated names are `.octipus/media/generated/<uuid>.<ext>`. A
+  spend refusal is `NotExecuted`; other lane errors are `Failed`.
+- `octipus_tools::turn_media`: `addTurnMedia`/`takeTurnMedia` (12 per turn,
+  dedupe by path, 500 runs). `ToolContext` gained `run_id` and `funding`.
+- `octipus_models::js` gained `encode_uri_component` and
+  `buffer_from_base64`, moved from `github.rs`. GitHub behaviour is unchanged.
+
+### Parity
+
+`rust/crates/octipus-tools/tests/imagegen_parity.rs` runs 63 ops (the
+manifest plus 62 calls). On the Node side they go through `ImageGenTool`'s
+captured handler, the real `generateImageWithLane` and the real
+`OpenAIProvider`, `OpenRouterProvider`, `GeminiProvider` and
+`LiteLLMProvider` (`tests/imagegen-peer.test.ts` under vitest; a fetch
+wrapper rewrites the providers' fixed hosts). On the Rust side they go
+through `ImageGen`. Each side gets its own fresh fake provider
+(`tests/fake-image-provider.py`) and the same starting workspace. On both
+sides the registry rows, protection level, local rows, spend check and row
+keys are the op's `env`. Equal on both sides: all 63 answers (result,
+`notExecuted`, `error`, usage records, turn media), all 46 provider requests
+(path, key headers, parsed JSON or multipart fields with file SHA-256) and
+the 44 files left in the workspace (path, mode, SHA-256). Covered:
+refusals, multipart edits, DALL·E 2/3, jpeg/webp/gif outputs, n
+clamping/coercion, 400/502 errors, a retry, empty answers, backup after
+failure and after a key error, a provider without image generation, an
+unbound row, dedupe, LiteLLM URL answers (same server and foreign
+origin), OpenRouter cost and content, Imagen n/filtered/errors/references,
+Gemini shape retry, `inline_data`, protection levels 3/4, spend with and
+without funding, row and local pricing, and a 4000-character prompt.
+`fixtures/imagegen.json` (Node's side, recorded with
+`RECORD_IMAGEGEN_FIXTURE=1`) replays without Node.
+`refusals_reach_no_provider` asserts that each of the at least 20
+`notExecuted` answers made no provider request and recorded no usage.
+
+### Verification
+
+Logs (git-ignored): `conformance/runs/i59/`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `RECORD_IMAGEGEN_FIXTURE=1 cargo test -p octipus-tools --test imagegen_parity rust_matches_node` | `rust/` | 0 | Node = Rust; fixture written |
+| `cargo test -p octipus-tools --test imagegen_parity` | `rust/` | 0 | 3 passed (live Node, fixture replay, refusals) |
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 728 passed, 0 failed, 17 ignored, 65 summaries |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | `conformance/` | 0 / 0 / 0 / 0 | fail 0; MCP 88/88; WS 4/26 + 6/24; native groups unchanged |
+
+No containers were created. The fake provider is a local python3 process,
+killed when the test drops it. No push and no GitHub action.
+
+### Proxy table
+
+Unchanged. `ImageGen` is not registered with a native executor or route.
+Node has no HTTP route for this group.
+
+### Deviations (open)
+
+- An OpenAI-images URL answer from another origin is skipped. Node fetches
+  public origins through `fetchGuarded`. Private origins are refused on both
+  sides, and the scenarios cover only those. Item `c621e634` closes this.
+- The OpenAI retry backoff has no jitter (the SDK subtracts up to 25%).
+  Timing only.
+- Width and height are read from PNG/JPEG/GIF/WebP headers. For other
+  formats a provider could return (BMP/TIFF/HEIC/AVIF), Rust omits them
+  where sharp reports them.
+- Space roots are not modelled: `assertWritable`'s coding-agent
+  configuration refusal applies only in a space, which `ToolContext` cannot
+  express yet (as for the other wave-3 groups).
+- The lane's registry, protection, spend, key and usage services are a host
+  trait. Their native implementations arrive with the registry and protection
+  items, and the parity proves the lane logic and wire formats against the
+  same inputs.
+- Not done in this item: vision (`0997c405`), visual (`6fccd4f5`).

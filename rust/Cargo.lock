@@ -1878,6 +1878,7 @@ dependencies = [
 name = "octipus-models"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "octipus-core",
  "regex",
  "reqwest",
@@ -1889,6 +1890,8 @@ dependencies = [
  "tiktoken-rs",
  "tokio",
  "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -1953,6 +1956,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
  "whoami",
  "yaml-rust2",
 ]

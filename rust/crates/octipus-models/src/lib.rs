@@ -17,6 +17,8 @@ mod breaker;
 mod capabilities;
 mod client;
 mod cost;
+pub mod image_lane;
+pub mod images;
 pub mod js;
 mod leak;
 mod prompt_cache;

@@ -15,6 +15,7 @@ pub mod filesystem;
 pub mod format;
 pub mod git;
 pub mod github;
+pub mod imagegen;
 pub mod middleware;
 pub mod paths;
 pub mod permissions;
@@ -25,6 +26,7 @@ pub mod scheduling;
 pub mod shell;
 pub mod spill;
 pub mod task_state;
+pub mod turn_media;
 pub mod workspace_fs;
 
 use serde_json::{Map, Value};
@@ -33,6 +35,7 @@ pub use docker::{Docker, DockerConfig};
 pub use filesystem::Filesystem;
 pub use git::Git;
 pub use github::Github;
+pub use imagegen::ImageGen;
 pub use plan::Plan;
 pub use profiles::Profiles;
 pub use scheduling::Scheduling;
@@ -67,6 +70,10 @@ pub struct ToolContext {
     /// The selected execution environment is a host one with host services
     /// (Node's `activeHostServiceEnvironment` during a tool call).
     pub host_services: bool,
+    /// `getRunContext().runId`: the turn whose media a tool adds to.
+    pub run_id: Option<String>,
+    /// `funding` (`AgentFunding`): spend budgets apply only with one.
+    pub funding: Option<String>,
 }
 
 /// A call that threw in Node.

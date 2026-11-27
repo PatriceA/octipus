@@ -22,8 +22,8 @@
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use base64::Engine as _;
 use octipus_models::js;
+use octipus_models::js::{buffer_from_base64 as decode_base64, encode_uri_component};
 use serde_json::{Map, Value, json};
 
 use crate::git::{
@@ -527,20 +527,6 @@ fn object(pairs: Vec<(&str, Option<Value>)>) -> Value {
     )
 }
 
-/// `encodeURIComponent`.
-fn encode_uri_component(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(char::from(b));
-        } else {
-            use std::fmt::Write as _;
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
-}
-
 /// `buildContentsEndpoint`: `repos/<owner>/<name>/contents/<path>[?ref=]`.
 ///
 /// # Errors
@@ -562,31 +548,6 @@ pub fn build_contents_endpoint(
         .map(|r| format!("?ref={}", encode_uri_component(r)))
         .unwrap_or_default();
     Ok(format!("repos/{repo}/contents/{}{query}", safe.join("/")))
-}
-
-/// `Buffer.from(text, 'base64')`: lenient (whitespace and invalid
-/// characters skipped, URL-safe letters accepted, stops at `=`).
-fn decode_base64(text: &str) -> Vec<u8> {
-    let mut clean: Vec<u8> = text
-        .bytes()
-        .take_while(|&b| b != b'=')
-        .filter_map(|b| match b {
-            b'-' => Some(b'+'),
-            b'_' => Some(b'/'),
-            b if b.is_ascii_alphanumeric() || b == b'+' || b == b'/' => Some(b),
-            _ => None,
-        })
-        .collect();
-    if clean.len() % 4 == 1 {
-        clean.pop();
-    }
-    let engine = base64::engine::GeneralPurpose::new(
-        &base64::alphabet::STANDARD,
-        base64::engine::GeneralPurposeConfig::new()
-            .with_decode_allow_trailing_bits(true)
-            .with_decode_padding_mode(base64::engine::DecodePaddingMode::RequireNone),
-    );
-    engine.decode(&clean).unwrap_or_default()
 }
 
 /// `tailLines`: the last `lines` lines of a log.
