@@ -7349,3 +7349,35 @@ Docker remains a library awaiting executor registration, so real Docker
 lifecycle and full-stack web E2E were not exercised here. Final labeled
 test-container inventory was empty; no arena containers touched. No pushes,
 GitHub actions, or changes to the Node reference directories.
+
+#### Item 58 review fix: timeout escalation tied to the owned child
+
+Review found that `terminate` in `docker.rs` spawned a helper thread that sent
+SIGKILL to a raw pid five seconds after SIGTERM, even when the Docker client
+had already exited and been reaped; the pid could by then belong to an
+unrelated process. Escalation now lives in the reaping loop of `run_child`
+(`run_docker` delegates with the five-second grace): after SIGTERM the loop
+records a kill deadline and, only while `try_wait` still reports the child
+unreaped, sends SIGKILL through the owned `Child`. No detached thread or raw
+pid outlives the call. Error strings are unchanged, so the parity fixture and
+Node comparison are unaffected.
+
+New unit regressions in `docker::tests`: a child that exits promptly on
+SIGTERM returns a timeout error well before the grace; a child ignoring
+SIGTERM is killed after the grace (elapsed at least timeout plus grace,
+bounded above); a prompt non-zero exit is returned, not treated as timeout.
+
+| Command | cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo test -p octipus-tools --test docker_parity` | `rust/` | 0 | 6 passed, 0 failed, 1 ignored |
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 720 passed, 0 failed, 17 ignored; log `conformance/runs/i58/fix-cargo-test.log` |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` | `conformance/` | 0 | 205 passed, 0 failed |
+| `npm run lint` | `conformance/` | 0 | 53 files checked |
+| `npm run typecheck` | `conformance/` | 0 | |
+| `npm run coverage` | `conformance/` | 0 | native coverage gate passed |
+
+Proxy table and native-route registry unchanged. No containers created, no
+pushes, no GitHub actions.

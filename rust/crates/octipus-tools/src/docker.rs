@@ -569,7 +569,21 @@ impl Run {
 /// Output comes back on a non-zero exit too; a run past its deadline gets
 /// SIGTERM, then SIGKILL after [`SIGKILL_GRACE`], and is an error.
 fn run_docker(args: &[String], timeout_ms: u64, cwd: Option<&str>) -> Result<Run, ToolError> {
-    let mut cmd = Command::new("docker");
+    run_child("docker", args, timeout_ms, cwd, SIGKILL_GRACE)
+}
+
+/// [`run_docker`] for any program, with the SIGKILL grace as a parameter so
+/// tests can exercise escalation quickly. Escalation happens in the reaping
+/// loop through the owned, still-unreaped [`Child`], so a SIGKILL can never
+/// reach a recycled pid once the child has exited.
+fn run_child(
+    program: &str,
+    args: &[String],
+    timeout_ms: u64,
+    cwd: Option<&str>,
+    grace: Duration,
+) -> Result<Run, ToolError> {
+    let mut cmd = Command::new(program);
     cmd.args(args)
         .env_clear()
         .envs(crate::git::child_env())
@@ -585,21 +599,28 @@ fn run_docker(args: &[String], timeout_ms: u64, cwd: Option<&str>) -> Result<Run
             std::io::ErrorKind::PermissionDenied => "EACCES".to_owned(),
             _ => e.to_string(),
         };
-        ToolError::Failed(format!("Docker command failed: spawn docker {code}"))
+        ToolError::Failed(format!("Docker command failed: spawn {program} {code}"))
     })?;
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut timed_out = false;
+    // Pending SIGKILL time after SIGTERM went out; cleared once sent.
+    let mut kill_at: Option<Instant> = None;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(e) => return Err(ToolError::Failed(format!("Docker command failed: {e}"))),
         }
-        if !timed_out && Instant::now() >= deadline {
+        let now = Instant::now();
+        if !timed_out && now >= deadline {
             timed_out = true;
-            terminate(&mut child);
+            kill_at = Some(now + sigterm(&mut child, grace));
+        } else if kill_at.is_some_and(|at| now >= at) {
+            // Unreaped (try_wait just said so), so the pid is still ours.
+            let _ = child.kill();
+            kill_at = None;
         }
         std::thread::sleep(Duration::from_millis(5));
     };
@@ -607,7 +628,7 @@ fn run_docker(args: &[String], timeout_ms: u64, cwd: Option<&str>) -> Result<Run
     let stderr = stderr.join().unwrap_or_default();
     if timed_out {
         return Err(ToolError::Failed(format!(
-            "Docker command timed out after {timeout_ms}ms: docker {}",
+            "Docker command timed out after {timeout_ms}ms: {program} {}",
             args.first().map_or("", String::as_str)
         )));
     }
@@ -618,23 +639,19 @@ fn run_docker(args: &[String], timeout_ms: u64, cwd: Option<&str>) -> Result<Run
     })
 }
 
-/// SIGTERM, and SIGKILL if the client still runs after the grace period
-/// (checked on a helper thread so the caller keeps reaping).
-fn terminate(child: &mut Child) {
-    let Some(pid) = i32::try_from(child.id())
+/// SIGTERM the unreaped child; returns the grace before SIGKILL (zero when
+/// the pid is unusable and the child was killed outright).
+fn sigterm(child: &mut Child, grace: Duration) -> Duration {
+    let pid = i32::try_from(child.id())
         .ok()
-        .and_then(rustix::process::Pid::from_raw)
-    else {
+        .and_then(rustix::process::Pid::from_raw);
+    if let Some(pid) = pid {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        grace
+    } else {
         let _ = child.kill();
-        return;
-    };
-    let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-    std::thread::spawn(move || {
-        std::thread::sleep(SIGKILL_GRACE);
-        // ponytail: the pid may have been reaped and reused within the grace;
-        // the window is five seconds on a host that rarely recycles pids.
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-    });
+        Duration::ZERO
+    }
 }
 
 fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
@@ -1670,6 +1687,58 @@ fn yaml_key(k: &yaml_rust2::Yaml) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sh(script: &str) -> Vec<String> {
+        vec!["-c".into(), script.into()]
+    }
+
+    #[test]
+    fn timeout_sigterm_ends_child_without_waiting_for_grace() {
+        let start = Instant::now();
+        let err = run_child(
+            "/bin/sh",
+            &sh("exec sleep 30"),
+            100,
+            None,
+            Duration::from_secs(10),
+        )
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+        assert!(err.contains("timed out after 100ms"), "{err}");
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn timeout_escalates_to_sigkill_when_sigterm_is_ignored() {
+        let start = Instant::now();
+        let script = "trap '' TERM; while :; do sleep 0.05; done";
+        let err = run_child(
+            "/bin/sh",
+            &sh(script),
+            100,
+            None,
+            Duration::from_millis(300),
+        )
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+        assert!(err.contains("timed out after 100ms"), "{err}");
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(400), "{took:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    #[test]
+    fn prompt_exit_is_not_a_timeout() {
+        let run = run_child("/bin/sh", &sh("echo hi; exit 3"), 5000, None, SIGKILL_GRACE)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((run.stdout.as_str(), run.exit_code), ("hi\n", Some(3)));
+    }
 
     #[test]
     fn yaml_merge_keys_apply_and_explicit_keys_win() {
