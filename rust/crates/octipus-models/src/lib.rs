@@ -23,6 +23,7 @@ pub mod js;
 mod leak;
 pub mod media;
 mod prompt_cache;
+pub mod ssrf;
 mod thinking;
 mod tokens;
 mod transform;

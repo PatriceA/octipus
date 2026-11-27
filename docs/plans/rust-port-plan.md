@@ -7803,3 +7803,166 @@ npm emitted `Unknown env config "store-dir"`; all npm commands still exited
 `docker ps -a --filter name=octipus-rust` listing was empty. No push or
 GitHub action occurred. Open follow-ups stay visual `6fccd4f5` and shared
 guarded-fetch integration `c621e634`.
+
+## Item #60 (3g-1d): browser + browser-ext tool groups — 2026-11-27
+
+### Completed scope
+
+- `octipus_tools::browser::Browser` (`rust/crates/octipus-tools/src/browser.rs`)
+  ports `src/tools/browser/index.ts`, `shared-chromium.ts`, `login-fill.ts`
+  and the browser half of `src/security/browser-egress.ts` on chromiumoxide
+  0.9.1 (`default-features = false`, no fetcher; the binary comes from
+  `BrowserConfig::chromium`). All 17 handlers keep Node's schemas,
+  descriptions and permission actions; calls are serialised as with
+  `commandTail`. One shared headless Chromium per group is launched on first
+  use, with `BROWSER_HARDENING_ARGS`, a 1280×720 viewport and a fresh profile
+  directory. It closes after `idle` (5 min) without use and is closed and
+  reaped by `shutdown()`. Pages without a `contextId` get a context of their
+  own, which closes with the page.
+  Playwright behaviour the answers depend on is reproduced over CDP:
+  - actions wait up to 30 s for a visible, enabled element;
+  - `type` focuses as `focusNode(…, true)` does, then presses each character;
+  - `fill('')` selects the text and presses Delete;
+  - `selectOption` matches an option's value or label;
+  - `evaluate` uses indirect `eval`, awaits the result and returns
+    `JSON.stringify({ result })`;
+  - `content()` returns the doctype plus `outerHTML`;
+  - `pdf` uses Playwright's paper formats;
+  - `keyboard.press` supports `Mod+Key` with the US layout subset;
+  - errors use Playwright's `<api>: <cause>` first line.
+- SSRF and egress. `open`/`navigate` run `precheckEgressUrl` (the egress
+  judge decides by name, as for git and github), then `validateExternalUrl`.
+  An unproxied page served from a private address is closed with
+  `URL blocked: Connected to private/reserved IP …`. Under a policy every
+  context goes through its own `octipus_tools::egress_proxy` (new, ported
+  from `egress-proxy.ts` with `anyHost` and `decide`; bypass `<-loopback>`).
+  The proxy judges each hop, sub-resource, fetch and tunnel before sending
+  it, refuses private addresses and connects to the vetted address. Its 403
+  carries `x-octipus-egress-refused`, and Node's `assertNotRefusedByProxy` and
+  `explainProxyFailure` texts are kept. `assertJudged` and the subject key
+  are ported.
+- Saved Logins: `fill_login` calls the vault through `BrowserHost::login`.
+  `fillLoginFields` runs unchanged as a page function, and the credentials
+  are passed as `callFunctionOn` arguments, never as source. The protected
+  context refuses evaluate/screenshot/pdf/get_html, masks answers
+  (`credential_redaction::redact_credential_data`, a port of
+  `credentialVariants`/`redactCredentialData`) and withholds errors.
+  Page-state hints go through `BrowserHost::decision_model_bound`/
+  `decide_page_state` (`HINT_P` 0.8).
+- `octipus_tools::browser_ext` ports `src/tools/browser-ext/index.ts`, all 26
+  handlers, `closeAgentTabs`, and `BrowserBridgeService`
+  (`src/api/browser-bridge.ts`) as `BrowserBridge`. The bridge has
+  connection replacement, pending rejection on reconnect and disconnect, the
+  30 s command timeout and Node's texts. The WS endpoint stays the
+  gateway's, item #65. The saved-Login guard covers the owner, workspace
+  scope, HTTP(S)-only navigation, guarded commands, `loginUnsafe`, masking,
+  `redactLoginDiagnostics` and withheld errors. Its services are
+  `BrowserExtHost`: login, diagnostics redaction and `retainedTab`.
+- Shared pieces: `tool_media::keep_tool_image` (`keepToolImage`,
+  `TOOL_MEDIA_KEY`) and `ToolContext::in_space` (`context.space`). The SSRF
+  guard module moved from `octipus-api` to `octipus_models::ssrf`, and
+  `octipus-api` re-exports it, so callers are unchanged.
+  `validate_external_url_with` takes the private-address test; the default
+  is unchanged.
+
+### Parity
+
+- `tests/browser_parity.rs` runs 114 ops through Node's `BrowserTool`
+  (`tests/browser-peer.test.ts` under vitest, with real Playwright, the real
+  egress proxy and the real `keepToolImage`) and through `Browser`. Both
+  sides use the same Chromium binary and a fresh `tests/browser-fixture.py`
+  on 127.0.0.1 and 127.0.0.2. The `*.test` names resolve the same way for
+  Chromium (host-resolver rules), the SSRF guard and the proxy, and
+  `rebind.test` looks public to the guard while Chromium reaches
+  127.0.0.2. Covered:
+  - every handler;
+  - the page-state hints and the questions sent;
+  - wait states and timeout;
+  - CSS and `text=` selectors;
+  - type with clear;
+  - nine evaluate shapes, including undefined/NaN/Date/RegExp/Map/-0, a
+    promise, a function and a ReferenceError;
+  - select by value and by label;
+  - scroll, hover, keys including `Shift+A` and an unknown key, and drag;
+  - three screenshot modes (workspace path and media);
+  - PDF A4, Letter and an unknown format;
+  - the SSRF refusals: rebind, localhost, file:, an invalid URL, a private
+    literal, a private name and a hex literal;
+  - page ownership, a page not found, and named contexts sharing cookies;
+  - the full saved-Login flow: scripted context, unknown Login, space,
+    unfillable fields, fill, masking, guarded handlers and a withheld error;
+  - three policy sessions: a named-host refusal, an http redirect refused
+    by the proxy, an https tunnel refusal, denied and private
+    sub-resources, fetch, navigate refusals, default-deny.
+  The fixture's request logs are compared too: on both sides no request
+  reached `denied.test` or 127.0.0.2 under a policy. Zero diff.
+  `fixtures/browser.json` (Node's side, `RECORD_BROWSER_FIXTURE=1`) replays
+  without Node.
+- `tests/browser_ext_parity.rs` runs 77 ops through Node's `BrowserExtTool`,
+  `closeAgentTabs` and the real bridge (`tests/browser-ext-peer.test.ts`),
+  and through `BrowserExt` and `BrowserBridge`. On each side a fake
+  extension, registered as the bridge's socket, answers by the same rules.
+  Answers, every command and parameter set the extension received, and
+  the `redactLoginDiagnostics` calls are equal. `fixtures/browser-ext.json`
+  replays without Node. `bridge_rejects_like_node` checks the
+  not-connected, timeout, reconnect and disconnect texts.
+- Normalized on both sides, and only these: the fixture port, page ids,
+  generated UUID file names, image and PDF bytes and sizes, the media
+  copy's path and digest, errors to their first line, and Chromium's own
+  favicon requests in the fixture log.
+- No browser process is left: `rust_matches_node` asserts that no process
+  with an `octipus-chromium-` or `playwright_chromiumdev_profile` profile
+  remains after both sides shut down. `rust_matches_the_recorded_fixture`
+  asserts the same for the Rust side. `pgrep -fa chrome-linux64/chrome` was
+  empty after the runs.
+
+### Deviations (open)
+
+- Selector engines and actionability are the subset the scenarios use (CSS,
+  `css=`, an approximate `text=`, `xpath=`). There are no `>>` chains,
+  `role=` or `:has-text`, and no stable/hit-target checks. Drag uses mouse
+  events, not Playwright's intercepted HTML5 drag-and-drop. `click` waits for
+  a commit only for a navigation requested within 100 ms. Item `9601fe8b`
+  closes these and shares the Chromium with websearch.
+- Errors from Playwright internals are compared by their first line; Rust
+  does not reproduce the call log.
+- The egress judge decides by name (as for git/github). The proxy refuses
+  private addresses but does not judge address rules; it still connects
+  only to the vetted address.
+- `assertBrowserNavigationAllowed` (the redirect-chain backstop) is not
+  ported. In Node it is unreachable from this tool: under a policy every
+  context is proxied, and that path returns first.
+- `checkAvailability` (Playwright's executable path) is not ported; the
+  registry item supplies `BrowserConfig::chromium`.
+- `evaluate` matches Playwright for JSON-able values, undefined, NaN, Date,
+  RegExp, Map, -0, promises and functions. DOM nodes, cyclic values and
+  BigInt are not compared.
+- Neither group is registered with a native executor or route yet.
+
+### Verification
+
+Logs (git-ignored): `conformance/runs/i60/`. Rust commands in `rust/`, npm
+commands in `conformance/`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-tools --test browser_parity rust_matches_node` (first run) | 101 | 3 diffs: `fill('')` must press Delete, the `page.pdf:` prefix, the canonical URL in goto errors; fixed |
+| `RECORD_BROWSER_FIXTURE=1 cargo test -p octipus-tools --test browser_parity rust_matches_node` | 101, then 0 | Chromium's favicon request timing differed; favicon entries are now dropped from the log, and the users are UUIDs so screenshots take the workspace path; re-recorded |
+| `RECORD_BROWSER_EXT_FIXTURE=1 cargo test -p octipus-tools --test browser_ext_parity rust_matches_node` | 0 | Node = Rust; fixture written |
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok (chromiumoxide is MIT OR Apache-2.0) |
+| `cargo test` | 0 | 759 passed, 0 failed, 17 ignored, 68 summaries (749 at #59 QA; +4 unit, +3 `browser_parity`, +3 `browser_ext_parity`) |
+| `cargo test -p octipus-tools --test browser_parity --test browser_ext_parity` (twice more) | 0, 0 | 3 + 3 passed each time |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | 14 + 205 passed; 53 files linted; HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; native groups unchanged |
+| `git diff --check` | 0 | |
+
+No containers were created. The fixture server and Chromium are local
+processes. `pgrep -fa chrome-linux64/chrome` was empty after every run. No
+push and no GitHub action.
+
+### Proxy table
+
+Unchanged. Neither group is on a native route or in a native executor, and
+Node has no HTTP route for them. The browser-extension WS endpoint stays
+with the gateway (item #65).

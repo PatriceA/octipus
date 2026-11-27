@@ -8,9 +8,13 @@
 //! precede `BaseTool.executeWithMiddleware`; [`middleware::dispatch`] runs
 //! the whole registered `execute` (permission, approval, audit, recovery).
 
+pub mod browser;
+pub mod browser_ext;
+pub mod credential_redaction;
 pub mod cron_date;
 pub mod diff;
 pub mod docker;
+pub mod egress_proxy;
 pub mod filesystem;
 pub mod format;
 pub mod git;
@@ -26,12 +30,15 @@ pub mod scheduling;
 pub mod shell;
 pub mod spill;
 pub mod task_state;
+pub mod tool_media;
 pub mod turn_media;
 pub mod vision;
 pub mod workspace_fs;
 
 use serde_json::{Map, Value};
 
+pub use browser::{Browser, BrowserConfig};
+pub use browser_ext::BrowserExt;
 pub use docker::{Docker, DockerConfig};
 pub use filesystem::Filesystem;
 pub use git::Git;
@@ -46,6 +53,7 @@ pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
 
 /// The fields of Node's `AgentContext` the wave-1 tools read.
 #[derive(Debug, Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // Node's context flags
 pub struct ToolContext {
     pub agent_id: String,
     pub user_id: String,
@@ -78,6 +86,9 @@ pub struct ToolContext {
     pub funding: Option<String>,
     /// `modelName`: the agent's `model_config` row name, if known.
     pub model_name: Option<String>,
+    /// `context.space` is set: a turn in a shared space (its workspace is
+    /// every member's).
+    pub in_space: bool,
 }
 
 /// A call that threw in Node.

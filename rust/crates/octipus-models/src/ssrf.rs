@@ -157,6 +157,23 @@ where
     R: Fn(String) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
+    validate_external_url_with(url, resolve, is_private_ip).await
+}
+
+/// [`validate_external_url`] with the private-address test given: a parity
+/// test serves its fixture pages from loopback, which it counts as public.
+///
+/// # Errors
+/// The reason the URL is refused, as Node words it.
+pub async fn validate_external_url_with<R, F>(
+    url: &str,
+    resolve: &R,
+    is_private_ip: fn(IpAddr) -> bool,
+) -> Result<Vec<IpAddr>, String>
+where
+    R: Fn(String) -> F,
+    F: Future<Output = io::Result<Vec<IpAddr>>>,
+{
     let parsed = Url::parse(url).map_err(|_| "Invalid URL".to_owned())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(format!("Disallowed scheme: {}:", parsed.scheme()));

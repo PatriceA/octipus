@@ -10,6 +10,14 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
+# The `browser` group drives Chromium over the DevTools protocol (Node uses
+# Playwright). No fetcher: the binary is the install's (Playwright's cache).
+chromiumoxide = { version = "0.9.1", default-features = false }
+futures-util.workspace = true
+# The browser's egress proxy (src/security/egress-proxy.ts, `anyHost`).
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "server", "http1"] }
+hyper-util.workspace = true
 # The search pattern is a JavaScript RegExp in Node: backreferences and
 # lookaround included, which the `regex` crate refuses.
 fancy-regex = "0.20"

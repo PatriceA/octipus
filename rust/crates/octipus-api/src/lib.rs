@@ -22,7 +22,7 @@ mod proxy;
 mod routes;
 pub mod schedule_fire;
 mod settings_registry;
-pub mod ssrf;
+pub use octipus_models::ssrf;
 pub mod task_queue;
 pub mod task_wakeups;
 mod web;
