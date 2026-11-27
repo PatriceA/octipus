@@ -492,3 +492,77 @@ fn fixture_is_not_degenerate() {
     }
     assert_semantics(&recorded());
 }
+
+/// Refusals must leave every column untouched, including `updated_at`.
+/// Compare Node's answers too: a masked final snapshot alone can hide writes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_updates_are_atomic_and_owner_scoped() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let calls = vec![
+        op(
+            U2,
+            "update_hook",
+            json!({"id": H1, "cron_expression": "*/0 * * * *", "name": "stolen"}),
+        ),
+        op(U2, "delete_hook", json!({"id": H1})),
+        op(U2, "toggle_hook", json!({"id": H1, "enabled": false})),
+        op(
+            U1,
+            "update_hook",
+            json!({"id": H1, "name": "partial", "description": null, "notify_message": "partial", "cron_expression": "*/0 * * * *"}),
+        ),
+        op(
+            U1,
+            "create_hook",
+            json!({"name": "partial", "trigger": "schedule", "action": "notify", "cron_expression": "*/0 * * * *"}),
+        ),
+        op(U1, "toggle_hook", json!({"id": ABSENT, "enabled": true})),
+        op(U1, "delete_hook", json!({"id": ABSENT})),
+    ];
+    let expected = vec![
+        json!({"result": {"error": "Not authorized"}}),
+        json!({"result": {"error": "Not authorized"}}),
+        json!({"result": {"error": "Not authorized"}}),
+        json!({"error": "Invalid time value"}),
+        json!({"error": "Invalid time value"}),
+        json!({"result": {"error": "Hook not found"}}),
+        json!({"result": {"error": "Hook not found"}}),
+    ];
+    for (url, is_node) in [(&node_url, true), (&rust_url, false)] {
+        let db = PgPool::connect(url).await.unwrap();
+        let sql = "SELECT jsonb_agg(to_jsonb(h) ORDER BY id)::text FROM hooks h";
+        let before: String = sqlx::query_scalar(sql).fetch_one(&db).await.unwrap();
+        let answers = if is_node {
+            node(url, &calls)
+        } else {
+            rust(&db, &calls).await
+        };
+        assert_eq!(answers, expected, "Node peer: {is_node}");
+        let after: String = sqlx::query_scalar(sql).fetch_one(&db).await.unwrap();
+        assert_eq!(after, before, "refusal mutated a row; Node peer: {is_node}");
+    }
+}
+
+/// Diagnostic timings only; isolated databases and equal answers/state.
+/// Includes Node peer startup, so this is not an API latency benchmark.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "explicit Node/Rust scheduling read benchmark"]
+async fn benchmark_hook_reads() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let calls: Vec<_> = (0..30).map(|_| op(U1, "list_hooks", json!({}))).collect();
+    let start = std::time::Instant::now();
+    let node_answers = node(&node_url, &calls);
+    let node_elapsed = start.elapsed();
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let start = std::time::Instant::now();
+    let rust_answers = rust(&db, &calls).await;
+    let rust_elapsed = start.elapsed();
+    assert_eq!(rust_answers, node_answers);
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    assert_eq!(rows(&db).await, rows(&node_db).await);
+    eprintln!(
+        "30 hook reads including Node peer startup: Node {node_elapsed:?}; Rust {rust_elapsed:?}"
+    );
+}

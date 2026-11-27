@@ -192,4 +192,47 @@ mod tests {
             assert_eq!(at(expr), want, "{expr}");
         }
     }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // Integer milliseconds below 2^53 are exact.
+    fn minute_steps_roll_over_calendar_boundaries() {
+        for (now, want) in [
+            ("2026-12-31T23:59:59.999Z", "2027-01-01T00:00:00.000Z"),
+            ("2028-02-28T23:59:59.999Z", "2028-02-29T00:00:00.000Z"),
+            ("2028-02-29T23:59:59.999Z", "2028-03-01T00:00:00.000Z"),
+            ("2027-02-28T23:59:59.999Z", "2027-03-01T00:00:00.000Z"),
+            ("2026-11-25T10:30:00.000Z", "2026-11-25T10:45:00.000Z"),
+        ] {
+            #[allow(clippy::cast_precision_loss)]
+            let clock = LocalMs(
+                DateTime::parse_from_rfc3339(now)
+                    .unwrap()
+                    .timestamp_millis() as f64,
+            );
+            #[allow(clippy::cast_precision_loss)]
+            let expected = DateTime::parse_from_rfc3339(want)
+                .unwrap()
+                .timestamp_millis() as f64;
+            assert_eq!(next_cron_local("*/15 * * * *", clock).0, expected, "{now}");
+        }
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // Integer milliseconds below 2^53 are exact.
+    fn invalid_steps_and_timeclip_overflow_stay_invalid() {
+        for expr in [
+            "*/0 * * * *",
+            "0 */0 * * *",
+            "x x * * *",
+            "every 999999999999999999999",
+        ] {
+            assert!(next_cron_local(expr, LocalMs(NOW)).0.is_nan(), "{expr}");
+        }
+        // Malformed short expressions use Node's documented 60-minute fallback.
+        assert_eq!(next_cron_local("every 0", LocalMs(NOW)).0, NOW + HOUR);
+        assert_eq!(
+            next_cron_local("\u{feff}*/15\t*  * * *\u{a0}", LocalMs(NOW)).0,
+            next_cron_local("*/15 * * * *", LocalMs(NOW)).0
+        );
+    }
 }

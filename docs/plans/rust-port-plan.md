@@ -6934,3 +6934,72 @@ HTTP route for this tool group (hooks over HTTP are `/api/hooks` and
   millisecond `Date`.
 - Not done in this item: monitor, data, documents, artifacts, websearch
   (items 3f-2 to 3f-6).
+
+## Item #56 independent QA — 2026-11-27
+
+Scope: scheduling at `680d15e1`, plus its cron extraction and git fixture
+mask fix. The other wave-2 groups remain separate items. No native route
+or proxy-table entry changes in this stage.
+
+### Added tests
+
+- `rust/crates/octipus-tools/tests/scheduling_parity.rs`: seven additional
+  live Node/Rust calls check cross-user update/delete/toggle refusals,
+  authorization before invalid-cron evaluation, failed create/update
+  atomicity and absent-id toggle/delete. Both databases are isolated copies
+  of a migrated throwaway database. Full rows (including exact
+  `updated_at`, without masks) must be unchanged after the refusal batch.
+- The same file adds an opt-in 30-call list-hooks benchmark that checks
+  equal answers and final rows, with no flaky wall-clock threshold.
+- `rust/crates/octipus-tools/src/cron_date.rs`: two unit tests exercise
+  minute-step rollover at year-end, leap/non-leap February boundaries,
+  an exact scheduled minute, zero/invalid steps, TimeClip overflow,
+  the zero-interval fallback and JavaScript whitespace. Fixed clocks avoid
+  dependence on host time and timezone. These test local-wall-clock
+  arithmetic, not the existing DST conversion deviation.
+- `rust/crates/octipus-tools/tests/git_parity.rs`: a regression test checks
+  letter-only hashes at commit/hash positions, prose retention, short
+  tokens and uppercase text. Live and recorded git fixture tests pass
+  without re-recording either fixture.
+
+### Verification
+
+All commands below run in `rust/` unless prefixed with `conformance/`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-tools --test scheduling_parity` (baseline, before edits) | 0 | 5 passed, 0 failed |
+| `cargo test -p octipus-tools --lib cron_date` | 0 | 3 passed, 0 failed |
+| `cargo test -p octipus-tools --test scheduling_parity -- --include-ignored --nocapture` | 0 | 7 passed, 0 failed; existing 29-call parity plus seven new refusal calls give zero diff |
+| `cargo test -p octipus-tools --test git_parity` | 0 | 4 passed, 0 failed, 2 ignored; recorded fixture unchanged |
+| `cargo test` | 0 | 694 passed, 0 failed, 14 ignored across 62 test summaries |
+| `cargo fmt --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | final run clean |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `conformance/`: `npm test` | 0 | 205 passed, 0 failed |
+| `conformance/`: `npm run lint` | 0 | Checked 53 files; no fixes applied |
+| `conformance/`: `npm run typecheck` | 0 | no diagnostics |
+| `conformance/`: `npm run coverage` | 0 | HTTP 212/796; WS 4/26 + 6/24; MCP 88/88; native group ratchet passes |
+
+The first Clippy run exited 101 on new test code: `strict comparison of
+f32 or f64` and `item in documentation is missing backticks`. Exact
+integer-millisecond comparisons now have a narrowly scoped, documented
+`float_cmp` allowance; the documentation token is fixed. The rerun above
+exited 0. Conformance npm commands warn `Unknown env config "store-dir"`.
+
+Diagnostic benchmark: 30 hook reads including Node peer startup took
+Node 1.183195084 s and Rust 21.42859 ms. This is a batch/startup measurement,
+not production API latency or a general performance guarantee.
+
+Instrumented Rust line/branch coverage was not run. Contract coverage
+numbers above are unchanged. Existing scheduling/date parsing, clock,
+in-process cache and SQL-error deviations remain as documented; this QA
+stage adds no deviation. No implementation defect reproduced by the added
+tests. No push or GitHub action.
+
+Full workspace log and actual exit code are saved under
+`conformance/runs/i56/qa-cargo-test.log` and `qa-cargo-test.exit`
+(git-ignored); conformance stdout is `qa-conformance-test.log` there.
+After completion, `docker ps -a --filter label=octipus-rust-test=1`
+and the corresponding network-label query both returned empty (exit 0).
+All test containers were removed; no arena containers were touched.

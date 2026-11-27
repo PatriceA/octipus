@@ -780,6 +780,24 @@ fn recorded() -> Vec<Value> {
     serde_json::from_str(&text).unwrap()
 }
 
+/// The letter-only hash regression must not hide words inside prose.
+#[test]
+fn hash_mask_handles_letter_only_hashes_without_hiding_prose() {
+    for (input, expected) in [
+        ("[main efbcaeb] message", "[main <hash>] message"),
+        (
+            "efbcaeb message\nabcdefa message",
+            "<hash> message\n<hash> message",
+        ),
+        ("text defaced remains", "text defaced remains"),
+        ("[main abcdef] short", "[main abcdef] short"),
+        ("[main EFBC AEB] uppercase", "[main EFBC AEB] uppercase"),
+        ("commit 123abcd", "commit <hash>"),
+    ] {
+        assert_eq!(normalise_text(input), expected, "{input}");
+    }
+}
+
 /// Node and Rust give equal answers and leave equal repositories; Node's
 /// answers are still the fixture.
 #[test]
