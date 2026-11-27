@@ -6742,3 +6742,81 @@ for them.
   on the first and matches substrings on the second.
 - An array or object `limit` is treated as `NaN` (no `LIMIT`). JavaScript
   coerces `[5]` to 5.
+
+## Item #55 independent QA — 2026-11-27
+
+Scope: the plan/task-state tool groups in implementation commit `43ddd441`.
+No production behavior, Node reference, route ownership or D1–D9 decision
+changed. No push or GitHub action was performed.
+
+### Added tests
+
+- `rust/crates/octipus-tools/src/task_state.rs`: two unit tests cover
+  falsy defaults versus numeric strings, clamping of fractions/infinity,
+  invalid numeric strings, empty previews, the 239/240/241 boundary and
+  complete astral characters at 240 UTF-16 units.
+- `rust/crates/octipus-tools/tests/plan_parity.rs`: six tests cover
+  generated-id reference identity in snapshots; rejected writes leaving
+  all plan/pipeline/session snapshots unchanged; projection failure
+  rolling back inserts, renumbering, item changes and environment-block
+  clearing; guest ownership before LIMIT and status/owner filtering after
+  LIMIT, with ten additional Node-peer calls and unchanged task rows;
+  closed-pool error sanitization for both groups; and a warm benchmark of
+  projection/update, plan list, task list and task read.
+- Database tests use separately seeded disposable Postgres containers.
+  Benchmark correctness has no machine-dependent timing threshold.
+
+### Verification
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --check` | `rust/` | 0 | clean, before and after the added tests |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | finished without lint warnings, before and after the added tests |
+| `cargo test` | `rust/` | 0 | baseline command exit recovered from execution history; final rerun: 682 passed, 0 failed, 13 ignored (sum of suite summaries) |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok; before and after the added tests |
+| `cargo test -p octipus-tools --test plan_parity -- --nocapture` | `rust/` | 0 | `test result: ok. 9 passed; 0 failed`; all nine also pass in the full rerun |
+| `npm test` | `conformance/` | 0 | 205 passed, 0 failed; nested security suite also reports 14 passed, 0 failed |
+| `npm run lint` | `conformance/` | 0 | checked 53 files, no fixes applied |
+| `npm run typecheck` | `conformance/` | 0 | no TypeScript errors |
+| `npm run coverage` | `conformance/` | 0 | native-group ratchet passes; counts below |
+
+The existing 50-call live Node peer still gives equal answers, handler schemas
+and plan-item/pipeline/session snapshots. The recorded fixture also passes.
+The additional ten-call task boundary comparison agrees with Node. Both item
+#55 acceptance criteria are met: Node-peer answer/DB parity and four green
+Rust gates.
+
+Warm performance sample: 25 update/projection + plan-list + task-list +
+task-read cycles (100 calls), warmup excluded, took 342.537715 ms. This is
+observational Rust timing, not a Node/Rust latency comparison.
+
+The initial baseline wrapper reported `Error: Execution timed out after
+300000 ms`; its nested `shell__run` finished afterward. `get_agent_activity`
+recovered that command's actual `code: 0`, status `ok`. The final full rerun
+used a background command and durable files to avoid losing evidence. They
+are archived as `conformance/runs/item55-qa-cargo-test.log` and
+`conformance/runs/item55-qa-cargo-test.exit.log` (exit file contains `0`).
+Nonblocking output: npm's `Unknown env config "store-dir"` warning and
+Postgres migration NOTICE messages for absent constraints. No fixture was
+re-recorded; the prior implementation handoff's recording-run warning did
+not recur in either fresh parity run.
+
+After the full rerun, both `docker ps -a` checks filtered by
+`octipus-rust-test=1` and `octipus-conformance=1` exited 0 with empty stdout.
+All stage-created containers are gone; arena containers were not touched.
+
+### Proxy table, coverage and limits
+
+Proxy table unchanged. These tool groups have no newly native route. No
+conformance fixture was re-recorded, and this stage does not claim an HTTP
+compare or a full-stack web E2E run. The coverage ratchet reports HTTP
+212/796 (26.6%), WS client-to-server 4/26 (15.4%), WS server-to-client 6/24
+(25.0%), MCP 88/88 (100%); native-group coverage passes. No instrumented
+Rust line/branch coverage was collected.
+
+No new product defect was reproduced. Existing item #55 deviations remain:
+sanitized error differences, short projection validation errors, whole-code-point
+UTF-16 truncation, incomplete stored-plan validation/malformed pending-edit
+handling, and array/object limit coercion. Known issue 24 (revision bump on
+every sync) and the remaining coordinator work stay with item 3b-3, not this
+QA item.

@@ -343,6 +343,22 @@ fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
     mask(&json!({ "answers": answers, "rows": rows }))
 }
 
+#[test]
+fn snapshot_mask_preserves_new_id_references() {
+    let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let original = json!({ "created": [first, second], "target": first });
+    let renamed = json!({
+        "created": ["cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd"],
+        "target": "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    });
+    assert_eq!(mask(&original), mask(&renamed));
+    assert_ne!(
+        mask(&original),
+        mask(&json!({ "created": [first, second], "target": second }))
+    );
+}
+
 fn node(url: &str, ops: &[Value]) -> Value {
     let root = common::repo();
     let home = tempfile::tempdir().unwrap();
@@ -626,4 +642,219 @@ async fn rust_fixes_node_defects() {
         assert_eq!(g, w, "fixed op {i}: {}", ops[i]);
         assert!(!g.to_string().contains("SELECT"), "{g}");
     }
+}
+
+/// Rejections must not reorder items, clear a block, or revise a session plan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_plan_writes_leave_all_snapshots_unchanged() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    let before = rows(&db).await;
+    let rejected = vec![
+        plan(
+            Some(PH),
+            "add_items",
+            json!({ "beforeItemId": C1, "items": ["Never inserted"] }),
+        ),
+        plan(
+            Some(PH),
+            "update_item",
+            json!({ "id": A2, "status": "skipped" }),
+        ),
+        plan(
+            Some(PA),
+            "update_item",
+            json!({ "id": A1, "title": "Reopen done", "status": "pending" }),
+        ),
+        plan(
+            Some(PA),
+            "update_item",
+            json!({ "id": A3, "detail": "Rewrite failed", "status": "pending" }),
+        ),
+        plan(
+            Some(PH),
+            "update_item",
+            json!({ "id": H1, "title": " ", "status": "done" }),
+        ),
+        plan(
+            Some(PH),
+            "add_items",
+            json!({ "items": [{ "title": "", "detail": "ignored" }] }),
+        ),
+        plan(
+            Some(PH),
+            "add_items",
+            json!({ "items": [{
+            "title": "Coordinator criterion", "acceptance": ["Visible plan step g12 is done"]
+        }] }),
+        ),
+    ];
+    for op in rejected {
+        let got = rust(&db, std::slice::from_ref(&op)).await;
+        assert!(
+            got[0].get("error").is_some() || got[0]["result"].get("error").is_some(),
+            "{op}: {got:?}"
+        );
+        assert_eq!(
+            rows(&db).await,
+            before,
+            "rejected write mutated storage: {op}"
+        );
+    }
+}
+
+/// Projection is inside the same transaction as inserts, renumbering and block clearing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn projection_failure_rolls_back_plan_and_environment_changes() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    sqlx::query("UPDATE pipelines SET title = ' ', description = ' ' WHERE id = $1::uuid")
+        .bind(PH)
+        .execute(&db)
+        .await
+        .unwrap();
+    let before = rows(&db).await;
+    for op in [
+        plan(
+            Some(PH),
+            "add_items",
+            json!({ "beforeItemId": H1, "items": ["Rollback insert"] }),
+        ),
+        plan(
+            Some(PH),
+            "update_item",
+            json!({ "id": H1, "status": "skipped", "detail": "Rollback update" }),
+        ),
+    ] {
+        let got = rust(&db, std::slice::from_ref(&op)).await;
+        assert!(
+            got[0]["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("title")),
+            "{got:?}"
+        );
+        assert_eq!(
+            rows(&db).await,
+            before,
+            "projection failure committed a partial write: {op}"
+        );
+    }
+}
+
+/// Filtering happens after LIMIT, but guest ownership is applied before LIMIT.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_limit_and_guest_boundaries_match_node_without_writes() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let before = rows(&db).await;
+    let task_rows: Vec<String> =
+        sqlx::query_scalar("SELECT row_to_json(t)::text FROM task_state t ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let list = "list_recent_session_tasks";
+    let calls = vec![
+        tasks(
+            U1,
+            S4,
+            false,
+            list,
+            json!({ "limit": 1, "owner_agent": "coding" }),
+        ),
+        tasks(
+            U1,
+            S4,
+            false,
+            list,
+            json!({ "limit": 2, "owner_agent": "coding" }),
+        ),
+        tasks(U2, S4, true, list, json!({ "limit": 1 })),
+        tasks(U1, S4, true, "read_task_state", json!({ "id": T3 })),
+        tasks(U1, S4, true, "read_task_state", json!({ "id": T5 })),
+        tasks(U1, S4, false, list, json!({ "limit": 100 })),
+        tasks(U1, S4, false, list, json!({ "limit": 101 })),
+        tasks(U1, S4, false, list, json!({ "limit": "0" })),
+        tasks(U1, S4, false, list, json!({ "limit": null })),
+        tasks(U1, S4, false, list, json!({ "limit": "NaN" })),
+    ];
+    let got = rust(&db, &calls).await;
+    let peer = node(&node_url, &calls);
+    assert_eq!(mask(&json!(got)), mask(&peer["answers"]));
+    assert_eq!(got[0]["result"], json!({ "count": 0, "tasks": [] }));
+    assert_eq!(got[1]["result"]["tasks"][0]["owner_agent"], "coding");
+    assert_eq!(got[2]["result"]["tasks"][0]["id"], T3);
+    for denied in [&got[3], &got[4]] {
+        assert_eq!(
+            denied,
+            &json!({ "result": { "error": "Task is not in the current session." } })
+        );
+    }
+    assert_eq!(got[5]["result"]["count"], 5);
+    assert_eq!(got[6], got[5]);
+    assert_eq!(got[7]["result"]["count"], 1);
+    assert_eq!(got[8], got[5]);
+    assert_eq!(got[9], got[5]);
+    assert_eq!(rows(&db).await, before);
+    let after: Vec<String> =
+        sqlx::query_scalar("SELECT row_to_json(t)::text FROM task_state t ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(after, task_rows);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closed_pool_errors_are_sanitized_for_both_tool_groups() {
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://localhost/unused")
+        .unwrap();
+    db.close().await;
+    let calls = vec![
+        plan(Some(PA), "list_items", json!({})),
+        plan(Some(PA), "add_items", json!({ "items": ["Cannot write"] })),
+        plan(
+            Some(PA),
+            "update_item",
+            json!({ "id": A2, "status": "skipped" }),
+        ),
+        tasks(U1, S4, false, "list_recent_session_tasks", json!({})),
+        tasks(U1, S4, false, "read_task_state", json!({ "id": T1 })),
+    ];
+    assert_eq!(
+        rust(&db, &calls).await,
+        vec![
+            json!({ "error": "Plan query failed." }),
+            json!({ "error": "Plan query failed." }),
+            json!({ "error": "Plan query failed." }),
+            json!({ "error": "Task state query failed." }),
+            json!({ "error": "Task state query failed." }),
+        ]
+    );
+}
+
+/// Timing evidence only: no wall-clock threshold can make this correctness test flaky.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn benchmark_plan_projection_and_task_reads() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    let cycle = vec![
+        plan(
+            Some(PH),
+            "update_item",
+            json!({ "id": H1, "detail": "Benchmark projection" }),
+        ),
+        plan(Some(PH), "list_items", json!({})),
+        tasks(U1, S4, false, "list_recent_session_tasks", json!({})),
+        tasks(U1, S4, false, "read_task_state", json!({ "id": T1 })),
+    ];
+    let warmup = rust(&db, &cycle).await;
+    let start = std::time::Instant::now();
+    for _ in 0..25 {
+        assert_eq!(rust(&db, &cycle).await, warmup);
+    }
+    println!(
+        "plan/task-state benchmark: 25 projection/list/list/read cycles (100 calls), warmup excluded: {:?}",
+        start.elapsed()
+    );
 }

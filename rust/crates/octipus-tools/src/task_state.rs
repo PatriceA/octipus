@@ -267,4 +267,38 @@ mod tests {
         assert!(p.ends_with('…'));
         assert_eq!(preview(&json!({ "b": 1, "2": 2 })), r#"{"2":2,"b":1}"#);
     }
+
+    #[test]
+    fn limit_distinguishes_falsy_numbers_from_truthy_strings() {
+        for v in [Value::Null, json!(false), json!(""), json!(-0.0)] {
+            assert_eq!(limit(Some(&v)), Ok(Some(20)), "{v}");
+        }
+        for v in [json!("0"), json!(" "), json!(0.5), json!("-Infinity")] {
+            assert_eq!(limit(Some(&v)), Ok(Some(1)), "{v}");
+        }
+        assert_eq!(limit(Some(&json!("Infinity"))), Ok(Some(100)));
+        assert_eq!(limit(Some(&json!("1.5"))), Err(()));
+        assert_eq!(limit(Some(&json!("NaN"))), Ok(None));
+    }
+
+    #[test]
+    fn preview_exact_boundary_and_empty_text_are_preserved() {
+        for n in [0, 239, 240] {
+            let text = "x".repeat(n);
+            assert_eq!(preview(&json!({ "text": text })), text);
+        }
+        assert_eq!(
+            preview(&json!({ "text": "x".repeat(241) })),
+            format!("{}…", "x".repeat(240))
+        );
+        assert_eq!(
+            preview(&json!({ "text": "😀".repeat(120) })),
+            "😀".repeat(120)
+        );
+        assert_eq!(
+            preview(&json!({ "text": "😀".repeat(121) })),
+            format!("{}…", "😀".repeat(120))
+        );
+        assert_eq!(preview(&json!({ "text": null })), r#"{"text":null}"#);
+    }
 }
