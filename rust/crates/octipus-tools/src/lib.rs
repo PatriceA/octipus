@@ -27,6 +27,7 @@ pub mod shell;
 pub mod spill;
 pub mod task_state;
 pub mod turn_media;
+pub mod vision;
 pub mod workspace_fs;
 
 use serde_json::{Map, Value};
@@ -40,6 +41,7 @@ pub use plan::Plan;
 pub use profiles::Profiles;
 pub use scheduling::Scheduling;
 pub use task_state::TaskState;
+pub use vision::Vision;
 pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
 
 /// The fields of Node's `AgentContext` the wave-1 tools read.
@@ -74,6 +76,8 @@ pub struct ToolContext {
     pub run_id: Option<String>,
     /// `funding` (`AgentFunding`): spend budgets apply only with one.
     pub funding: Option<String>,
+    /// `modelName`: the agent's `model_config` row name, if known.
+    pub model_name: Option<String>,
 }
 
 /// A call that threw in Node.

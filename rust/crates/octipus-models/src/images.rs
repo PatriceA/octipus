@@ -304,7 +304,10 @@ impl ImageBackend {
     }
 
     /// The SDK's request loop: retry what it retries, then its error text.
-    async fn sdk_send(&self, build: impl Fn() -> reqwest::RequestBuilder) -> Result<Value, String> {
+    pub(crate) async fn sdk_send(
+        &self,
+        build: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<Value, String> {
         let mut retries_left = self.max_retries;
         loop {
             let mut rb = build();

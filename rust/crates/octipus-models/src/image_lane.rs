@@ -27,6 +27,14 @@ pub struct ModelRow {
     pub topics: Vec<String>,
     pub topic_roles: Option<Map<String, Value>>,
     pub metadata: Value,
+    /// `model_config.id`.
+    pub id: String,
+    /// `supportsVision`: the model reads images.
+    pub supports_vision: bool,
+    /// The row's own endpoint, if any.
+    pub endpoint: Option<String>,
+    /// The vault entry of the row's key, if any.
+    pub api_key_ref: Option<String>,
 }
 
 /// `boundTo`: a row serves a lane only when it carries it explicitly.

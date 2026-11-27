@@ -21,11 +21,13 @@ pub mod image_lane;
 pub mod images;
 pub mod js;
 mod leak;
+pub mod media;
 mod prompt_cache;
 mod thinking;
 mod tokens;
 mod transform;
 mod usage;
+pub mod vision;
 mod wire;
 
 pub use args::{parse_tool_call_arguments, repair_truncated_json};

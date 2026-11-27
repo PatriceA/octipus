@@ -325,6 +325,7 @@ fn model_row(v: &Value) -> Option<ModelRow> {
             .unwrap_or_default(),
         topic_roles: v["topicRoles"].as_object().cloned(),
         metadata: v["metadata"].clone(),
+        ..ModelRow::default()
     })
 }
 

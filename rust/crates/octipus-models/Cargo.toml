@@ -29,8 +29,12 @@ tracing.workspace = true
 url = "2"
 # Multipart boundary of an image edit.
 uuid.workspace = true
+# Decode, crop and re-encode images for a model (sharp in Node): the formats
+# sharp reads, not BMP (as sharp); AVIF is not decoded (a recorded deviation).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["process"] }
 
 [lints]

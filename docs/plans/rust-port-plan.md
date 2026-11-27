@@ -7662,3 +7662,86 @@ directories and imagegen fixture are unchanged. Item 59 remains partial:
 vision `0997c405` and visual `6fccd4f5` still need their own implementations
 and fake-provider parity. Foreign-origin image fetch remains `c621e634`.
 No push or GitHub action occurred.
+
+## Item #59 (3g-1c) follow-up: vision tool group (`0997c405`) — 2026-11-27
+
+### Completed scope
+
+`vision` (`view_image`, `read_document_text`) is ported with the model
+pieces behind it; with imagegen done earlier, item #59 now lacks only
+`visual`, which needs screenshot capture from the browser item 3g-1d
+(`22abd7e8`, pending) and stays plan item `6fccd4f5`.
+
+- `octipus_models::media` (`rust/crates/octipus-models/src/media.rs`):
+  `cropImageBytes` (EXIF rotation, `Math.round` region, the outside-region
+  refusal with the image size) and `normalizeImageBytes` (≤ 2048 px, PNG kept
+  for alpha or < 1.5 MP, JPEG 85 then 75/65/60 with smaller edges past 300 KB,
+  cache `<sha256-of-source>.png|jpg`, mode 600, cache hit touches the file)
+  over the `image` crate (PNG, JPEG, GIF, WebP, TIFF; BMP is not decoded,
+  as sharp does not read it).
+- `octipus_models::vision` (`rust/crates/octipus-models/src/vision.rs`):
+  `resolveMedia('see')` for a caller without its own row (Vision lane,
+  else the default model if it reads images and is not a CLI row, then
+  `localRowInstead`) and `completeVision` (assertMayLeave, the direct
+  provider table with row/vault/env key order, Ollama, OpenRouter headers,
+  the LiteLLM proxy path, `<think>` stripping, reasoning fallback, the
+  no-choices error and usage records, including the failed one). The
+  services not native yet are the `VisionHost` trait.
+- `octipus_tools::vision` (`rust/crates/octipus-tools/src/vision.rs`):
+  the group with the per-run view counter (3 per agent and image, 500 keys,
+  oldest evicted), workspace and URL sources, the CLI, sees-pixels and lane
+  branches, `read_document_text` with `mimeTypeOf`. `VisionToolHost` adds
+  the agent row, `media.imageInput`, the guarded download and the document
+  processor's `extractText`. `ToolContext` gained `model_name`.
+- `image_lane::ModelRow` gained `id`, `supports_vision`, `endpoint` and
+  `api_key_ref`.
+
+### Parity
+
+`rust/crates/octipus-tools/tests/vision_parity.rs` runs 83 ops (manifest,
+25 refusals, sees/CLI/lane branches over the direct providers, Ollama and
+the LiteLLM proxy, 9 http(s) sources, 10 `read_document_text` calls, the view cap) through Node's
+`VisionTool` under vitest (`vision-peer.test.ts`, real sharp, resolver and
+`completeVision`) and through Rust, each against a fresh
+`fake-vision-provider.py`. Answers, usage records, `extractText` calls,
+the 35 fake requests (26 completions with paths, key headers and bodies; 9 image downloads) and workspace files are
+equal; `fixtures/vision.json` is Node's recorded side. Two mutations
+(view cap 3→4, OpenRouter `X-Title` header renamed) each failed the fixture
+test before being reverted.
+
+### Deviations
+
+- Re-encoded bytes differ (sharp vs `image`): model-ready copies and image
+  data URLs are compared by type and pixel size; a crop's SHA-256 (which
+  names its cached copy) is compared as `<crop-sha>`.
+- AVIF is not decoded in Rust (sharp's libvips reads it); decoder errors
+  other than an unsupported format carry the `image` crate's text.
+- `completeVision` uses the resolved row; Node re-reads it by name and,
+  for a row it cannot find or a provider the router does not register,
+  falls back to the router's model-name heuristic.
+- The SSRF guard for http(s) sources is the host's `fetch_image` (Node's
+  `fetchGuarded`); the production host must use `octipus-api`'s guarded
+  fetch (shared-crate move tracked as `c621e634`).
+- `read_document_text`'s extraction is host-supplied until the document
+  pipeline is native (item 4c `1e540ced`).
+- Not registered with a native executor or route; proxy table and
+  native-route registry unchanged.
+
+### Verification
+
+Logs are in `conformance/runs/i59-vision/` (ignored by Git).
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo test -p octipus-tools --test vision_parity` | `rust/` | 0 | 3 passed: live Node peer, recorded fixture, refusals |
+| `cargo fmt --check` | `rust/` | 0 | clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | clean |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace` | `rust/` | 0 | 745 passed, 0 failed, 17 ignored |
+| `npm test` | `conformance/` | 0 | 205 passed, 0 failed |
+| `npm run lint` | `conformance/` | 0 | 53 files checked |
+| `npm run typecheck` | `conformance/` | 0 | clean |
+| `npm run coverage` | `conformance/` | 0 | HTTP 212/796, WS 4/26 + 6/24, MCP 88/88 |
+
+No containers created; no push or GitHub action. Open: visual `6fccd4f5`
+(after browser `22abd7e8`), foreign-origin image fetch `c621e634`.
