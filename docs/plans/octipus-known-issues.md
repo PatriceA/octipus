@@ -226,7 +226,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Root cause:** `src/db/repositories/profile-repository.ts` `findById`, `update`, `addFact`, `removeFact` and `delete` filter on `profiles.id` only, and `src/tools/profiles/index.ts` calls them without the caller's user id (only `list_profiles`, `get_profile` by name, `create_profile` and `search_profiles` pass it).
 - **Required in Rust:** every by-id profile call is limited to the caller's own profiles (`user_id` = the real caller id, `requireRealUserId` first); another user's or a malformed id answers `Profile not found.` and writes nothing; database errors never reach the answer. `rust/crates/octipus-tools/src/profiles.rs` does this.
 - **Test:** `profiles_parity.rs::rust_fixes_node_defects` (cross-user get, update, add/remove fact, delete and two malformed ids answer `Profile not found.`; both tables unchanged).
-- **Node status:** frozen reference unchanged; no upstream patch written. No API route uses `ProfileRepository`; the tool stays reachable through Node's executor until tool execution goes native.
+- **Node status:** upstream fix PR #602 (`fix/profile-tools-owner-scope`, opened 2026-11-27): the by-id repository methods match on `user_id` and `id`, and the tool passes the caller's real id. Its integration test shows Node's `get_profile` returning another user's profile without the fix.
 
 ## 24. Every plan-item write bumps the visible work plan's revision, even when nothing changed
 
