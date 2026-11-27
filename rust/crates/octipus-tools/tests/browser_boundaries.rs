@@ -277,3 +277,64 @@ async fn proxy_pins_connection_preserves_target_path_and_strips_hop_headers() {
     );
     assert_eq!(resolved.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn bridge_cancelled_command_leaves_no_pending_entry() {
+    let bridge = Arc::new(BrowserBridge::default());
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    bridge.register_connection(tx, Map::new());
+    let b = bridge.clone();
+    let task = tokio::spawn(async move { b.send_command("click", json!({}), DEADLINE).await });
+    frame(&mut rx).await;
+    assert_eq!(bridge.status().pending_commands, 1);
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert_eq!(bridge.status().pending_commands, 0);
+}
+
+#[tokio::test]
+async fn proxy_drop_closes_open_connect_tunnels() {
+    let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = upstream.local_addr().unwrap().port();
+    let mut opts = options(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+    opts.is_private = |_| false;
+    let proxy = egress_proxy::start(opts).await.unwrap();
+    let mut client = TcpStream::connect(proxy.url.strip_prefix("http://").unwrap())
+        .await
+        .unwrap();
+    client
+        .write_all(
+            format!("CONNECT fixture.test:{port} HTTP/1.1\r\nHost: fixture.test:{port}\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let (mut server, _) = tokio::time::timeout(DEADLINE, upstream.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut buf = [0; 1024];
+    let n = tokio::time::timeout(DEADLINE, client.read(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
+    client.write_all(b"before").await.unwrap();
+    let n = tokio::time::timeout(DEADLINE, server.read(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..n], b"before");
+    drop(proxy);
+    // Both ends see EOF; nothing written after the drop reaches upstream.
+    let n = tokio::time::timeout(DEADLINE, server.read(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(n, 0, "upstream end of the tunnel must close");
+    let n = tokio::time::timeout(DEADLINE, client.read(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(n, 0, "client end of the tunnel must close");
+}

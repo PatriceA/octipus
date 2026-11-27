@@ -154,17 +154,31 @@ impl BrowserBridge {
             }
             rx
         };
+        // Removes the entry on every exit, including the caller dropping
+        // this future mid-wait (a cancelled tool call).
+        let _pending = PendingGuard {
+            bridge: self,
+            id: &id,
+        };
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(_)) => Err("Browser extension disconnected".into()),
-            Err(_) => {
-                self.link().pending.remove(&id);
-                Err(format!(
-                    "Browser command \"{command}\" timed out after {}ms",
-                    timeout.as_millis()
-                ))
-            }
+            Err(_) => Err(format!(
+                "Browser command \"{command}\" timed out after {}ms",
+                timeout.as_millis()
+            )),
         }
+    }
+}
+
+struct PendingGuard<'a> {
+    bridge: &'a BrowserBridge,
+    id: &'a str,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        self.bridge.link().pending.remove(self.id);
     }
 }
 

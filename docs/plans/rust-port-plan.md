@@ -8047,3 +8047,45 @@ The npm runs warn `Unknown env config "store-dir"`; their exits remain 0.
 - Existing selector/actionability/HTML5-drag and websearch-sharing gaps remain
   item `9601fe8b`; address-based egress judging remains the recorded deviation.
   No other scope was implemented. No push or GitHub action was performed.
+
+## Item #60 review fixes — 2026-11-27
+
+The code review of item #60 reproduced two lifecycle defects with
+disposable probes (`conformance/runs/i60-review/cleanup-probes.log`). Both
+are fixed; fixtures, parity normalization and recorded deviations are
+unchanged.
+
+- **Detached CONNECT tunnel outlived the proxy (medium).** `EgressProxy`
+  claimed that dropping it stops every connection, but a tunnel's
+  `copy_bidirectional` runs in a task spawned after the hyper upgrade, outside
+  the accept loop's `JoinSet`, so aborting the loop left it running and bytes
+  kept flowing upstream. `EgressProxy` now holds a `watch::Sender`; each
+  tunnel selects on its receiver and ends when the sender drops, closing
+  both ends. Plain-HTTP forwarding was already bounded: its upstream
+  connection ends when the serving connection (and the response body it
+  owns) is dropped.
+- **Cancelled `BrowserBridge::send_command` left a pending entry (low).**
+  The entry was removed only on timeout or answer; a caller dropping the
+  future mid-wait (cancelled tool call) leaked it. A drop guard now removes
+  the entry on every exit path.
+
+Regressions in `rust/crates/octipus-tools/tests/browser_boundaries.rs`:
+`bridge_cancelled_command_leaves_no_pending_entry` and
+`proxy_drop_closes_open_connect_tunnels`. Both failed against the pre-fix
+source (stashed) and pass after the fix.
+
+| Check (logs in `conformance/runs/i60-fix/`) | Exit | Result |
+|---|---|---|
+| `cargo fmt --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | |
+| `cargo test -p octipus-tools --test browser_parity -- --test-threads=1` | 0 | 3 passed |
+| `cargo test -p octipus-tools --test browser_ext_parity -- --test-threads=1` | 0 | 3 passed |
+| `cargo test` | 0 | 768 passed, 0 failed, 17 ignored (+2 regressions) |
+| conformance `npm test` / `lint` / `typecheck` / `coverage` | 0 / 0 / 0 / 0 | coverage unchanged: HTTP 212/796, WS 4/26 and 6/24, MCP 88/88 |
+
+No test Chromium remained after the runs. The proxy table is unchanged.
+No containers were created by this stage; the six pre-existing
+`octipus-rust-db-test-2403948-*` containers were left untouched. Browser test
+binaries still run serially until item `cd121396` is resolved. Nothing was
+pushed and no GitHub action was taken.

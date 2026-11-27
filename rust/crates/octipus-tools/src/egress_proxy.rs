@@ -31,6 +31,7 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::git::{Denial, EgressTarget};
@@ -61,6 +62,9 @@ pub struct EgressProxy {
     /// `http://127.0.0.1:<port>`.
     pub url: String,
     task: JoinHandle<()>,
+    /// Tunnels outlive their hyper connection (the upgrade is detached), so
+    /// they watch this: dropping the sender ends every one of them.
+    _shutdown: watch::Sender<()>,
 }
 
 impl Drop for EgressProxy {
@@ -80,6 +84,7 @@ pub async fn start(options: ProxyOptions) -> io::Result<EgressProxy> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
     let options = Arc::new(options);
+    let (shutdown, closed) = watch::channel(());
     let task = tokio::spawn(async move {
         let mut connections = JoinSet::new();
         loop {
@@ -87,8 +92,9 @@ pub async fn start(options: ProxyOptions) -> io::Result<EgressProxy> {
                 continue;
             };
             let options = options.clone();
+            let closed = closed.clone();
             connections.spawn(async move {
-                let service = service_fn(move |req| serve(req, options.clone()));
+                let service = service_fn(move |req| serve(req, options.clone(), closed.clone()));
                 if let Err(err) = hyper::server::conn::http1::Builder::new()
                     .serve_connection(TokioIo::new(socket), service)
                     .with_upgrades()
@@ -101,7 +107,11 @@ pub async fn start(options: ProxyOptions) -> io::Result<EgressProxy> {
             while connections.try_join_next().is_some() {}
         }
     });
-    Ok(EgressProxy { url, task })
+    Ok(EgressProxy {
+        url,
+        task,
+        _shutdown: shutdown,
+    })
 }
 
 fn text(status: StatusCode, body: String, refused: Option<&str>) -> Response<Body> {
@@ -252,9 +262,10 @@ async fn vet(
 async fn serve(
     req: Request<Incoming>,
     options: Arc<ProxyOptions>,
+    closed: watch::Receiver<()>,
 ) -> Result<Response<Body>, Infallible> {
     if req.method() == Method::CONNECT {
-        return Ok(tunnel(req, &options).await);
+        return Ok(tunnel(req, &options, closed).await);
     }
     let Ok(target) = url::Url::parse(&req.uri().to_string()) else {
         return Ok(text(
@@ -337,7 +348,11 @@ async fn forward(
     Ok(Response::from_parts(parts, body.boxed()))
 }
 
-async fn tunnel(req: Request<Incoming>, options: &ProxyOptions) -> Response<Body> {
+async fn tunnel(
+    req: Request<Incoming>,
+    options: &ProxyOptions,
+    mut closed: watch::Receiver<()>,
+) -> Response<Body> {
     let authority = req
         .uri()
         .authority()
@@ -361,8 +376,14 @@ async fn tunnel(req: Request<Incoming>, options: &ProxyOptions) -> Response<Body
         match hyper::upgrade::on(req).await {
             Ok(upgraded) => {
                 let mut client = TokioIo::new(upgraded);
-                if let Err(err) = tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
-                    tracing::debug!(%err, "Egress proxy tunnel ended with an error");
+                tokio::select! {
+                    res = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {
+                        if let Err(err) = res {
+                            tracing::debug!(%err, "Egress proxy tunnel ended with an error");
+                        }
+                    }
+                    // Only errors once the proxy is dropped: both ends close.
+                    _ = closed.changed() => {}
                 }
             }
             Err(err) => tracing::debug!(%err, "Egress proxy tunnel was not upgraded"),
