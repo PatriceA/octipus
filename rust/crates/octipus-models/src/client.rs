@@ -412,7 +412,7 @@ fn replay_chunks(c: Completion) -> Vec<StreamChunk> {
 /// in `x-api-key` / `Authorization`, and reqwest strips only the latter when a
 /// redirect leaves the host. A cross-origin redirect stops and surfaces as the
 /// 3xx error.
-fn same_origin_redirects() -> reqwest::redirect::Policy {
+pub(crate) fn same_origin_redirects() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
         let same = attempt
             .previous()

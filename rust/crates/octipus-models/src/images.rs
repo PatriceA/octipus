@@ -284,8 +284,12 @@ impl ImageBackend {
             return Err(missing.clone());
         }
         let key = key.unwrap_or_default();
+        // Every hop stays on the origin first called: a provider's (or an image
+        // URL's) redirect must not reach another host with the key or past the
+        // same-server check in `fetch_image_url`.
         let http = reqwest::Client::builder()
             .timeout(self.timeout)
+            .redirect(crate::client::same_origin_redirects())
             .build()
             .map_err(|e| e.to_string())?;
         match self.wire {
@@ -826,6 +830,87 @@ fn api_error_message(status: u16, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serves `reply(request_line)` per connection; counts connections.
+    async fn peer(
+        reply: impl Fn(&str) -> String + Send + 'static,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut bytes = Vec::new();
+                let mut buf = [0_u8; 4096];
+                let head = loop {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    bytes.extend_from_slice(&buf[..n]);
+                    if let Some(end) = bytes.windows(4).position(|b| b == b"\r\n\r\n") {
+                        break String::from_utf8_lossy(&bytes[..end]).into_owned();
+                    }
+                    assert!(n > 0, "request ended before its head");
+                };
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                while bytes.len() < head.len() + 4 + len {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert!(n > 0, "request ended before its body");
+                    bytes.extend_from_slice(&buf[..n]);
+                }
+                let out = reply(head.lines().next().unwrap_or(""));
+                socket.write_all(out.as_bytes()).await.unwrap();
+            }
+        });
+        (url, hits)
+    }
+
+    #[tokio::test]
+    async fn image_url_redirect_to_another_origin_is_not_followed() {
+        let (forbidden, forbidden_hits) = peer(|_| {
+            "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
+        })
+        .await;
+        let target = format!("{forbidden}/secret.png");
+        let base = std::sync::Arc::new(std::sync::OnceLock::<String>::new());
+        let base_in = base.clone();
+        let (server, _) = peer(move |line| {
+            if line.starts_with("POST /images/generations") {
+                let body = json!({ "data": [{ "url": format!("{}/img.png", base_in.get().unwrap()) }] }).to_string();
+                format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+            } else {
+                format!("HTTP/1.1 302 Found\r\nlocation: {target}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            }
+        })
+        .await;
+        base.set(server.clone()).unwrap();
+        let backend = ImageBackend::openai(&server, Some("k".to_owned()));
+        let err = backend
+            .generate(&ImageRequest {
+                model: "gpt-image-1",
+                prompt: "p",
+                n: 1,
+                aspect: ImageAspect::Square,
+                references: &[],
+                api_key: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err, "gpt-image-1 returned no image");
+        assert_eq!(
+            forbidden_hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "the redirect target received a request"
+        );
+    }
 
     #[test]
     fn sniffs_and_measures_headers() {

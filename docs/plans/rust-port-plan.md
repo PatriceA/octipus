@@ -7579,3 +7579,38 @@ and lane-host-service deviations remain open. Vision and visual are still
 separate pending items (`0997c405`, `6fccd4f5`), confirmed with
 `plan__list_items`; this QA does not claim their parity
 or complete the original three-group acceptance criterion.
+
+#### Item 59 (imagegen) — review fix: redirect SSRF (2026-11-27)
+
+The review reproduced that the image provider's HTTP client followed
+redirects to any host, so an image URL that passed the same-origin check in
+`fetch_image_url` could redirect to a forbidden target, and a provider POST
+could carry its key to another origin. The image client in
+`ImageBackend::generate` now uses the chat client's
+`same_origin_redirects()` policy (made `pub(crate)` in `client.rs`): every
+hop must stay on the origin first called, otherwise the 3xx answer is
+returned unfollowed and the image is skipped. Regression
+`images::tests::image_url_redirect_to_another_origin_is_not_followed`
+serves a same-origin image URL that redirects to a second local listener and
+asserts that listener receives no request; it fails without the fix
+("the redirect target received a request") and passes with it.
+
+Deviation (recorded): Node's same-server branch uses plain `fetch`, which
+follows cross-origin redirects; Rust stops at the first cross-origin hop and
+drops that image. Same-origin redirects behave as in Node. The parity
+fixture contains no redirects, so recorded results are unchanged.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --check` | `rust/` | 0 | clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | clean |
+| `cargo deny check` | `rust/` | 0 | clean |
+| `cargo test -p octipus-tools --test imagegen_parity` | `rust/` | 0 | 4 passed, 0 failed |
+| `cargo test` | `rust/` | 0 | 731 passed, 0 failed, 17 ignored |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | `conformance/` | 0 / 0 / 0 / 0 | logs in `conformance/runs/i59-review-fix/` |
+
+The seven orphaned `octipus-rust-db-test-cron-3690950-*` containers (created
+18:18, owner process gone; see `3437be9a`) were removed. No arena container
+was touched. Proxy table, native-route registry, `src/`, `mcp-server/`,
+`web/` and the imagegen fixture unchanged. Vision `0997c405` and visual
+`6fccd4f5` remain pending. No push or GitHub action.
