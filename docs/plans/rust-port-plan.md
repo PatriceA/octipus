@@ -6491,3 +6491,32 @@ the Rust protection to reproduce that Node defect. Resolve decision item
 `0f600298-4dae-4f39-baa6-3e72538781bf` before any outward patch action; the
 current task's no-push/no-GitHub rule remains binding. Coordinator should
 still order existing evaluator item `6345a944` before shell item `a53b156f`.
+
+### Item #53: code review by the root coordinator (2026-11-27)
+
+The pipeline's Code Review stage for item #53 (git tool group) was refused by the provider ("flagged for possible cybersecurity risk", known issue #12). The stage's saved progress showed only that the Rust checks were green and recorded no findings. The root coordinator did the review.
+
+**Finding (blocking, fixed in `1ef25932`):** the repository configuration was read with `git config --list --show-scope` and parsed line by line. git prints values raw, so a value containing a newline (`[foo] bar = "x\nglobal\tgpg.program=…"`) adds a forged line that looks like operator configuration. `neutralizing_args` resets the repository's own program settings and then restores the operator's values, so the forged program would be passed as `-c gpg.program=…` (or `credential.helper`, `core.sshcommand`, …) and run. Confirmed with real git: the forged `global credential.helper=…` line appears in the listing. `repo_config` now uses `-z`, and `parse_config_listing` reads NUL-separated records. Bare keys are kept with an empty value instead of being dropped (stricter than Node before the upstream fix). The regression test `newline_in_a_repo_value_cannot_forge_operator_config` (real git) fails on the old parser. Node has the same flaw; the fix is upstream PR #601, whose regression test shows the forged program running without the fix.
+
+**Checked, no finding:**
+- Every run passes `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `core.pager=cat`, `core.editor=true`, `sequence.editor=true` and `protocol.ext.allow=never`.
+- `diff` uses `--no-ext-diff --no-textconv`, and `log` uses a fixed format with no patch output.
+- `stash` only accepts `save`/`pop`/`list`/`drop`.
+- `GIT_CONFIG_*` is stripped from the environment.
+- Keys that cannot be switched off (`core.gitproxy`, `core.alternaterefscommand`, `remote.*.vcs|uploadpack|receivepack`, `gpg.ssh.defaultkeycommand`, `hook.*.command|event`) are refused.
+- Credential helpers, filter drivers, `core.sshcommand`, `core.askpass`, the `gpg.*` programs, `merge.*.driver`, the submodule settings and interactive `pull.rebase` are neutralised.
+- Local push receivers are vetted, including paths with spaces (`8bafd282`, upstream PR #600).
+
+**Open (already tracked):** the egress policy evaluator is not ported (item 3e-4b), so git routes stay proxied to Node. SSH and sandbox execution environments, and git older than 2.26, are not supported.
+
+**Checks (all at `1ef25932`):**
+
+| Command | Cwd | Exit | Result |
+|---|---|---:|---|
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 649 passed, 0 failed, 12 ignored (includes the live Node git parity test) |
+| `npm run test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | |
+
+Verdict: no open blocking finding after `1ef25932`. The item proceeds to QA.
