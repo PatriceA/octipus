@@ -1698,4 +1698,55 @@ mod tests {
         assert_eq!(or_default(Some(&json!(0)), "10"), "10");
         assert_eq!(js_str(Some(&json!([1, null, "a"]))), "1,,a");
     }
+
+    #[test]
+    fn merge_sequences_preserve_first_map_and_explicit_safe_override() {
+        let v = load_yaml(
+            "a: &a {privileged: true, image: first}\nb: &b {privileged: false, image: second}\nservices:\n  web:\n    <<: [*a, *b]\n    privileged: false\n",
+        )
+        .unwrap();
+        assert_eq!(
+            v["services"]["web"],
+            json!({ "image": "first", "privileged": false })
+        );
+        assert!(validate_compose_config(&v, &[], &[]).is_ok());
+    }
+
+    #[test]
+    fn approved_binds_require_directory_boundary_and_ports_require_exact_consent() {
+        let config = |source: &str, published: Value| {
+            json!({
+                "name": "test",
+                "services": { "web": {
+                    "volumes": [{ "type": "bind", "source": source }],
+                    "ports": [{ "published": published }],
+                } },
+            })
+        };
+        let roots = ["/approved/data".into()];
+        for source in ["/approved/data", "/approved/data/child"] {
+            for port in [json!(1), json!("65535")] {
+                assert!(
+                    validate_compose_config(&config(source, port), &[1.0, 65535.0], &roots).is_ok()
+                );
+            }
+        }
+        for source in ["/approved/database", "/approved/data/../outside"] {
+            assert!(validate_compose_config(&config(source, json!(1)), &[1.0], &roots).is_err());
+        }
+        assert!(
+            validate_compose_config(&config("/approved/data", json!(2)), &[1.0], &roots).is_err()
+        );
+        // JavaScript truthiness: false privilege flags permit ordinary services.
+        assert!(
+            validate_compose_config(
+                &json!({ "services": { "web": {
+            "privileged": false, "network_mode": "", "gpus": null
+        } } }),
+                &[],
+                &[]
+            )
+            .is_ok()
+        );
+    }
 }

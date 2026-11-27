@@ -1001,6 +1001,157 @@ fn slow(w: &World) -> Vec<Value> {
     })]
 }
 
+/// Exercise each security switch separately: a neighbouring switch must not
+/// accidentally mask a missing guard. Fake Compose emits each normalized form.
+fn policy_matrix(w: &World) -> Vec<Value> {
+    let mut configs = Vec::new();
+    for key in [
+        "runtime",
+        "gpus",
+        "device_cgroup_rules",
+        "userns_mode",
+        "cgroup",
+        "cgroup_parent",
+        "security_opt",
+        "privileged",
+        "network_mode",
+        "pid",
+        "ipc",
+        "devices",
+        "cap_add",
+        "volumes_from",
+        "container_name",
+        "use_api_socket",
+        "develop",
+        "provider",
+        "post_start",
+        "pre_stop",
+    ] {
+        configs.push(json!({ "services": { "web": { key: true } } }));
+    }
+    configs.push(json!({ "services": { "web": {
+        "deploy": { "resources": { "reservations": { "devices": [] } } }
+    } } }));
+    for kind in ["volumes", "networks", "secrets", "configs"] {
+        for resource in [
+            json!({ "external": true }),
+            json!({ "driver_opts": {} }),
+            json!({ "driver": "overlay" }),
+            json!({ "name": "foreign_resource" }),
+            json!({ "file": "secret.txt" }),
+            json!({ "environment": "HOST_VALUE" }),
+        ] {
+            configs.push(json!({ kind: { "resource": resource } }));
+        }
+    }
+    for (key, value) in [
+        ("privileged", json!(true)),
+        ("network", json!("host")),
+        ("entitlements", json!([])),
+        ("ssh", json!([])),
+        ("secrets", json!([])),
+        ("additional_contexts", json!({})),
+    ] {
+        configs.push(json!({ "services": { "web": { "build": { key: value } } } }));
+    }
+    for published in [
+        Value::Null,
+        json!(""),
+        json!("80-81"),
+        json!("80/tcp"),
+        json!(-1),
+    ] {
+        configs.push(json!({ "services": { "web": { "ports": [{ "published": published }] } } }));
+    }
+    let mut rules = w.rules().as_array().unwrap().clone();
+    let mut ops = Vec::new();
+    for (i, config) in configs.into_iter().enumerate() {
+        let project = format!("policy{i}");
+        let mut config = config.as_object().unwrap().clone();
+        config.insert("name".into(), json!(project));
+        rules.insert(0, json!({ "has": ["config", project], "stdout": config }));
+        // The fake emits strings, like the real CLI, not JSON values.
+        rules[0]["stdout"] = json!(rules[0]["stdout"].to_string());
+        ops.push(json!({
+            "tool": "compose_project",
+            "args": { "operation": "up", "project": project, "cwd": w.repo("good") },
+            "ctx": { "projectPath": w.path("repos") },
+        }));
+    }
+    std::fs::write(w.path("docker-rules.json"), json!(rules).to_string()).unwrap();
+    ops
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_normalized_policy_switch_refuses_before_execution() {
+    let (node_side, rust_side, secrets, ops) = run_both(false, policy_matrix).await;
+    assert_eq!(ops.len(), 56);
+    assert_same(&rust_side, &node_side.unwrap(), &ops, "Node policy matrix");
+    for (op, answer) in ops.iter().zip(rust_side["answers"].as_array().unwrap()) {
+        assert!(
+            answer["notExecuted"].is_string(),
+            "policy did not refuse: {op}: {answer}"
+        );
+    }
+    for entry in rust_side["docker"].as_array().unwrap() {
+        assert!(
+            !entry["argv"].as_array().unwrap().contains(&json!("up")),
+            "refused policy ran up: {entry}"
+        );
+    }
+    assert!(secrets.iter().all(|secret| !secret));
+}
+
+fn merged_sources(w: &World) -> Vec<Value> {
+    [
+        "env_file: ../outside.yaml",
+        "build: {context: ..}",
+        "build: {context: '.', dockerfile: '${HOME}/Dockerfile'}",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, source)| {
+        let repo = w.repo(&format!("merged-source-{i}"));
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(
+            format!("{repo}/compose.yaml"),
+            format!(
+                "x-base: &base\n  {source}\nservices:\n  web:\n    <<: *base\n    image: nginx\n"
+            ),
+        )
+        .unwrap();
+        json!({
+            "tool": "compose_project",
+            "args": { "operation": "up", "project": format!("merged{i}"), "cwd": repo },
+            "ctx": { "projectPath": w.path("repos") },
+        })
+    })
+    .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn merged_file_sources_cannot_escape_raw_policy() {
+    let live = std::env::var_os("OCTIPUS_DOCKER_PARITY_NODE_DEFECTS").is_some();
+    let (node_side, rust_side, _, _) = run_both(!live, merged_sources).await;
+    for (i, answer) in rust_side["answers"].as_array().unwrap().iter().enumerate() {
+        let expected = if i == 2 {
+            "Compose file and build paths must be literal repository paths; environment interpolation in these paths is unsupported"
+        } else {
+            "Compose host files must resolve inside the approved repository"
+        };
+        assert_eq!(
+            answer,
+            &json!({ "action": "compose", "notExecuted": expected })
+        );
+    }
+    assert_eq!(rust_side["docker"], json!([]), "raw refusal ran docker");
+    if let Some(node_side) = node_side {
+        for answer in node_side["answers"].as_array().unwrap() {
+            assert_eq!(answer["result"]["executed"], true, "Node issue 25 changed");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn docker_runs_past_their_deadline_are_terminated() {
     let started = std::time::Instant::now();

@@ -7294,3 +7294,58 @@ Proxy table and native route registry unchanged; the group is not yet
 registered with an executor (as for the other wave-3 groups). Test Postgres
 containers removed (`docker ps -a --filter label=octipus-rust-test=1` empty).
 No push, no GitHub action.
+
+## Item #58 independent QA — 2026-11-27
+
+Baseline at `1523a8cc`: from the repository root,
+`cargo test --manifest-path rust/Cargo.toml -p octipus-tools --test docker_parity`
+exited 0 (4 passed, 0 failed, 1 ignored). Added four tests, with no production
+behaviour changes:
+
+- `tests/docker_parity.rs`: 56 isolated normalized-policy scenarios against
+  the Node peer, checking each privilege switch, all four resource kinds,
+  build runtime switches and malformed published ports independently. All
+  answers, Docker argv and ownership rows match; every call refuses before
+  `up`. Three further merged-source scenarios prove Rust refuses external
+  env-file/build paths and interpolated Dockerfile paths before invoking
+  Docker; the opt-in Node comparison reproduces known issue 25 for all three.
+- `src/docker.rs`, test module only: bind-directory containment (including
+  misleading prefixes and `..`), exact consent at ports 1 and 65535, false
+  privilege flags, merge-sequence precedence and explicit safe overrides.
+
+The existing recorded fixture remains unchanged and replays without Node.
+Its measured inventory is seven handlers, 123 answers (including the manifest)
+and 212 logged Docker calls; these are the literal fixture counts, correcting
+the earlier handoff's 208-call count. Tests use fake Docker for operations,
+isolated temporary repositories, and disposable Postgres databases.
+
+| Command | cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo test --manifest-path rust/Cargo.toml -p octipus-tools --test docker_parity` with `OCTIPUS_DOCKER_PARITY_NODE_DEFECTS=1` | repo root | 0 | 6 passed, 0 failed, 1 ignored; includes live Node issue-25 checks |
+| `cargo test --manifest-path rust/Cargo.toml -p octipus-tools --lib docker::tests -- --nocapture` | repo root | 0 | 4 passed, 0 failed |
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 717 passed, 0 failed, 17 ignored; 64 summaries; local ignored log `conformance/runs/i58/qa-cargo-test.log`, exit file alongside |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` | `conformance/` | 0 | 205 passed, 0 failed |
+| `npm run lint` | `conformance/` | 0 | 53 files checked |
+| `npm run typecheck` | `conformance/` | 0 | |
+| `npm run coverage` | `conformance/` | 0 | HTTP 212/796; WS 4/26 + 6/24; MCP 88/88; native coverage gate passed |
+| `git diff --check` | repo root | 0 | |
+
+Existing conformance benchmarks also ran: 20 contract-scale coverage/native
+checks took 142.78 ms; normalization/diff of 1000 records took 54.51 ms.
+These are observational measurements without machine-dependent thresholds,
+not Docker runtime latency measurements. No instrumented Rust line/branch
+coverage was collected. npm emitted its existing unknown `store-dir` config
+warning; expected negative-test diagnostics and migration NOTICEs did not
+fail their suites.
+
+No new product defect reproduced. Known issue 25 remains in Node and is
+refused by Rust; no upstream action taken. Previously documented non-string
+legacy-argument and execution-environment limitations remain; this stage does
+not claim their parity. Proxy table and native-route registry unchanged:
+Docker remains a library awaiting executor registration, so real Docker
+lifecycle and full-stack web E2E were not exercised here. Final labeled
+test-container inventory was empty; no arena containers touched. No pushes,
+GitHub actions, or changes to the Node reference directories.
