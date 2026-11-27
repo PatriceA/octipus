@@ -6605,3 +6605,32 @@ tool-execute route stays filesystem-only.
 - `update_profile` now needs a real caller id (scoping), where Node updated
   without one.
 - Not done in this item: tasks, notes and knowledge (items 3e-5b/c/d).
+
+## Item #54 independent QA handoff — 2026-11-27
+
+QA covers the profiles slice delivered in `fccd3a0f`. The original 36-call
+Node-peer comparison and recorded replay pass; nine additional calls compare
+Unicode, quotes, ID precedence, empty updates and isolation, with equal
+answers and final database snapshots. Added two unit regressions, five
+integration regressions and an opt-in lookup benchmark. Closed-pool tests
+exercise error sanitization and prove malformed IDs and invalid principals
+short circuit before SQL. Null-fact round trips preserve unrelated rows.
+No production behavior or recorded baseline changed.
+
+Exact commands, exit codes, counts, benchmark results, coverage and limits:
+`rust/QA-item54.md`. Full workspace baseline: 655 passed, 0 failed, 12 ignored.
+Final workspace: 662 passed, 0 failed, 13 ignored; `cargo test` exits 0.
+Format, pedantic clippy and cargo-deny each exit 0. The lookup benchmark
+passes separately (100 samples: p50 453.465 µs, p95 1.14045 ms; no Node
+performance comparison). Both test-container label queries return empty.
+The conformance test, lint, typecheck and coverage gates exit 0; contract
+coverage remains HTTP 212/796, WS 4/26 + 6/24, MCP 88/88. No full-stack web
+E2E or HTTP/WS differential run is claimed for this handler-only QA item.
+
+Proxy table unchanged: profiles is not registered on a native route, and
+native tool execution remains filesystem-only. Existing coercion deviations
+and deliberate known-issue fixes above remain recorded; this QA does not
+approve open deviations for final cutover. Tasks, notes and knowledge are
+verified pending plan items `770527e1`, `872c410d`, `11a4c485`. Accepting
+profiles does not certify completion of the original four-group umbrella.
+Continue only under the coordinator's chosen scope. No push or GitHub action.

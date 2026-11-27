@@ -398,3 +398,208 @@ fn fixture_is_not_degenerate() {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
 }
+
+/// A closed pool deterministically exercises real query failures without
+/// shutting down a server or depending on network timing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn database_failures_never_expose_queries_or_parameters() {
+    let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+    db.close().await;
+    let calls = vec![
+        op(U1, "list_profiles", json!({})),
+        op(U1, "get_profile", json!({ "id": P1 })),
+        op(U1, "get_profile", json!({ "name": "private-name" })),
+        op(U1, "create_profile", json!({ "name": "private-name" })),
+        op(
+            U1,
+            "update_profile",
+            json!({ "id": P1, "name": "private-name" }),
+        ),
+        op(
+            U1,
+            "add_fact",
+            json!({ "id": P1, "key": "private-key", "value": "private-value" }),
+        ),
+        op(U1, "remove_fact", json!({ "id": P1, "key": "private-key" })),
+        op(U1, "delete_profile", json!({ "id": P1 })),
+        op(U1, "search_profiles", json!({ "query": "private-name" })),
+    ];
+    let answers = rust(&db, &calls).await;
+    assert_eq!(
+        answers,
+        vec![json!({ "error": "Profile query failed." }); calls.len()]
+    );
+}
+
+/// Invalid identifiers must short circuit before SQL, including writes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_ids_are_not_found_without_database_access() {
+    let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+    db.close().await;
+    let mut calls = Vec::new();
+    for id in [
+        "bad-id",
+        "' OR true --",
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa",
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaZ",
+    ] {
+        for (tool, args) in [
+            ("get_profile", json!({ "id": id })),
+            ("update_profile", json!({ "id": id, "name": "x" })),
+            ("add_fact", json!({ "id": id, "key": "k", "value": "v" })),
+            ("remove_fact", json!({ "id": id, "key": "k" })),
+            ("delete_profile", json!({ "id": id })),
+        ] {
+            calls.push(op(U1, tool, args));
+        }
+    }
+    assert_eq!(
+        rust(&db, &calls).await,
+        vec![json!({ "result": { "error": "Profile not found." } }); calls.len()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_handler_rejects_invalid_callers_before_database_access() {
+    let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+    db.close().await;
+    for user in [
+        "",
+        "system",
+        "not-a-uuid",
+        "11111111-1111-4111-8111-11111111111Z",
+    ] {
+        let calls = vec![
+            op(user, "list_profiles", json!({})),
+            op(user, "get_profile", json!({ "id": P1 })),
+            op(user, "create_profile", json!({ "name": "x" })),
+            op(user, "update_profile", json!({ "id": P1, "name": "x" })),
+            op(
+                user,
+                "add_fact",
+                json!({ "id": P1, "key": "k", "value": "v" }),
+            ),
+            op(user, "remove_fact", json!({ "id": P1, "key": "k" })),
+            op(user, "delete_profile", json!({ "id": P1 })),
+            op(user, "search_profiles", json!({ "query": "x" })),
+        ];
+        let expected =
+            json!({ "error": format!("Expected a user id (uuid), got {}", json!(user)) });
+        assert_eq!(rust(&db, &calls).await, vec![expected; calls.len()]);
+    }
+}
+
+/// Extend live parity without replacing the original 36-call recording.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unicode_quotes_and_id_precedence_match_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let calls = vec![
+        op(
+            U3,
+            "create_profile",
+            json!({ "name": "O'Connor 日本語", "category": "organization", "relationship": "collaborator" }),
+        ),
+        op(U1, "search_profiles", json!({ "query": "O'Connor" })),
+        op(U3, "search_profiles", json!({ "query": "O'Connor 日本語" })),
+        op(U1, "get_profile", json!({ "id": P2, "name": "Patrice" })),
+        op(
+            U1,
+            "add_fact",
+            json!({ "id": P2, "key": "quote", "value": "O'Connor 日本語", "source": null }),
+        ),
+        op(U1, "search_profiles", json!({ "query": "O'Connor" })),
+        op(U1, "remove_fact", json!({ "id": P2, "key": "quote" })),
+        op(
+            U1,
+            "update_profile",
+            json!({ "id": P2, "name": "", "relationship": "" }),
+        ),
+        op(U1, "search_profiles", json!({ "query": "' OR true --" })),
+    ];
+    let node_answers: Vec<Value> = node(&node_url, &calls).iter().map(mask).collect();
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let answers: Vec<Value> = rust(&db, &calls).await.iter().map(mask).collect();
+    assert_eq!(answers, node_answers);
+    assert_eq!(answers[1]["result"]["profiles"], json!([]));
+    assert_eq!(answers[3]["result"]["id"], P2);
+    assert_eq!(answers[8]["result"]["profiles"], json!([]));
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    assert_eq!(rows(&db).await, rows(&node_db).await);
+}
+
+/// Null facts are legal Node-era data: adding then removing a fact must
+/// work, retain ownership, and leave unrelated profiles unchanged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn null_facts_support_owned_round_trip_and_reject_foreign_name_search() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let before = rows(&db).await;
+    let answers = rust(
+        &db,
+        &[
+            op(U1, "get_profile", json!({ "name": "Alan Kay" })),
+            op(U1, "search_profiles", json!({ "query": "Alan Kay" })),
+            op(
+                U2,
+                "add_fact",
+                json!({ "id": P3, "key": "city", "value": "Paris" }),
+            ),
+            op(U2, "remove_fact", json!({ "id": P3, "key": "city" })),
+            op(U2, "get_profile", json!({ "id": P3 })),
+        ],
+    )
+    .await;
+    assert_eq!(
+        answers[0]["result"]["error"],
+        "No profile found matching \"Alan Kay\"."
+    );
+    assert_eq!(answers[1]["result"]["profiles"], json!([]));
+    assert_eq!(
+        answers[2]["result"]["profile"]["facts"][0]["value"],
+        "Paris"
+    );
+    assert_eq!(answers[3]["result"]["profile"]["facts"], json!([]));
+    assert_eq!(answers[4]["result"]["facts"], json!([]));
+    assert_eq!(answers[4]["result"]["name"], "Alan Kay");
+    let after = rows(&db).await;
+    assert_eq!(before["links"], after["links"]);
+    let unrelated = |snapshot: &Value| {
+        snapshot["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| !row.as_str().unwrap().starts_with(P3))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unrelated(&before), unrelated(&after));
+}
+
+/// Opt-in timing with correctness assertions, isolated data and no flaky
+/// machine-dependent latency threshold. Includes blocking-pool dispatch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "opt-in profile lookup timing; no machine-dependent pass threshold"]
+async fn benchmark_owned_profile_lookup() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let calls = [op(U1, "get_profile", json!({ "id": P1 }))];
+    for _ in 0..10 {
+        assert_eq!(rust(&db, &calls).await[0]["result"]["id"], P1);
+    }
+    let mut times = Vec::new();
+    for _ in 0..100 {
+        let start = std::time::Instant::now();
+        let answers = rust(&db, &calls).await;
+        times.push(start.elapsed());
+        assert_eq!(answers[0]["result"]["id"], P1);
+        assert_eq!(answers[0]["result"]["facts"].as_array().unwrap().len(), 2);
+    }
+    times.sort_unstable();
+    eprintln!(
+        "profile get: 100 samples, p50={:?}, p95={:?}",
+        times[49], times[94]
+    );
+}

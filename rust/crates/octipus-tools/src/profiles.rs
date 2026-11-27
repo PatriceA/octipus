@@ -607,4 +607,42 @@ mod tests {
         );
         assert_eq!(facts(&json!({ "facts": null })).len(), 0);
     }
+
+    #[test]
+    fn uuid_rejects_boundary_lengths_whitespace_and_unicode() {
+        let valid = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
+        assert!(is_uuid(valid));
+        for invalid in [
+            String::new(),
+            valid[..35].to_owned(),
+            format!("{valid}0"),
+            format!(" {valid}"),
+            format!("{valid}\n"),
+            valid.replacen('-', "a", 1),
+            valid.replacen('A', "é", 1),
+        ] {
+            assert!(!is_uuid(&invalid), "accepted {invalid:?}");
+        }
+    }
+
+    #[test]
+    fn fact_projection_preserves_nulls_and_drops_internal_fields() {
+        let profile = json!({ "facts": [{ "key": "city", "value": null,
+            "source": null, "learnedAt": "2020-01-01T00:00:00.000Z", "internal": "hidden" }] });
+        assert_eq!(
+            format_profile(&profile)["facts"],
+            json!([{
+                "key": "city", "value": null, "source": null,
+                "learnedAt": "2020-01-01T00:00:00.000Z"
+            }])
+        );
+        for value in [
+            Value::Null,
+            json!({}),
+            json!({ "facts": {} }),
+            json!({ "facts": "invalid" }),
+        ] {
+            assert_eq!(format_profile(&value)["facts"], json!([]));
+        }
+    }
 }
