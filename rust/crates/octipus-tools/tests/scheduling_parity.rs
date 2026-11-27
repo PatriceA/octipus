@@ -106,6 +106,20 @@ fn ops() -> Vec<Value> {
             json!({ "name": "Off", "trigger": "webhook", "action": "notify", "notify_message": "",
                 "is_enabled": false, "max_executions": null, "description": "" }),
         ),
+        // Integral floats and exponent notation are plain integers in
+        // JavaScript: 3.0 must reach the integer column (and jsonb) as 3.
+        op(
+            U1,
+            "create_hook",
+            json!({ "name": "Float max", "trigger": "webhook", "action": "spawn_agent",
+                "agent_prompt": 2.0, "max_executions": 3.0 }),
+        ),
+        op(
+            U1,
+            "create_hook",
+            json!({ "name": "Exp max", "trigger": "webhook", "action": "notify",
+                "max_executions": 3e0 }),
+        ),
         op(
             U2,
             "create_hook",

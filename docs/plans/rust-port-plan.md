@@ -7003,3 +7003,22 @@ Full workspace log and actual exit code are saved under
 After completion, `docker ps -a --filter label=octipus-rust-test=1`
 and the corresponding network-label query both returned empty (exit 0).
 All test containers were removed; no arena containers were touched.
+
+## Item #56 review fix: JavaScript number serialization — 2026-11-27
+
+Review found that `create_hook` with `max_executions: 3.0` succeeded in
+Node but failed in Rust: `scheduling.rs` bound parameters with serde's
+`Value::to_string`, which writes `3.0`, and `('3.0')::integer` is a
+Postgres error. Node binds `JSON.stringify` output, where every integral
+number is an integer (`3`). `param` now uses
+`octipus_models::js::stringify`, and the jsonb binds (`trigger_config`,
+`action_config`, also on update) go through it too, so `agentPrompt: 2.0`
+is stored as `2` as in Node instead of a `2.0` numeric.
+
+The parity op list gained two hooks: `max_executions: 3.0` with a numeric
+`agent_prompt: 2.0`, and `max_executions: 3e0`. The live Node-peer
+comparison passed and `fixtures/scheduling.json` was re-recorded from Node
+with `RECORD_SCHEDULING_FIXTURE=1`; both rows store `max_executions` 3 and
+the jsonb holds `"agentPrompt": 2`. The re-record adds these two hooks; ids
+numbered after them and the listed hook order shift accordingly. No new deviation; proxy table and
+native route registry unchanged; scheduling stays unregistered.

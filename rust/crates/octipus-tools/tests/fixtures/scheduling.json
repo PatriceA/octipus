@@ -146,6 +146,28 @@
     {
       "result": {
         "id": "<new 4>",
+        "name": "Float max",
+        "trigger": "webhook",
+        "action": "spawn_agent",
+        "isEnabled": true,
+        "nextRunAt": null,
+        "message": "Created hook \"Float max\""
+      }
+    },
+    {
+      "result": {
+        "id": "<new 5>",
+        "name": "Exp max",
+        "trigger": "webhook",
+        "action": "notify",
+        "isEnabled": true,
+        "nextRunAt": null,
+        "message": "Created hook \"Exp max\""
+      }
+    },
+    {
+      "result": {
+        "id": "<new 6>",
         "name": "No cron",
         "trigger": "schedule",
         "action": "spawn_agent",
@@ -156,7 +178,7 @@
     },
     {
       "result": {
-        "id": "<new 5>",
+        "id": "<new 7>",
         "name": "Daily",
         "trigger": "schedule",
         "action": "execute_tool",
@@ -339,22 +361,53 @@
             "lastError": null
           },
           {
-            "id": "<new 1>",
-            "name": "Every quarter",
+            "id": "<new 3>",
+            "name": "Off",
             "description": null,
-            "trigger": "schedule",
-            "triggerConfig": {
-              "cronExpression": "*/15 * * * *"
-            },
+            "trigger": "webhook",
+            "triggerConfig": {},
             "action": "notify",
             "actionConfig": {
+              "notifyOwner": true
+            },
+            "isEnabled": false,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
+            "lastError": null
+          },
+          {
+            "id": "<new 4>",
+            "name": "Float max",
+            "description": null,
+            "trigger": "webhook",
+            "triggerConfig": {},
+            "action": "spawn_agent",
+            "actionConfig": {
+              "agentPrompt": 2,
               "notifyOwner": true,
-              "notifyMessage": "tick {{time}}"
+              "orchestrated": true
             },
             "isEnabled": true,
             "executionCount": 0,
             "lastExecutedAt": null,
-            "nextRunAt": "<time>",
+            "nextRunAt": null,
+            "lastError": null
+          },
+          {
+            "id": "<new 5>",
+            "name": "Exp max",
+            "description": null,
+            "trigger": "webhook",
+            "triggerConfig": {},
+            "action": "notify",
+            "actionConfig": {
+              "notifyOwner": true
+            },
+            "isEnabled": true,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
             "lastError": null
           },
           {
@@ -376,19 +429,22 @@
             "lastError": null
           },
           {
-            "id": "<new 3>",
-            "name": "Off",
+            "id": "<new 1>",
+            "name": "Every quarter",
             "description": null,
-            "trigger": "webhook",
-            "triggerConfig": {},
+            "trigger": "schedule",
+            "triggerConfig": {
+              "cronExpression": "*/15 * * * *"
+            },
             "action": "notify",
             "actionConfig": {
-              "notifyOwner": true
+              "notifyOwner": true,
+              "notifyMessage": "tick {{time}}"
             },
-            "isEnabled": false,
+            "isEnabled": true,
             "executionCount": 0,
             "lastExecutedAt": null,
-            "nextRunAt": null,
+            "nextRunAt": "<time>",
             "lastError": null
           }
         ]
@@ -398,7 +454,7 @@
       "result": {
         "hooks": [
           {
-            "id": "<new 4>",
+            "id": "<new 6>",
             "name": "No cron",
             "description": null,
             "trigger": "schedule",
@@ -415,7 +471,7 @@
             "lastError": null
           },
           {
-            "id": "<new 5>",
+            "id": "<new 7>",
             "name": "Daily",
             "description": null,
             "trigger": "schedule",
@@ -462,11 +518,13 @@
       "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2 | 11111111-1111-4111-8111-111111111111 | Agent run | - | agent_completed | {} | spawn_agent | {\"agentPrompt\": \"new\", \"notifyOwner\": true, \"orchestrated\": true, \"notifyMessage\": \"done\"} | f | 5 | 3 | 0 | - | - | boom | [] | 0 | {} | t",
       "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1 | 11111111-1111-4111-8111-111111111111 | Brief | daily | schedule | {\"timezone\": \"Europe/Berlin\", \"watchState\": {\"fp\": \"x\"}, \"cronExpression\": \"0 */2 * * *\", \"heartbeatDayKey\": \"2020-01-01\"} | notify | {\"notifyOwner\": true, \"notifyMessage\": null} | t | 9 | - | 4 | 2020-01-01T09:00:00.123Z | <time> | - | [] | 0 | {} | t",
       "<new 1> | 11111111-1111-4111-8111-111111111111 | Every quarter | - | schedule | {\"cronExpression\": \"*/15 * * * *\"} | notify | {\"notifyOwner\": true, \"notifyMessage\": \"tick {{time}}\"} | t | 0 | - | 0 | - | <time> | - | [] | 0 | {} | t",
+      "<new 5> | 11111111-1111-4111-8111-111111111111 | Exp max | - | webhook | {} | notify | {\"notifyOwner\": true} | t | 0 | 3 | 0 | - | - | - | [] | 0 | {} | t",
+      "<new 4> | 11111111-1111-4111-8111-111111111111 | Float max | - | webhook | {} | spawn_agent | {\"agentPrompt\": 2, \"notifyOwner\": true, \"orchestrated\": true} | t | 0 | 3 | 0 | - | - | - | [] | 0 | {} | t",
       "<new 3> | 11111111-1111-4111-8111-111111111111 | Off | - | webhook | {} | notify | {\"notifyOwner\": true} | f | 0 | - | 0 | - | - | - | [] | 0 | {} | t",
       "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4 | 11111111-1111-4111-8111-111111111111 | One shot | - | schedule | {\"scheduledAt\": \"2099-01-01T08:00:00.000Z\", \"cronExpression\": \"5 5 * * *\"} | notify | {\"notifyOwner\": true} | t | 3 | 1 | 0 | - | 2099-01-01T08:00:00.000Z | - | [] | 0 | {} | t",
       "<new 2> | 11111111-1111-4111-8111-111111111111 | Worker | runs an agent | agent_failed | {} | spawn_agent | {\"agentPrompt\": \"fix it\", \"notifyOwner\": true, \"orchestrated\": false} | t | 0 | 3 | 0 | - | - | - | [] | 0 | {} | t",
-      "<new 5> | 22222222-2222-4222-8222-222222222222 | Daily | - | schedule | {\"cronExpression\": \"30 7 * * *\"} | execute_tool | {} | t | 0 | - | 0 | - | <time> | - | [] | 0 | {} | t",
-      "<new 4> | 22222222-2222-4222-8222-222222222222 | No cron | - | schedule | {} | spawn_agent | {\"notifyOwner\": true, \"orchestrated\": true} | t | 0 | - | 0 | - | - | - | [] | 0 | {} | t",
+      "<new 7> | 22222222-2222-4222-8222-222222222222 | Daily | - | schedule | {\"cronExpression\": \"30 7 * * *\"} | execute_tool | {} | t | 0 | - | 0 | - | <time> | - | [] | 0 | {} | t",
+      "<new 6> | 22222222-2222-4222-8222-222222222222 | No cron | - | schedule | {} | spawn_agent | {\"notifyOwner\": true, \"orchestrated\": true} | t | 0 | - | 0 | - | - | - | [] | 0 | {} | t",
       "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3 | 22222222-2222-4222-8222-222222222222 | Other user | - | webhook | {\"webhookPath\": \"/x\"} | webhook | {\"url\": \"http://example.invalid\"} | f | 0 | - | 0 | - | - | - | [] | 0 | {} | t"
     ]
   }

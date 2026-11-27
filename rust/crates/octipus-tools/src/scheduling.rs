@@ -228,9 +228,10 @@ fn js_string(v: &Value) -> String {
 }
 
 /// A value as node-postgres sends it for a text/integer/boolean column:
-/// bound as JSON and read back with `#>> '{}'` (`null` stays SQL NULL).
+/// bound as `JSON.stringify` text and read back with `#>> '{}'` (`null`
+/// stays SQL NULL). JavaScript has no `3.0`: integral numbers are integers.
 fn param(v: &Value) -> String {
-    v.to_string()
+    octipus_models::js::stringify(v)
 }
 
 /// `new Date(iso)` then `` `${date}` ``: JavaScript's `Date.prototype.toString`
@@ -395,9 +396,9 @@ impl Scheduling {
         .bind(param(&args["name"]))
         .bind(description)
         .bind(param(trigger))
-        .bind(Value::Object(trigger_config).to_string())
+        .bind(param(&Value::Object(trigger_config)))
         .bind(param(action))
-        .bind(Value::Object(action_config).to_string())
+        .bind(param(&Value::Object(action_config)))
         .bind(enabled)
         .bind(max)
         .bind(next_run_at)
@@ -486,7 +487,7 @@ impl Scheduling {
         }
         if let Some(c) = action_config {
             set.push(("action_config", "jsonb"));
-            binds.push(Value::Object(c).to_string());
+            binds.push(param(&Value::Object(c)));
         }
         if let Some(at) = next_run_at {
             set.push(("next_run_at", "timestamptz"));
@@ -505,7 +506,7 @@ impl Scheduling {
                 c.remove(key);
             }
             set.push(("trigger_config", "server_keys"));
-            binds.push(Value::Object(c).to_string());
+            binds.push(param(&Value::Object(c)));
         }
 
         let mut assignments: Vec<String> = set
@@ -685,6 +686,9 @@ mod tests {
     fn params_bind_as_node_postgres_sends_them() {
         assert_eq!(param(&json!("a\"b")), r#""a\"b""#);
         assert_eq!(param(&json!(3)), "3");
+        assert_eq!(param(&json!(3.0)), "3");
+        assert_eq!(param(&json!(3e0)), "3");
+        assert_eq!(param(&json!({ "n": 2.0 })), r#"{"n":2}"#);
         assert_eq!(param(&Value::Null), "null");
     }
 }
