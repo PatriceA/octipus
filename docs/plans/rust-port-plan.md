@@ -7614,3 +7614,51 @@ The seven orphaned `octipus-rust-db-test-cron-3690950-*` containers (created
 was touched. Proxy table, native-route registry, `src/`, `mcp-server/`,
 `web/` and the imagegen fixture unchanged. Vision `0997c405` and visual
 `6fccd4f5` remain pending. No push or GitHub action.
+
+#### Item 59 (imagegen) — redirect edge-case QA (2026-11-27)
+
+Added four local-HTTP regression tests in `octipus-models/src/images.rs`:
+relative same-origin redirects preserve the generation POST and deliver the
+downloaded image; an allowed image redirect cannot then leave the origin;
+provider POST redirects with statuses 301/302/303/307/308 never contact the
+other origin; ten same-origin download redirects succeed while an eleventh
+stops without another request. Tests use isolated ephemeral loopback servers,
+no provider credentials, no retries, and no timing assertions. Production
+code is unchanged. Existing Node/Rust refusal and boundary scenarios remain
+green; the documented Node/Rust cross-origin redirect deviation is unchanged.
+
+Baseline focused commands exited 0 before these additions: image-model tests
+3 passed, imagegen parity 4 passed. An initial background `cargo test` launch
+returned only PID 520984; its output and exit status were not collected, so
+no full-suite result is claimed for that launch. It exited before the final
+rebuild. The final full run captured both streams and the actual exit status
+in `conformance/runs/i59-qa3/cargo-test.log` and `cargo-test.exit` (ignored by
+Git); the exit file contains `0`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo test -p octipus-models images::tests -- --nocapture` | `rust/` | 0 | 7 passed, 0 failed |
+| `cargo test -p octipus-tools --test imagegen_parity -- --nocapture` | `rust/` | 0 | 4 passed, 0 failed; live Node peer and recorded fixture |
+| `cargo fmt --check` | `rust/` | 0 | clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | clean |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test` | `rust/` | 0 | 735 passed, 0 failed, 17 ignored; summed binary summaries |
+| `npm test` | `conformance/` | 0 | 205 passed, 0 failed |
+| `npm run lint` | `conformance/` | 0 | 53 files checked |
+| `npm run typecheck` | `conformance/` | 0 | clean |
+| `npm run coverage` | `conformance/` | 0 | native-group coverage ratchet passes |
+
+Contract coverage: HTTP 212/796 (26.6%), WS client-to-server 4/26 (15.4%),
+WS server-to-client 6/24 (25.0%), MCP 88/88 (100%). Rust line/branch coverage
+was not measured. The final focused parity run observed 11 boundary flows
+in 1.043344619 s for Node and 163.431878 ms for Rust, including workspace
+reset and provider startup (Node also starts Vitest); this is an observation,
+not a latency acceptance threshold. npm emitted the non-blocking warning
+`Unknown env config "store-dir"` on its four commands.
+
+No new defect found. The final labelled-container listing is empty; no arena
+container was touched. Proxy table, native-route registry, frozen Node
+directories and imagegen fixture are unchanged. Item 59 remains partial:
+vision `0997c405` and visual `6fccd4f5` still need their own implementations
+and fake-provider parity. Foreign-origin image fetch remains `c621e634`.
+No push or GitHub action occurred.

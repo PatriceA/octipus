@@ -912,6 +912,146 @@ mod tests {
         );
     }
 
+    fn redirect_request() -> ImageRequest<'static> {
+        ImageRequest {
+            model: "gpt-image-1",
+            prompt: "p",
+            n: 1,
+            aspect: ImageAspect::Square,
+            references: &[],
+            api_key: None,
+        }
+    }
+
+    fn redirect_backend(server: &str) -> ImageBackend {
+        let mut backend = ImageBackend::openai(server, None);
+        backend.missing_key = None;
+        backend.max_retries = 0;
+        backend.timeout = Duration::from_secs(10);
+        backend
+    }
+
+    #[tokio::test]
+    async fn relative_same_origin_redirects_preserve_post_and_download_image() {
+        let base = std::sync::Arc::new(std::sync::OnceLock::<String>::new());
+        let base_in = base.clone();
+        let (server, hits) = peer(move |line| match line {
+            "POST /images/generations HTTP/1.1" =>
+                "HTTP/1.1 307 Temporary Redirect\r\nlocation: /generate\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned(),
+            "POST /generate HTTP/1.1" => {
+                let body = json!({ "data": [{ "url": format!("{}/image", base_in.get().unwrap()) }] }).to_string();
+                format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+            }
+            "GET /image HTTP/1.1" =>
+                "HTTP/1.1 302 Found\r\nlocation: /final.gif\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned(),
+            "GET /final.gif HTTP/1.1" =>
+                "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nGIF89a\x04\x00\x03\x00".to_owned(),
+            other => panic!("unexpected redirected request: {other}"),
+        }).await;
+        base.set(server.clone()).unwrap();
+        let result = redirect_backend(&server)
+            .generate(&redirect_request())
+            .await
+            .unwrap();
+        assert_eq!(
+            result.images,
+            vec![ImageData {
+                data: b"GIF89a\x04\x00\x03\x00".to_vec(),
+                mime_type: "image/gif".to_owned(),
+            }]
+        );
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn image_redirect_chain_cannot_leave_origin_after_allowed_hop() {
+        let (forbidden, forbidden_hits) = peer(|_| {
+            "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
+        })
+        .await;
+        let base = std::sync::Arc::new(std::sync::OnceLock::<String>::new());
+        let base_in = base.clone();
+        let (server, hits) = peer(move |line| match line {
+            "POST /images/generations HTTP/1.1" => {
+                let body = json!({ "data": [{ "url": format!("{}/image", base_in.get().unwrap()) }] }).to_string();
+                format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+            }
+            "GET /image HTTP/1.1" =>
+                "HTTP/1.1 302 Found\r\nlocation: /next\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned(),
+            "GET /next HTTP/1.1" =>
+                format!("HTTP/1.1 302 Found\r\nlocation: {forbidden}/private.gif\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"),
+            other => panic!("unexpected redirected request: {other}"),
+        }).await;
+        base.set(server.clone()).unwrap();
+        let err = redirect_backend(&server)
+            .generate(&redirect_request())
+            .await
+            .unwrap_err();
+        assert_eq!(err, "gpt-image-1 returned no image");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(forbidden_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn provider_post_redirects_cannot_reach_another_origin() {
+        for status in [301, 302, 303, 307, 308] {
+            let (forbidden, forbidden_hits) = peer(|_| {
+                "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
+            })
+            .await;
+            let (server, hits) = peer(move |line| {
+                assert_eq!(line, "POST /images/generations HTTP/1.1");
+                format!("HTTP/1.1 {status} Redirect\r\nlocation: {forbidden}/other\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            }).await;
+            let err = redirect_backend(&server)
+                .generate(&redirect_request())
+                .await
+                .unwrap_err();
+            assert_eq!(err, format!("{status} status code (no body)"));
+            assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(
+                forbidden_hits.load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "provider redirect {status} reached another origin"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn image_download_redirect_limit_is_inclusive() {
+        for redirects in [10, 11] {
+            let base = std::sync::Arc::new(std::sync::OnceLock::<String>::new());
+            let base_in = base.clone();
+            let (server, hits) = peer(move |line| {
+                if line == "POST /images/generations HTTP/1.1" {
+                    let body = json!({ "data": [{ "url": format!("{}/image/0", base_in.get().unwrap()) }] }).to_string();
+                    return format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                }
+                let index: usize = line.strip_prefix("GET /image/").unwrap()
+                    .strip_suffix(" HTTP/1.1").unwrap().parse().unwrap();
+                if index < redirects {
+                    format!("HTTP/1.1 302 Found\r\nlocation: /image/{}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", index + 1)
+                } else {
+                    "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nGIF89a\x04\x00\x03\x00".to_owned()
+                }
+            }).await;
+            base.set(server.clone()).unwrap();
+            let result = redirect_backend(&server)
+                .generate(&redirect_request())
+                .await;
+            if redirects == 10 {
+                assert_eq!(result.unwrap().images[0].data, b"GIF89a\x04\x00\x03\x00");
+            } else {
+                assert_eq!(result.unwrap_err(), "gpt-image-1 returned no image");
+            }
+            assert_eq!(
+                hits.load(std::sync::atomic::Ordering::SeqCst),
+                12,
+                "redirect count {redirects}"
+            );
+        }
+    }
+
     #[test]
     fn sniffs_and_measures_headers() {
         let mut png = vec![
