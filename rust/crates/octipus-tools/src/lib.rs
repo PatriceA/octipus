@@ -8,6 +8,7 @@
 //! precede `BaseTool.executeWithMiddleware`; [`middleware::dispatch`] runs
 //! the whole registered `execute` (permission, approval, audit, recovery).
 
+pub mod cron_date;
 pub mod diff;
 pub mod filesystem;
 pub mod format;
@@ -18,6 +19,7 @@ pub mod permissions;
 pub mod plan;
 pub mod profiles;
 pub mod recovery;
+pub mod scheduling;
 pub mod shell;
 pub mod spill;
 pub mod task_state;
@@ -29,6 +31,7 @@ pub use filesystem::Filesystem;
 pub use git::Git;
 pub use plan::Plan;
 pub use profiles::Profiles;
+pub use scheduling::Scheduling;
 pub use task_state::TaskState;
 pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
 

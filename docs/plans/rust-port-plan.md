@@ -6820,3 +6820,117 @@ UTF-16 truncation, incomplete stored-plan validation/malformed pending-edit
 handling, and array/object limit coercion. Known issue 24 (revision bump on
 every sync) and the remaining coordinator work stay with item 3b-3, not this
 QA item.
+
+## Item #56 handoff: 3f wave-2 tools — scheduling group (others split off) — 2026-11-27
+
+### Completed scope
+
+Item #56 named six tool groups (about 2,000 lines of Node, plus the
+monitor service, the vault, the documents subsystem, the artifacts library
+and network search providers behind them). This stage delivers the
+`scheduling` group with the Node-peer database parity pattern of items #54
+and #55. The other five groups are new plan items: 3f-2 monitor
+(`d0b6b649`), 3f-3 data (`1ada30c0`), 3f-4 documents (`604785f4`), 3f-5
+artifacts (`f7829c34`, after 3b-4 `844aa875`) and 3f-6 websearch
+(`1beb43b0`), each with acceptance criteria.
+
+- `octipus-tools::scheduling` (`rust/crates/octipus-tools/src/scheduling.rs`):
+  `Scheduling::new(PgPool)` ports the five registered handlers of
+  `src/tools/scheduling/index.ts` (`list_hooks`, `create_hook`,
+  `update_hook`, `delete_hook`, `toggle_hook`; the manifest lists four, Node
+  registers five) over `HookManager`'s CRUD as SQL. It keeps Node's
+  schemas, descriptions, permissions (`read` ALLOW, `write` ASK), answers,
+  key order and error texts: the config each action builds, `next_run_at`
+  from the cron expression on create, the `scheduledAt`-then-cron
+  recomputation on update (for any trigger type, as Node does), the
+  server-owned `trigger_config` keys kept from the row in the same
+  `UPDATE`, `!== undefined` versus truthiness per field, `Invalid time
+  value` for an unparsable next run, and `Date.prototype.toString` in the
+  create message. Values are bound as JSON and read back with `#>> '{}'`
+  so Postgres parses them as it parses node-postgres' text (`"no"` is a
+  boolean, `null` clears a column).
+- `octipus-tools::cron_date`: the `getNextCronDate` port moved here from
+  `octipus-api/src/routes/recurring_tasks.rs` (with its Node-vector test)
+  so the tool group, the cron loop and `/api/recurring-tasks` share one
+  implementation. `octipus_models::js::parse_int` is the shared
+  `parseInt(text, 10)`; the API's `js_parse_int` delegates to it.
+- Node's `HookManager` reloads an in-process hook cache after each write.
+  Rust has none: the cron loop reads rows every tick, and event fan-out
+  stays with Node's cache until the hook manager goes native. A Rust-side
+  write of an event hook is invisible to Node's fan-out until Node reloads
+  (consistency audit `20a34fbe`). Not reachable yet: `Scheduling` is not
+  registered on a native route or in a native agent runtime.
+
+### Verification
+
+Logs (git-ignored): `conformance/runs/i56/`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test` | `rust/` | 0 | 690 passed, 0 failed, 13 ignored (682 at #55 QA: +5 `scheduling_parity`, +3 unit); `scheduling_parity` 5 passed |
+| `RECORD_SCHEDULING_FIXTURE=1 cargo test -p octipus-tools --test scheduling_parity rust_matches_node` | `rust/` | 0 | 1 passed |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; native groups unchanged |
+
+- `tests/scheduling_parity.rs::rust_matches_node` copies one migrated
+  database twice and seeds each copy with three users and five hooks (a
+  schedule hook with server-owned `heartbeatDayKey`/`watchState` keys and a
+  microsecond `last_executed_at`, a disabled `spawn_agent` hook with an
+  error, another user's webhook, a one-shot with `scheduledAt` in 2099, a
+  hook to delete). It runs 29 calls through Node's handlers
+  (`tests/scheduling-peer.ts`) and through `Scheduling`: every handler's
+  results and refusals (missing parameters, `Not authorized`, `Hook not
+  found`, the invalid `*/0` cron, an empty list, `null` clearing
+  `description` and setting `notifyMessage: null`, `enabled: "no"`, the
+  unknown tool). Answers and all `hooks` columns are equal; new ids are
+  numbered by first appearance, fresh times and `Date.toString` text are
+  masked, seeded times are kept. `assert_semantics` checks that the cron
+  change kept the server-owned keys and that the stored `scheduledAt`
+  won over a new cron expression.
+- The live test also runs the five deviation calls on Node and asserts that
+  each still answers `Failed query …`. `rust_fixes_node_defects` asserts
+  Rust's plain answers and unchanged rows. `fixtures/scheduling.json` is
+  replayed by `rust_matches_the_recorded_fixture` without Node, and a
+  closed pool proves no SQL reaches an answer.
+- The first full `cargo test` run exited 101 on an unrelated flake:
+  `git_parity::rust_matches_node` op 15, where the commit's short hash was
+  `efbcaeb`. Letters only, so the hash mask (which needs a digit to spare
+  English words) left it unmasked on one side. The mask now also takes a
+  hex word in a hash position (after `[main ` or at a line start). The
+  recorded git fixture still replays unchanged. After that fix, the rerun
+  above exited 0.
+- The Node peer runs on this process's local zone (TZ passed through, the
+  host zone otherwise), so both sides compute cron times on the same wall
+  clock. Cron arithmetic itself is pinned by `cron_date`'s Node vectors.
+
+No push, no GitHub action. Test containers are removed on drop.
+
+### Proxy table
+
+Unchanged. `Scheduling` is not registered on a native route. Node has no
+HTTP route for this tool group (hooks over HTTP are `/api/hooks` and
+`/api/recurring-tasks`).
+
+### Deviations (open)
+
+- Known issue 10 applied: a hook id that is not a uuid answers `Hook not
+  found` where Node throws `Failed query: …`; a non-uuid caller, an unknown
+  trigger or action enum value and any other database error answer `Hook
+  query failed.`.
+- The create message's `Date.toString` zone name is ICU's long name. Rust
+  knows only UTC's (`Coordinated Universal Time`); other zones get the bare
+  `GMT±hhmm` (`ponytail:` in the source). The parity mask accepts both.
+- A stored `scheduledAt` is parsed as RFC 3339 only; JavaScript's `Date`
+  also takes date-only and zone-less forms. Others answer `Invalid time
+  value` in Rust.
+- A non-string `cron_expression` is stringified before parsing; Node throws
+  `cronExpr.trim is not a function`. Object or array argument values bound
+  to text columns are JSON with Postgres' spacing where node-postgres sends
+  compact JSON. A stored `triggerConfig`/`actionConfig` that is not an
+  object is spread as `{}`; JavaScript spreads a string's characters.
+- `updated_at` is the database's `now()`; Node writes its own clock's
+  millisecond `Date`.
+- Not done in this item: monitor, data, documents, artifacts, websearch
+  (items 3f-2 to 3f-6).

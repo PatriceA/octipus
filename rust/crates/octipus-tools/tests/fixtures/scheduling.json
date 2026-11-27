@@ -1,0 +1,473 @@
+{
+  "answers": [
+    {
+      "result": {
+        "hooks": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            "name": "Morning brief",
+            "description": "daily",
+            "trigger": "schedule",
+            "triggerConfig": {
+              "timezone": "Europe/Berlin",
+              "watchState": {
+                "fp": "x"
+              },
+              "cronExpression": "0 9 * * *",
+              "heartbeatDayKey": "2020-01-01"
+            },
+            "action": "notify",
+            "actionConfig": {
+              "notifyOwner": true,
+              "notifyMessage": "hi {{name}}"
+            },
+            "isEnabled": true,
+            "executionCount": 4,
+            "lastExecutedAt": "2020-01-01T09:00:00.123Z",
+            "nextRunAt": "2020-01-02T09:00:00.000Z",
+            "lastError": null
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+            "name": "Agent run",
+            "description": null,
+            "trigger": "agent_completed",
+            "triggerConfig": {},
+            "action": "spawn_agent",
+            "actionConfig": {
+              "agentPrompt": "old",
+              "notifyOwner": true,
+              "orchestrated": true
+            },
+            "isEnabled": false,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
+            "lastError": "boom"
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4",
+            "name": "One shot",
+            "description": null,
+            "trigger": "schedule",
+            "triggerConfig": {
+              "scheduledAt": "2099-01-01T08:00:00.000Z"
+            },
+            "action": "notify",
+            "actionConfig": {
+              "notifyOwner": true
+            },
+            "isEnabled": true,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": "2099-01-01T08:00:00.000Z",
+            "lastError": null
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5",
+            "name": "Doomed",
+            "description": null,
+            "trigger": "message_received",
+            "triggerConfig": {},
+            "action": "notify",
+            "actionConfig": {},
+            "isEnabled": true,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
+            "lastError": null
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "hooks": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+            "name": "Other user",
+            "description": null,
+            "trigger": "webhook",
+            "triggerConfig": {
+              "webhookPath": "/x"
+            },
+            "action": "webhook",
+            "actionConfig": {
+              "url": "http://example.invalid"
+            },
+            "isEnabled": true,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
+            "lastError": null
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "hooks": [],
+        "message": "No hooks configured."
+      }
+    },
+    {
+      "result": {
+        "id": "<new 1>",
+        "name": "Every quarter",
+        "trigger": "schedule",
+        "action": "notify",
+        "isEnabled": true,
+        "nextRunAt": "<time>",
+        "message": "Created hook \"Every quarter\" — next run: <date>"
+      }
+    },
+    {
+      "result": {
+        "id": "<new 2>",
+        "name": "Worker",
+        "trigger": "agent_failed",
+        "action": "spawn_agent",
+        "isEnabled": true,
+        "nextRunAt": null,
+        "message": "Created hook \"Worker\""
+      }
+    },
+    {
+      "result": {
+        "id": "<new 3>",
+        "name": "Off",
+        "trigger": "webhook",
+        "action": "notify",
+        "isEnabled": false,
+        "nextRunAt": null,
+        "message": "Created hook \"Off\""
+      }
+    },
+    {
+      "result": {
+        "id": "<new 4>",
+        "name": "No cron",
+        "trigger": "schedule",
+        "action": "spawn_agent",
+        "isEnabled": true,
+        "nextRunAt": null,
+        "message": "Created hook \"No cron\""
+      }
+    },
+    {
+      "result": {
+        "id": "<new 5>",
+        "name": "Daily",
+        "trigger": "schedule",
+        "action": "execute_tool",
+        "isEnabled": true,
+        "nextRunAt": "<time>",
+        "message": "Created hook \"Daily\" — next run: <date>"
+      }
+    },
+    {
+      "error": "Invalid time value"
+    },
+    {
+      "result": {
+        "error": "Missing required parameter: name"
+      }
+    },
+    {
+      "result": {
+        "error": "Missing required parameters: trigger, action"
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "name": "Brief",
+        "isEnabled": true,
+        "message": "Updated hook \"Brief\""
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "name": "Brief",
+        "isEnabled": true,
+        "message": "Updated hook \"Brief\""
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+        "name": "Agent run",
+        "isEnabled": true,
+        "message": "Updated hook \"Agent run\""
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4",
+        "name": "One shot",
+        "isEnabled": true,
+        "message": "Updated hook \"One shot\""
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+        "name": "Agent run",
+        "isEnabled": true,
+        "message": "Updated hook \"Agent run\""
+      }
+    },
+    {
+      "result": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "result": {
+        "error": "Hook not found"
+      }
+    },
+    {
+      "result": {
+        "error": "Missing required parameter: id"
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+        "enabled": false,
+        "message": "Hook \"Agent run\" disabled"
+      }
+    },
+    {
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+        "enabled": "no",
+        "message": "Hook \"Other user\" enabled"
+      }
+    },
+    {
+      "result": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "result": {
+        "error": "Missing required parameter: enabled"
+      }
+    },
+    {
+      "result": {
+        "deleted": true,
+        "message": "Deleted hook \"Doomed\""
+      }
+    },
+    {
+      "result": {
+        "error": "Hook not found"
+      }
+    },
+    {
+      "result": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "result": {
+        "hooks": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            "name": "Brief",
+            "description": "daily",
+            "trigger": "schedule",
+            "triggerConfig": {
+              "timezone": "Europe/Berlin",
+              "watchState": {
+                "fp": "x"
+              },
+              "cronExpression": "0 */2 * * *",
+              "heartbeatDayKey": "2020-01-01"
+            },
+            "action": "notify",
+            "actionConfig": {
+              "notifyOwner": true,
+              "notifyMessage": null
+            },
+            "isEnabled": true,
+            "executionCount": 4,
+            "lastExecutedAt": "2020-01-01T09:00:00.123Z",
+            "nextRunAt": "<time>",
+            "lastError": null
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+            "name": "Agent run",
+            "description": null,
+            "trigger": "agent_completed",
+            "triggerConfig": {},
+            "action": "spawn_agent",
+            "actionConfig": {
+              "agentPrompt": "new",
+              "notifyOwner": true,
+              "orchestrated": true,
+              "notifyMessage": "done"
+            },
+            "isEnabled": false,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
+            "lastError": "boom"
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4",
+            "name": "One shot",
+            "description": null,
+            "trigger": "schedule",
+            "triggerConfig": {
+              "scheduledAt": "2099-01-01T08:00:00.000Z",
+              "cronExpression": "5 5 * * *"
+            },
+            "action": "notify",
+            "actionConfig": {
+              "notifyOwner": true
+            },
+            "isEnabled": true,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": "2099-01-01T08:00:00.000Z",
+            "lastError": null
+          },
+          {
+            "id": "<new 1>",
+            "name": "Every quarter",
+            "description": null,
+            "trigger": "schedule",
+            "triggerConfig": {
+              "cronExpression": "*/15 * * * *"
+            },
+            "action": "notify",
+            "actionConfig": {
+              "notifyOwner": true,
+              "notifyMessage": "tick {{time}}"
+            },
+            "isEnabled": true,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": "<time>",
+            "lastError": null
+          },
+          {
+            "id": "<new 2>",
+            "name": "Worker",
+            "description": "runs an agent",
+            "trigger": "agent_failed",
+            "triggerConfig": {},
+            "action": "spawn_agent",
+            "actionConfig": {
+              "agentPrompt": "fix it",
+              "notifyOwner": true,
+              "orchestrated": false
+            },
+            "isEnabled": true,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
+            "lastError": null
+          },
+          {
+            "id": "<new 3>",
+            "name": "Off",
+            "description": null,
+            "trigger": "webhook",
+            "triggerConfig": {},
+            "action": "notify",
+            "actionConfig": {
+              "notifyOwner": true
+            },
+            "isEnabled": false,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
+            "lastError": null
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "hooks": [
+          {
+            "id": "<new 4>",
+            "name": "No cron",
+            "description": null,
+            "trigger": "schedule",
+            "triggerConfig": {},
+            "action": "spawn_agent",
+            "actionConfig": {
+              "notifyOwner": true,
+              "orchestrated": true
+            },
+            "isEnabled": true,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
+            "lastError": null
+          },
+          {
+            "id": "<new 5>",
+            "name": "Daily",
+            "description": null,
+            "trigger": "schedule",
+            "triggerConfig": {
+              "cronExpression": "30 7 * * *"
+            },
+            "action": "execute_tool",
+            "actionConfig": {},
+            "isEnabled": true,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": "<time>",
+            "lastError": null
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+            "name": "Other user",
+            "description": null,
+            "trigger": "webhook",
+            "triggerConfig": {
+              "webhookPath": "/x"
+            },
+            "action": "webhook",
+            "actionConfig": {
+              "url": "http://example.invalid"
+            },
+            "isEnabled": false,
+            "executionCount": 0,
+            "lastExecutedAt": null,
+            "nextRunAt": null,
+            "lastError": null
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "error": "Tool 'scheduling__nope' not found"
+      }
+    }
+  ],
+  "rows": {
+    "hooks": [
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2 | 11111111-1111-4111-8111-111111111111 | Agent run | - | agent_completed | {} | spawn_agent | {\"agentPrompt\": \"new\", \"notifyOwner\": true, \"orchestrated\": true, \"notifyMessage\": \"done\"} | f | 5 | 3 | 0 | - | - | boom | [] | 0 | {} | t",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1 | 11111111-1111-4111-8111-111111111111 | Brief | daily | schedule | {\"timezone\": \"Europe/Berlin\", \"watchState\": {\"fp\": \"x\"}, \"cronExpression\": \"0 */2 * * *\", \"heartbeatDayKey\": \"2020-01-01\"} | notify | {\"notifyOwner\": true, \"notifyMessage\": null} | t | 9 | - | 4 | 2020-01-01T09:00:00.123Z | <time> | - | [] | 0 | {} | t",
+      "<new 1> | 11111111-1111-4111-8111-111111111111 | Every quarter | - | schedule | {\"cronExpression\": \"*/15 * * * *\"} | notify | {\"notifyOwner\": true, \"notifyMessage\": \"tick {{time}}\"} | t | 0 | - | 0 | - | <time> | - | [] | 0 | {} | t",
+      "<new 3> | 11111111-1111-4111-8111-111111111111 | Off | - | webhook | {} | notify | {\"notifyOwner\": true} | f | 0 | - | 0 | - | - | - | [] | 0 | {} | t",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4 | 11111111-1111-4111-8111-111111111111 | One shot | - | schedule | {\"scheduledAt\": \"2099-01-01T08:00:00.000Z\", \"cronExpression\": \"5 5 * * *\"} | notify | {\"notifyOwner\": true} | t | 3 | 1 | 0 | - | 2099-01-01T08:00:00.000Z | - | [] | 0 | {} | t",
+      "<new 2> | 11111111-1111-4111-8111-111111111111 | Worker | runs an agent | agent_failed | {} | spawn_agent | {\"agentPrompt\": \"fix it\", \"notifyOwner\": true, \"orchestrated\": false} | t | 0 | 3 | 0 | - | - | - | [] | 0 | {} | t",
+      "<new 5> | 22222222-2222-4222-8222-222222222222 | Daily | - | schedule | {\"cronExpression\": \"30 7 * * *\"} | execute_tool | {} | t | 0 | - | 0 | - | <time> | - | [] | 0 | {} | t",
+      "<new 4> | 22222222-2222-4222-8222-222222222222 | No cron | - | schedule | {} | spawn_agent | {\"notifyOwner\": true, \"orchestrated\": true} | t | 0 | - | 0 | - | - | - | [] | 0 | {} | t",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3 | 22222222-2222-4222-8222-222222222222 | Other user | - | webhook | {\"webhookPath\": \"/x\"} | webhook | {\"url\": \"http://example.invalid\"} | f | 0 | - | 0 | - | - | - | [] | 0 | {} | t"
+    ]
+  }
+}

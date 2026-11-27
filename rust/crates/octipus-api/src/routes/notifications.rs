@@ -51,14 +51,7 @@ fn own(principal: &Principal, by_id_admin: bool) -> (&'static str, Option<String
 
 /// `parseInt(text, 10)`; `None` is `NaN`.
 pub(crate) fn js_parse_int(text: &str) -> Option<f64> {
-    let t = text.trim_start_matches(|c: char| crate::pipeline::js_trim(&c.to_string()).is_empty());
-    let (sign, digits) = match t.as_bytes().first() {
-        Some(b'-') => (-1.0, &t[1..]),
-        Some(b'+') => (1.0, &t[1..]),
-        _ => (1.0, t),
-    };
-    let end = digits.bytes().take_while(u8::is_ascii_digit).count();
-    (end > 0).then(|| sign * digits[..end].parse::<f64>().unwrap_or(f64::INFINITY))
+    octipus_models::js::parse_int(text)
 }
 
 /// `Object.fromEntries(url.searchParams)`: last value wins.

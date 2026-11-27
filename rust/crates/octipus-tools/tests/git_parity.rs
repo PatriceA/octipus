@@ -326,7 +326,8 @@ fn files(root: &Path) -> BTreeMap<String, String> {
     out
 }
 
-/// Hex words of 7–40 digits → `<hash>`; ISO times → `<time>`.
+/// Hex words of 7–40 digits (with a digit, or in a hash position) →
+/// `<hash>`; ISO times → `<time>`.
 fn normalise_text(s: &str) -> String {
     let mut out = String::new();
     let mut word = String::new();
@@ -335,7 +336,13 @@ fn normalise_text(s: &str) -> String {
             && word
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            && word.bytes().any(|b| b.is_ascii_digit());
+            // A digit spares English words (`defaced`); a short hash of
+            // letters only (~0.1% of commits) is still one in a hash
+            // position: after `[main ` or at the start of a line.
+            && (word.bytes().any(|b| b.is_ascii_digit())
+                || out.is_empty()
+                || out.ends_with('\n')
+                || out.ends_with("[main "));
         out.push_str(if hex { "<hash>" } else { word });
         word.clear();
     };

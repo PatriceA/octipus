@@ -47,6 +47,19 @@ pub fn utf16_to_byte(s: &str, n: usize) -> usize {
     s.len()
 }
 
+/// JavaScript's `parseInt(text, 10)`; `None` is `NaN`.
+#[must_use]
+pub fn parse_int(text: &str) -> Option<f64> {
+    let t = text.trim_start_matches(js_space);
+    let (sign, digits) = match t.as_bytes().first() {
+        Some(b'-') => (-1.0, &t[1..]),
+        Some(b'+') => (1.0, &t[1..]),
+        _ => (1.0, t),
+    };
+    let end = digits.bytes().take_while(u8::is_ascii_digit).count();
+    (end > 0).then(|| sign * digits[..end].parse::<f64>().unwrap_or(f64::INFINITY))
+}
+
 /// JS `Number(text)` (`StringToNumber`): trimmed, empty is 0, `Infinity`
 /// with an optional sign, unsigned `0x`/`0o`/`0b` literals, else a decimal
 /// literal (too large is ±Infinity). `None` is `NaN`.
