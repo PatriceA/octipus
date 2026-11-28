@@ -567,3 +567,134 @@ fn rust_matches_the_recorded_fixture() {
     let ops = ops();
     assert_side(&ops, &recorded(), &rust(&ops), "the fixture");
 }
+
+/// Exercise coercion boundaries and guards independently of the recorded
+/// happy-path fixture. The fake ends immediately: no network or timer races.
+#[test]
+fn boundary_inputs_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut ops = Vec::new();
+    for timeout in [
+        json!(null),
+        json!(false),
+        json!(""),
+        json!(299.999),
+        json!(300),
+        json!(300.001),
+        json!([]),
+        json!([30]),
+        json!([1, 2]),
+        json!({}),
+        json!("0x10"),
+        json!("Infinity"),
+        json!("-Infinity"),
+    ] {
+        ops.push(make(
+            json!({ "to": "+491", "message": "hi", "timeout": timeout }),
+            placed(json!({ "events": events(&[("ended", 1001)]) })),
+        ));
+    }
+    for history in [
+        json!([]),
+        json!(null),
+        json!(false),
+        json!([
+            { "role": "user", "content": "Grüße 🦀" },
+            { "role": "assistant", "content": "must not enter recipient summary" },
+            { "role": "user", "content": "second reply" },
+            { "role": "system", "content": "must not enter recipient summary" },
+        ]),
+    ] {
+        ops.push(make(
+            json!({ "to": "+491", "message": "hi" }),
+            placed(json!({
+                "events": events(&[("answered", 1200), ("ended", 4000)]),
+                "history": history,
+            })),
+        ));
+    }
+    for args in [json!({}), json!({"to": null, "message": null})] {
+        ops.push(make(
+            args,
+            json!({ "providerError": "must not be reached" }),
+        ));
+    }
+    for args in [json!({}), json!({"call_id": null})] {
+        ops.push(end(args, json!({ "providerError": "must not be reached" })));
+    }
+    let got = rust(&ops);
+    assert_side(&ops, &node(&ops), &got, "Node boundary cases");
+    for answer in got.as_array().unwrap().iter().rev().take(4) {
+        assert_eq!(answer["log"], json!([]), "guard must precede host access");
+        assert!(
+            answer["result"]["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Missing required parameter")
+        );
+    }
+    assert_eq!(
+        got[16]["result"]["recipientResponse"],
+        "Grüße 🦀 second reply"
+    );
+}
+
+/// Reuse one group and host so stale state or cross-call mutation cannot hide
+/// behind the per-operation isolation used by the differential harness.
+#[test]
+fn repeated_end_call_preserves_other_sessions() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let original = session("other", "active", 1000);
+    let host = Host::new(json!({
+        "provider": "twilio", "now": 4000,
+        "endError": "provider already hung up",
+        "calls": [session("target", "active", 1000), original.clone()],
+    }));
+    let group = Voice::new(host.clone());
+    let args = json!({ "call_id": "target" }).as_object().unwrap().clone();
+    for _ in 0..2 {
+        let result = call(&group, "end_call", &args, &ToolContext::default()).unwrap();
+        assert_eq!(
+            result,
+            json!({
+                "callId": "target", "status": "ended", "warning": "provider already hung up",
+            })
+        );
+    }
+    let state = host.state();
+    assert_eq!(state.calls[0].status, "ended");
+    assert_eq!(state.calls[0].ended_at, Some(4000));
+    assert_eq!(plain(&state.calls[1]), plain(&to_session(&original)));
+    assert_eq!(state.log.iter().filter(|op| op["op"] == "end").count(), 2);
+}
+
+/// Informational throughput sample; correctness is asserted without a flaky
+/// wall-clock threshold. No provider network traffic or real wait occurs.
+#[test]
+fn make_call_benchmark() {
+    let op = make(
+        json!({ "to": "+491", "message": "benchmark" }),
+        placed(json!({ "events": events(&[("answered", 1200), ("ended", 2500)]) })),
+    );
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let start = std::time::Instant::now();
+    for _ in 0..1000 {
+        let result = answer(&op);
+        assert_eq!(result["result"]["success"], true);
+        assert_eq!(result["result"]["durationSeconds"], 2);
+    }
+    eprintln!(
+        "1000 isolated fake make_call operations: {:?}",
+        start.elapsed()
+    );
+}

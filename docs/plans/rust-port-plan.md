@@ -9349,3 +9349,84 @@ The item created no containers (the inventory before and after is the same).
 No arena container was touched, nothing was pushed and no GitHub action was
 taken. `src/`, `mcp-server/`, `web/` and the native-route registry are
 unchanged.
+
+## Item #65 independent QA — 2026-11-28
+
+Added three tests in `rust/crates/octipus-tools/tests/voice_parity.rs`:
+
+- `boundary_inputs_match_node`: 21 additional operations covering the exact
+  300-second timeout cap and adjacent values, null/false/empty/array/object
+  coercions, hexadecimal and infinite timeout strings, empty histories,
+  Unicode recipient responses, role filtering, and missing/null required
+  parameters. Answers, ordered host calls and remaining sessions match live
+  Node. Required-parameter errors occur before any host access.
+- `repeated_end_call_preserves_other_sessions`: one group/host receives two
+  end requests while the provider returns a warning; the target ends and the
+  other session remains unchanged.
+- `make_call_benchmark`: 1,000 isolated calls over the fake host, asserting
+  answered status and fixed duration without a wall-clock threshold.
+  The focused run measured 79.944367 ms; this is not a real telephony latency
+  or a Node-versus-Rust performance comparison.
+
+The original 46-operation live comparison and recorded fixture are unchanged.
+Together with the new boundary comparison, 67 operations match Node with zero
+differences. No production code changed.
+
+Commands below ran from `rust/`, except npm commands from `conformance/`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-tools --test voice_parity` (baseline) | 0 | 2 passed, 0 failed |
+| `cargo test -p octipus-tools --test voice_parity -- --nocapture` | 0 | 5 passed, 0 failed; includes both live Node comparisons and fixture |
+| `cargo fmt --check` | 0 | No output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `npm test` | 0 | 205 passed, 0 failed |
+| `npm run lint` | 0 | 53 files checked, no fixes |
+| `npm run typecheck` | 0 | No type errors |
+| `npm run coverage` | 0 | Contract ratchet passed; native groups checked |
+| `cargo test --workspace --no-fail-fast -- --test-threads=1` (foreground, logged) | runner 137 | Killed at 1,800,000 ms; process exitCode null, SIGKILL, `timed_out_after_1800000ms`; incomplete gate |
+| `cargo test --workspace --no-fail-fast -- --test-threads=1` (durable background rerun) | 0 | Aggregate 831 passed, 0 failed, 20 ignored; voice 5 passed; all doc-tests passed |
+
+An earlier background workspace invocation returned PID 2296652 without
+captured stdout or exit status; it is not gate evidence. The foreground
+codemode wrapper also reported `Error: Execution timed out after 300000 ms`.
+Durable background execution captured the actual cargo exit code separately
+from the wrapper: `target/voice-qa-complete.exit` contains `0`. The complete
+stdout/stderr is in `target/voice-qa-complete.log`. The command submitted to
+`shell__run_background` from `rust/` was:
+
+```sh
+cargo test --workspace --no-fail-fast -- --test-threads=1 > target/voice-qa-complete.log 2>&1
+voice_qa_exit=$?
+printf '%s\n' "$voice_qa_exit" > target/voice-qa-complete.exit
+```
+
+Use fresh output paths for a future run; the exit file did not exist when
+this run started. Read the captured cargo status, not the background launch
+status or the final `printf` status. Follow-up item #155
+(`f14da9dc-e87b-44c2-b42d-b02a8c5bae5a`)
+tracks reusable execution and cancellation cleanup; no runner infrastructure
+change is included in this voice item.
+
+The killed foreground run left container `0711d8e41ebf`
+(`octipus-rust-db-test-2542081-1`); QA verified its test process had exited and
+removed it with `docker rm -f -v 0711d8e41ebf` (exit 0). Twelve containers
+created hours before this stage were left untouched. Final labelled-container
+inventory contains only those same twelve names and IDs (process-id prefixes
+3843810 and 2403948); no container created by this stage remains. Both
+workspace cargo processes are absent. No arena container was touched.
+
+Contract scenario coverage remains HTTP 212/796, WebSocket client 4/26,
+WebSocket server 6/24, MCP 88/88. Rust line/branch coverage was not measured.
+All npm commands emitted the existing warning
+`npm warn Unknown env config "store-dir"`; each exited zero.
+
+Proxy ownership and the native-route registry are unchanged. Telephony
+providers, CallManager and settings wiring remain behind `VoiceHost` until
+4d; `checkAvailability` remains a registry item. The implementation handoff's
+non-string-id lookup and truthy non-array history deviations remain unchanged
+for 4d. No parallel browser rerun was attempted: its prior hang/process
+isolation concern remains outside this item (existing follow-up #150,
+`cd121396-b93a-4151-b8f0-64dcce40a67f`). D1–D5 are unchanged. No push or GitHub
+action was taken; Node reference directories remain untouched.
