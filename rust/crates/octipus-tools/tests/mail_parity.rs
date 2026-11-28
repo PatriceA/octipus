@@ -895,3 +895,218 @@ fn rust_matches_node() {
     };
     assert_side(&ops, &fixture, &rust_side, "Node");
 }
+
+/// UTF-16 limits must preserve complete code points at exact boundaries.
+#[test]
+fn recipient_and_text_boundaries() {
+    use octipus_tools::mail::{clean_body, clean_subject, is_mail_address, parse_recipients};
+
+    let address = format!("{}@example.org", "a".repeat(308));
+    assert!(is_mail_address(&address));
+    assert!(!is_mail_address(&format!("a{address}")));
+    for invalid in ["a@b", "@example.org", "a@@example.org", "a\r\n@example.org"] {
+        assert!(!is_mail_address(invalid), "{invalid:?}");
+    }
+    for invalid in [json!(false), json!(42), json!({"address": null})] {
+        assert_eq!(
+            parse_recipients(Some(&invalid)).unwrap_err(),
+            "A recipient is not an email address"
+        );
+    }
+    assert!(parse_recipients(None).unwrap().is_empty());
+    let recipients = parse_recipients(Some(&json!([
+        {"name": "A\r\nB <C>", "address": "person@example.org"},
+        "PERSON@example.org"
+    ])))
+    .unwrap();
+    assert_eq!(recipients.len(), 1);
+    assert_eq!(recipients[0].name.as_deref(), Some("A B  C"));
+
+    let subject = format!("{}😀z", "s".repeat(498));
+    assert_eq!(
+        clean_subject(Some(&json!(subject))),
+        format!("{}😀", "s".repeat(498))
+    );
+    let body = format!("{}😀z", "b".repeat(99_998));
+    assert_eq!(
+        clean_body(Some(&json!(body))),
+        format!("{}😀", "b".repeat(99_998))
+    );
+    assert_eq!(clean_body(Some(&json!("a\r\nb\nc"))), "a\nb\nc");
+    assert_eq!(clean_subject(Some(&json!(null))), "");
+}
+
+/// Literal hosts exercise policy without DNS or any external connection.
+#[tokio::test]
+async fn literal_host_policy_boundaries() {
+    use octipus_tools::mail::pin_mail_host;
+
+    for host in ["127.0.0.1", "[::1]", "10.0.0.1", "192.168.1.1"] {
+        let pinned = pin_mail_host(host, "none", true).await.unwrap();
+        assert!(pinned.local);
+        assert!(pinned.servername.is_none());
+        assert_eq!(
+            pin_mail_host(host, "tls", false).await.unwrap_err(),
+            format!("{host} is on the local network; only an admin can set up a mailbox there")
+        );
+    }
+    for host in ["8.8.8.8", "[2606:4700:4700::1111]"] {
+        for security in ["tls", "starttls"] {
+            assert!(!pin_mail_host(host, security, false).await.unwrap().local);
+        }
+        assert_eq!(
+            pin_mail_host(host, "none", true).await.unwrap_err(),
+            format!("An unencrypted connection to {host} is refused; use TLS or STARTTLS")
+        );
+    }
+    for host in ["", "bad host", "https://example.org"] {
+        assert_eq!(
+            pin_mail_host(host, "tls", true).await.unwrap_err(),
+            "The host name is not valid"
+        );
+    }
+    assert_eq!(
+        pin_mail_host("2130706433", "tls", true).await.unwrap_err(),
+        "Ambiguous IP address: 2130706433"
+    );
+}
+
+/// Boundary drafts, invalid arguments and send side effects match the live peer.
+#[test]
+fn draft_and_send_boundaries_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tempfile::tempdir().unwrap();
+    let mut ops = Vec::new();
+    for count in [50, 51] {
+        let recipients: Vec<String> = (0..count).map(|i| format!("r{i}@example.org")).collect();
+        ops.push(op(
+            "save_mail_draft",
+            json!({
+                "account_id": acc(1), "to": recipients,
+                "subject": "Boundary\r\nBcc: injected@example.org", "body": ".first\r\nlast",
+            }),
+        ));
+        ops.push(op(
+            "send_mail_draft",
+            json!({"id": created(if count == 50 { 1 } else { 2 })}),
+        ));
+    }
+    // A rejected send remains unsent on retry; an accepted send cannot repeat.
+    ops.push(op("send_mail_draft", json!({"id": created(1)})));
+    ops.push(op("send_mail_draft", json!({"id": created(2)})));
+    for invalid in [Value::Null, json!(0), json!([]), json!({})] {
+        ops.push(op("read_mail", json!({"id": invalid})));
+    }
+    for limit in [
+        json!(-1),
+        json!(0),
+        json!(1.9),
+        json!(1e12),
+        json!("5"),
+        Value::Null,
+    ] {
+        ops.push(op("list_mail", json!({"status": "all", "limit": limit})));
+    }
+    ops.push(op(
+        "save_mail_draft",
+        json!({
+            "account_id": acc(1), "to": "one@example.org", "cc": [false], "body": "x"
+        }),
+    ));
+    ops.push(op("save_mail_draft", json!({
+        "account_id": acc(1), "to": "one@example.org", "subject": format!("{}😀z", "s".repeat(498)),
+        "body": format!("{}😀z", "b".repeat(99_998))
+    })));
+    ops.push(op("read_mail", json!({"id": created(3)})));
+    ops.push(op("#state", json!({})));
+    let got = rust(d.path(), &ops);
+    let (answers, received) = node(d.path(), &ops);
+    assert_side(
+        &ops,
+        &json!({"answers": answers, "received": received}),
+        &got,
+        "live Node boundary cases",
+    );
+    assert_eq!(got.0[1]["result"]["sent"], true);
+    assert_eq!(
+        got.0[3]["error"],
+        "Not sent: A message can have at most 50 recipients"
+    );
+    assert!(got.0[4]["error"].as_str().unwrap().starts_with("Not sent:"));
+    assert_eq!(got.0[5]["error"], got.0[3]["error"]);
+    assert_eq!(
+        got.1.as_array().unwrap().len(),
+        2,
+        "exactly one SMTP send and one Sent copy"
+    );
+}
+
+/// Keep the recorded oracle non-degenerate across future fixture refreshes.
+#[test]
+fn fixture_retains_send_failure_and_receipt_evidence() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let fixture = recorded();
+    let answers = fixture["answers"].as_array().unwrap();
+    assert_eq!(answers.len(), ops().len());
+    let rows = answers.last().unwrap()["messages"].as_array().unwrap();
+    let row = |n| rows.iter().find(|row| row["id"] == msg(n)).unwrap();
+    // Validation before claiming a draft must leave it editable.
+    for n in [5, 6, 15, 16] {
+        assert_eq!(row(n)["status"], "draft");
+    }
+    // Transport and credential failures after claiming must be retryable.
+    for n in [8, 9, 10, 11, 13, 14, 18, 19, 20] {
+        assert_eq!(row(n)["status"], "failed");
+        assert!(!row(n)["error"].as_str().unwrap().is_empty());
+    }
+    assert_eq!(
+        row(8)["error"],
+        "550 5.1.1 Recipient address rejected: User unknown"
+    );
+    assert_eq!(
+        row(9)["error"],
+        "535 5.7.8 Authentication credentials invalid"
+    );
+    for n in [4, 12, 22, 23] {
+        assert_eq!(row(n)["status"], "sent");
+        assert_eq!(row(n)["error"], Value::Null);
+    }
+    let receipts = fixture["received"].as_array().unwrap();
+    assert_eq!(receipts.iter().filter(|r| r["kind"] == "smtp").count(), 9);
+    assert_eq!(
+        receipts
+            .iter()
+            .filter(|r| r["kind"] == "imap-append")
+            .count(),
+        5
+    );
+}
+
+/// Manual performance evidence without a timing threshold that can flake in CI.
+#[test]
+#[ignore = "manual mail draft parser benchmark; no wall-clock assertion"]
+fn benchmark_mail_draft_parsing() {
+    use octipus_tools::mail::{clean_body, parse_recipients};
+    let recipients = json!(
+        (0..50)
+            .map(|i| format!("Person {i} <r{i}@example.org>"))
+            .collect::<Vec<_>>()
+    );
+    let body = json!("line\r\n".repeat(20_000));
+    let start = std::time::Instant::now();
+    for _ in 0..100 {
+        assert_eq!(
+            std::hint::black_box(parse_recipients(Some(&recipients)).unwrap()).len(),
+            50
+        );
+        assert_eq!(std::hint::black_box(clean_body(Some(&body))).len(), 100_000);
+    }
+    eprintln!(
+        "mail draft parser: 100 x 50 recipients + 100000-char body in {:?}",
+        start.elapsed()
+    );
+}

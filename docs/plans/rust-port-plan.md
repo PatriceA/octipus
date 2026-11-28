@@ -8738,3 +8738,82 @@ microsoft365 and google-workspace, mail is a library group. The container
 list was the same before and after the run. Voice (`f89d9682`) and the
 native OAuth manager (`6ef13bc9`) remain open. Nothing was pushed and no
 GitHub action was taken; D1–D5 are untouched.
+
+## Item 62 mail tool QA handoff — 2026-11-28
+
+QA adds four tests and one opt-in benchmark to
+`rust/crates/octipus-tools/tests/mail_parity.rs`:
+
+- Recipient validation, case-insensitive deduplication, header-name cleaning,
+  invalid argument shapes and exact UTF-16 subject/body boundaries.
+- Literal IPv4/IPv6 host policy: private-network consent, public plaintext
+  refusal, TLS/STARTTLS allowance, malformed hosts and ambiguous IP rejection.
+  These checks perform no DNS lookup or external connection.
+- Twenty additional live Node/Rust operations against fresh fake SMTP/IMAP
+  servers: 50/51-recipient send boundary, duplicate sends, rejected-send retry,
+  invalid message ids and recipients, list-limit coercion and Unicode drafts.
+  Answers, final store state and both server receipts match Node exactly.
+- Fixture evidence: nine SMTP receipts, five IMAP Sent copies; validation
+  failures leave drafts editable, transport/credential failures leave failed
+  messages retryable. Fixture reads share the recorder mutex.
+- Manual draft parser benchmark: 100 iterations of 50 recipients plus a
+  100,000-character body; retained run took 696 ms in the debug test build.
+  No timing assertion or Node performance comparison is claimed.
+
+Initial focused baseline passed (one test). The first expanded
+`cargo test -p octipus-tools --test mail_parity -- --nocapture` exited 101
+(three passed, one failed, one ignored): the new assertion expected
+`"A B C"`, while the sanitizer preserves `"A B  C"`. Correcting that test
+expectation gave exit 0 (four passed, one ignored). Adding the fixture-evidence
+test gave five passed, one ignored. No production fix was needed.
+
+The initial full `cargo test` completed with exit 0: 808 passed, zero failed,
+19 ignored across 73 summaries. Its Octipus codemode wrapper returned
+`Execution timed out after 300000 ms`; the child continued and wrote exit 0
+to `conformance/runs/i62-mail-qa-baseline.exit`. Local process/log checks
+confirmed its progress and completion; the final full run uses the registered
+background runner instead. An auxiliary schema probe returned
+`Unknown tool 'call_discovered_tool'. Call list_tools to see the available tool names.`;
+subsequent Octipus work uses supported codemode calls.
+
+Retained logs and exit files use the `conformance/runs/i62-mail-qa-` prefix
+(git-ignored). Final focused mail run and `RECORD_MAIL_FIXTURE=1` run both
+exit 0, five passed and one ignored. Re-recording leaves the fixture unchanged.
+Graph and Google focused parity reruns exit 0 (seven and ten tests).
+Conformance `npm test` exits 0 (205 passed); `npm run lint`,
+`npm run typecheck` and `npm run coverage` each exit 0. Contract coverage stays
+HTTP 212/796, WS client/server 4/26 and 6/24, MCP 88/88. No instrumented Rust
+line/branch coverage was measured. npm emits its existing unknown `store-dir`
+environment-config warning.
+
+Scope remains library-handler parity. The native Postgres MailHost,
+RepoScope, real vault and session protection integration belong to `7d59b40c`.
+Voice (`f89d9682`) and native OAuth (`6ef13bc9`) remain separate. The preceding
+handoff's MIME folding, partial RCPT rejection, address-parser/TLS error,
+Sent-folder detection, Unicode and channel-header deviations remain open;
+this QA does not establish parity for those documented gaps. Production
+handlers, fixtures, proxy table, native-route registry and Node reference
+directories are unchanged. D1–D5 stay fixed; no push or GitHub action occurred.
+
+| Final command | Cwd | Exit | Evidence |
+|---|---|---|---|
+| `cargo fmt --check` | `rust/` | 0 | no formatting differences |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | pedantic checks clean |
+| `cargo test` | `rust/` | 0 | 812 passed, 0 failed, 20 ignored; 73 summaries |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test -p octipus-tools --test mail_parity` | `rust/` | 0 | 5 passed, 1 ignored |
+| `RECORD_MAIL_FIXTURE=1 cargo test -p octipus-tools --test mail_parity` | `rust/` | 0 | 5 passed, 1 ignored; no fixture diff |
+| `cargo test -p octipus-tools --test microsoft365_parity --test google_workspace_parity` | `rust/` | 0 | 7 + 10 passed |
+| `cargo test -p octipus-tools --test mail_parity benchmark_mail_draft_parsing -- --ignored --nocapture` | `rust/` | 0 | 1 passed; 696 ms retained run (365 ms earlier run) |
+| `npm test` | `conformance/` | 0 | 205 passed, 0 failed |
+| `npm run lint` | `conformance/` | 0 | 53 files checked |
+| `npm run typecheck` | `conformance/` | 0 | no diagnostics |
+| `npm run coverage` | `conformance/` | 0 | ratchet unchanged |
+
+The final full-suite exit is retained in `i62-mail-qa-cargo-test.exit`.
+After both full runs, the labelled container list contains only the same six
+pre-existing `octipus-rust-db-test-2403948-*` containers documented by earlier
+stages. No container created by this stage remains; no arena container was
+touched. Review this QA together with implementation `009a6e67`; native mail
+integration and disposition of the documented transport deviations remain
+separate from this tested scope.
