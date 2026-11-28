@@ -84,6 +84,14 @@ pub const BROWSER_HARDENING_ARGS: [&str; 2] = [
     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--disable-quic",
 ];
+/// From Playwright's `chromiumSwitches`, which the Node tool launches with:
+/// Chrome for Testing otherwise runs its field-trial experiments and the
+/// stack sampling profiler, and under chromiumoxide's defaults the browser
+/// intermittently died with SIGTRAP on its main thread (pipeline item
+/// 2e91a485). ponytail: only these two, not Playwright's full switch list;
+/// adopt the rest if another Chromium-only crash or behaviour gap shows up.
+const CHROME_FOR_TESTING_ARGS: [&str; 2] =
+    ["--disable-field-trial-config", "--disable-stack-profiler"];
 /// Hints at or above this confidence are shown (`HINT_P`).
 const HINT_P: f64 = 0.8;
 const PAGE_QUESTIONS: [(&str, &str); 3] = [
@@ -916,6 +924,7 @@ impl<H: BrowserHost> Browser<H> {
             .map_err(|e| failed(e.to_string()))?;
         let args: Vec<String> = BROWSER_HARDENING_ARGS
             .iter()
+            .chain(&CHROME_FOR_TESTING_ARGS)
             .map(|a| (*a).to_owned())
             .chain(self.config.args.iter().cloned())
             .map(|a| a.trim_start_matches("--").to_owned())

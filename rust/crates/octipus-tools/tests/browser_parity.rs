@@ -16,6 +16,11 @@
 //! sizes (two launches render to different bytes), errors to their first
 //! line (Playwright appends a call log), and the fixture log without the
 //! favicon requests Chromium makes on its own schedule.
+//!
+//! Every test that launches Chromium runs under `watchdog`: in a child copy
+//! of this binary with a deadline, so a hang anywhere (a CDP reply, a
+//! blocking task the runtime's drop waits for, Node) fails the test instead
+//! of the whole serial gate.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -26,10 +31,13 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
+use std::io::{Read as _, Seek as _};
 use std::net::IpAddr;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use octipus_models::ssrf::{is_private_ip, system_resolve};
 use octipus_tools::browser::{BrowserHost, SavedLogin};
@@ -41,6 +49,189 @@ static SERIAL: Mutex<()> = Mutex::new(());
 const USER: &str = "11111111-2222-3333-4444-555555555555";
 const OTHER_USER: &str = "22222222-2222-3333-4444-555555555555";
 const HOST_RULES: &str = "--host-resolver-rules=MAP private.test 127.0.0.2, MAP rebind.test 127.0.0.2, MAP *.test 127.0.0.1";
+
+/// Set in a watchdog child to its run's token.
+const WATCHDOG: &str = "OCTIPUS_TEST_WATCHDOG";
+
+/// What a supervised run left behind.
+struct Supervised {
+    /// `None`: killed at the deadline.
+    status: Option<ExitStatus>,
+    /// The run's processes still alive after it ended, killed (`pid cmdline`).
+    killed: Vec<String>,
+    /// Still alive after that: should be empty.
+    remaining: Vec<String>,
+    /// The child's stdout and stderr.
+    log: String,
+}
+
+/// One live process, from `/proc/<pid>/stat`.
+struct Proc {
+    pid: i32,
+    ppid: i32,
+    pgrp: i32,
+    /// Clock ticks after boot: with `pid`, an identity a reused pid cannot fake.
+    start: u64,
+}
+
+fn procs() -> Vec<Proc> {
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    dir.filter_map(Result::ok)
+        .filter_map(|e| {
+            let pid: i32 = e.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            // After `(comm)`: state, ppid, pgrp, …, starttime (field 22).
+            let f: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
+            (f.first() != Some(&"Z")).then_some(())?; // zombies are dead already
+            Some(Proc {
+                pid,
+                ppid: f.get(1)?.parse().ok()?,
+                pgrp: f.get(2)?.parse().ok()?,
+                start: f.get(19)?.parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+/// The run's processes: the root's group (`process_group(0)` makes it the
+/// root's pid), every descendant seen so far (added to `seen` here, so one
+/// that later detaches with `setsid`, as Playwright's browser does, or
+/// hides its environ, as Chromium does, stays the run's after its parent
+/// dies), and any carrying `marker` in its environment.
+fn owned(root: i32, marker: &str, seen: &mut Vec<(i32, u64)>) -> Vec<Proc> {
+    let all = procs();
+    // Every live process already seen is a parent too: a seen process may
+    // fork again on any later poll.
+    let mut parents: Vec<i32> = std::iter::once(root)
+        .chain(
+            all.iter()
+                .filter(|p| seen.contains(&(p.pid, p.start)))
+                .map(|p| p.pid),
+        )
+        .collect();
+    loop {
+        let before = seen.len();
+        for p in &all {
+            if parents.contains(&p.ppid) && !seen.contains(&(p.pid, p.start)) {
+                seen.push((p.pid, p.start));
+                parents.push(p.pid);
+            }
+        }
+        if seen.len() == before {
+            break;
+        }
+    }
+    all.into_iter()
+        .filter(|p| {
+            p.pgrp == root
+                || seen.contains(&(p.pid, p.start))
+                || std::fs::read(format!("/proc/{}/environ", p.pid))
+                    .is_ok_and(|env| env.split(|b| *b == 0).any(|var| var == marker.as_bytes()))
+        })
+        .collect()
+}
+
+/// Runs `test` alone in a child copy of this binary and waits at most
+/// `deadline`. Afterwards (passed, failed or overdue) it kills every process
+/// the run owns (`owned`) until none is left (a dying parent may still fork)
+/// or 5 s pass, and only those.
+fn supervise(test: &str, deadline: Duration, env: &[(&str, &str)]) -> Supervised {
+    let marker = format!("{WATCHDOG}={}", uuid::Uuid::new_v4());
+    let mut out = tempfile::tempfile().unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--test-threads=1"])
+        .env(WATCHDOG, &marker[WATCHDOG.len() + 1..])
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(out.try_clone().unwrap())
+        .stderr(out.try_clone().unwrap())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let root = i32::try_from(child.id()).unwrap();
+    let mut seen = Vec::new();
+    let start = Instant::now();
+    let status = loop {
+        owned(root, &marker, &mut seen);
+        if let Some(s) = child.try_wait().unwrap() {
+            break Some(s);
+        }
+        if start.elapsed() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let describe = |p: &Proc| {
+        let cmd = std::fs::read(format!("/proc/{}/cmdline", p.pid)).unwrap_or_default();
+        format!(
+            "{} {}",
+            p.pid,
+            String::from_utf8_lossy(&cmd).replace('\0', " ").trim_end()
+        )
+    };
+    let mut killed = Vec::new();
+    let mut remaining = Vec::new();
+    for round in 0..=50 {
+        remaining = owned(root, &marker, &mut seen);
+        if remaining.is_empty() || round == 50 {
+            break;
+        }
+        for p in &remaining {
+            let line = describe(p);
+            if let Some(pid) = rustix::process::Pid::from_raw(p.pid) {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            }
+            if !killed.contains(&line) {
+                killed.push(line);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut log = String::new();
+    out.rewind().unwrap();
+    let _ = out.read_to_string(&mut log);
+    Supervised {
+        status,
+        killed,
+        remaining: remaining.iter().map(describe).collect(),
+        log,
+    }
+}
+
+/// Orphans of the run reparent to its root instead of init, so a process
+/// forked and orphaned between two polls is still found by ppid.
+fn become_subreaper() {
+    rustix::process::set_child_subreaper(Some(rustix::process::getpid()))
+        .expect("PR_SET_CHILD_SUBREAPER");
+}
+
+/// In a watchdog child: true, run the test body. Otherwise supervises `test`
+/// in a child, panics unless it passed within `deadline`, and returns false.
+fn watchdog(test: &str, deadline: Duration) -> bool {
+    if std::env::var_os(WATCHDOG).is_some() {
+        become_subreaper();
+        return true;
+    }
+    let run = supervise(test, deadline, &[]);
+    let Supervised {
+        status,
+        killed,
+        remaining,
+        log,
+    } = run;
+    assert!(remaining.is_empty(), "{test}: could not kill {remaining:?}");
+    match status {
+        None => panic!("{test} exceeded its {deadline:?} deadline; killed {killed:?}\n{log}"),
+        Some(s) if !s.success() => panic!("{test} failed ({s}); killed {killed:?}\n{log}"),
+        Some(_) if !killed.is_empty() => eprintln!("{test} passed; killed leftovers {killed:?}"),
+        Some(_) => {}
+    }
+    false
+}
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -590,6 +781,8 @@ fn node(ops: &[Value], dir: &Path) -> Value {
         )
         .env("NODE_ENV", "test")
         .env("LOG_LEVEL", "fatal")
+        // env_clear above: keep the watchdog token on Node and its browser.
+        .envs(std::env::var_os(WATCHDOG).map(|t| (WATCHDOG, t)))
         .output()
         .expect("the repository's node_modules (vitest) is required");
     assert!(
@@ -749,6 +942,9 @@ fn assert_same(ops: &[Value], want: &Value, got: &Value) {
 
 #[test]
 fn rust_matches_node() {
+    if !watchdog("rust_matches_node", Duration::from_mins(10)) {
+        return;
+    }
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -774,6 +970,9 @@ fn rust_matches_node() {
 
 #[test]
 fn rust_matches_the_recorded_fixture() {
+    if !watchdog("rust_matches_the_recorded_fixture", Duration::from_mins(5)) {
+        return;
+    }
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -797,6 +996,12 @@ fn rust_matches_the_recorded_fixture() {
 /// group relaunches on the next call.
 #[test]
 fn early_browser_exit_fails_bounded_and_reaps_the_child() {
+    if !watchdog(
+        "early_browser_exit_fails_bounded_and_reaps_the_child",
+        Duration::from_mins(2),
+    ) {
+        return;
+    }
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -893,6 +1098,83 @@ fn early_browser_exit_fails_bounded_and_reaps_the_child() {
         "{:?}",
         leftover("octipus-chromium-")
     );
+}
+
+/// The watchdog itself: a run stuck where the browser calls got stuck (a
+/// timed-out `spawn_blocking` the runtime's drop then waits for forever),
+/// holding a fixture and a helper in its own process group, fails at its
+/// deadline with every process it started gone.
+#[test]
+fn watchdog_fails_a_stalled_run_at_its_deadline_and_kills_what_it_started() {
+    let start = Instant::now();
+    let run = supervise(
+        "stalled_probe",
+        Duration::from_secs(5),
+        &[("OCTIPUS_TEST_STALL", "1")],
+    );
+    let took = start.elapsed();
+    assert!(
+        run.status.is_none(),
+        "not stalled: {:?}\n{}",
+        run.status,
+        run.log
+    );
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert!(run.remaining.is_empty(), "{:?}", run.remaining);
+    // The fixture exits on its own when its stdin closes with the run; the
+    // detached helper would outlive it but for the watchdog.
+    assert!(
+        run.killed.iter().any(|l| l.contains("sleep 600")),
+        "{:?}",
+        run.killed
+    );
+    // Forked by an already-seen parent, detached and with an empty
+    // environment: found only through the seen parent (or, once orphaned,
+    // through the subreaper root).
+    assert!(
+        run.killed.iter().any(|l| l.ends_with(" sleep 601")), // not its sh -c parent
+        "{:?}",
+        run.killed
+    );
+}
+
+/// Stalls only under the watchdog test above; passes at once otherwise.
+#[test]
+fn stalled_probe() {
+    if std::env::var_os("OCTIPUS_TEST_STALL").is_none() {
+        return;
+    }
+    let _fixture = Fixture::start();
+    // Detached, as Playwright starts its browser: out of the run's group.
+    // Never waited on: the watchdog has to kill it.
+    #[allow(clippy::zombie_processes)]
+    let _helper = Command::new("sleep")
+        .arg("600")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    become_subreaper();
+    // Seen on the first poll; forks the detached, environment-less helper
+    // only a second later. `; :` keeps sh from exec'ing it in place.
+    #[allow(clippy::zombie_processes)]
+    let _late = Command::new("sh")
+        .args(["-c", "sleep 1; env -i setsid sleep 601; :"])
+        .spawn()
+        .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _ = rt.block_on(async {
+        let stuck = tokio::task::spawn_blocking(|| {
+            loop {
+                std::thread::park();
+            }
+        });
+        tokio::time::timeout(Duration::from_millis(200), stuck)
+            .await
+            .unwrap_or_else(|_| panic!("stalled"))
+    });
 }
 
 #[test]

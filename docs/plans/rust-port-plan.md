@@ -9606,3 +9606,75 @@ under pipeline item #150. Proxy table, native-route registry, Node reference
 directories and D1–D5 are unchanged. No arena container, main checkout, push or
 GitHub action was touched. The pending QA tests/report/handoff are included in
 this local QA change.
+
+## Review fix: out-of-process watchdog for browser parity — 2026-11-28
+
+Code review of `785de3d2`/`28f097d9` found that the regression's in-process
+`tokio::time::timeout` around `spawn_blocking` bounds only the wait: on expiry
+the panic unwinds into the runtime's drop, which waits for the still-blocked
+task forever, so a real hang would still stall the serial gate, and nothing
+cleaned up the processes the test had started. `rust_matches_node` and
+`rust_matches_the_recorded_fixture` had no bound at all.
+
+Every Chromium-launching test in `rust/crates/octipus-tools/tests/browser_parity.rs`
+now runs under `watchdog`: the parent re-executes the test binary for that one
+test (`--exact`, own process group, output captured to a temporary file) and
+kills it at a deadline (10 min Node parity, 5 min recorded fixture, 2 min
+early exit). Afterwards, whether the run passed, failed or overran, it kills
+only processes the run owns: members of the run's process group, every
+descendant observed during 100 ms polling (identified by pid plus start time,
+so a reused pid cannot match), and processes whose environment carries the
+run's random `OCTIPUS_TEST_WATCHDOG` token. Descendant tracking matters
+because Playwright starts its browser in a new session and Chromium marks
+itself non-dumpable, so its environ cannot be read; a run-scoped `TMPDIR`
+was tried and rejected because Chromium aborts when its SingletonSocket path
+exceeds the 108-byte Unix socket limit. The Node peer forwards the token
+explicitly because it runs with a cleared environment.
+
+`watchdog_fails_a_stalled_run_at_its_deadline_and_kills_what_it_started`
+reproduces the reviewed hang shape (a timed-out `spawn_blocking` that the
+runtime drop then waits on) in `stalled_probe`, with a fixture and a detached
+`sleep 600` in a separate process group; it asserts the run is killed at its
+5 s deadline, finishes within 15 s, that the detached helper was killed and
+that no owned process remains. `stalled_probe` is a no-op outside that test.
+Gates in `rust/`: `cargo fmt --check`, `cargo clippy --all-targets
+--all-features -- -D warnings` and `cargo deny check` exit 0; `cargo test -p
+octipus-tools --test browser_parity -- --test-threads=1` passed 6/6 several
+times. The unfiltered serial workspace run (`rust/target/fix-66/workspace.log`)
+exited 101: 857 passed, 2 failed (`rust_matches_node`, the parent and its
+watchdog child), 20 ignored. The failure is not a hang. Rust's Chromium died
+with SIGTRAP and the call reported `the headless browser exited (signal 5)`
+at op #67 (a page whose image comes from the refused `private.test`). The crash
+predates this change: at `28f097d9` without the watchdog the two parity tests
+failed 2 of 16 serial iterations the same way, so the earlier green full runs
+were luck. This is very likely the unknown original trigger. Every crash so far
+sits on an egress-refused request (op #67, or op #97, a redirect to the refused
+`denied.test`). Removing `NetworkServiceInProcess` from chromiumoxide's default
+flags did not stop it (3 of 24). Root cause is tracked as pipeline item
+2e91a485 (ordinal 157). This change is left uncommitted because the workspace
+gate is not green.
+
+### QA fix: late descendants and the Chromium SIGTRAP — 2026-11-28
+
+QA found that `owned` seeded each poll's descendant walk with the root alone
+and only added processes newly seen in that poll, so a child forked later by
+an already-seen parent was never found: a detached process with a cleared
+environment (as Chromium's helpers are) escaped cleanup. Every live process
+already in `seen` now seeds the walk, and the watchdog child (and
+`stalled_probe`) set `PR_SET_CHILD_SUBREAPER`, so a process orphaned between
+two polls reparents to the run's root instead of init and is still found by
+ppid. `stalled_probe` now also starts `sh -c 'sleep 1; env -i setsid sleep
+601; :'`; the watchdog test asserts the `sleep 601` itself was killed. With
+the old `owned` that assertion fails and the process outlives the run; with
+the fix it passes and nothing is left.
+
+The intermittent SIGTRAP was Chromium's browser process trapping on its main
+thread (systemd-coredump stacks; stripped binary, no log line). Node launches
+with Playwright's `chromiumSwitches`, which include `--disable-field-trial-config`
+and `--disable-stack-profiler` (Playwright: Chrome for Testing's stack sampling
+profiler crashes the browser when it unwinds the main thread); chromiumoxide's
+defaults have neither. `browser.rs` now adds both (`CHROME_FOR_TESTING_ARGS`).
+Serial `rust_matches_node` loops on chromium-1254: before, 2 SIGTRAPs in 15
+runs; after, 0 in 30, with no new chrome core dump. Which of the two switches
+is the trigger was not isolated. Evidence: `rust/target/sigtrap/`.
+Item 2e91a485 is covered by this change.
