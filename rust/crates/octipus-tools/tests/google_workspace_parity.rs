@@ -785,3 +785,92 @@ fn tokens_are_user_scoped_and_not_cached() {
         .collect();
     assert_eq!(auths, ["Bearer alice", "Bearer alice", "Bearer bob"]);
 }
+
+/// Failed authentication must not poison a later valid call on the same group.
+#[test]
+fn authentication_failures_recover_without_network_requests() {
+    let d = tempfile::tempdir().unwrap();
+    let fake = Fake::start(d.path(), "recovery");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _guard = rt.enter();
+    let group = GoogleWorkspace::with_root(Tokens, &format!("{}/", fake.url));
+    for user in ["u-none", "u-empty", "u-throw"] {
+        let failed = answer(
+            &group,
+            &json!({"tool": "gmail_labels", "args": {}, "user": user}),
+        );
+        assert!(failed["error"].is_string(), "{failed}");
+        assert_eq!(fake.requests(), json!([]));
+    }
+    let recovered = answer(&group, &op("gmail_labels", json!({})));
+    assert!(recovered.get("result").is_some(), "{recovered}");
+    assert_eq!(fake.requests().as_array().unwrap().len(), 1);
+}
+
+/// Preserve Gmail result order while spending one listing plus N detail calls.
+#[test]
+fn batch_order_request_budget_and_repeat_calls_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cases = vec![
+        op(
+            "gmail_process_batch",
+            json!({"query": "is:unread", "batch_size": 3}),
+        ),
+        op("gmail_process_batch", json!({"query": "none"})),
+        op(
+            "gmail_process_batch",
+            json!({"query": "is:unread", "batch_size": 3}),
+        ),
+    ];
+    let d = tempfile::tempdir().unwrap();
+    let (answers, requests) = node(d.path(), &cases);
+    assert_eq!(
+        answers[0], answers[2],
+        "repeat call must retain its full result"
+    );
+    assert_eq!(requests.as_array().unwrap().len(), 9, "4 + 1 + 4 requests");
+    let started = std::time::Instant::now();
+    assert_side(
+        &cases,
+        &json!({"answers": answers, "requests": requests}),
+        rust(d.path(), &cases),
+        "Node batch/repeat budget",
+    );
+    eprintln!(
+        "Google batch benchmark: 3 calls, 9 requests, {:?} (informational)",
+        started.elapsed()
+    );
+}
+
+/// Invalid structured inputs and Unicode boundaries use Node's coercion rules.
+#[test]
+fn structured_values_and_unicode_boundaries_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cases = Vec::new();
+    for value in [
+        json!(false),
+        json!(true),
+        json!([]),
+        json!({"x": 1}),
+        json!(""),
+        json!("🦀 /?&=\r\n"),
+    ] {
+        cases.push(op("gmail_search", json!({"query": value, "limit": 1})));
+        cases.push(op(
+            "sheets_write",
+            json!({"id": "sheet", "range": "A1", "values": value}),
+        ));
+    }
+    let d = tempfile::tempdir().unwrap();
+    let (answers, requests) = node(d.path(), &cases);
+    assert_side(
+        &cases,
+        &json!({"answers": answers, "requests": requests}),
+        rust(d.path(), &cases),
+        "Node structured/Unicode boundaries",
+    );
+}

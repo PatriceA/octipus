@@ -8609,3 +8609,44 @@ first `cargo test` attempt was stopped by the stage's 10-minute background
 limit and left four `octipus-rust-db-test-cron-1466291-*` containers; they
 were removed and the rerun's before/after container lists are identical.
 No push and no GitHub action.
+
+## Item 62 Google Workspace independent QA handoff — 2026-11-28
+
+QA of `f738c918` added three tests in
+`rust/crates/octipus-tools/tests/google_workspace_parity.rs`: missing, empty
+and failing OAuth tokens make no request and a subsequent valid call recovers;
+Gmail batches preserve Node answers and repeat-call results with an exact
+4 + 1 + 4 request budget; twelve structured-value and Unicode/CRLF boundary
+cases match Node for Gmail search and Sheets write. Differential runs use
+fresh private fake Google servers and temporary directories. The batch timing
+is informational, with no machine-dependent pass threshold: 75.872266 ms
+for three Rust calls and nine requests, including fake-server startup.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---|---|
+| `cargo test -p octipus-tools --test google_workspace_parity --test microsoft365_parity` (baseline) | `rust/` | 0 | Google 7 passed, Microsoft365 7 passed |
+| `cargo test -p octipus-tools --test google_workspace_parity --test microsoft365_parity -- --nocapture` | `rust/` | 0 | Google 10 passed, Microsoft365 7 passed; zero differential mismatch |
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `timeout 3600 cargo test` | `rust/` | 0 | 804 passed, 0 failed, 19 ignored across 72 result summaries |
+| `npm test` | `conformance/` | 0 | 205 passed, 0 failed |
+| `npm run lint` | `conformance/` | 0 | 53 files checked |
+| `npm run typecheck` | `conformance/` | 0 | |
+| `npm run coverage` | `conformance/` | 0 | HTTP 212/796; WS client 4/26, server 6/24; MCP 88/88; native-group ratchet passes |
+
+Full Rust log and actual exit code are retained in ignored files
+`conformance/runs/i62-google-qa-cargo-test.log` and
+`conformance/runs/i62-google-qa-cargo-test.exit`. No Rust line/branch coverage
+measurement was run. npm emitted the non-blocking existing warning
+`Unknown env config "store-dir"`. No new defect reproduced; existing Google
+and inherited deviations remain open, including Gmail double-failure race
+order, `__proto__` headers and Sheets lone-surrogate escapes.
+
+Production handlers, fixtures, proxy table and native-route registry are
+unchanged. This proves library-handler parity for Graph and Google only;
+IMAP/SMTP remains dependent on `7d59b40c`, voice on `f89d9682`, and native
+OAuth-manager integration on `6ef13bc9`. No full-stack web or Node/Rust HTTP
+compare run is claimed by this QA stage. Stage-created database containers
+were removed by test cleanup; the six inherited `octipus-rust-db-test-2403948-*`
+containers remain untouched. No pushes or GitHub actions; D1–D5 preserved.
