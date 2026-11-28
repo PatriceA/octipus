@@ -8968,3 +8968,59 @@ remain open. Proxy table and native-route registry unchanged. D1–D5 remain
 fixed; no push or GitHub action occurred. After gates, the labelled container
 list contains only the six pre-existing `octipus-rust-db-test-2403948-*`
 containers; none created by this stage remain. No arena container touched.
+
+## Item #63 (3g-2b): google-workspace tool group — 2026-11-28
+
+### Completed scope
+
+Item #63 was split from #62, but its whole scope was already delivered on
+`rust-port` while closing #62's fake-Google gap: `f738c918` ports all 36
+handlers of `src/tools/google-workspace/*.ts` as
+`octipus-tools::google_workspace` over `microsoft365::OAuthTokens`
+(provider `google`), with a configurable API root (`GoogleWorkspace::with_root`),
+Node's JavaScript coercions and the `readsAreUntrusted` sources; `02a6fbaf`
+adds the independent QA tests (token recovery, batch budgets, structured and
+Unicode inputs). The parity harness is `tests/google_workspace_parity.rs` with
+the vitest peer `tests/google-workspace-peer.test.ts`, the fake
+`tests/fake-google.py` and the recorded fixture
+`tests/fixtures/google_workspace.json`. See the two "3g-2 google-workspace"
+handoffs above for the handler list, JavaScript semantics and harness
+details.
+
+The shared Graph/Google HTTP helpers (`fetch_error`, the provider-labelled
+`ok_or_api_error`, `json_body`, `utf8_decode`, plus `raw`, `str_arg`,
+`js_template`) live once in `microsoft365.rs` as `pub(crate)` and are
+imported by `google_workspace.rs`; nothing is copied. They were not moved
+into a separate module because that would be a rename without behavioural
+effect. This stage therefore changed no code; it re-verified the item's
+acceptance criteria at `4f021dac`.
+
+### Verification (logs in ignored `conformance/runs/i63-google/`)
+
+| Command | Cwd | Exit | Result |
+|---|---|---:|---|
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test -p octipus-tools --test google_workspace_parity --test microsoft365_parity` | `rust/` | 0 | Google 10 passed (incl. `rust_matches_node`, `rust_matches_the_recorded_fixture`), Microsoft365 7 passed |
+| `timeout 1700 cargo test --workspace --no-fail-fast -- --test-threads=1` | `rust/` | 124 | stopped by the timeout inside `github_space_parity`; 744 passed, 0 failed, 14 ignored over 54 summaries |
+| `cargo test --no-fail-fast -p octipus-tools --test <the 11 binaries not reached>` | `rust/` | 0 | 71 passed, 0 failed, 6 ignored |
+| `cargo test --workspace --doc` | `rust/` | 0 | no doc tests |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | 205 passed; HTTP 212/796, WS 4/26 + 6/24, MCP 88/88 |
+
+Together the two `cargo test` runs cover every test binary: 815 passed,
+0 failed, 20 ignored, the same totals as the mail handoff. A first serial
+run hung in `browser_parity` (headless Chrome left `<defunct>`, fixture
+server waiting); it was killed, and `browser_parity` passed (3 tests) in the
+rerun. This is a host flake unrelated to this item and is recorded here only.
+
+### Deviations
+
+None new. The Google deviations recorded above remain open: Gmail
+double-failure race order, `__proto__` header names, Sheets lone-surrogate
+escapes, malformed-JSON error text, redirect limit, OAuth host/availability
+via the vault (`6ef13bc9`) and untrusted-envelope integration. Proxy table
+and native-route registry unchanged (library group). The labelled
+`octipus-rust-db-test-*` container list is identical before and after this
+stage (inherited `2403948-*` and `cron-3843810-*` left untouched); no arena
+container touched. No push and no GitHub action; D1–D5 unchanged.
