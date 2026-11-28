@@ -9494,3 +9494,42 @@ No Node or npm is involved at build or run time (Node was used once to record
 the reference report and vendor the prelude). Proxy table and native-route
 registry unchanged. Test DB container of this run removed by the suite; no
 arena container touched. No push or GitHub action.
+
+## Bound serial browser parity hangs after Chromium exits — 2026-11-28
+
+Root cause: once Chromium's DevTools socket closes, chromiumoxide 0.9.1's
+`Handler` returns `Pending` forever and does not end. Its request-timeout
+sweep re-arms only when something wakes the handler. A dead Chromium wakes
+nothing, so every in-flight CDP command waited forever. This matches the
+#66 QA trace: the test blocked in a futex and the Chrome child was defunct
+and unreaped. The cause of Chromium's exit in that run is still unknown.
+Three isolated serial runs before the fix passed in about 20 s each.
+
+Fix (`rust/crates/octipus-tools/src/browser.rs`): the handler task re-polls
+the handler every 200 ms. It also checks the Chromium child with
+`waitid(WEXITED|WNOHANG|WNOWAIT)`, which does not reap the child. When
+Chromium has exited, the task records the exit status and drops the
+handler. That fails every pending command at once and lets the next call
+relaunch. A call cut short this way returns
+`Target page, context or browser has been closed: the headless browser
+exited (<status>)`. The existing `Drop`/`kill` code still reaps the child,
+and shutdown stays bounded by the 5 s grace periods. If Chromium is alive
+but unresponsive, the 30 s CDP request timeout now applies.
+
+Regression `browser_parity::early_browser_exit_fails_bounded_and_reaps_the_child`
+opens a fixture page and SIGKILLs the browser process (the Chromium without
+`--type=`). It then requires `get_text` to fail with the explicit error
+within 20 s, a relaunch through `open` to work, shutdown to finish within
+20 s, `/proc/<pid>` to be gone (reaped), and no `octipus-chromium-`
+process to remain. Before the fix it failed with `get_text hung after the
+browser exited`; after the fix it passes in 1.31 s.
+
+Gates in `rust/`: `cargo fmt --check` 0; `cargo clippy --all-targets
+--all-features -- -D warnings` 0; `cargo deny check` 0. `cargo test
+--workspace --no-fail-fast -- --test-threads=1` exited 0 in 2113 s with
+856 passed, 0 failed and 20 ignored. That run included the uncommitted
+codemode QA tests (19 passed). `browser_parity` passed 4/4 in 20.06 s. No
+container was created by this stage; the 12 remaining labelled test
+containers are from 2026-11-27 22:35 and 2026-11-28 07:29. Proxy table,
+native-route registry and Node reference directories are unchanged. No
+push or GitHub action.

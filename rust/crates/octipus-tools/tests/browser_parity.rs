@@ -791,6 +791,99 @@ fn rust_matches_the_recorded_fixture() {
     );
 }
 
+/// Chromium dies under an open page (a crash, the OOM killer): the next call
+/// fails with an explicit browser-exit error within a bound instead of
+/// waiting forever on a CDP reply, shutdown reaps the dead process, and the
+/// group relaunches on the next call.
+#[test]
+fn early_browser_exit_fails_bounded_and_reaps_the_child() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let config = BrowserConfig {
+        chromium: chromium(),
+        args: vec![HOST_RULES.into()],
+        idle: octipus_tools::browser::BROWSER_IDLE,
+        workspace: WorkspaceConfig {
+            root_path: dir.path().join("ws").to_string_lossy().into_owned(),
+            additional_paths: Vec::new(),
+            session_folders: true,
+        },
+    };
+    let browser = Arc::new(Browser::new(config, Host::default()));
+    // Each call gets 20 s: past the 5 s exit grace, short of the 30 s CDP timeout.
+    let bounded = |name: &'static str, args: Value| {
+        let b = Arc::clone(&browser);
+        let args = args.as_object().cloned().unwrap();
+        rt.block_on(async move {
+            let call = tokio::task::spawn_blocking(move || {
+                b.run(
+                    name,
+                    &args,
+                    &ToolContext {
+                        user_id: USER.into(),
+                        ..ToolContext::default()
+                    },
+                )
+            });
+            tokio::time::timeout(std::time::Duration::from_secs(20), call)
+                .await
+                .unwrap_or_else(|_| panic!("{name} hung after the browser exited"))
+                .unwrap()
+        })
+    };
+    let url = format!("http://site.test:{}/", fixture.port);
+    let page = bounded("open", json!({ "url": url })).unwrap()["pageId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The browser process itself: the one Chromium without a `--type=` role.
+    let main: Vec<u32> = leftover("octipus-chromium-")
+        .iter()
+        .filter(|l| !l.contains("--type="))
+        .map(|l| l.split_whitespace().next().unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(main.len(), 1, "{main:?}");
+    let pid = main[0];
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let err = bounded("get_text", json!({ "pageId": page })).unwrap_err();
+    assert!(
+        err.message().contains("browser has been closed"),
+        "{}",
+        err.message()
+    );
+    // The dead browser took its pages with it; a new call relaunches.
+    let again = bounded("open", json!({ "url": url })).unwrap();
+    assert_eq!(again["title"], "Fixture Home");
+    rt.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(20), browser.shutdown())
+            .await
+            .expect("shutdown is bounded");
+    });
+    assert!(
+        !Path::new(&format!("/proc/{pid}")).exists(),
+        "the killed Chromium {pid} was not reaped"
+    );
+    assert!(
+        leftover("octipus-chromium-").is_empty(),
+        "{:?}",
+        leftover("octipus-chromium-")
+    );
+}
+
 #[test]
 fn hosts_follow_the_fixture_map() {
     let map: HashMap<&str, &str> = HOSTS.into_iter().collect();

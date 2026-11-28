@@ -35,7 +35,7 @@ use std::future::Future;
 use std::io;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -60,6 +60,7 @@ use chromiumoxide::error::CdpError;
 use chromiumoxide::handler::viewport::Viewport;
 use futures_util::{FutureExt as _, StreamExt as _};
 use octipus_models::ssrf::{is_private_ip, validate_external_url_with};
+use rustix::process::{Pid, WaitId, WaitIdOptions};
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
@@ -167,7 +168,10 @@ struct OpenPage {
 
 struct Running {
     browser: chromiumoxide::Browser,
+    /// Ends when the connection closes or Chromium exits (`exit` set first).
     handler: JoinHandle<()>,
+    pid: Option<Pid>,
+    exit: Arc<OnceLock<String>>,
     idle: JoinHandle<()>,
     _profile: tempfile::TempDir,
 }
@@ -260,7 +264,16 @@ impl<H: BrowserHost> Browser<H> {
                 ));
             }
         }
-        let result = self.handle(&mut state, name, args, ctx).await;
+        let result = self.handle(&mut state, name, args, ctx).await.map_err(|e| {
+            // A call cut short by Chromium exiting names the exit, not the
+            // dropped CDP channel (Playwright's "Target … closed").
+            match state.chromium.as_ref().and_then(Running::exited) {
+                Some(exit) => failed(format!(
+                    "Target page, context or browser has been closed: the headless browser exited ({exit})"
+                )),
+                None => e,
+            }
+        });
         let mask = context
             .and_then(|c| state.contexts.get(&c))
             .and_then(|c| c.protected.clone());
@@ -920,13 +933,36 @@ impl<H: BrowserHost> Browser<H> {
             .args(args)
             .build()
             .map_err(failed)?;
-        let (browser, mut handler) = chromiumoxide::Browser::launch(launch)
+        let (mut browser, mut handler) = chromiumoxide::Browser::launch(launch)
             .await
             .map_err(|e| failed(e.to_string()))?;
+        let pid = browser
+            .get_mut_child()
+            .and_then(|c| c.inner.id())
+            .and_then(|id| Pid::from_raw(i32::try_from(id).ok()?));
+        let exit = Arc::new(OnceLock::new());
+        let exit_seen = Arc::clone(&exit);
+        // chromiumoxide's handler stays pending once the socket closes and
+        // only re-arms its request-timeout sweep when something wakes it: a
+        // dead Chromium would leave every in-flight command waiting forever.
+        // The tick re-polls it and watches the process; on exit the handler
+        // is dropped, which fails every pending command at once.
         let handler = tokio::spawn(async move {
-            while let Some(event) = handler.next().await {
-                if let Err(err) = event {
-                    tracing::debug!(%err, "Headless browser connection event failed");
+            let mut tick = tokio::time::interval(EXIT_POLL);
+            loop {
+                tokio::select! {
+                    event = handler.next() => match event {
+                        Some(Err(err)) => tracing::debug!(%err, "Headless browser connection event failed"),
+                        Some(Ok(())) => {}
+                        None => return,
+                    },
+                    _ = tick.tick() => {
+                        if let Some(status) = pid.and_then(exit_status) {
+                            tracing::warn!(%status, "Headless browser exited");
+                            let _ = exit_seen.set(status);
+                            return;
+                        }
+                    }
                 }
             }
         });
@@ -935,10 +971,41 @@ impl<H: BrowserHost> Browser<H> {
         state.chromium = Some(Running {
             browser,
             handler,
+            pid,
+            exit,
             idle,
             _profile: profile,
         });
         Ok(())
+    }
+}
+
+/// How often the handler task checks whether Chromium is still running.
+const EXIT_POLL: Duration = Duration::from_millis(200);
+
+impl Running {
+    /// How Chromium exited, if it did (seen by the handler task or now).
+    fn exited(&self) -> Option<String> {
+        self.exit
+            .get()
+            .cloned()
+            .or_else(|| self.pid.and_then(exit_status))
+    }
+}
+
+/// The child's exit, without reaping it (chromiumoxide's `wait`/`kill` and
+/// `Drop` reap): `None` while it runs.
+fn exit_status(pid: Pid) -> Option<String> {
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    match rustix::process::waitid(WaitId::Pid(pid), options) {
+        Ok(None) => None,
+        Ok(Some(s)) => Some(match (s.exit_status(), s.terminating_signal()) {
+            (Some(code), _) => format!("exit code {code}"),
+            (None, Some(sig)) => format!("signal {sig}"),
+            (None, None) => "exited".into(),
+        }),
+        // ECHILD: already reaped, so it exited.
+        Err(err) => Some(format!("no longer running: {err}")),
     }
 }
 
