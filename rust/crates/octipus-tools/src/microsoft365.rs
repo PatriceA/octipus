@@ -526,6 +526,8 @@ impl<T: OAuthTokens> Microsoft365<T> {
             .valid_token(&ctx.user_id, "microsoft")
             .await
             .map_err(ToolError::Failed)?
+            // Node's `if (!token)` also rejects an empty string.
+            .filter(|t| !t.is_empty())
             .ok_or_else(|| ToolError::Failed(NOT_CONNECTED.into()))
     }
 

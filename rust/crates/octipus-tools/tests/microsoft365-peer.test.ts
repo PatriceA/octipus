@@ -8,7 +8,7 @@
  *     npx vitest run -c rust/crates/octipus-tools/tests/microsoft365.vitest.config.ts
  *
  * The OAuth manager is not native in Rust yet: both sides get the token
- * from the op's user (`u-none` has none, `u-throw` fails, anyone else gets
+ * from the op's user (`u-none` has none, `u-empty` an empty string, `u-throw` fails, anyone else gets
  * `tok-<provider>`). Graph's fixed host is rewritten to the fake by a fetch
  * wrapper. Each answer is `{ action, result | notExecuted | error }`.
  *
@@ -22,6 +22,7 @@ vi.mock('../../../../src/security/oauth', () => ({
   getOAuthManager: () => ({
     getValidToken: async (userId: string, provider: string) => {
       if (userId === 'u-none') return null;
+      if (userId === 'u-empty') return '';
       if (userId === 'u-throw') throw new Error('vault locked');
       return `tok-${provider}`;
     },

@@ -8504,3 +8504,30 @@ each) contain the same IDs: no stage-created container remains. Pre-existing
 containers and all `octipus-arena-*` containers were left untouched. Node
 reference directories and the user's main checkout were not changed. No
 push or GitHub action.
+
+### Handoff — 3g-2 Microsoft365 review fix (empty token)
+
+Review of `0b00ba9e`/`03b8362a` found that an OAuth token of `Some("")`
+reached Graph in Rust while Node's `if (!token)` rejects it before any
+request. `Microsoft365::token` now filters empty strings, so every Graph
+call and both direct OneDrive fetches return the connection-required error.
+The parity token stub and the Node peer gained a `u-empty` user, and the
+token-outcome ops (`mail_list`, `drive_download`, `drive_upload`) now run for
+`u-none`, `u-empty` and `u-throw`. The fixture was re-recorded from Node
+(`RECORD_M365_FIXTURE=1`): three new answers, all "Microsoft 365 not
+connected…", and zero new Graph requests. With the filter removed,
+`rust_matches_node`, `rust_matches_the_recorded_fixture` and
+`no_token_no_request` fail, so the guard is what closes the gap.
+
+| Command | Cwd | Exit | Result |
+|---|---|---|---|
+| `cargo test -p octipus-tools --test microsoft365_parity` | `rust/` | 0 | 7 passed |
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 793 passed, 0 failed, 19 ignored |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `npm run test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | 205 tests |
+
+Proxy table, native-route registry and the other open deviations
+(malformed JSON text, redirect limit, OAuth host/availability, untrusted
+envelope) are unchanged. No container was created; no push or GitHub action.

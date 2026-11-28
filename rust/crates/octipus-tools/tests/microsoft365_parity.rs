@@ -42,6 +42,7 @@ impl OAuthTokens for Tokens {
     async fn valid_token(&self, user_id: &str, provider: &str) -> Result<Option<String>, String> {
         match user_id {
             "u-none" => Ok(None),
+            "u-empty" => Ok(Some(String::new())),
             "u-throw" => Err("vault locked".into()),
             _ => Ok(Some(format!("tok-{provider}"))),
         }
@@ -232,7 +233,7 @@ fn ops() -> Vec<Value> {
         ),
     ];
     // Token outcomes for a plain Graph call and the two direct fetches.
-    for user in ["u-none", "u-throw"] {
+    for user in ["u-none", "u-empty", "u-throw"] {
         for (tool, args) in [
             ("mail_list", json!({})),
             ("drive_download", json!({ "id": "doc1" })),

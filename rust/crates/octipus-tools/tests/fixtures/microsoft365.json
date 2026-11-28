@@ -1912,6 +1912,18 @@
     },
     {
       "action": "email_read",
+      "error": "Microsoft 365 not connected. Connect your Microsoft account in Settings > Integrations."
+    },
+    {
+      "action": "drive_read",
+      "error": "Microsoft 365 not connected. Connect your Microsoft account in Settings > Integrations."
+    },
+    {
+      "action": "drive_write",
+      "error": "Microsoft 365 not connected. Connect your Microsoft account in Settings > Integrations."
+    },
+    {
+      "action": "email_read",
       "error": "vault locked"
     },
     {
