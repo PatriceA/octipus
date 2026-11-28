@@ -8531,3 +8531,81 @@ connected…", and zero new Graph requests. With the filter removed,
 Proxy table, native-route registry and the other open deviations
 (malformed JSON text, redirect limit, OAuth host/availability, untrusted
 envelope) are unchanged. No container was created; no push or GitHub action.
+
+### Handoff — 3g-2 google-workspace parity (QA gap: fake Google)
+
+QA of `e81f8b69` failed item #62 because only the Graph part of its
+"fake IMAP/SMTP/Graph/Google" criterion was proven. This stage closes the
+Google part. `octipus-tools::google_workspace`
+(`rust/crates/octipus-tools/src/google_workspace.rs`) ports all 36 handlers
+of `src/tools/google-workspace/*.ts` (Gmail 9, Calendar 6, Drive 5, Sheets
+4, Docs 3, Contacts 4, Tasks 5) with Node's schemas, descriptions,
+permission actions (including `gmail_label` gated as `email_read`), the 13
+manifest permissions (`delete` dangerous) and the `readsAreUntrusted`
+sources (`google-workspace:<action>` for every `*_read`). The token comes
+through the existing `microsoft365::OAuthTokens` trait with provider
+`google`; an absent, empty or failing token gives Node's error with no
+request. Google's absolute URLs on seven hosts become `root + host/path`
+(`GoogleWorkspace::new` uses `https://`, `with_root` takes a fake).
+`microsoft365.rs` now shares its request helpers (`raw`, `str_arg`,
+`js_template`, `fetch_error`, `json_body`, `utf8_decode`) and a
+prefix-parameterised `ok_or_api_error`; its behaviour is unchanged.
+
+JavaScript semantics kept: `||` defaults (not `??`), truthiness,
+`String(v)` in URLs and the MIME/multipart bodies, `encodeURIComponent`,
+base64url of the Gmail MIME message, `JSON.parse(String(v))` for
+`sheets_write`, `.split is not a function` for non-string label/attendee
+lists, and the Gmail listing's `Promise.all`: the list `TypeError`s
+(`listResult.messages.map is not a function`, null list, null message),
+per-detail header `TypeError`s (non-iterable headers, null item, missing,
+null or non-string `name`), a synchronous throw winning over network
+failures, and `gmail_process_batch` turning a failed detail into
+`{id, threadId, error}`.
+
+Parity harness: `tests/google_workspace_parity.rs` runs the same ops
+through Node's `GoogleWorkspaceTool` handlers
+(`tests/google-workspace-peer.test.ts`, a fetch wrapper rewriting
+`https://<host>.googleapis.com` to the fake) and through the Rust group,
+each against a fresh `tests/fake-google.py`; answers and the requests Google
+saw (method, path, Authorization, Content-Type, body) must be equal. The
+main op list (131 ops plus the manifest) is recorded as
+`tests/fixtures/google_workspace.json` (`RECORD_GOOGLE_FIXTURE=1`: 132
+answers, 170 requests, 33 error answers). Further live tests: 94
+required-field cases (absent and `null`, ahead of a failing token), 54
+optional-field `||` cases, 16 metadata-shape cases, and per-user token
+lookups without caching. A mutation of one header `TypeError` text makes
+`metadata_shapes_match_node` fail.
+
+Deviations (recorded, not closed): a pair of failing Gmail details races in
+Node (`Promise.all` takes the first in time); Rust takes the first by index,
+so the scenarios keep at most one failing detail in a list without
+try/catch. A `__proto__` header name would reparent Node's header object;
+ignored. `sheets_write` uses serde's parser, which rejects lone-surrogate
+escapes `JSON.parse` accepts. Malformed-JSON error text, redirect limit,
+OAuth host/availability (`checkAvailability` reads the vault, not native)
+and untrusted-envelope integration remain open as for Microsoft365.
+
+Not covered by this item, with the reason: the mail tools
+(`src/tools/mail`) read the mail repository filled by the IMAP sync and send
+drafts over SMTP (`reposFor(context).mail`, `sendDraft`); neither the mail
+repository nor SMTP send exists in Rust (`octipus-db` has no mail module),
+so a fake IMAP/SMTP scenario has nothing native to run against. That is
+item 3g-2e (`7d59b40c`). The voice tools need `getTelephonyProvider`,
+`CallManager` and the settings service, item 3g-2d (`f89d9682`). Item #62's
+IMAP/SMTP criterion therefore still depends on `7d59b40c`.
+
+| Command (logs in `conformance/runs/i62-google/`) | Cwd | Exit | Result |
+|---|---|---|---|
+| `cargo test -p octipus-tools --test google_workspace_parity` | `rust/` | 0 | 7 passed |
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | |
+| `cargo test` | `rust/` | 0 | 801 passed, 0 failed, 19 ignored (`microsoft365_parity` 7 passed) |
+| `npm run test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | 205 tests; coverage unchanged |
+
+Proxy table and native-route registry unchanged; google-workspace is a
+library group without native runtime registration, like microsoft365. A
+first `cargo test` attempt was stopped by the stage's 10-minute background
+limit and left four `octipus-rust-db-test-cron-1466291-*` containers; they
+were removed and the rerun's before/after container lists are identical.
+No push and no GitHub action.

@@ -1015,7 +1015,7 @@ impl<T: OAuthTokens> ToolGroup for Microsoft365<T> {
 }
 
 /// `args[k]` with `undefined` kept as an absent key (`JSON.stringify` drops it).
-fn raw(args: &Map<String, Value>, k: &str) -> Value {
+pub(crate) fn raw(args: &Map<String, Value>, k: &str) -> Value {
     args.get(k).cloned().unwrap_or(Value::Null)
 }
 
@@ -1028,12 +1028,12 @@ fn or(args: &Map<String, Value>, k: &str, default: impl Into<Value>) -> Value {
 }
 
 /// `${args[k]}` for a required argument.
-fn str_arg(args: &Map<String, Value>, k: &str) -> String {
+pub(crate) fn str_arg(args: &Map<String, Value>, k: &str) -> String {
     js_template(args.get(k))
 }
 
 /// A template literal's `String(v)` (`undefined` for a missing value).
-fn js_template(v: Option<&Value>) -> String {
+pub(crate) fn js_template(v: Option<&Value>) -> String {
     v.map_or_else(|| "undefined".into(), js_string)
 }
 
@@ -1132,7 +1132,7 @@ fn js_add(a: &Value, b: &Value) -> Value {
 
 /// undici's error for a failed `fetch`.
 #[allow(clippy::needless_pass_by_value)] // used as `map_err(fetch_error)`
-fn fetch_error(e: reqwest::Error) -> ToolError {
+pub(crate) fn fetch_error(e: reqwest::Error) -> ToolError {
     ToolError::Failed(if e.is_timeout() {
         "The operation was aborted due to timeout".into()
     } else {
@@ -1142,6 +1142,14 @@ fn fetch_error(e: reqwest::Error) -> ToolError {
 
 /// `if (!response.ok)`: the Graph error with its JSON body (`{}` when not JSON).
 async fn ok_or_graph_error(resp: reqwest::Response) -> Result<reqwest::Response, ToolError> {
+    ok_or_api_error(resp, "Microsoft Graph").await
+}
+
+/// `throw new Error(`${api} error (${status}): ${JSON.stringify(body or {})}`)`.
+pub(crate) async fn ok_or_api_error(
+    resp: reqwest::Response,
+    api: &str,
+) -> Result<reqwest::Response, ToolError> {
     let status = resp.status();
     if status.is_success() {
         return Ok(resp);
@@ -1150,14 +1158,14 @@ async fn ok_or_graph_error(resp: reqwest::Response) -> Result<reqwest::Response,
     let error = serde_json::from_str::<Value>(&utf8_decode(&bytes))
         .map_or_else(|_| json!({}), js::normalize);
     Err(ToolError::Failed(format!(
-        "Microsoft Graph error ({}): {}",
+        "{api} error ({}): {}",
         status.as_u16(),
         js::stringify(&error)
     )))
 }
 
 /// `response.json()`.
-async fn json_body(resp: reqwest::Response) -> Result<Value, ToolError> {
+pub(crate) async fn json_body(resp: reqwest::Response) -> Result<Value, ToolError> {
     let bytes = resp.bytes().await.map_err(fetch_error)?;
     let text = utf8_decode(&bytes);
     if js::trim(&text).is_empty() {
@@ -1170,7 +1178,7 @@ async fn json_body(resp: reqwest::Response) -> Result<Value, ToolError> {
 }
 
 /// WHATWG UTF-8 decode as `Response.text()`: BOM dropped, bad bytes replaced.
-fn utf8_decode(bytes: &[u8]) -> String {
+pub(crate) fn utf8_decode(bytes: &[u8]) -> String {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     String::from_utf8_lossy(bytes).into_owned()
 }
