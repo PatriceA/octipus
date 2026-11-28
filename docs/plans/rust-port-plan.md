@@ -9717,3 +9717,31 @@ action occurred. The Chromium switches remain a combined mitigation: this
 stage did not isolate either switch or repeat the previous 30-iteration stress
 loop. No item-66 failure remains in the executed gates. The coordinator can
 close item 2e91a485 as covered by `1fd9d7ba` and this independent verification.
+
+### Review fix: immediate relaunch after a Chromium exit — 2026-11-28
+
+The review of `a6df43f5` saw `early_browser_exit_fails_bounded_and_reaps_the_child`
+fail once in the unfiltered serial workspace run: the `open` issued right after
+the failed `get_text` returned the same "headless browser exited (signal 9)"
+error instead of relaunching. Cause: the failing call learns about the exit
+from `Running::exited`, which polls `waitid` directly, while `ensure_browser`
+judged liveness only by the handler task, which notices the exit on its next
+200 ms tick. A retry inside that window reused the dead browser.
+
+`ensure_browser` now asks `Running::alive`, which is false once the handler
+finished or `exited` reports an exit, and aborts the stale handler task when it
+discards the dead browser. The unit test
+`browser::tests::an_exited_browser_is_dead_before_the_handler_notices` pins the
+window deterministically with a handler task that never finishes: it SIGKILLs
+Chromium, waits until the exit is visible, and requires `alive()` to be false,
+then reaps the child. Reverting `alive` to the handler-only check makes it fail
+with "exited Chromium reported alive".
+
+Gates in `rust/`: `cargo fmt --check` 0, `cargo clippy --all-targets
+--all-features -- -D warnings` 0, `cargo deny check` 0, and
+`cargo test --workspace --no-fail-fast -- --test-threads=1` 0 with 862 passed,
+0 failed, 20 ignored (log `rust/target/fix3-66/workspace.log`); all nine
+browser_parity tests passed. One passing serial run does not prove the
+intermittent failure gone; the deterministic unit test covers the race itself.
+Proxy table, native-route registry, Node reference directories and D1–D5 are
+unchanged. No containers created; no push or GitHub action.

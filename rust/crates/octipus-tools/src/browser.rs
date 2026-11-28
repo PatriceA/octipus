@@ -909,12 +909,13 @@ impl<H: BrowserHost> Browser<H> {
     async fn ensure_browser(&self, state: &mut State) -> Result<(), ToolError> {
         state.last_used = Some(Instant::now());
         if let Some(running) = &state.chromium {
-            if !running.handler.is_finished() {
+            if running.alive() {
                 return Ok(());
             }
             // Crashed or gone: its pages and contexts went with it.
             state.forget_all();
             if let Some(dead) = state.chromium.take() {
+                dead.handler.abort();
                 dead.idle.abort();
             }
         }
@@ -993,6 +994,13 @@ impl<H: BrowserHost> Browser<H> {
 const EXIT_POLL: Duration = Duration::from_millis(200);
 
 impl Running {
+    /// Usable for the next call. The handler task only notices an exit on
+    /// its next tick, while a failed call already sees it via `exited`: an
+    /// immediate retry must relaunch rather than reuse the dead browser.
+    fn alive(&self) -> bool {
+        !self.handler.is_finished() && self.exited().is_none()
+    }
+
     /// How Chromium exited, if it did (seen by the handler task or now).
     fn exited(&self) -> Option<String> {
         self.exit
@@ -2094,6 +2102,67 @@ mod tests {
         assert!(
             closed.is_ok(),
             "shutdown waited indefinitely for the close acknowledgement"
+        );
+    }
+
+    /// Review #66: a Chromium exit the handler task has not ticked over yet
+    /// must still count as dead, or `ensure_browser` reuses it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    async fn an_exited_browser_is_dead_before_the_handler_notices() {
+        let chromium = std::env::var_os("OCTIPUS_TEST_CHROMIUM").map_or_else(
+            || {
+                PathBuf::from(std::env::var_os("HOME").unwrap())
+                    .join(".cache/ms-playwright/chromium-1254/chrome-linux64/chrome")
+            },
+            PathBuf::from,
+        );
+        let profile = tempfile::Builder::new()
+            .prefix("octipus-alive-test-")
+            .tempdir()
+            .unwrap();
+        let config = chromiumoxide::BrowserConfig::builder()
+            .chrome_executable(chromium)
+            .new_headless_mode()
+            .user_data_dir(profile.path())
+            .build()
+            .unwrap();
+        let (mut browser, _handler) = chromiumoxide::Browser::launch(config).await.unwrap();
+        let raw = browser
+            .get_mut_child()
+            .unwrap()
+            .as_mut_inner()
+            .id()
+            .unwrap();
+        let mut running = Running {
+            browser,
+            // Never finishes: stands in for a handler between ticks.
+            handler: tokio::spawn(std::future::pending()),
+            pid: Pid::from_raw(i32::try_from(raw).unwrap()),
+            exit: Arc::new(OnceLock::new()),
+            idle: tokio::spawn(std::future::pending()),
+            _profile: profile,
+        };
+        assert!(running.alive());
+        let killed = std::process::Command::new("kill")
+            .args(["-KILL", &raw.to_string()])
+            .status()
+            .unwrap();
+        assert!(killed.success());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while running.exited().is_none() {
+            assert!(Instant::now() < deadline, "SIGKILL not observed");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!running.handler.is_finished());
+        assert!(!running.alive(), "exited Chromium reported alive");
+        running.handler.abort();
+        running.idle.abort();
+        running.browser.kill().await;
+        assert!(
+            running.browser.try_wait().unwrap().is_some(),
+            "Chromium must be reaped"
         );
     }
 
