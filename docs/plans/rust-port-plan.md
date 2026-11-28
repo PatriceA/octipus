@@ -9024,3 +9024,66 @@ and native-route registry unchanged (library group). The labelled
 `octipus-rust-db-test-*` container list is identical before and after this
 stage (inherited `2403948-*` and `cron-3843810-*` left untouched); no arena
 container touched. No push and no GitHub action; D1–D5 unchanged.
+
+## Item #63 independent QA — 2026-11-28
+
+Added two tests in `rust/crates/octipus-tools/tests/google_workspace_parity.rs`:
+
+- `api_family_failures_and_recovery_match_node_without_retries` compares
+  answers and requests against live Node for 21 failure cases across Gmail,
+  Calendar, Drive, Sheets, Docs, Contacts and Tasks (JSON 404, text 500 and
+  empty 401 responses). Both sides issue exactly one request per operation;
+  a subsequent successful read proves recovery without recreating the group.
+- `baseline_exercises_every_registered_handler` requires all 36 handlers
+  to have a successful recorded operation, preventing a new handler from
+  silently missing the differential baseline. The fixture remains unchanged
+  (132 operations, 170 requests).
+
+The existing suite covers happy paths, required-field null/missing inputs,
+optional-value coercion, Unicode boundaries, metadata shapes, token isolation,
+authentication recovery and ordered batches. Tests use fresh fake servers,
+ephemeral ports and private temporary directories. No production code changed.
+Shared HTTP helpers remain defined once in `microsoft365.rs` and imported by
+`google_workspace.rs`; no duplicate definitions were found.
+
+### Verification
+
+Rust commands ran from `rust/`; npm commands from `conformance/`.
+
+| Command | Exit | Result |
+|---|---:|---|
+| `cargo test -p octipus-tools --test google_workspace_parity --test microsoft365_parity` | 0 | baseline 10 + 7 passed; two subsequent runs each 12 + 7 passed |
+| `cargo test --workspace --no-fail-fast` (baseline) | 0 | 815 passed, 0 failed, 20 ignored |
+| `cargo test --workspace --no-fail-fast` (final tree) | 0 | 817 passed, 0 failed, 20 ignored; includes doc tests |
+| `cargo fmt --check` | 0 | final check; intermediate checks exited 1 for a new test line wrap, fixed with `cargo fmt -p octipus-tools` (exit 0) |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | final test source checked |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test -p octipus-tools --test google_workspace_parity batch_order_request_budget_and_repeat_calls_match_node -- --nocapture` | 0 | 1 passed; 3 calls / 9 requests in 74.620883 ms, informational with no timing threshold |
+| `npm test` | 0 | 205 passed, 0 failed |
+| `npm run lint` | 0 | 53 files checked |
+| `npm run typecheck` | 0 | |
+| `npm run coverage` | 0 | HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; native-group gate passes |
+
+Full workspace logs and exit-code files are ignored artifacts under
+`conformance/runs/i63-google/qa-cargo-test{,-final}.{log,exit}`. The first
+workspace run built its Google test binary before the edits; the second run
+explicitly verifies all 12 Google tests with workspace-unified features.
+Browser parity passed in both full runs (18.94 s and 19.06 s); the prior
+Chrome hang did not recur. npm emitted its existing `Unknown env config
+"store-dir"` warning without failing any gate. No instrumented line/branch
+coverage was collected; 36/36 handler coverage is an operation inventory,
+not a line-coverage claim.
+
+### Scope and deviations
+
+No new product failure or deviation found. Existing Google deviations remain:
+Gmail double-failure race order, `__proto__` header names, Sheets lone-surrogate
+escapes, malformed-JSON error text, redirect limit, native vault-backed OAuth
+(`6ef13bc9`) and untrusted-envelope integration. No live Google account or
+full-stack web E2E was exercised in this library QA item.
+
+Proxy table and native-route registry unchanged. After both workspace runs,
+only the inherited `octipus-rust-db-test-2403948-*` and
+`octipus-rust-db-test-cron-3843810-*` test containers remain; stage-created
+containers were removed by their fixtures. No arena container touched. No
+push or GitHub action; D1–D5 unchanged.

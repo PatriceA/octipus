@@ -874,3 +874,67 @@ fn structured_values_and_unicode_boundaries_match_node() {
         "Node structured/Unicode boundaries",
     );
 }
+
+/// Errors from every API family retain Google's status/body without retries.
+/// A failed write must not be retried implicitly or prevent a later read.
+#[test]
+fn api_family_failures_and_recovery_match_node_without_retries() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cases = Vec::new();
+    for marker in ["err404", "errtext", "errempty"] {
+        cases.extend([
+            op("gmail_delete", json!({"id": marker})),
+            op("calendar_event_delete", json!({"eventId": marker})),
+            op("drive_delete", json!({"id": marker})),
+            op(
+                "sheets_write",
+                json!({"id": marker, "range": "A1", "values": "[[1]]"}),
+            ),
+            op("docs_update", json!({"id": marker, "text": "keep once"})),
+            op("contacts_get", json!({"resourceName": marker})),
+            op("tasks_complete", json!({"listId": "L1", "taskId": marker})),
+        ]);
+    }
+    cases.push(op("gmail_labels", json!({})));
+    let d = tempfile::tempdir().unwrap();
+    let (answers, requests) = node(d.path(), &cases);
+    assert_eq!(requests.as_array().unwrap().len(), cases.len());
+    for (case, answer) in cases.iter().zip(answers.as_array().unwrap()).take(21) {
+        assert!(answer["error"].is_string(), "{case}: {answer}");
+        assert!(answer.get("result").is_none(), "{case}: {answer}");
+    }
+    assert!(answers[21]["result"].is_object(), "{answers}");
+    assert_side(
+        &cases,
+        &json!({"answers": answers, "requests": requests}),
+        rust(d.path(), &cases),
+        "Node API-family failures and recovery",
+    );
+}
+
+/// Every registered handler has a baseline operation; additions cannot silently
+/// escape the live differential and recorded-fixture checks.
+#[test]
+fn baseline_exercises_every_registered_handler() {
+    let group = GoogleWorkspace::with_root(Tokens, "http://127.0.0.1:1/");
+    let cases = ops();
+    let fixture = recorded();
+    let answers = fixture["answers"].as_array().unwrap();
+    assert_eq!(answers.len(), cases.len());
+    let handlers = group.handlers();
+    assert_eq!(handlers.len(), 36);
+    for handler in handlers {
+        assert!(
+            cases.iter().zip(answers).any(|(case, answer)| {
+                case["tool"] == handler.name
+                    && answer
+                        .get("result")
+                        .is_some_and(|result| result.get("error").is_none())
+            }),
+            "no successful baseline operation for {}",
+            handler.name
+        );
+    }
+}
