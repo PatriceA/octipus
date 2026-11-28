@@ -8328,3 +8328,104 @@ with in-group and escaped descendants, deadline kill, empty binding) and
 Proxy and native-route registry unchanged; `Github` is still not registered
 for space sessions. No containers were created beyond those the test helpers
 remove. No push and no GitHub action.
+
+## Item #62 (3g-2): wave-3b tools — microsoft365 group (others split off) — 2026-11-28
+
+### Completed scope
+
+Item #62 named four tool groups. Each one depends on a different subsystem
+that is not native yet: the OAuth manager, the mail repository and SMTP
+send, and telephony. This stage delivers `microsoft365`, which is pure
+Graph HTTP once a token is available. The remaining groups are new plan
+items, each with acceptance criteria: 3g-2b google-workspace (`66ae9f79`),
+3g-2c OAuth manager native behind `OAuthTokens` (`6ef13bc9`, carrying the
+consistency-audit constraint on refresh deletes), 3g-2d voice tools over a
+telephony trait (`f89d9682`), and 3g-2e mail tools with the mail repository,
+drafts and SMTP send (`7d59b40c`, placed before 4f-2).
+
+- `octipus-tools::microsoft365` (`rust/crates/octipus-tools/src/microsoft365.rs`)
+  ports all 29 handlers of `src/tools/microsoft365/*.ts` (mail 8, calendar 6,
+  OneDrive 5, To Do 5, contacts 5). Schemas, descriptions, permission
+  actions, the manifest's 11 permissions (`delete` dangerous) and the
+  `readsAreUntrusted` sources (`untrusted_source`, `microsoft365:<action>`
+  for every `*_read` handler) are Node's.
+- The token comes through the `OAuthTokens` trait (`getValidToken(userId,
+  'microsoft')`); `None` gives Node's "Microsoft 365 not connected…" error
+  and a trait error propagates its message, with no Graph request either way.
+  The Graph root is a constructor argument (`Microsoft365::new` uses
+  `https://graph.microsoft.com/v1.0`, `with_root` takes a fake).
+- `graphApi` is reproduced with `Authorization` and `Content-Type:
+  application/json` on every call, a body serialised with `JSON.stringify`
+  rules (`js::stringify`), the 30 s `fetchWithTimeout` deadline, the error
+  `Microsoft Graph error (<status>): <JSON.stringify(body or {})>`, `{
+  success: true }` for 204 and `response.json()` otherwise (BOM dropped,
+  empty body gives `Unexpected end of JSON input`). `drive_download` and
+  `drive_upload` keep their direct fetches (no JSON content type on the
+  download, `text/plain` on the upload, the body as `String(content)`).
+- JavaScript semantics kept: `??` defaults, truthiness checks, template
+  coercion of ids, limits and skips into paths (`String(v)`),
+  `encodeURIComponent` of queries, `emails.length >= limit` and `skip +
+  limit` with JavaScript's relational and `+` coercion (`"5" + 20` is
+  `"520"`), `result?.value || []`, and `mail_process_batch`'s concurrent
+  detail calls (`join_all` in the role of `Promise.all`). A failed or
+  malformed detail becomes an error entry; Node's uncaught `TypeError`s are
+  reproduced with V8's text (`messages.map is not a function`, `Cannot read
+  properties of null (reading 'id')`, `args.attendees.split is not a
+  function`).
+
+### Parity
+
+`tests/microsoft365_parity.rs::rust_matches_node` runs the manifest plus 95
+calls through Node's handlers (`tests/microsoft365-peer.test.ts`, with the
+OAuth manager mocked and Graph's host rewritten by a fetch wrapper) and
+through `Microsoft365`, each against a fresh fake Graph
+(`tests/fake-graph.py`). Answers are equal for all 96 entries. The 98 Graph
+requests (method, raw path and query, Authorization, Content-Type and body
+text) are equal after sorting; the sort exists because the batch's detail
+calls are concurrent. Coverage includes every handler, missing required
+parameters, unknown tool, numeric/string/bool/array/null limits and skips,
+404/500/401 errors with JSON, text and empty bodies, 204, empty and `null`
+200 bodies, a BOM, a redirect, non-UTF-8 download bytes, unusual
+`value`/detail shapes in the batch, attendee splitting and non-string
+attendees, and missing or failing tokens for a Graph call and both direct
+fetches. `rust_matches_the_recorded_fixture` replays
+`fixtures/microsoft365.json` without Node. `no_token_no_request` checks
+that no request reaches Graph without a token.
+
+### Verification
+
+Logs (git-ignored): `conformance/runs/i62/`.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo fmt --all --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test` | `rust/` | 0 | 789 passed, 0 failed, 19 ignored, 71 summaries; `microsoft365_parity` 3 passed |
+| `RECORD_M365_FIXTURE=1 cargo test -p octipus-tools --test microsoft365_parity rust_matches_node` | `rust/` | 0 | fixture recorded |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | 205 passed; HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; native groups unchanged |
+
+No containers were created. Six `octipus-rust-db-test-2403948-*` containers
+from 2026-11-27 22:35 are still running; their owning process (pid
+2403948) has exited. They are from an earlier stage and were left alone. No
+push and no GitHub action.
+
+### Proxy table
+
+Unchanged. `Microsoft365` is not registered on a native route or in a native
+agent runtime, and Node has no HTTP route for this tool group.
+
+### Deviations (open)
+
+- A 2xx body that is not JSON gives `Unexpected token in JSON: <serde
+  error>`. Node gives V8's `SyntaxError` text. Empty bodies match.
+- Transport failures give `fetch failed` and timeouts give `The operation
+  was aborted due to timeout`, which are undici's messages. Node's
+  `err.cause` details are not carried.
+- reqwest follows up to 10 redirects, while undici follows up to 20.
+- `checkAvailability` (the vault lookup for the OAuth client id) is not
+  ported. Availability belongs to the registry item.
+- The OAuth manager is not native (item 3g-2c). Until then the host must
+  supply `OAuthTokens`.
+- The untrusted envelope is not applied by the Rust executor yet. The
+  group exposes the source (`untrusted_source`) that the executor will use.

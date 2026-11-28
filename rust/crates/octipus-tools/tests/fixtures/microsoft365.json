@@ -1,0 +1,2614 @@
+{
+  "answers": [
+    {
+      "permissions": [
+        {
+          "action": "email_read",
+          "description": "Read Outlook emails, folders, and threads from your Microsoft 365 account",
+          "defaultLevel": "ALLOW"
+        },
+        {
+          "action": "email_send",
+          "description": "Send new emails and reply to threads from your Outlook account",
+          "defaultLevel": "ASK"
+        },
+        {
+          "action": "calendar_read",
+          "description": "Read calendar events, schedules, and attendee info from Outlook Calendar",
+          "defaultLevel": "ALLOW"
+        },
+        {
+          "action": "calendar_write",
+          "description": "Create, update, and RSVP to events in your Outlook Calendar",
+          "defaultLevel": "ASK"
+        },
+        {
+          "action": "drive_read",
+          "description": "List, search, and download files from your OneDrive",
+          "defaultLevel": "ALLOW"
+        },
+        {
+          "action": "drive_write",
+          "description": "Upload and organize files in your OneDrive",
+          "defaultLevel": "ASK"
+        },
+        {
+          "action": "tasks_read",
+          "description": "Read task lists and tasks from Microsoft To Do",
+          "defaultLevel": "ALLOW"
+        },
+        {
+          "action": "tasks_write",
+          "description": "Create, update, and complete tasks in Microsoft To Do",
+          "defaultLevel": "ASK"
+        },
+        {
+          "action": "contacts_read",
+          "description": "Read contact names, emails, and phone numbers from Outlook Contacts",
+          "defaultLevel": "ALLOW"
+        },
+        {
+          "action": "contacts_write",
+          "description": "Create and update entries in your Outlook Contacts",
+          "defaultLevel": "ASK"
+        },
+        {
+          "action": "delete",
+          "description": "Permanently delete Outlook emails, calendar events, OneDrive files, or tasks",
+          "defaultLevel": "ASK",
+          "dangerous": true
+        }
+      ],
+      "handlers": [
+        {
+          "name": "mail_list",
+          "description": "List recent emails from Outlook inbox. Supports pagination via skip parameter.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "number",
+                "description": "Maximum number of emails to return (default 20)",
+                "default": 20
+              },
+              "skip": {
+                "type": "number",
+                "description": "Number of emails to skip for pagination (use nextSkip from previous response)"
+              }
+            },
+            "required": []
+          },
+          "action": "email_read",
+          "untrustedSource": "microsoft365:email_read"
+        },
+        {
+          "name": "mail_search",
+          "description": "Search emails by keyword in Outlook. Supports pagination via skip parameter.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Search query string"
+              },
+              "limit": {
+                "type": "number",
+                "description": "Maximum number of results (default 20)",
+                "default": 20
+              },
+              "skip": {
+                "type": "number",
+                "description": "Number of emails to skip for pagination (use nextSkip from previous response)"
+              }
+            },
+            "required": [
+              "query"
+            ]
+          },
+          "action": "email_read",
+          "untrustedSource": "microsoft365:email_read"
+        },
+        {
+          "name": "mail_read",
+          "description": "Read a specific email by ID",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The email message ID"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "action": "email_read",
+          "untrustedSource": "microsoft365:email_read"
+        },
+        {
+          "name": "mail_send",
+          "description": "Send a new email via Outlook",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "to": {
+                "type": "string",
+                "description": "Recipient email address"
+              },
+              "subject": {
+                "type": "string",
+                "description": "Email subject"
+              },
+              "content": {
+                "type": "string",
+                "description": "Email body text"
+              }
+            },
+            "required": [
+              "to",
+              "subject",
+              "content"
+            ]
+          },
+          "action": "email_send"
+        },
+        {
+          "name": "mail_reply",
+          "description": "Reply to an existing email",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The email message ID to reply to"
+              },
+              "comment": {
+                "type": "string",
+                "description": "Reply text"
+              }
+            },
+            "required": [
+              "id",
+              "comment"
+            ]
+          },
+          "action": "email_send"
+        },
+        {
+          "name": "mail_folders",
+          "description": "List mail folders with message counts",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": []
+          },
+          "action": "email_read",
+          "untrustedSource": "microsoft365:email_read"
+        },
+        {
+          "name": "mail_delete",
+          "description": "Delete an email message by ID",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The email message ID to delete"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "action": "delete"
+        },
+        {
+          "name": "mail_process_batch",
+          "description": "Fetch emails matching a search query in batches and return structured summaries for processing. Use nextSkip from previous response to get the next batch.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Search query (e.g. \"isRead eq false\", \"from:boss@company.com\")"
+              },
+              "batch_size": {
+                "type": "number",
+                "description": "Number of emails per batch (default 10)",
+                "default": 10
+              },
+              "skip": {
+                "type": "number",
+                "description": "Number of emails to skip (continuation from previous batch)"
+              }
+            },
+            "required": [
+              "query"
+            ]
+          },
+          "action": "email_read",
+          "untrustedSource": "microsoft365:email_read"
+        },
+        {
+          "name": "calendar_list",
+          "description": "List all calendars for the user",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": []
+          },
+          "action": "calendar_read",
+          "untrustedSource": "microsoft365:calendar_read"
+        },
+        {
+          "name": "calendar_events",
+          "description": "List events from a calendar (or default calendar)",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "calendarId": {
+                "type": "string",
+                "description": "Calendar ID (omit for default calendar)"
+              },
+              "limit": {
+                "type": "number",
+                "description": "Maximum number of events to return (default 20)",
+                "default": 20
+              }
+            },
+            "required": []
+          },
+          "action": "calendar_read",
+          "untrustedSource": "microsoft365:calendar_read"
+        },
+        {
+          "name": "calendar_event_get",
+          "description": "Get a specific calendar event by ID",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The event ID"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "action": "calendar_read",
+          "untrustedSource": "microsoft365:calendar_read"
+        },
+        {
+          "name": "calendar_event_create",
+          "description": "Create a new calendar event",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "calendarId": {
+                "type": "string",
+                "description": "Calendar ID (omit for default calendar)"
+              },
+              "subject": {
+                "type": "string",
+                "description": "Event subject/title"
+              },
+              "description": {
+                "type": "string",
+                "description": "Event description"
+              },
+              "startDateTime": {
+                "type": "string",
+                "description": "Start date and time (ISO 8601, e.g. 2025-06-15T09:00:00)"
+              },
+              "endDateTime": {
+                "type": "string",
+                "description": "End date and time (ISO 8601, e.g. 2025-06-15T10:00:00)"
+              },
+              "timeZone": {
+                "type": "string",
+                "description": "Time zone (e.g. UTC, America/New_York)",
+                "default": "UTC"
+              },
+              "attendees": {
+                "type": "string",
+                "description": "Comma-separated list of attendee email addresses"
+              }
+            },
+            "required": [
+              "subject",
+              "startDateTime",
+              "endDateTime"
+            ]
+          },
+          "action": "calendar_write"
+        },
+        {
+          "name": "calendar_event_update",
+          "description": "Update an existing calendar event",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The event ID to update"
+              },
+              "subject": {
+                "type": "string",
+                "description": "New event subject/title"
+              },
+              "description": {
+                "type": "string",
+                "description": "New event description"
+              },
+              "startDateTime": {
+                "type": "string",
+                "description": "New start date and time (ISO 8601)"
+              },
+              "endDateTime": {
+                "type": "string",
+                "description": "New end date and time (ISO 8601)"
+              },
+              "timeZone": {
+                "type": "string",
+                "description": "Time zone (e.g. UTC, America/New_York)"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "action": "calendar_write"
+        },
+        {
+          "name": "calendar_event_delete",
+          "description": "Delete a calendar event by ID",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The event ID to delete"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "action": "delete"
+        },
+        {
+          "name": "drive_list",
+          "description": "List files and folders in OneDrive root (or a folder)",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "number",
+                "description": "Maximum number of items to return (default 20)",
+                "default": 20
+              }
+            },
+            "required": []
+          },
+          "action": "drive_read",
+          "untrustedSource": "microsoft365:drive_read"
+        },
+        {
+          "name": "drive_search",
+          "description": "Search for files in OneDrive by name or content",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Search query"
+              },
+              "limit": {
+                "type": "number",
+                "description": "Maximum number of results (default 20)",
+                "default": 20
+              }
+            },
+            "required": [
+              "query"
+            ]
+          },
+          "action": "drive_read",
+          "untrustedSource": "microsoft365:drive_read"
+        },
+        {
+          "name": "drive_download",
+          "description": "Download a file from OneDrive by item ID (returns text content)",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The OneDrive item ID"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "action": "drive_read",
+          "untrustedSource": "microsoft365:drive_read"
+        },
+        {
+          "name": "drive_upload",
+          "description": "Upload a small file to OneDrive by path",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Destination path in OneDrive (e.g. Documents/notes.txt)"
+              },
+              "content": {
+                "type": "string",
+                "description": "File content to upload"
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ]
+          },
+          "action": "drive_write"
+        },
+        {
+          "name": "drive_delete",
+          "description": "Delete a file or folder from OneDrive by item ID",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The OneDrive item ID to delete"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "action": "delete"
+        },
+        {
+          "name": "todo_lists",
+          "description": "List all Microsoft To Do task lists",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": []
+          },
+          "action": "tasks_read",
+          "untrustedSource": "microsoft365:tasks_read"
+        },
+        {
+          "name": "todo_tasks",
+          "description": "List tasks in a Microsoft To Do list",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "listId": {
+                "type": "string",
+                "description": "The To Do list ID"
+              },
+              "limit": {
+                "type": "number",
+                "description": "Maximum number of tasks to return (default 20)",
+                "default": 20
+              }
+            },
+            "required": [
+              "listId"
+            ]
+          },
+          "action": "tasks_read",
+          "untrustedSource": "microsoft365:tasks_read"
+        },
+        {
+          "name": "todo_task_get",
+          "description": "Get a specific task from a To Do list",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "listId": {
+                "type": "string",
+                "description": "The To Do list ID"
+              },
+              "taskId": {
+                "type": "string",
+                "description": "The task ID"
+              }
+            },
+            "required": [
+              "listId",
+              "taskId"
+            ]
+          },
+          "action": "tasks_read",
+          "untrustedSource": "microsoft365:tasks_read"
+        },
+        {
+          "name": "todo_task_create",
+          "description": "Create a new task in a To Do list",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "listId": {
+                "type": "string",
+                "description": "The To Do list ID"
+              },
+              "title": {
+                "type": "string",
+                "description": "Task title"
+              },
+              "body": {
+                "type": "string",
+                "description": "Task body/description"
+              },
+              "dueDateTime": {
+                "type": "string",
+                "description": "Due date and time (ISO 8601, e.g. 2025-06-15T09:00:00)"
+              },
+              "timeZone": {
+                "type": "string",
+                "description": "Time zone for due date (e.g. UTC)",
+                "default": "UTC"
+              },
+              "importance": {
+                "type": "string",
+                "description": "Task importance",
+                "enum": [
+                  "low",
+                  "normal",
+                  "high"
+                ]
+              }
+            },
+            "required": [
+              "listId",
+              "title"
+            ]
+          },
+          "action": "tasks_write"
+        },
+        {
+          "name": "todo_task_complete",
+          "description": "Mark a task as completed in a To Do list",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "listId": {
+                "type": "string",
+                "description": "The To Do list ID"
+              },
+              "taskId": {
+                "type": "string",
+                "description": "The task ID to complete"
+              }
+            },
+            "required": [
+              "listId",
+              "taskId"
+            ]
+          },
+          "action": "tasks_write"
+        },
+        {
+          "name": "contacts_list",
+          "description": "List contacts from Microsoft 365",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "number",
+                "description": "Maximum number of contacts to return (default 20)",
+                "default": 20
+              }
+            },
+            "required": []
+          },
+          "action": "contacts_read",
+          "untrustedSource": "microsoft365:contacts_read"
+        },
+        {
+          "name": "contacts_search",
+          "description": "Search contacts by display name",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Name to search for (matches start of display name)"
+              },
+              "limit": {
+                "type": "number",
+                "description": "Maximum number of results (default 20)",
+                "default": 20
+              }
+            },
+            "required": [
+              "query"
+            ]
+          },
+          "action": "contacts_read",
+          "untrustedSource": "microsoft365:contacts_read"
+        },
+        {
+          "name": "contacts_get",
+          "description": "Get a specific contact by ID",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The contact ID"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "action": "contacts_read",
+          "untrustedSource": "microsoft365:contacts_read"
+        },
+        {
+          "name": "contacts_create",
+          "description": "Create a new contact in Microsoft 365",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "givenName": {
+                "type": "string",
+                "description": "First name"
+              },
+              "surname": {
+                "type": "string",
+                "description": "Last name"
+              },
+              "email": {
+                "type": "string",
+                "description": "Email address"
+              },
+              "emailName": {
+                "type": "string",
+                "description": "Display name for the email address"
+              },
+              "businessPhone": {
+                "type": "string",
+                "description": "Business phone number"
+              }
+            },
+            "required": [
+              "givenName"
+            ]
+          },
+          "action": "contacts_write"
+        },
+        {
+          "name": "contacts_update",
+          "description": "Update an existing contact",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The contact ID to update"
+              },
+              "givenName": {
+                "type": "string",
+                "description": "Updated first name"
+              },
+              "surname": {
+                "type": "string",
+                "description": "Updated last name"
+              },
+              "email": {
+                "type": "string",
+                "description": "Updated email address"
+              },
+              "emailName": {
+                "type": "string",
+                "description": "Updated display name for the email address"
+              },
+              "businessPhone": {
+                "type": "string",
+                "description": "Updated business phone number"
+              },
+              "companyName": {
+                "type": "string",
+                "description": "Updated company name"
+              },
+              "jobTitle": {
+                "type": "string",
+                "description": "Updated job title"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "action": "contacts_write"
+        }
+      ]
+    },
+    {
+      "result": {
+        "error": "Tool 'microsoft365__no_such_tool' not found"
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          },
+          {
+            "id": "m1",
+            "subject": "S1"
+          },
+          {
+            "id": "m2",
+            "subject": "S2"
+          }
+        ],
+        "hasMore": false
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          },
+          {
+            "id": "m1",
+            "subject": "S1"
+          }
+        ],
+        "hasMore": true,
+        "nextSkip": 6
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          },
+          {
+            "id": "m1",
+            "subject": "S1"
+          },
+          {
+            "id": "m2",
+            "subject": "S2"
+          }
+        ],
+        "hasMore": false
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          },
+          {
+            "id": "m1",
+            "subject": "S1"
+          }
+        ],
+        "hasMore": true,
+        "nextSkip": "32"
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          },
+          {
+            "id": "m1",
+            "subject": "S1"
+          }
+        ],
+        "hasMore": false
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          },
+          {
+            "id": "m1",
+            "subject": "S1"
+          },
+          {
+            "id": "m2",
+            "subject": "S2"
+          }
+        ],
+        "hasMore": false
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          },
+          {
+            "id": "m1",
+            "subject": "S1"
+          },
+          {
+            "id": "m2",
+            "subject": "S2"
+          }
+        ],
+        "hasMore": true,
+        "nextSkip": "2true"
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          },
+          {
+            "id": "m1",
+            "subject": "S1"
+          },
+          {
+            "id": "m2",
+            "subject": "S2"
+          }
+        ],
+        "hasMore": false
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          },
+          {
+            "id": "m1",
+            "subject": "S1"
+          },
+          {
+            "id": "m2",
+            "subject": "S2"
+          }
+        ],
+        "hasMore": true,
+        "nextSkip": 3
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [],
+        "hasMore": false
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": "abc",
+        "hasMore": true,
+        "nextSkip": 3
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": {
+          "a": 1
+        },
+        "hasMore": false
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "subject": "S0"
+          }
+        ],
+        "hasMore": true,
+        "nextSkip": 2
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "error": "Missing required parameter: query"
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/messages/AAMk/x%20y?$select=id,subject,from,toRecipients,body,receivedDateTime",
+        "body": null
+      }
+    },
+    {
+      "action": "email_read",
+      "error": "Microsoft Graph error (404): {\"error\":{\"code\":\"ItemNotFound\",\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+    },
+    {
+      "action": "email_read",
+      "error": "Microsoft Graph error (500): {}"
+    },
+    {
+      "action": "email_read",
+      "error": "Microsoft Graph error (401): {}"
+    },
+    {
+      "action": "email_read",
+      "error": "Unexpected end of JSON input"
+    },
+    {
+      "action": "email_read",
+      "result": null
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "bom": 100
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/target",
+        "body": null
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "id": "12",
+        "subject": "S 12",
+        "from": {
+          "emailAddress": {
+            "address": "a@x.de",
+            "name": "Ann"
+          }
+        },
+        "toRecipients": [
+          {
+            "emailAddress": {
+              "address": "b@y.de"
+            }
+          },
+          {
+            "emailAddress": {}
+          }
+        ],
+        "receivedDateTime": "2026-01-01T00:00:00Z",
+        "isRead": false,
+        "bodyPreview": "hi",
+        "categories": [
+          "red"
+        ]
+      }
+    },
+    {
+      "action": "email_send",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/sendMail",
+        "body": {
+          "message": {
+            "subject": "Hi ü 😀",
+            "body": {
+              "contentType": "Text",
+              "content": "line1\nline2 \"q\" </script> "
+            },
+            "toRecipients": [
+              {
+                "emailAddress": {
+                  "address": "a@x.de"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "action": "email_send",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/sendMail",
+        "body": {
+          "message": {
+            "subject": 5,
+            "body": {
+              "contentType": "Text",
+              "content": {
+                "k": [
+                  1,
+                  2
+                ]
+              }
+            },
+            "toRecipients": [
+              {
+                "emailAddress": {
+                  "address": "a@x.de"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "action": "email_send",
+      "result": {
+        "error": "Missing required parameters: subject, content"
+      }
+    },
+    {
+      "action": "email_send",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/messages/m1/reply",
+        "body": {
+          "comment": "Thanks"
+        }
+      }
+    },
+    {
+      "action": "email_send",
+      "result": {
+        "success": true
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/mailFolders?$select=id,displayName,totalItemCount,unreadItemCount",
+        "body": null
+      }
+    },
+    {
+      "action": "delete",
+      "result": {
+        "success": true
+      }
+    },
+    {
+      "action": "delete",
+      "error": "Microsoft Graph error (404): {\"error\":{\"code\":\"ItemNotFound\",\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S m0",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          },
+          {
+            "id": "m1",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S m1",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          },
+          {
+            "id": "m2",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S m2",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          }
+        ],
+        "totalInBatch": 3,
+        "hasMore": false,
+        "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the mail tools directly for actions. Call mail_process_batch again with nextSkip to process the next batch."
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m0",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S m0",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          },
+          {
+            "id": "m1",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S m1",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          },
+          {
+            "id": "m2",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S m2",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          }
+        ],
+        "totalInBatch": 3,
+        "hasMore": true,
+        "nextSkip": 9,
+        "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the mail tools directly for actions. Call mail_process_batch again with nextSkip to process the next batch."
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m-a",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S m-a",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          },
+          {
+            "id": "m-fail",
+            "subject": "F",
+            "error": "Failed to fetch email details"
+          },
+          {
+            "id": "undefined",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S undefined",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          }
+        ],
+        "totalInBatch": 3,
+        "hasMore": true,
+        "nextSkip": 3,
+        "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the mail tools directly for actions. Call mail_process_batch again with nextSkip to process the next batch."
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m-a",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S m-a",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          },
+          {
+            "id": "m-fail",
+            "subject": "F",
+            "error": "Failed to fetch email details"
+          },
+          {
+            "id": "undefined",
+            "from": "a@x.de",
+            "fromName": "Ann",
+            "to": [
+              "b@y.de"
+            ],
+            "subject": "S undefined",
+            "date": "2026-01-01T00:00:00Z",
+            "snippet": "hi",
+            "isRead": false,
+            "categories": [
+              "red"
+            ]
+          }
+        ],
+        "totalInBatch": 3,
+        "hasMore": true,
+        "nextSkip": "03",
+        "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the mail tools directly for actions. Call mail_process_batch again with nextSkip to process the next batch."
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [
+          {
+            "id": "m-null",
+            "error": "Failed to fetch email details"
+          },
+          {
+            "id": 7,
+            "from": "",
+            "fromName": "",
+            "to": [],
+            "subject": "",
+            "date": "",
+            "snippet": "",
+            "isRead": null,
+            "categories": []
+          },
+          {
+            "id": "m-norec",
+            "error": "Failed to fetch email details"
+          }
+        ],
+        "totalInBatch": 3,
+        "hasMore": true,
+        "nextSkip": 3,
+        "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the mail tools directly for actions. Call mail_process_batch again with nextSkip to process the next batch."
+      }
+    },
+    {
+      "action": "email_read",
+      "result": {
+        "emails": [],
+        "totalInBatch": 0,
+        "hasMore": false,
+        "message": "No emails matching the query."
+      }
+    },
+    {
+      "action": "email_read",
+      "error": "messages.map is not a function"
+    },
+    {
+      "action": "email_read",
+      "error": "messages.map is not a function"
+    },
+    {
+      "action": "email_read",
+      "error": "Cannot read properties of null (reading 'id')"
+    },
+    {
+      "action": "email_read",
+      "error": "Microsoft Graph error (404): {\"error\":{\"code\":\"ItemNotFound\",\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+    },
+    {
+      "action": "calendar_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/calendars?$select=id,name,color,isDefaultCalendar",
+        "body": null
+      }
+    },
+    {
+      "action": "calendar_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+        "body": null
+      }
+    },
+    {
+      "action": "calendar_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/calendars/cal%201/events?$top=7&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+        "body": null
+      }
+    },
+    {
+      "action": "calendar_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/events?$top=x&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+        "body": null
+      }
+    },
+    {
+      "action": "calendar_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/events/ev1?$select=id,subject,body,start,end,location,attendees,organizer",
+        "body": null
+      }
+    },
+    {
+      "action": "calendar_write",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/events",
+        "body": {
+          "subject": "Sync",
+          "start": {
+            "dateTime": "2026-01-01T09:00:00",
+            "timeZone": "UTC"
+          },
+          "end": {
+            "dateTime": "2026-01-01T10:00:00",
+            "timeZone": "UTC"
+          }
+        }
+      }
+    },
+    {
+      "action": "calendar_write",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/calendars/c2/events",
+        "body": {
+          "subject": "Sync",
+          "start": {
+            "dateTime": "s",
+            "timeZone": "Europe/Berlin"
+          },
+          "end": {
+            "dateTime": "e",
+            "timeZone": "Europe/Berlin"
+          },
+          "body": {
+            "contentType": "Text",
+            "content": "Agenda"
+          },
+          "attendees": [
+            {
+              "emailAddress": {
+                "address": "a@x.de"
+              },
+              "type": "required"
+            },
+            {
+              "emailAddress": {
+                "address": "b@y.de"
+              },
+              "type": "required"
+            },
+            {
+              "emailAddress": {
+                "address": ""
+              },
+              "type": "required"
+            },
+            {
+              "emailAddress": {
+                "address": ""
+              },
+              "type": "required"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "action": "calendar_write",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/events",
+        "body": {
+          "subject": "S",
+          "start": {
+            "dateTime": "s",
+            "timeZone": "UTC"
+          },
+          "end": {
+            "dateTime": "e",
+            "timeZone": "UTC"
+          }
+        }
+      }
+    },
+    {
+      "action": "calendar_write",
+      "error": "args.attendees.split is not a function"
+    },
+    {
+      "action": "calendar_write",
+      "error": "args.attendees.split is not a function"
+    },
+    {
+      "action": "calendar_write",
+      "result": {
+        "error": "Missing required parameters: startDateTime, endDateTime"
+      }
+    },
+    {
+      "action": "calendar_write",
+      "result": {
+        "ok": true,
+        "method": "PATCH",
+        "path": "/v1.0/me/events/ev1",
+        "body": {}
+      }
+    },
+    {
+      "action": "calendar_write",
+      "result": {
+        "ok": true,
+        "method": "PATCH",
+        "path": "/v1.0/me/events/ev1",
+        "body": {
+          "subject": "New",
+          "body": {
+            "contentType": "Text",
+            "content": "D"
+          },
+          "start": {
+            "dateTime": "s",
+            "timeZone": "Asia/Tokyo"
+          },
+          "end": {
+            "dateTime": "e",
+            "timeZone": "Asia/Tokyo"
+          }
+        }
+      }
+    },
+    {
+      "action": "calendar_write",
+      "result": {
+        "ok": true,
+        "method": "PATCH",
+        "path": "/v1.0/me/events/ev1",
+        "body": {
+          "end": {
+            "dateTime": "e",
+            "timeZone": "UTC"
+          }
+        }
+      }
+    },
+    {
+      "action": "delete",
+      "result": {
+        "success": true
+      }
+    },
+    {
+      "action": "drive_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/drive/root/children?$select=id,name,size,lastModifiedDateTime,webUrl,file,folder&$top=20",
+        "body": null
+      }
+    },
+    {
+      "action": "drive_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/drive/root/children?$select=id,name,size,lastModifiedDateTime,webUrl,file,folder&$top=3",
+        "body": null
+      }
+    },
+    {
+      "action": "drive_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/drive/root/search(q='Q3%20report's%20(draft)')?$select=id,name,size,lastModifiedDateTime,webUrl&$top=20",
+        "body": null
+      }
+    },
+    {
+      "action": "drive_read",
+      "result": {
+        "content": "hello é 😀 doc1",
+        "contentType": "text/plain; charset=utf-8"
+      }
+    },
+    {
+      "action": "drive_read",
+      "result": {
+        "content": "��A�",
+        "contentType": "application/octet-stream"
+      }
+    },
+    {
+      "action": "drive_read",
+      "error": "Microsoft Graph error (404): {\"error\":{\"code\":\"ItemNotFound\",\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+    },
+    {
+      "action": "drive_read",
+      "error": "Microsoft Graph error (500): {}"
+    },
+    {
+      "action": "drive_write",
+      "result": {
+        "ok": true,
+        "method": "PUT",
+        "path": "/v1.0/me/drive/root:/Documents/notes%20%C3%BC.txt:/content",
+        "body": "hello\nworld"
+      }
+    },
+    {
+      "action": "drive_write",
+      "result": {
+        "ok": true,
+        "method": "PUT",
+        "path": "/v1.0/me/drive/root:/a.txt:/content",
+        "body": 42
+      }
+    },
+    {
+      "action": "drive_write",
+      "result": {
+        "ok": true,
+        "method": "PUT",
+        "path": "/v1.0/me/drive/root:/a.txt:/content",
+        "body": "[object Object]"
+      }
+    },
+    {
+      "action": "drive_write",
+      "error": "Microsoft Graph error (404): {\"error\":{\"code\":\"ItemNotFound\",\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+    },
+    {
+      "action": "drive_write",
+      "error": "Unexpected end of JSON input"
+    },
+    {
+      "action": "delete",
+      "result": {
+        "success": true
+      }
+    },
+    {
+      "action": "tasks_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/todo/lists?$select=id,displayName,isOwner",
+        "body": null
+      }
+    },
+    {
+      "action": "tasks_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/todo/lists/L1/tasks?$select=id,title,status,importance,dueDateTime,body&$top=20",
+        "body": null
+      }
+    },
+    {
+      "action": "tasks_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/todo/lists/L1/tasks?$select=id,title,status,importance,dueDateTime,body&$top=50",
+        "body": null
+      }
+    },
+    {
+      "action": "tasks_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/todo/lists/L1/tasks/T1",
+        "body": null
+      }
+    },
+    {
+      "action": "tasks_read",
+      "result": {
+        "error": "Missing required parameter: taskId"
+      }
+    },
+    {
+      "action": "tasks_write",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/todo/lists/L1/tasks",
+        "body": {
+          "title": "Do it"
+        }
+      }
+    },
+    {
+      "action": "tasks_write",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/todo/lists/L1/tasks",
+        "body": {
+          "title": "Do it",
+          "body": {
+            "content": "B",
+            "contentType": "text"
+          },
+          "dueDateTime": {
+            "dateTime": "2026-02-01T00:00:00",
+            "timeZone": "Europe/Berlin"
+          },
+          "importance": "high"
+        }
+      }
+    },
+    {
+      "action": "tasks_write",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/todo/lists/L1/tasks",
+        "body": {
+          "title": "Do it",
+          "dueDateTime": {
+            "dateTime": "d",
+            "timeZone": "UTC"
+          }
+        }
+      }
+    },
+    {
+      "action": "tasks_write",
+      "result": {
+        "ok": true,
+        "method": "PATCH",
+        "path": "/v1.0/me/todo/lists/L1/tasks/T1",
+        "body": {
+          "status": "completed"
+        }
+      }
+    },
+    {
+      "action": "contacts_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/contacts?$select=id,displayName,emailAddresses,businessPhones,companyName,jobTitle&$top=20",
+        "body": null
+      }
+    },
+    {
+      "action": "contacts_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/contacts?$filter=startswith(displayName,%27O%27Brien%20%26%20Co%27)&$select=id,displayName,emailAddresses,businessPhones,companyName,jobTitle&$top=20",
+        "body": null
+      }
+    },
+    {
+      "action": "contacts_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/contacts?$filter=startswith(displayName,%27Ann%27)&$select=id,displayName,emailAddresses,businessPhones,companyName,jobTitle&$top=2",
+        "body": null
+      }
+    },
+    {
+      "action": "contacts_read",
+      "result": {
+        "ok": true,
+        "method": "GET",
+        "path": "/v1.0/me/contacts/c1",
+        "body": null
+      }
+    },
+    {
+      "action": "contacts_write",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/contacts",
+        "body": {
+          "givenName": "Ann"
+        }
+      }
+    },
+    {
+      "action": "contacts_write",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/contacts",
+        "body": {
+          "givenName": "Ann",
+          "surname": "Lee",
+          "emailAddresses": [
+            {
+              "address": "ann@x.de",
+              "name": "ann@x.de"
+            }
+          ],
+          "businessPhones": [
+            "+49 1"
+          ]
+        }
+      }
+    },
+    {
+      "action": "contacts_write",
+      "result": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1.0/me/contacts",
+        "body": {
+          "givenName": "Ann",
+          "emailAddresses": [
+            {
+              "address": "ann@x.de",
+              "name": "Ann L"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "action": "contacts_write",
+      "result": {
+        "ok": true,
+        "method": "PATCH",
+        "path": "/v1.0/me/contacts/c1",
+        "body": {}
+      }
+    },
+    {
+      "action": "contacts_write",
+      "result": {
+        "ok": true,
+        "method": "PATCH",
+        "path": "/v1.0/me/contacts/c1",
+        "body": {
+          "givenName": "A",
+          "surname": "B",
+          "companyName": "Co",
+          "jobTitle": "CTO",
+          "emailAddresses": [
+            {
+              "address": "e@x",
+              "name": "e@x"
+            }
+          ],
+          "businessPhones": [
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "action": "contacts_write",
+      "result": {
+        "ok": true,
+        "method": "PATCH",
+        "path": "/v1.0/me/contacts/c1",
+        "body": {
+          "givenName": "A",
+          "jobTitle": "x"
+        }
+      }
+    },
+    {
+      "action": "email_read",
+      "error": "Microsoft 365 not connected. Connect your Microsoft account in Settings > Integrations."
+    },
+    {
+      "action": "drive_read",
+      "error": "Microsoft 365 not connected. Connect your Microsoft account in Settings > Integrations."
+    },
+    {
+      "action": "drive_write",
+      "error": "Microsoft 365 not connected. Connect your Microsoft account in Settings > Integrations."
+    },
+    {
+      "action": "email_read",
+      "error": "vault locked"
+    },
+    {
+      "action": "drive_read",
+      "error": "vault locked"
+    },
+    {
+      "action": "drive_write",
+      "error": "vault locked"
+    }
+  ],
+  "requests": [
+    {
+      "method": "DELETE",
+      "path": "/v1.0/me/drive/items/e204",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1.0/me/events/e204",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1.0/me/messages/e204",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1.0/me/messages/err404",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/calendars/cal%201/events?$top=7&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/calendars?$select=id,name,color,isDefaultCalendar",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/contacts/c1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/contacts?$filter=startswith(displayName,%27Ann%27)&$select=id,displayName,emailAddresses,businessPhones,companyName,jobTitle&$top=2",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/contacts?$filter=startswith(displayName,%27O%27Brien%20%26%20Co%27)&$select=id,displayName,emailAddresses,businessPhones,companyName,jobTitle&$top=20",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/contacts?$select=id,displayName,emailAddresses,businessPhones,companyName,jobTitle&$top=20",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/drive/items/bin/content",
+      "auth": "Bearer tok-microsoft",
+      "ctype": null,
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/drive/items/doc1/content",
+      "auth": "Bearer tok-microsoft",
+      "ctype": null,
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/drive/items/err404/content",
+      "auth": "Bearer tok-microsoft",
+      "ctype": null,
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/drive/items/errtext/content",
+      "auth": "Bearer tok-microsoft",
+      "ctype": null,
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/drive/root/children?$select=id,name,size,lastModifiedDateTime,webUrl,file,folder&$top=20",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/drive/root/children?$select=id,name,size,lastModifiedDateTime,webUrl,file,folder&$top=3",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/drive/root/search(q='Q3%20report's%20(draft)')?$select=id,name,size,lastModifiedDateTime,webUrl&$top=20",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/events/ev1?$select=id,subject,body,start,end,location,attendees,organizer",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/events?$top=x&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/mailFolders?$select=id,displayName,totalItemCount,unreadItemCount",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/12?$select=id,subject,from,toRecipients,body,receivedDateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/AAMk/x%20y?$select=id,subject,from,toRecipients,body,receivedDateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/e200empty?$select=id,subject,from,toRecipients,body,receivedDateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/ebom?$select=id,subject,from,toRecipients,body,receivedDateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/enull?$select=id,subject,from,toRecipients,body,receivedDateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/err404?$select=id,subject,from,toRecipients,body,receivedDateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/errempty?$select=id,subject,from,toRecipients,body,receivedDateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/errtext?$select=id,subject,from,toRecipients,body,receivedDateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m-a?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m-a?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m-fail?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m-fail?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m-norec?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m-null?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m-weird?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m0?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m0?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m1?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m1?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m2?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/m2?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/redir?$select=id,subject,from,toRecipients,body,receivedDateTime",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/undefined?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages/undefined?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%2242%22&$top=1&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22err404%22&$top=10&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22hello%20w%C3%B6rld%20%26%20%22x%22%20%231%2F%3F%22&$top=3&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22is%3Aunread%22&$top=10&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22mixed%22&$top=3&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22mixed%22&$top=3&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22none%22&$top=10&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22none%22&$top=20&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22nullmsg%22&$top=10&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22objval%22&$top=0&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22objval%22&$top=10&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22special%22&$top=3&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22strval%22&$top=10&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22strval%22&$top=3&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$search=%22x%22&$top=3&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=6",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$top=1e+21&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$orderby=receivedDateTime%20desc",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$top=2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$orderby=receivedDateTime%20desc&$skip=3",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$top=2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$orderby=receivedDateTime%20desc&$skip=4",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$top=2.5&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$orderby=receivedDateTime%20desc",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$top=20&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$orderby=receivedDateTime%20desc",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$top=20&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$orderby=receivedDateTime%20desc",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$top=5&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$orderby=receivedDateTime%20desc",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/messages?$top=true&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$orderby=receivedDateTime%20desc&$skip=2",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/todo/lists/L1/tasks/T1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/todo/lists/L1/tasks?$select=id,title,status,importance,dueDateTime,body&$top=20",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/todo/lists/L1/tasks?$select=id,title,status,importance,dueDateTime,body&$top=50",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/me/todo/lists?$select=id,displayName,isOwner",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/v1.0/target",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": null
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1.0/me/contacts/c1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"givenName\":\"A\",\"jobTitle\":\"x\"}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1.0/me/contacts/c1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"givenName\":\"A\",\"surname\":\"B\",\"companyName\":\"Co\",\"jobTitle\":\"CTO\",\"emailAddresses\":[{\"address\":\"e@x\",\"name\":\"e@x\"}],\"businessPhones\":[\"1\"]}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1.0/me/contacts/c1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1.0/me/events/ev1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"end\":{\"dateTime\":\"e\",\"timeZone\":\"UTC\"}}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1.0/me/events/ev1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"subject\":\"New\",\"body\":{\"contentType\":\"Text\",\"content\":\"D\"},\"start\":{\"dateTime\":\"s\",\"timeZone\":\"Asia/Tokyo\"},\"end\":{\"dateTime\":\"e\",\"timeZone\":\"Asia/Tokyo\"}}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1.0/me/events/ev1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1.0/me/todo/lists/L1/tasks/T1",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"status\":\"completed\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/calendars/c2/events",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"subject\":\"Sync\",\"start\":{\"dateTime\":\"s\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"e\",\"timeZone\":\"Europe/Berlin\"},\"body\":{\"contentType\":\"Text\",\"content\":\"Agenda\"},\"attendees\":[{\"emailAddress\":{\"address\":\"a@x.de\"},\"type\":\"required\"},{\"emailAddress\":{\"address\":\"b@y.de\"},\"type\":\"required\"},{\"emailAddress\":{\"address\":\"\"},\"type\":\"required\"},{\"emailAddress\":{\"address\":\"\"},\"type\":\"required\"}]}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/contacts",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"givenName\":\"Ann\",\"emailAddresses\":[{\"address\":\"ann@x.de\",\"name\":\"Ann L\"}]}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/contacts",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"givenName\":\"Ann\",\"surname\":\"Lee\",\"emailAddresses\":[{\"address\":\"ann@x.de\",\"name\":\"ann@x.de\"}],\"businessPhones\":[\"+49 1\"]}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/contacts",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"givenName\":\"Ann\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/events",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"subject\":\"S\",\"start\":{\"dateTime\":\"s\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"e\",\"timeZone\":\"UTC\"}}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/events",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"subject\":\"Sync\",\"start\":{\"dateTime\":\"2026-01-01T09:00:00\",\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2026-01-01T10:00:00\",\"timeZone\":\"UTC\"}}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/messages/e204/reply",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"comment\":\"\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/messages/m1/reply",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"comment\":\"Thanks\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/sendMail",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"message\":{\"subject\":5,\"body\":{\"contentType\":\"Text\",\"content\":{\"k\":[1,2]}},\"toRecipients\":[{\"emailAddress\":{\"address\":\"a@x.de\"}}]}}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/sendMail",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"message\":{\"subject\":\"Hi ü 😀\",\"body\":{\"contentType\":\"Text\",\"content\":\"line1\\nline2 \\\"q\\\" </script> \"},\"toRecipients\":[{\"emailAddress\":{\"address\":\"a@x.de\"}}]}}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/todo/lists/L1/tasks",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"title\":\"Do it\",\"body\":{\"content\":\"B\",\"contentType\":\"text\"},\"dueDateTime\":{\"dateTime\":\"2026-02-01T00:00:00\",\"timeZone\":\"Europe/Berlin\"},\"importance\":\"high\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/todo/lists/L1/tasks",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"title\":\"Do it\",\"dueDateTime\":{\"dateTime\":\"d\",\"timeZone\":\"UTC\"}}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1.0/me/todo/lists/L1/tasks",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "application/json",
+      "body": "{\"title\":\"Do it\"}"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1.0/me/drive/root:/Documents/notes%20%C3%BC.txt:/content",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "text/plain",
+      "body": "hello\nworld"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1.0/me/drive/root:/a.txt:/content",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "text/plain",
+      "body": "42"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1.0/me/drive/root:/a.txt:/content",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "text/plain",
+      "body": "[object Object]"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1.0/me/drive/root:/e200empty/a.txt:/content",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "text/plain",
+      "body": "x"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1.0/me/drive/root:/err404/a.txt:/content",
+      "auth": "Bearer tok-microsoft",
+      "ctype": "text/plain",
+      "body": "x"
+    }
+  ]
+}
