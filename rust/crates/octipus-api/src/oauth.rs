@@ -601,4 +601,68 @@ mod tests {
         assert!(iso_after(Some(&json!(1e300))).is_err());
         assert!(iso_after(Some(&json!("3600"))).is_ok_and(|s| s.ends_with('Z') && s.len() == 24));
     }
+
+    #[test]
+    fn account_length_uses_utf16_and_rejects_invalid_names() {
+        for (local, accepted) in [
+            ("a".repeat(318), true),
+            ("a".repeat(319), false),
+            ("😀".repeat(159), true),
+            (format!("{}a", "😀".repeat(159)), false),
+        ] {
+            assert_eq!(
+                normalize_account(Some(&json!(format!("{local}@b")))).is_some(),
+                accepted
+            );
+        }
+        for invalid in [
+            json!(null),
+            json!(42),
+            json!([]),
+            json!("@b"),
+            json!("a@"),
+            json!("a@b@c"),
+            json!("a\nb@c"),
+            json!("a@b c"),
+        ] {
+            assert!(normalize_account(Some(&invalid)).is_none(), "{invalid}");
+        }
+        assert!(pick_account(&[], Some("")).is_none());
+        assert!(pick_account(&[], Some(" ")).is_none());
+    }
+
+    #[test]
+    fn account_order_is_stable_and_benchmarked_without_time_thresholds() {
+        let entries = vec![
+            entry(
+                "first",
+                10,
+                &json!({"provider": "google", "isDefault": true}),
+            ),
+            entry(
+                "second",
+                10,
+                &json!({"provider": "google", "isDefault": true}),
+            ),
+            entry("legacy", 0, &json!({"provider": "google"})),
+            entry("other", 0, &json!({"provider": "microsoft"})),
+            entry("invalid", 0, &json!(null)),
+        ];
+        let ordered = order_accounts(entries, "google");
+        assert_eq!(
+            ordered.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["first", "second", "legacy"]
+        );
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            assert_eq!(
+                pick_account(std::hint::black_box(&ordered), None).map(|e| e.id.as_str()),
+                Some("first")
+            );
+        }
+        eprintln!(
+            "1000 default-account selections: {:?} (observational)",
+            start.elapsed()
+        );
+    }
 }

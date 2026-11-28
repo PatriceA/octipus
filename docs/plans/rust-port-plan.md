@@ -9157,3 +9157,98 @@ Rust commands were run from `rust/`, npm commands from `conformance/`.
 
 The parity tests' Postgres containers are removed by their fixtures. No arena
 container touched; no push or GitHub action; D1–D5 unchanged.
+
+## Item #64 (3g-2c) QA: OAuth grant and account edge cases — 2026-11-28
+
+QA started from `27be446a` on `rust-port`, with a clean working tree. Existing
+`cargo test -p octipus-api --test oauth_parity` and
+`cargo test -p octipus-api --lib oauth` each exited 0 (2 passed each).
+
+Added two unit tests in `rust/crates/octipus-api/src/oauth.rs` for the
+320/321 UTF-16-unit account boundary (ASCII and astral characters), invalid
+names/types, empty selection, stable ordering of equally dated defaults,
+and provider filtering. An observational benchmark makes 1,000 default-account
+selections with no timing assertion (41.867 µs in the focused run).
+
+Added two integration tests in `rust/crates/octipus-api/tests/oauth_parity.rs`:
+
+- `refresh_edge_cases_match_node`: 13 lookups / 9 token requests, covering
+  invalid `expires_in`, zero and negative lifetimes, empty rotated token and
+  scope fallback, false and array access tokens, BOM-prefixed JSON, repeat
+  lookups and cross-user account isolation.
+- `missing_provider_credentials_and_tenant_match_node`: 4 lookups / 1 request,
+  covering a missing system client secret, an identically named user secret
+  that must not substitute for it, valid-token reads without provider config,
+  and Microsoft's `common` tenant fallback.
+
+Each integration test uses its own disposable Postgres, copied databases per
+backend and a loopback fake provider. Token requests, decrypted vault values,
+metadata, access counts and audit rows are compared. The original 36-call
+Node fixture remains unchanged. No live account is used.
+
+### Finding: malformed boolean access token (low severity, open)
+
+A provider returning `{"access_token":false}` makes Node's declared string
+return value contain literal `false` on the refresh call; Rust returns `None`
+because `OAuthTokens` returns `Option<String>`. Both leave the previous sealed
+token in place, remove the expiry and return the previous string on the next
+lookup. First new-test run exited 101 (3 passed, 1 failed), exposing this
+response mismatch before Rust comparison. The test now asserts Node's exact
+`false` before normalising only that answer to null; all requests and rows
+still compare without adjustment. This is an additional **unaccepted**
+malformed-provider deviation, not evidence of unconditional zero diff.
+Disposition is tracked by pipeline item `2727575d-6a9b-4cf7-8256-6de31c7302be`.
+No production behaviour changed to hide it.
+
+The accepted refused-refresh deviation and consistency audit §2.2 are unchanged:
+Rust must keep the account and return no token until 4f-2. The original parity
+test still checks Node's actual delete and exactly removes that difference.
+The existing timeout/date/whitespace deviations remain. Proxy table and native
+route registry unchanged; this manager is not wired into the agent runtime yet.
+
+### Focused verification
+
+Rust commands ran from `rust/`, npm commands from `conformance/`.
+
+| Command | Exit | Result |
+|---|---:|---|
+| `cargo test -p octipus-api --test oauth_parity` (final focused run) | 0 | 4 passed, 0 failed |
+| `cargo test -p octipus-api --lib oauth -- --nocapture` | 0 | 4 passed, 0 failed; observational benchmark above |
+| `cargo fmt --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `npm test` | 0 | 205 passed, 0 failed |
+| `npm run lint` | 0 | 53 files checked |
+| `npm run typecheck` | 0 | |
+| `npm run coverage` | 0 | HTTP 212/796 (26.6%), WS 4/26 (15.4%) + 6/24 (25.0%), MCP 88/88 (100%); native-group ratchet passes |
+
+Coverage numbers are contract-operation coverage; no instrumented line/branch
+coverage was collected. npm emitted its existing `Unknown env config
+"store-dir"` warning. Full-stack web E2E and general backend comparison are
+outside this library QA item; live OAuth parity is exercised above.
+
+### Final workspace gate and acceptance
+
+`cargo test --workspace --no-fail-fast` exited **0** on the final test tree:
+**825 passed, 0 failed, 20 ignored**, including doc tests. The workspace-unified
+OAuth integration binary ran all 4 tests successfully. `git_parity` passed
+4 tests (2 ignored); the implementation-stage normaliser flake did not recur
+in this captured run. Raw log and exit code are ignored artifacts under
+`rust/target/oauth-qa-workspace.{log,exit}`. An earlier background invocation
+sent output to `/dev/null` and did not expose its exit code; no verdict is
+claimed for it. The captured run above is the gate evidence.
+
+- Planned 36-call lookup/refresh parity: met after the original, narrowly
+  asserted refused-refresh deviation; the baseline fixture is unchanged.
+- Audit constraint: met; kept row and absence of a delete audit are checked,
+  and the Auth row of consistency audit §2.2 still names the 4f-2 constraint.
+- Four Rust gates: met, all exit 0.
+- Unconditional parity for newly probed malformed grants: **not met** for
+  literal boolean false. Do not classify that new exception as accepted until
+  item `2727575d-6a9b-4cf7-8256-6de31c7302be` has a disposition.
+
+Container inventory after both workspace runs contains only the inherited
+`octipus-rust-db-test-2403948-*` and
+`octipus-rust-db-test-cron-3843810-*` containers; all stage-created containers
+were removed by their fixtures. No arena container touched. No push or
+GitHub action; `src/`, `mcp-server/`, `web/` and native-route registry unchanged.

@@ -82,6 +82,16 @@ async fn token(
         "rt-numtoken" => ok(json!({ "access_token": 42, "expires_in": 3600 })),
         "rt-noaccess" => ok(json!({ "expires_in": 3600, "token_type": "Bearer" })),
         "rt-empty" => ok(json!({ "access_token": "", "expires_in": 60 })),
+        "qa-invalid-expiry" => ok(json!({ "access_token": "unused", "expires_in": "invalid" })),
+        "qa-zero" => ok(json!({ "access_token": "zero-new", "expires_in": 0,
+            "refresh_token": "", "scope": "  " })),
+        "qa-negative" => ok(json!({ "access_token": "negative-new", "expires_in": -60 })),
+        "qa-false" => ok(json!({ "access_token": false })),
+        "qa-array" => ok(json!({ "access_token": [] })),
+        "qa-bom" => (
+            StatusCode::OK,
+            "\u{feff}{\"access_token\":\"bom-new\"}".into(),
+        ),
         _ => ok(
             json!({ "access_token": format!("{rt}-new"), "expires_in": 3600, "token_type": "Bearer" }),
         ),
@@ -706,5 +716,148 @@ async fn rust_matches_the_recorded_fixture() {
         &deviation(recorded),
         &rust_side(&rust_url, &keys, &near, &cases).await,
         "the fixture",
+    );
+}
+
+/// Malformed grants must not overwrite tokens; zero expiry removes the expiry,
+/// negative expiry refreshes again, and provider credentials remain system-only.
+/// These extra vectors do not rewrite the existing recorded Node baseline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_edge_cases_match_node() {
+    let keys = Arc::new(VaultKeys::new(MASTER).unwrap());
+    let (_pg, url, pool) = common::start_pg().await;
+    let (near, node_url, rust_url) = databases(&url, pool, &keys).await;
+    let grants = [
+        "qa-invalid-expiry",
+        "qa-zero",
+        "qa-negative",
+        "qa-false",
+        "qa-array",
+        "qa-bom",
+    ];
+    let mut cases = Vec::new();
+    for (i, grant) in grants.iter().enumerate() {
+        let n = 30 + u8::try_from(i).unwrap();
+        for db_url in [&node_url, &rust_url] {
+            let db = PgPool::connect(db_url).await.unwrap();
+            oauth(
+                &db,
+                &keys,
+                n,
+                0,
+                "original",
+                json!({ "provider": "google",
+                "expiresAt": PAST, "refreshToken": grant, "scopes": ["keep.scope"] }),
+            )
+            .await;
+            db.close().await;
+        }
+        let c = json!({ "user": user(n), "provider": "google" });
+        cases.extend([c.clone(), c]);
+    }
+    // Same account belongs to user 8, never to this user.
+    cases.push(json!({ "user": user(99), "provider": "google", "account": "B@x.org" }));
+    let (root, seen) = fake().await;
+    let t0 = Utc::now();
+    let answers = node(&node_url, &root, &cases).await;
+    assert_eq!(
+        answers,
+        vec![
+            json!({"token": null}),
+            json!({"token": null}),
+            json!({"token": "zero-new"}),
+            json!({"token": "zero-new"}),
+            json!({"token": "negative-new"}),
+            json!({"token": "negative-new"}),
+            json!({"token": false}),
+            json!({"token": "original"}),
+            json!({"token": null}),
+            json!({"token": null}),
+            json!({"token": "bom-new"}),
+            json!({"token": "bom-new"}),
+            json!({"token": null}),
+        ]
+    );
+    let db = PgPool::connect(&node_url).await.unwrap();
+    let mut expected = json!({ "answers": answers, "requests": seen.lock().unwrap().clone(),
+        "rows": rows(&db, &keys, &near, t0).await });
+    assert_eq!(expected["requests"].as_array().unwrap().len(), 9);
+    // Malformed grant deviation: Node leaks boolean false through its declared
+    // string return type; OAuthTokens can only return a string or no token.
+    // Assert this exact mismatch, without relaxing any row or request comparison.
+    assert_eq!(expected["answers"][6], json!({"token": false}));
+    expected["answers"][6] = json!({"token": null});
+    assert_side(
+        &cases,
+        &expected,
+        &rust_side(&rust_url, &keys, &near, &cases).await,
+        "Node edge cases",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_provider_credentials_and_tenant_match_node() {
+    let keys = Arc::new(VaultKeys::new(MASTER).unwrap());
+    let (_pg, url, pool) = common::start_pg().await;
+    let (near, node_url, rust_url) = databases(&url, pool, &keys).await;
+    for db_url in [&node_url, &rust_url] {
+        let db = PgPool::connect(db_url).await.unwrap();
+        sqlx::query(
+            "UPDATE vault SET is_active = false WHERE user_id = 'system'
+            AND name IN ('google_oauth_client_secret', 'microsoft_oauth_tenant_id')",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        // A user's identically named credential cannot replace the system secret.
+        put(
+            &db,
+            &keys,
+            "00000000-0000-4000-a000-000000006499",
+            Row {
+                user: &user(3),
+                name: "google_oauth_client_secret",
+                kind: "api_key",
+                value: "user-only",
+                metadata: json!({}),
+                active: true,
+                expires_at: None,
+                created: PAST,
+            },
+        )
+        .await;
+        db.close().await;
+    }
+    let cases = vec![
+        json!({ "user": user(1), "provider": "google" }),
+        json!({ "user": user(3), "provider": "google" }),
+        json!({ "user": user(3), "provider": "google" }),
+        json!({ "user": user(7), "provider": "microsoft" }),
+    ];
+    let (root, seen) = fake().await;
+    let t0 = Utc::now();
+    let answers = node(&node_url, &root, &cases).await;
+    assert_eq!(
+        answers,
+        vec![
+            json!({"token": "tok-01"}),
+            json!({"token": null}),
+            json!({"token": null}),
+            json!({"token": "rt-ms-new"})
+        ]
+    );
+    let db = PgPool::connect(&node_url).await.unwrap();
+    let expected = json!({ "answers": answers, "requests": seen.lock().unwrap().clone(),
+        "rows": rows(&db, &keys, &near, t0).await });
+    assert_eq!(expected["requests"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        expected["requests"][0]["path"],
+        "/microsoft/common/oauth2/v2.0/token"
+    );
+    assert_side(
+        &cases,
+        &expected,
+        &rust_side(&rust_url, &keys, &near, &cases).await,
+        "Node missing credentials",
     );
 }
