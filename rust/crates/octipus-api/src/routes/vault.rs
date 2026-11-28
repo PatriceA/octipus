@@ -74,7 +74,7 @@ const ROW_JSON: &str = r#"json_build_object('id', v.id, 'userId', v.user_id, 'sc
     'updatedAt', to_char(v.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text"#;
 
 /// `new Date()` as Node writes it: millisecond precision.
-const NOW_MS: &str = "date_trunc('milliseconds', clock_timestamp())";
+pub(crate) const NOW_MS: &str = "date_trunc('milliseconds', clock_timestamp())";
 
 // ── hand-over ────────────────────────────────────────────────────────────
 
@@ -232,7 +232,7 @@ fn native(state: &AppState) -> Result<&Native, Failure> {
 }
 
 /// `inferScope(userId)`.
-fn infer_scope(user: &str) -> &'static str {
+pub(crate) fn infer_scope(user: &str) -> &'static str {
     if user == "system" { "system" } else { "user" }
 }
 
@@ -291,7 +291,7 @@ fn one_row(text: String) -> Result<Value, Failure> {
     Ok(rows(&[text])?.pop().unwrap_or(Value::Null))
 }
 
-fn sealed(
+pub(crate) fn sealed(
     keys: &VaultKeys,
     row: VaultKeyRow<'_>,
     plain: &str,
@@ -306,7 +306,7 @@ fn sealed(
 }
 
 /// `auditRepository.log` of a credential event (`details` defaults to `{}`).
-async fn audit(
+pub(crate) async fn audit(
     db: &PgPool,
     user: &str,
     action: &str,
@@ -362,6 +362,42 @@ pub(crate) async fn get_by_name(
     owner: &str,
     name: &str,
 ) -> Result<Option<String>, Failure> {
+    let row = stored(
+        db,
+        "name = $1 AND user_id = $2 AND scope = $3::vault_scope AND is_active
+         ORDER BY scope DESC",
+        name,
+        owner,
+    )
+    .await?;
+    read_entry(db, keys, owner, row).await
+}
+
+/// `vault.get(owner, id)`: the owner's active row of its inferred scope, read
+/// as [`get_by_name`] reads it. `id` must be a uuid (Node's 500 otherwise).
+pub(crate) async fn get_by_id(
+    db: &PgPool,
+    keys: &VaultKeys,
+    owner: &str,
+    id: &str,
+) -> Result<Option<String>, Failure> {
+    let row = stored(
+        db,
+        "id = $1::uuid AND user_id = $2 AND scope = $3::vault_scope AND is_active",
+        id,
+        owner,
+    )
+    .await?;
+    read_entry(db, keys, owner, row).await
+}
+
+/// The first row matching `filter` (`$1` the key, `$2` the owner, `$3` its scope).
+async fn stored(
+    db: &PgPool,
+    filter: &str,
+    key: &str,
+    owner: &str,
+) -> Result<Option<Stored>, Failure> {
     type Cols = (
         String,
         String,
@@ -375,19 +411,18 @@ pub(crate) async fn get_by_name(
         bool,
         Option<String>,
     );
-    let row: Option<Cols> = sqlx::query_as(
+    let row: Option<Cols> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT id::text, scope::text, user_id, workspace_id::text, credential_type::text,
                 encrypted_value, encryption_iv, encryption_auth_tag, key_version,
                 coalesce(expires_at < clock_timestamp(), false) AS expired, access_count
-         FROM vault WHERE name = $1 AND user_id = $2 AND scope = $3::vault_scope AND is_active
-         ORDER BY scope DESC LIMIT 1",
-    )
-    .bind(name)
+         FROM vault WHERE {filter} LIMIT 1"
+    )))
+    .bind(key)
     .bind(owner)
     .bind(infer_scope(owner))
     .fetch_optional(db)
     .await?;
-    let row = row.map(|c| Stored {
+    Ok(row.map(|c| Stored {
         id: c.0,
         scope: c.1,
         user_id: c.2,
@@ -399,7 +434,17 @@ pub(crate) async fn get_by_name(
         key_version: c.8,
         expired: c.9,
         access_count: c.10,
-    });
+    }))
+}
+
+/// `readEntry`: decrypt (re-encrypting a legacy row), count and audit the
+/// access. `None` for no row, a Login or an expired row.
+async fn read_entry(
+    db: &PgPool,
+    keys: &VaultKeys,
+    owner: &str,
+    row: Option<Stored>,
+) -> Result<Option<String>, Failure> {
     let Some(row) = row.filter(|r| r.credential_type != "login") else {
         return Ok(None);
     };

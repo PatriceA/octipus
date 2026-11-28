@@ -9087,3 +9087,73 @@ only the inherited `octipus-rust-db-test-2403948-*` and
 `octipus-rust-db-test-cron-3843810-*` test containers remain; stage-created
 containers were removed by their fixtures. No arena container touched. No
 push or GitHub action; D1–D5 unchanged.
+
+## Item #64 (3g-2c) handoff: native OAuth token lookup and refresh
+
+### Completed scope
+
+`rust/crates/octipus-api/src/oauth.rs` ports `getValidToken`, `tokenOf`,
+`refreshToken` (with `updateOAuthConfig`), `getProviderConfig`,
+`orderAccounts`, `pickAccount` and `normalizeAccount` from
+`src/security/oauth.ts` as `OAuthManager`, which implements the
+`OAuthTokens` trait the `microsoft365` and `google-workspace` tool groups
+take. It reads and writes the same vault rows as Node: the user's active
+`oauth_token` entries, the system client credentials (read through the
+ported `vault.getByName`, so each read is counted and audited like Node's),
+and the refreshed access token sealed with the byte-compatible
+`VaultKeys`. `routes/vault.rs` now shares `readEntry` between
+`get_by_name` and a new `get_by_id` (Node's `vault.get`). The token
+endpoints default to Google's and Microsoft's; `with_endpoints` points them
+at a fake. Nothing calls the manager in the running server yet: the tool
+groups are not wired into a native agent loop before Phase 3.
+
+### Deviations
+
+- Refused refresh (consistency audit §2.2): Node deactivates the entry,
+  audits `credential_deleted` and publishes `accountsChanged`; Rust keeps the
+  entry and answers no token. The answer to the caller is the same. The
+  deviation ends with 4f-2. Recorded in `docs/plans/rust-port-consistency.md`.
+- Rust gives the refresh request a 30 s deadline; Node's fetch has none.
+- `expiresAt` strings parse as RFC 3339 only (Node writes `toISOString()`);
+  `\s` in scopes and addresses is `char::is_whitespace` (differs on U+FEFF);
+  expiries past year 9999 are refused like an invalid date. Each is marked
+  `ponytail:` in the source.
+
+### Parity
+
+`rust/crates/octipus-api/tests/oauth_parity.rs` runs 36 `getValidToken`
+calls through Node (`tests/oauth-peer.ts`, fetch rewritten to the fake) and
+Rust on two copies of one seeded database. The cases are: valid, missing and
+unparseable expiry; expired and near-expiry tokens refreshed (Google and the
+Microsoft tenant path); rotated refresh tokens and granted scopes; refused
+refreshes; no refresh token; unconfigured provider; non-JSON, `null`,
+numeric, missing and empty access tokens; untrimmed tokens; numeric
+`expires_in`/`expiresAt`; default scopes; default, named, unknown,
+non-address and empty accounts; legacy unmarked defaults; and inactive,
+vault-expired and non-OAuth rows. The test compares the answers, the 13
+token requests (path, Content-Type and form body, including an encoded
+client secret), and the vault rows (decrypted values, metadata with
+run-relative expiries, access counts) plus the audit rows. After
+`deviation()` there is zero diff. `fixtures/oauth.json` records Node's side
+for the Node-free replay test.
+
+Proxy table and native-route registry unchanged.
+
+### Verification
+
+Rust commands were run from `rust/`, npm commands from `conformance/`.
+
+| Command | Exit | Result |
+|---|---:|---|
+| `RECORD_OAUTH_FIXTURE=1 cargo test -p octipus-api --test oauth_parity rust_matches_node` | 0 | 1 passed (recorded `fixtures/oauth.json`) |
+| `cargo test -p octipus-api --test oauth_parity` | 0 | 2 passed (live Node and recorded fixture) |
+| `cargo test -p octipus-api --lib oauth` | 0 | 2 passed (Node's pure selection vectors, coercions) |
+| `cargo fmt --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace --no-fail-fast` | 101 | 820 passed, 1 failed, 20 ignored. The failure is `git_parity::rust_matches_node` op 85: a letters-only short hash (`ebebfcc`) after `WIP on main: ` is outside the normaliser's hash positions. Not touched by this item; plan item "Fix git_parity hash-normaliser flake" added |
+| `cargo test -p octipus-tools --test git_parity` (3 reruns) | 0 | 4 passed each |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | consistency-audit test reads the amended audit; coverage unchanged |
+
+The parity tests' Postgres containers are removed by their fixtures. No arena
+container touched; no push or GitHub action; D1–D5 unchanged.

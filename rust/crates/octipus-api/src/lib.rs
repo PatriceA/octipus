@@ -17,6 +17,7 @@
 
 pub mod cron;
 mod native;
+pub mod oauth;
 pub mod pipeline;
 mod proxy;
 mod routes;

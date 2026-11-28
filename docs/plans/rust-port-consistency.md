@@ -184,6 +184,8 @@ Evidence is `file:line`. Paths are relative to `src/`, and route files are in `a
 
 Auth (2a, not a §4 CRUD group): OAuth callback, accounts read, set-default and disconnect stay proxied until 4f-2 (§2.2 OAuth account-change listeners); the regression guard is `conformance/test/consistency-audit.test.ts`.
 
+OAuth token refresh (3g-2c, `rust/crates/octipus-api/src/oauth.rs`): the Rust `OAuthManager` behind the `microsoft365` and `google-workspace` tool groups keeps an entry whose refresh the provider refuses and answers no token, where Node deactivates the entry and publishes `accountsChanged`. The calendar list cache therefore never sees a Rust-side removal. The deviation is applied explicitly, and checked to still hold in Node, by `deviation()` in `rust/crates/octipus-api/tests/oauth_parity.rs`; it ends when 4f-2 moves the calendar and the four OAuth operations native.
+
 Cross-cutting, before any native write group: audit-shadow rows, the `kv_store` session, rate-limit and model-cache key compatibility (2a/2b), and the `channelIdentifier` port (2b).
 
 ## 5. Method and limits

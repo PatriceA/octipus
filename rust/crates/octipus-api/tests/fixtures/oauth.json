@@ -1,0 +1,822 @@
+{
+  "answers": [
+    {
+      "token": "tok-01"
+    },
+    {
+      "token": "tok-02"
+    },
+    {
+      "token": "rt-ok-new"
+    },
+    {
+      "token": "rt-ok-new"
+    },
+    {
+      "token": "rotated-new"
+    },
+    {
+      "token": "rotated-new"
+    },
+    {
+      "token": null
+    },
+    {
+      "token": null
+    },
+    {
+      "token": "rt-ms-new"
+    },
+    {
+      "token": "tok-b"
+    },
+    {
+      "token": "tok-a"
+    },
+    {
+      "token": "tok-b"
+    },
+    {
+      "token": null
+    },
+    {
+      "token": null
+    },
+    {
+      "token": "tok-b"
+    },
+    {
+      "token": "tok-legacy"
+    },
+    {
+      "token": "noexp-new"
+    },
+    {
+      "token": "noexp-new"
+    },
+    {
+      "token": null
+    },
+    {
+      "token": null
+    },
+    {
+      "token": "tok-12"
+    },
+    {
+      "token": null
+    },
+    {
+      "token": null
+    },
+    {
+      "token": "tok-15"
+    },
+    {
+      "token": null
+    },
+    {
+      "token": "  spaced  "
+    },
+    {
+      "token": "spaced"
+    },
+    {
+      "token": null
+    },
+    {
+      "token": null
+    },
+    {
+      "token": "tok-19"
+    },
+    {
+      "token": null
+    },
+    {
+      "token": ""
+    },
+    {
+      "token": null
+    },
+    {
+      "token": "rt-num-new"
+    },
+    {
+      "token": "rt-defaults-new"
+    },
+    {
+      "token": null
+    }
+  ],
+  "requests": [
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-ok&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-rotate&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-refused&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/microsoft/contoso/oauth2/v2.0/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-ms&client_id=mid&client_secret=msecret"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-noexp&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-badjson&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-spaces&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-numtoken&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-noaccess&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-null&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-empty&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-num&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    },
+    {
+      "path": "/google/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "grant_type=refresh_token&refresh_token=rt-defaults&client_id=gid&client_secret=g+s%26cret%2B%2F%3D%C3%A9"
+    }
+  ],
+  "rows": {
+    "vault": [
+      {
+        "id": "00000000-0000-4000-9000-000000640100",
+        "userId": "00000000-0000-4000-8000-000000006401",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "2999-01-01T00:00:00.000Z",
+            "refreshToken": "rt-unused"
+          }
+        },
+        "value": "tok-01"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640200",
+        "userId": "00000000-0000-4000-8000-000000006402",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google"
+          }
+        },
+        "value": "tok-02"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640300",
+        "userId": "00000000-0000-4000-8000-000000006403",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "<now+60min>",
+            "refreshToken": "rt-ok"
+          }
+        },
+        "value": "rt-ok-new"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640400",
+        "userId": "00000000-0000-4000-8000-000000006404",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "a",
+              "b"
+            ],
+            "account": "me@x.org",
+            "provider": "google",
+            "expiresAt": "<now+60min>",
+            "isDefault": true,
+            "refreshToken": "rt-rotate-2"
+          }
+        },
+        "value": "rotated-new"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640500",
+        "userId": "00000000-0000-4000-8000-000000006405",
+        "name": "oauth_e0",
+        "isActive": false,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "2000-01-01T00:00:00.000Z",
+            "refreshToken": "rt-refused"
+          }
+        },
+        "value": "tok-05"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640600",
+        "userId": "00000000-0000-4000-8000-000000006406",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "2000-01-01T00:00:00.000Z"
+          }
+        },
+        "value": "tok-06"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640700",
+        "userId": "00000000-0000-4000-8000-000000006407",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "Mail.Send"
+            ],
+            "provider": "microsoft",
+            "expiresAt": "<now+60min>",
+            "refreshToken": "rt-ms"
+          }
+        },
+        "value": "rt-ms-new"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640800",
+        "userId": "00000000-0000-4000-8000-000000006408",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "account": "a@x.org",
+            "provider": "google",
+            "expiresAt": "2999-01-01T00:00:00.000Z",
+            "isDefault": false
+          }
+        },
+        "value": "tok-a"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640801",
+        "userId": "00000000-0000-4000-8000-000000006408",
+        "name": "oauth_e1",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "3",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "account": "B@x.org",
+            "provider": "google",
+            "expiresAt": "2999-01-01T00:00:00.000Z",
+            "isDefault": true
+          }
+        },
+        "value": "tok-b"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640900",
+        "userId": "00000000-0000-4000-8000-000000006409",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "isDefault": false
+          }
+        },
+        "value": "tok-unchosen"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000640901",
+        "userId": "00000000-0000-4000-8000-000000006409",
+        "name": "oauth_e1",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google"
+          }
+        },
+        "value": "tok-legacy"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000641000",
+        "userId": "00000000-0000-4000-8000-000000006410",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "refreshToken": "rt-noexp"
+          }
+        },
+        "value": "noexp-new"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000641100",
+        "userId": "00000000-0000-4000-8000-000000006411",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "provider": "github",
+            "expiresAt": "2000-01-01T00:00:00.000Z",
+            "refreshToken": "rt-gh"
+          }
+        },
+        "value": "tok-11"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000641200",
+        "userId": "00000000-0000-4000-8000-000000006412",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [],
+            "provider": "microsoft"
+          }
+        },
+        "value": "tok-12"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000641400",
+        "userId": "00000000-0000-4000-8000-000000006414",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "2000-01-01T00:00:00.000Z",
+            "refreshToken": "rt-badjson"
+          }
+        },
+        "value": "tok-14"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000641500",
+        "userId": "00000000-0000-4000-8000-000000006415",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "soon",
+            "refreshToken": "rt-unused"
+          }
+        },
+        "value": "tok-15"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000641700",
+        "userId": "00000000-0000-4000-8000-000000006417",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "<now+60min>",
+            "refreshToken": "rt-spaces"
+          }
+        },
+        "value": "spaced"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000641800",
+        "userId": "00000000-0000-4000-8000-000000006418",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "2000-01-01T00:00:00.000Z",
+            "refreshToken": "rt-numtoken"
+          }
+        },
+        "value": "tok-18"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000641900",
+        "userId": "00000000-0000-4000-8000-000000006419",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "<now+60min>",
+            "refreshToken": "rt-noaccess"
+          }
+        },
+        "value": "tok-19"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000642000",
+        "userId": "00000000-0000-4000-8000-000000006420",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "2000-01-01T00:00:00.000Z",
+            "refreshToken": "rt-null"
+          }
+        },
+        "value": "tok-20"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000642100",
+        "userId": "00000000-0000-4000-8000-000000006421",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "<now+1min>",
+            "refreshToken": "rt-empty"
+          }
+        },
+        "value": "tok-21"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000642300",
+        "userId": "00000000-0000-4000-8000-000000006423",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "s1"
+            ],
+            "provider": "google",
+            "expiresAt": "<now+60min>",
+            "refreshToken": "rt-num"
+          }
+        },
+        "value": "rt-num-new"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000642400",
+        "userId": "00000000-0000-4000-8000-000000006424",
+        "name": "oauth_e0",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "keep": "me",
+          "oauthConfig": {
+            "scopes": [
+              "https://www.googleapis.com/auth/gmail.modify",
+              "https://www.googleapis.com/auth/calendar",
+              "https://www.googleapis.com/auth/spreadsheets",
+              "https://www.googleapis.com/auth/documents",
+              "https://www.googleapis.com/auth/drive",
+              "https://www.googleapis.com/auth/contacts",
+              "https://www.googleapis.com/auth/tasks",
+              "openid",
+              "email",
+              "profile"
+            ],
+            "provider": "google",
+            "expiresAt": "<now+60min>",
+            "refreshToken": "rt-defaults"
+          }
+        },
+        "value": "rt-defaults-new"
+      },
+      {
+        "id": "00000000-0000-4000-a000-000000006400",
+        "userId": "system",
+        "name": "google_oauth_client_id",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "12",
+        "accessed": true,
+        "metadata": {},
+        "value": "gid"
+      },
+      {
+        "id": "00000000-0000-4000-a000-000000006401",
+        "userId": "system",
+        "name": "google_oauth_client_secret",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "12",
+        "accessed": true,
+        "metadata": {},
+        "value": "g s&cret+/=é"
+      },
+      {
+        "id": "00000000-0000-4000-a000-000000006402",
+        "userId": "system",
+        "name": "microsoft_oauth_client_id",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {},
+        "value": "mid"
+      },
+      {
+        "id": "00000000-0000-4000-a000-000000006403",
+        "userId": "system",
+        "name": "microsoft_oauth_client_secret",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {},
+        "value": "msecret"
+      },
+      {
+        "id": "00000000-0000-4000-a000-000000006404",
+        "userId": "system",
+        "name": "microsoft_oauth_tenant_id",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "1",
+        "accessed": true,
+        "metadata": {},
+        "value": "contoso"
+      },
+      {
+        "id": "00000000-0000-4000-b000-000000006400",
+        "userId": "00000000-0000-4000-8000-000000006413",
+        "name": "oauth_google",
+        "isActive": false,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "oauthConfig": {
+            "provider": "google",
+            "expiresAt": "2999-01-01T00:00:00.000Z"
+          }
+        },
+        "value": "tok-hidden"
+      },
+      {
+        "id": "00000000-0000-4000-b000-000000006401",
+        "userId": "00000000-0000-4000-8000-000000006416",
+        "name": "oauth_google",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "oauthConfig": {
+            "provider": "google",
+            "expiresAt": "2999-01-01T00:00:00.000Z"
+          }
+        },
+        "value": "tok-hidden"
+      },
+      {
+        "id": "00000000-0000-4000-b000-000000006402",
+        "userId": "00000000-0000-4000-8000-000000006422",
+        "name": "oauth_google",
+        "isActive": true,
+        "keyVersion": 2,
+        "accessCount": "0",
+        "accessed": false,
+        "metadata": {
+          "oauthConfig": {
+            "provider": "google",
+            "expiresAt": "2999-01-01T00:00:00.000Z"
+          }
+        },
+        "value": "tok-hidden"
+      }
+    ],
+    "audit": [
+      "00000000-0000-4000-8000-000000006401 | credential_accessed | credential | 00000000-0000-4000-9000-000000640100 | {}",
+      "00000000-0000-4000-8000-000000006402 | credential_accessed | credential | 00000000-0000-4000-9000-000000640200 | {}",
+      "00000000-0000-4000-8000-000000006403 | credential_accessed | credential | 00000000-0000-4000-9000-000000640300 | {}",
+      "00000000-0000-4000-8000-000000006403 | credential_updated | credential | 00000000-0000-4000-9000-000000640300 | {}",
+      "00000000-0000-4000-8000-000000006404 | credential_accessed | credential | 00000000-0000-4000-9000-000000640400 | {}",
+      "00000000-0000-4000-8000-000000006404 | credential_updated | credential | 00000000-0000-4000-9000-000000640400 | {}",
+      "00000000-0000-4000-8000-000000006405 | credential_deleted | credential | 00000000-0000-4000-9000-000000640500 | {}",
+      "00000000-0000-4000-8000-000000006407 | credential_updated | credential | 00000000-0000-4000-9000-000000640700 | {}",
+      "00000000-0000-4000-8000-000000006408 | credential_accessed | credential | 00000000-0000-4000-9000-000000640800 | {}",
+      "00000000-0000-4000-8000-000000006408 | credential_accessed | credential | 00000000-0000-4000-9000-000000640801 | {}",
+      "00000000-0000-4000-8000-000000006408 | credential_accessed | credential | 00000000-0000-4000-9000-000000640801 | {}",
+      "00000000-0000-4000-8000-000000006408 | credential_accessed | credential | 00000000-0000-4000-9000-000000640801 | {}",
+      "00000000-0000-4000-8000-000000006409 | credential_accessed | credential | 00000000-0000-4000-9000-000000640901 | {}",
+      "00000000-0000-4000-8000-000000006410 | credential_accessed | credential | 00000000-0000-4000-9000-000000641000 | {}",
+      "00000000-0000-4000-8000-000000006410 | credential_updated | credential | 00000000-0000-4000-9000-000000641000 | {}",
+      "00000000-0000-4000-8000-000000006412 | credential_accessed | credential | 00000000-0000-4000-9000-000000641200 | {}",
+      "00000000-0000-4000-8000-000000006415 | credential_accessed | credential | 00000000-0000-4000-9000-000000641500 | {}",
+      "00000000-0000-4000-8000-000000006417 | credential_accessed | credential | 00000000-0000-4000-9000-000000641700 | {}",
+      "00000000-0000-4000-8000-000000006417 | credential_updated | credential | 00000000-0000-4000-9000-000000641700 | {}",
+      "00000000-0000-4000-8000-000000006419 | credential_accessed | credential | 00000000-0000-4000-9000-000000641900 | {}",
+      "00000000-0000-4000-8000-000000006419 | credential_updated | credential | 00000000-0000-4000-9000-000000641900 | {}",
+      "00000000-0000-4000-8000-000000006421 | credential_updated | credential | 00000000-0000-4000-9000-000000642100 | {}",
+      "00000000-0000-4000-8000-000000006423 | credential_updated | credential | 00000000-0000-4000-9000-000000642300 | {}",
+      "00000000-0000-4000-8000-000000006424 | credential_updated | credential | 00000000-0000-4000-9000-000000642400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006400 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006401 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006402 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006403 | {}",
+      "system | credential_accessed | credential | 00000000-0000-4000-a000-000000006404 | {}"
+    ]
+  }
+}
