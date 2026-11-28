@@ -7,6 +7,9 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+- **Rust GitHub tools:** Create each space's temporary tool home with private
+  `0700` permissions instead of default directory permissions. Credential files remain
+  private and the home is removed after the command finishes.
 - **Rust front configuration (Phase 1a):** Preserve literal dollar expressions
   and Node-style quoted values in env files, resolve relative `ENV_FILE` paths
   against the working directory, and redact malformed file contents from errors.

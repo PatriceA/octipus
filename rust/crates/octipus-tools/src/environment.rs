@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{Read, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -192,6 +192,7 @@ pub fn create_space_tool_home(
     }
     let temp = tempfile::Builder::new()
         .prefix("octipus-space-home-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir()
         .map_err(|e| io_failed(&e))?;
     let dir = temp.path().to_path_buf();
@@ -745,6 +746,41 @@ mod tests {
         assert_eq!(get(&out, "GIT_CONFIG_KEY_3"), None);
         assert_eq!(get(&out, "KEEP"), Some("1"));
         assert_eq!(get(&out, "HOME"), Some(path_str(&home.dir).as_str()));
+    }
+
+    #[test]
+    fn space_homes_keep_credentials_private_and_separate() {
+        let first = create_space_tool_home(SPACE, Some("first-test-token"), None).unwrap();
+        let second = create_space_tool_home(SPACE, Some("second-test-token"), None).unwrap();
+        assert_ne!(first.dir, second.dir);
+        for (home, token) in [(&first, "first-test-token"), (&second, "second-test-token")] {
+            assert_eq!(
+                std::fs::metadata(&home.dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            for path in [".github-token", ".config/gh/hosts.yml", ".gitconfig"] {
+                assert_eq!(
+                    std::fs::metadata(home.dir.join(path))
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o600,
+                    "private file permissions: {path}"
+                );
+            }
+            assert_eq!(
+                std::fs::read_to_string(home.dir.join(".github-token")).unwrap(),
+                token
+            );
+        }
+        let first_path = first.dir.clone();
+        let second_path = second.dir.clone();
+        drop(first);
+        assert!(!first_path.exists());
+        assert!(second_path.exists());
+        drop(second);
+        assert!(!second_path.exists());
     }
 
     #[test]
