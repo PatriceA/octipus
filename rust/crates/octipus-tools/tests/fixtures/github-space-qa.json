@@ -1,0 +1,1297 @@
+{
+  "alternating_credentials": {
+    "ops": [
+      {
+        "tool": "repo_view",
+        "args": {
+          "repo": "o/r"
+        },
+        "space": {
+          "workspaceId": "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+          "role": "owner",
+          "token": "first-space-token"
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/r",
+          "number": 5,
+          "body": "'quotes' \\ and unicode 🦀"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "first-space-token"
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/fail",
+          "number": 5,
+          "body": "'quotes' \\ and unicode 🦀"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "first-space-token"
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/r",
+          "number": 5,
+          "body": "'quotes' \\ and unicode 🦀"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": false,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "first-space-token"
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/fail",
+          "number": 5,
+          "body": "'quotes' \\ and unicode 🦀"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": false,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "first-space-token"
+        }
+      },
+      {
+        "tool": "repo_view",
+        "args": {
+          "repo": "o/r"
+        },
+        "space": {
+          "workspaceId": "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+          "role": "owner",
+          "token": "second-space-token"
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/r",
+          "number": 5,
+          "body": "'quotes' \\ and unicode 🦀"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "second-space-token"
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/fail",
+          "number": 5,
+          "body": "'quotes' \\ and unicode 🦀"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "second-space-token"
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/r",
+          "number": 5,
+          "body": "'quotes' \\ and unicode 🦀"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": false,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "second-space-token"
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/fail",
+          "number": 5,
+          "body": "'quotes' \\ and unicode 🦀"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": false,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "second-space-token"
+        }
+      }
+    ],
+    "answers": [
+      {
+        "result": {
+          "argv": [
+            "repo",
+            "view",
+            "o/r",
+            "--json",
+            "name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests"
+          ]
+        }
+      },
+      {
+        "result": {
+          "output": "posted [REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL] abc [REDACTED_CREDENTIAL]"
+        }
+      },
+      {
+        "error": "denied [REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL] abc [REDACTED_CREDENTIAL]\n"
+      },
+      {
+        "result": {
+          "output": "posted [REDACTED_CREDENTIAL] - - -"
+        }
+      },
+      {
+        "error": "denied [REDACTED_CREDENTIAL] - - -\n"
+      },
+      {
+        "result": {
+          "argv": [
+            "repo",
+            "view",
+            "o/r",
+            "--json",
+            "name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests"
+          ]
+        }
+      },
+      {
+        "result": {
+          "output": "posted [REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL] abc [REDACTED_CREDENTIAL]"
+        }
+      },
+      {
+        "error": "denied [REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL] abc [REDACTED_CREDENTIAL]\n"
+      },
+      {
+        "result": {
+          "output": "posted [REDACTED_CREDENTIAL] - - -"
+        }
+      },
+      {
+        "error": "denied [REDACTED_CREDENTIAL] - - -\n"
+      }
+    ],
+    "gh": [
+      {
+        "argv": [
+          "repo",
+          "view",
+          "o/r",
+          "--json",
+          "name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests"
+        ],
+        "cwd": "<R>",
+        "env": {
+          "GH_TOKEN": "first-space-token",
+          "HOME": "<HOME>",
+          "USERPROFILE": "<HOME>",
+          "XDG_CONFIG_HOME": "<HOME>/.config",
+          "GH_CONFIG_DIR": "<HOME>/.config/gh",
+          "GIT_CONFIG_GLOBAL": "<HOME>/.gitconfig",
+          "GIT_CONFIG_NOSYSTEM": "1",
+          "GIT_TERMINAL_PROMPT": "0",
+          "GIT_SSH_COMMAND": "ssh -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o BatchMode=yes",
+          "GIT_PAGER": "cat",
+          "PATH": "<W>/bin",
+          "GIT_CONFIG_COUNT": "8",
+          "GIT_CONFIG_KEY_0": "credential.helper",
+          "GIT_CONFIG_VALUE_0": "",
+          "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
+          "GIT_CONFIG_VALUE_1": "!f() { test \"$1\" = get || exit 0; echo username=x-access-token; printf 'password=%s\\n' \"$(cat '<HOME>/.github-token')\"; }; f",
+          "GIT_CONFIG_KEY_2": "core.hooksPath",
+          "GIT_CONFIG_VALUE_2": "/dev/null",
+          "GIT_CONFIG_KEY_3": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_3": "false",
+          "GIT_CONFIG_KEY_4": "core.pager",
+          "GIT_CONFIG_VALUE_4": "cat",
+          "GIT_CONFIG_KEY_5": "core.editor",
+          "GIT_CONFIG_VALUE_5": "true",
+          "GIT_CONFIG_KEY_6": "sequence.editor",
+          "GIT_CONFIG_VALUE_6": "true",
+          "GIT_CONFIG_KEY_7": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_7": "never"
+        },
+        "files": {
+          "hosts": "github.com:\n    oauth_token: \"first-space-token\"\n    git_protocol: https\n",
+          "gitconfig": ""
+        }
+      },
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/r",
+          "--body",
+          "'quotes' \\ and unicode 🦀"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "GH_TOKEN": "gho_host_login",
+          "GH_HOST": "ghe.example",
+          "HOME": "<W>/home",
+          "GIT_PAGER": "cat",
+          "SSH_AUTH_SOCK": "<W>/agent.sock",
+          "OCTI_HOST_SECRET": "host-secret-value-1",
+          "SHORT_KEY": "abc",
+          "DEPLOY_TOKEN": "first-space-token",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never",
+          "GIT_CONFIG_KEY_7": "core.editor",
+          "GIT_CONFIG_VALUE_7": "host-editor"
+        },
+        "files": null
+      },
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/fail",
+          "--body",
+          "'quotes' \\ and unicode 🦀"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "GH_TOKEN": "gho_host_login",
+          "GH_HOST": "ghe.example",
+          "HOME": "<W>/home",
+          "GIT_PAGER": "cat",
+          "SSH_AUTH_SOCK": "<W>/agent.sock",
+          "OCTI_HOST_SECRET": "host-secret-value-1",
+          "SHORT_KEY": "abc",
+          "DEPLOY_TOKEN": "first-space-token",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never",
+          "GIT_CONFIG_KEY_7": "core.editor",
+          "GIT_CONFIG_VALUE_7": "host-editor"
+        },
+        "files": null
+      },
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/r",
+          "--body",
+          "'quotes' \\ and unicode 🦀"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "HOME": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "USERPROFILE": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "XDG_CONFIG_HOME": "<W>/home/.octipus/runtime-homes/u1/env-1/.config",
+          "GH_CONFIG_DIR": "<W>/home/.octipus/runtime-homes/u1/env-1/.config/gh",
+          "GIT_CONFIG_GLOBAL": "<W>/home/.octipus/runtime-homes/u1/env-1/.gitconfig",
+          "GIT_CONFIG_NOSYSTEM": "1",
+          "GIT_TERMINAL_PROMPT": "0",
+          "GIT_PAGER": "cat",
+          "DEPLOY_TOKEN": "first-space-token",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never"
+        },
+        "files": null
+      },
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/fail",
+          "--body",
+          "'quotes' \\ and unicode 🦀"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "HOME": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "USERPROFILE": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "XDG_CONFIG_HOME": "<W>/home/.octipus/runtime-homes/u1/env-1/.config",
+          "GH_CONFIG_DIR": "<W>/home/.octipus/runtime-homes/u1/env-1/.config/gh",
+          "GIT_CONFIG_GLOBAL": "<W>/home/.octipus/runtime-homes/u1/env-1/.gitconfig",
+          "GIT_CONFIG_NOSYSTEM": "1",
+          "GIT_TERMINAL_PROMPT": "0",
+          "GIT_PAGER": "cat",
+          "DEPLOY_TOKEN": "first-space-token",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never"
+        },
+        "files": null
+      },
+      {
+        "argv": [
+          "repo",
+          "view",
+          "o/r",
+          "--json",
+          "name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests"
+        ],
+        "cwd": "<R>",
+        "env": {
+          "GH_TOKEN": "second-space-token",
+          "HOME": "<HOME>",
+          "USERPROFILE": "<HOME>",
+          "XDG_CONFIG_HOME": "<HOME>/.config",
+          "GH_CONFIG_DIR": "<HOME>/.config/gh",
+          "GIT_CONFIG_GLOBAL": "<HOME>/.gitconfig",
+          "GIT_CONFIG_NOSYSTEM": "1",
+          "GIT_TERMINAL_PROMPT": "0",
+          "GIT_SSH_COMMAND": "ssh -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o BatchMode=yes",
+          "GIT_PAGER": "cat",
+          "PATH": "<W>/bin",
+          "GIT_CONFIG_COUNT": "8",
+          "GIT_CONFIG_KEY_0": "credential.helper",
+          "GIT_CONFIG_VALUE_0": "",
+          "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
+          "GIT_CONFIG_VALUE_1": "!f() { test \"$1\" = get || exit 0; echo username=x-access-token; printf 'password=%s\\n' \"$(cat '<HOME>/.github-token')\"; }; f",
+          "GIT_CONFIG_KEY_2": "core.hooksPath",
+          "GIT_CONFIG_VALUE_2": "/dev/null",
+          "GIT_CONFIG_KEY_3": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_3": "false",
+          "GIT_CONFIG_KEY_4": "core.pager",
+          "GIT_CONFIG_VALUE_4": "cat",
+          "GIT_CONFIG_KEY_5": "core.editor",
+          "GIT_CONFIG_VALUE_5": "true",
+          "GIT_CONFIG_KEY_6": "sequence.editor",
+          "GIT_CONFIG_VALUE_6": "true",
+          "GIT_CONFIG_KEY_7": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_7": "never"
+        },
+        "files": {
+          "hosts": "github.com:\n    oauth_token: \"second-space-token\"\n    git_protocol: https\n",
+          "gitconfig": ""
+        }
+      },
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/r",
+          "--body",
+          "'quotes' \\ and unicode 🦀"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "GH_TOKEN": "gho_host_login",
+          "GH_HOST": "ghe.example",
+          "HOME": "<W>/home",
+          "GIT_PAGER": "cat",
+          "SSH_AUTH_SOCK": "<W>/agent.sock",
+          "OCTI_HOST_SECRET": "host-secret-value-1",
+          "SHORT_KEY": "abc",
+          "DEPLOY_TOKEN": "second-space-token",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never",
+          "GIT_CONFIG_KEY_7": "core.editor",
+          "GIT_CONFIG_VALUE_7": "host-editor"
+        },
+        "files": null
+      },
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/fail",
+          "--body",
+          "'quotes' \\ and unicode 🦀"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "GH_TOKEN": "gho_host_login",
+          "GH_HOST": "ghe.example",
+          "HOME": "<W>/home",
+          "GIT_PAGER": "cat",
+          "SSH_AUTH_SOCK": "<W>/agent.sock",
+          "OCTI_HOST_SECRET": "host-secret-value-1",
+          "SHORT_KEY": "abc",
+          "DEPLOY_TOKEN": "second-space-token",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never",
+          "GIT_CONFIG_KEY_7": "core.editor",
+          "GIT_CONFIG_VALUE_7": "host-editor"
+        },
+        "files": null
+      },
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/r",
+          "--body",
+          "'quotes' \\ and unicode 🦀"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "HOME": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "USERPROFILE": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "XDG_CONFIG_HOME": "<W>/home/.octipus/runtime-homes/u1/env-1/.config",
+          "GH_CONFIG_DIR": "<W>/home/.octipus/runtime-homes/u1/env-1/.config/gh",
+          "GIT_CONFIG_GLOBAL": "<W>/home/.octipus/runtime-homes/u1/env-1/.gitconfig",
+          "GIT_CONFIG_NOSYSTEM": "1",
+          "GIT_TERMINAL_PROMPT": "0",
+          "GIT_PAGER": "cat",
+          "DEPLOY_TOKEN": "second-space-token",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never"
+        },
+        "files": null
+      },
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/fail",
+          "--body",
+          "'quotes' \\ and unicode 🦀"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "HOME": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "USERPROFILE": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "XDG_CONFIG_HOME": "<W>/home/.octipus/runtime-homes/u1/env-1/.config",
+          "GH_CONFIG_DIR": "<W>/home/.octipus/runtime-homes/u1/env-1/.config/gh",
+          "GIT_CONFIG_GLOBAL": "<W>/home/.octipus/runtime-homes/u1/env-1/.gitconfig",
+          "GIT_CONFIG_NOSYSTEM": "1",
+          "GIT_TERMINAL_PROMPT": "0",
+          "GIT_PAGER": "cat",
+          "DEPLOY_TOKEN": "second-space-token",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never"
+        },
+        "files": null
+      }
+    ]
+  },
+  "masking_boundary": {
+    "ops": [
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/masking-boundary",
+          "number": 5,
+          "body": "hi"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "test-binding"
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/masking-boundary",
+          "number": 5,
+          "body": "hi"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": false,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": "test-binding"
+        }
+      }
+    ],
+    "answers": [
+      {
+        "result": {
+          "output": "short77 [REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL]"
+        }
+      },
+      {
+        "result": {
+          "output": "- - -"
+        }
+      }
+    ],
+    "gh": [
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/masking-boundary",
+          "--body",
+          "hi"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "GH_TOKEN": "gho_host_login",
+          "GH_HOST": "ghe.example",
+          "HOME": "<W>/home",
+          "GIT_PAGER": "cat",
+          "SSH_AUTH_SOCK": "<W>/agent.sock",
+          "OCTI_HOST_SECRET": "host-secret-value-1",
+          "SHORT_KEY": "abc",
+          "DEPLOY_TOKEN": "test-binding",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never",
+          "GIT_CONFIG_KEY_7": "core.editor",
+          "GIT_CONFIG_VALUE_7": "host-editor"
+        },
+        "files": null
+      },
+      {
+        "argv": [
+          "pr",
+          "comment",
+          "5",
+          "-R",
+          "o/masking-boundary",
+          "--body",
+          "hi"
+        ],
+        "cwd": "<W>/root",
+        "env": {
+          "HOME": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "USERPROFILE": "<W>/home/.octipus/runtime-homes/u1/env-1",
+          "XDG_CONFIG_HOME": "<W>/home/.octipus/runtime-homes/u1/env-1/.config",
+          "GH_CONFIG_DIR": "<W>/home/.octipus/runtime-homes/u1/env-1/.config/gh",
+          "GIT_CONFIG_GLOBAL": "<W>/home/.octipus/runtime-homes/u1/env-1/.gitconfig",
+          "GIT_CONFIG_NOSYSTEM": "1",
+          "GIT_TERMINAL_PROMPT": "0",
+          "GIT_PAGER": "cat",
+          "DEPLOY_TOKEN": "test-binding",
+          "PATH": "<W>/extra-bin:<W>/bin:<W>/home/.local/bin:<W>/home/.npm-global/bin:<W>/home/.local/go/bin:<W>/home/go/bin",
+          "GIT_CONFIG_COUNT": "6",
+          "GIT_CONFIG_KEY_0": "core.hooksPath",
+          "GIT_CONFIG_VALUE_0": "/dev/null",
+          "GIT_CONFIG_KEY_1": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_1": "false",
+          "GIT_CONFIG_KEY_2": "core.pager",
+          "GIT_CONFIG_VALUE_2": "cat",
+          "GIT_CONFIG_KEY_3": "core.editor",
+          "GIT_CONFIG_VALUE_3": "true",
+          "GIT_CONFIG_KEY_4": "sequence.editor",
+          "GIT_CONFIG_VALUE_4": "true",
+          "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_5": "never"
+        },
+        "files": null
+      }
+    ]
+  },
+  "space_identity": {
+    "ops": [
+      {
+        "tool": "repo_view",
+        "args": {
+          "repo": "o/r"
+        },
+        "space": {
+          "workspaceId": "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+          "role": "owner",
+          "token": null
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {}
+      },
+      {
+        "tool": "repo_view",
+        "args": {
+          "repo": "o/r"
+        },
+        "space": {
+          "workspaceId": "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+          "role": "owner",
+          "token": ""
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {}
+      },
+      {
+        "tool": "repo_view",
+        "args": {
+          "repo": "o/r"
+        },
+        "space": {
+          "workspaceId": "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+          "role": "owner",
+          "token": " \t\n"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {}
+      },
+      {
+        "tool": "repo_view",
+        "args": {
+          "repo": "o/r"
+        },
+        "space": {
+          "workspaceId": "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+          "role": "owner",
+          "token": "token inside"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {}
+      },
+      {
+        "tool": "repo_view",
+        "args": {
+          "repo": "o/r"
+        },
+        "space": {
+          "workspaceId": "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+          "role": "owner",
+          "token": "ghs_space"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {}
+      },
+      {
+        "tool": "repo_view",
+        "args": {
+          "repo": "o/fail"
+        },
+        "space": {
+          "workspaceId": "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+          "role": "owner",
+          "token": "ghs_space"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {}
+      }
+    ],
+    "answers": [
+      {
+        "error": "This space has no GitHub connection. A space owner can add one under the space's settings → GitHub; the host's GitHub login is never used in a space."
+      },
+      {
+        "error": "This space has no GitHub connection. A space owner can add one under the space's settings → GitHub; the host's GitHub login is never used in a space."
+      },
+      {
+        "error": "space tool home: the space's GitHub token is malformed"
+      },
+      {
+        "error": "space tool home: the space's GitHub token is malformed"
+      },
+      {
+        "result": {
+          "argv": [
+            "repo",
+            "view",
+            "o/r",
+            "--json",
+            "name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests"
+          ]
+        }
+      },
+      {
+        "error": "denied - - - ghs_space"
+      }
+    ],
+    "gh": [
+      {
+        "argv": [
+          "repo",
+          "view",
+          "o/r",
+          "--json",
+          "name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests"
+        ],
+        "cwd": "<R>",
+        "env": {
+          "GH_TOKEN": "ghs_space",
+          "HOME": "<HOME>",
+          "USERPROFILE": "<HOME>",
+          "XDG_CONFIG_HOME": "<HOME>/.config",
+          "GH_CONFIG_DIR": "<HOME>/.config/gh",
+          "GIT_CONFIG_GLOBAL": "<HOME>/.gitconfig",
+          "GIT_CONFIG_NOSYSTEM": "1",
+          "GIT_TERMINAL_PROMPT": "0",
+          "GIT_SSH_COMMAND": "ssh -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o BatchMode=yes",
+          "GIT_PAGER": "cat",
+          "PATH": "<W>/bin",
+          "GIT_CONFIG_COUNT": "8",
+          "GIT_CONFIG_KEY_0": "credential.helper",
+          "GIT_CONFIG_VALUE_0": "",
+          "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
+          "GIT_CONFIG_VALUE_1": "!f() { test \"$1\" = get || exit 0; echo username=x-access-token; printf 'password=%s\\n' \"$(cat '<HOME>/.github-token')\"; }; f",
+          "GIT_CONFIG_KEY_2": "core.hooksPath",
+          "GIT_CONFIG_VALUE_2": "/dev/null",
+          "GIT_CONFIG_KEY_3": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_3": "false",
+          "GIT_CONFIG_KEY_4": "core.pager",
+          "GIT_CONFIG_VALUE_4": "cat",
+          "GIT_CONFIG_KEY_5": "core.editor",
+          "GIT_CONFIG_VALUE_5": "true",
+          "GIT_CONFIG_KEY_6": "sequence.editor",
+          "GIT_CONFIG_VALUE_6": "true",
+          "GIT_CONFIG_KEY_7": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_7": "never"
+        },
+        "files": {
+          "hosts": "github.com:\n    oauth_token: \"ghs_space\"\n    git_protocol: https\n",
+          "gitconfig": ""
+        }
+      },
+      {
+        "argv": [
+          "repo",
+          "view",
+          "o/fail",
+          "--json",
+          "name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests"
+        ],
+        "cwd": "<R>",
+        "env": {
+          "GH_TOKEN": "ghs_space",
+          "HOME": "<HOME>",
+          "USERPROFILE": "<HOME>",
+          "XDG_CONFIG_HOME": "<HOME>/.config",
+          "GH_CONFIG_DIR": "<HOME>/.config/gh",
+          "GIT_CONFIG_GLOBAL": "<HOME>/.gitconfig",
+          "GIT_CONFIG_NOSYSTEM": "1",
+          "GIT_TERMINAL_PROMPT": "0",
+          "GIT_SSH_COMMAND": "ssh -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o BatchMode=yes",
+          "GIT_PAGER": "cat",
+          "PATH": "<W>/bin",
+          "GIT_CONFIG_COUNT": "8",
+          "GIT_CONFIG_KEY_0": "credential.helper",
+          "GIT_CONFIG_VALUE_0": "",
+          "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
+          "GIT_CONFIG_VALUE_1": "!f() { test \"$1\" = get || exit 0; echo username=x-access-token; printf 'password=%s\\n' \"$(cat '<HOME>/.github-token')\"; }; f",
+          "GIT_CONFIG_KEY_2": "core.hooksPath",
+          "GIT_CONFIG_VALUE_2": "/dev/null",
+          "GIT_CONFIG_KEY_3": "core.fsmonitor",
+          "GIT_CONFIG_VALUE_3": "false",
+          "GIT_CONFIG_KEY_4": "core.pager",
+          "GIT_CONFIG_VALUE_4": "cat",
+          "GIT_CONFIG_KEY_5": "core.editor",
+          "GIT_CONFIG_VALUE_5": "true",
+          "GIT_CONFIG_KEY_6": "sequence.editor",
+          "GIT_CONFIG_VALUE_6": "true",
+          "GIT_CONFIG_KEY_7": "protocol.ext.allow",
+          "GIT_CONFIG_VALUE_7": "never"
+        },
+        "files": {
+          "hosts": "github.com:\n    oauth_token: \"ghs_space\"\n    git_protocol: https\n",
+          "gitconfig": ""
+        }
+      }
+    ]
+  }
+}

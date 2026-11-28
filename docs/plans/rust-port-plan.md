@@ -8184,3 +8184,108 @@ as shown above.
 No containers were created; the six pre-existing
 `octipus-rust-db-test-2403948-*` containers were left untouched. Nothing was
 pushed and no GitHub action was taken.
+
+## Item 61 independent QA — 2026-11-28
+
+Scope: test implementation `f93c9bee` on `rust-port`, restricted to GitHub
+space identity and host execution-environment credential masking. Decisions
+D1–D5 and production registration are unchanged.
+
+### Finding and fix
+
+**Low severity: the temporary space tool home was created with mode 0755.**
+The contract in `environment.rs` requires 0700. The new
+`space_homes_keep_credentials_private_and_separate` unit test failed before
+the fix: `left: 493`, `right: 448` (0755 versus 0700). Credential files were
+already 0600; this finding concerns directory traversal/listing by other
+local users, not demonstrated disclosure of token contents. Fix commit
+`b00eed6e` requests 0700 from `tempfile::Builder` at creation. The regression
+also checks all three private file modes, two simultaneously live homes with
+different tokens, and independent cleanup. The same command now passes.
+
+### Tests and retained evidence
+
+- `rust/crates/octipus-tools/src/environment.rs`: the permissions and
+  concurrent-home regression above.
+- `rust/crates/octipus-tools/tests/github_space_parity.rs`: 18 added live
+  Node-peer operations. Six cover a selected host environment combined with
+  missing, empty, whitespace-only, NBSP-containing or valid space tokens,
+  including a failed gh call. Ten alternate space tokens and host/isolated
+  environment bindings across success and stderr failures, with quoted and
+  Unicode arguments. Two check the inherited-secret masking boundary: seven
+  ASCII characters remain visible; eight ASCII characters and four astral
+  characters (eight UTF-16 units) redact. Answers and gh logs match Node.
+- Two additional Rust-only refusal cases cover unresolved `in_space` and
+  `own_turns_only` contexts even with a usable host environment. All probes
+  now use the isolated fake gh; no refusal probe can reach the owner's gh.
+- `tests/fixtures/github-space-qa.json` beside the test records those 18
+  added operations from Node. The existing Rust-only fixture test replays
+  them too, retaining the checks after Phase 6 removes Node. Original
+  `github-space.json` is unchanged; no normalization rules were changed.
+- An explicit, ignored-by-default benchmark runs 30 fake-gh space calls and
+  checks successful answers and home cleanup, without timing assertions.
+  After the fix: 645.799496 ms total, 21.526649 ms/run. An earlier run measured
+  951.133392 ms total. These include child startup and fake gh; they are not
+  a production latency or Node/Rust performance comparison.
+
+### Verification
+
+Cargo commands used cwd `/home/patrice/Github Rep/octipus-rust/rust`;
+conformance commands used its sibling `conformance/` directory.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --check` | 0 | Final check; first development check exited 1 for new-test formatting, corrected with `cargo fmt` |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | All three invocations passed, including final fixture code |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo test --workspace --exclude octipus-tools --no-fail-fast` | 0 | 602 passed, 0 failed, 9 ignored; `conformance/runs/i61-qa/workspace.log` |
+| `cargo test -p octipus-tools --no-fail-fast -- --test-threads=1` | 0 | 177 passed, 0 failed, 10 ignored; `conformance/runs/i61-qa/tools.log` |
+| `cargo test -p octipus-tools --test github_space_parity -- --test-threads=1` | 0 | Final fixture-persistence rerun: 6 passed, 0 failed, 2 ignored |
+| `RECORD_GITHUB_SPACE_QA_FIXTURE=1 cargo test -p octipus-tools --test github_space_parity -- --test-threads=1` | 0 | Records the new Node evidence; 6 passed, 0 failed, 2 ignored |
+| `cargo test -p octipus-tools --lib environment::tests -- --test-threads=1` | 0 | Final focused run: 5 passed, 0 failed |
+| `cargo test -p octipus-tools --test github_space_parity benchmark_space_github_runs -- --ignored --exact --nocapture` | 0 | Both explicit runs: 1 passed, 0 failed; times above |
+| `npm test` | 0 | `tests 205`, `pass 205`, `fail 0` |
+| `npm run lint` | 0 | `Checked 53 files`; no fixes |
+| `npm run typecheck` | 0 | No diagnostics |
+| `npm run coverage` | 0 | HTTP 212/796 (26.6%), WS 4/26 (15.4%) and 6/24 (25%), MCP 88/88 (100%); native-group ratchet passed |
+
+The two disjoint Cargo package runs cover the complete workspace: 779
+passed, 0 failed, 19 ignored. Tools were serial to avoid the known Chromium
+isolation issue; their browser parity tests passed (3/3). The final changed
+GitHub test file was rerun after recording the extra fixture. Coverage above
+is contract coverage; Rust line/branch coverage was not collected.
+
+Earlier attempts are not hidden: focused GitHub runs before fixture work
+exited 0 with 3, then 5, then 6 passing tests. The environment unit run
+initially exited 101 (4 passed, 1 failed, exposing 0755), followed by a
+repair compile failure, exit 101: `error[E0599]: no associated function or
+constant named from_mode found for struct Permissions in the current scope`.
+Importing `PermissionsExt` fixed it. The first extra-fixture recording probe
+missed its environment flag and exited 101 (2 passed, 4 failed), with
+`No such file or directory` for the not-yet-generated fixture. The explicit
+shell-prefix recording command and subsequent ordinary run both passed.
+Each conformance npm command emitted `npm warn Unknown env config "store-dir"`.
+
+The initial broad serial Cargo attempt through Octipus codemode returned
+`Error: Execution timed out after 300000 ms`; it supplied no process exit
+code. Its driver was stopped and the active test child finished cleanup.
+That attempt is not a passing baseline. The final disjoint runs above used
+the native terminal and returned actual process exit codes. Octipus dispatch
+then recovered. Full-stack Playwright and backend `compare` were not rerun;
+this item adds library-level fake-service parity, not native route ownership.
+
+### Proxy state, deviations and cleanup
+
+Proxy/native-route registry unchanged. `Github` still has no registration in
+the native executor, and callers must resolve `ToolContext::space`. Existing
+SSH/sandbox refusals (`33c6d282`), managed-agent/tempdir/store-dir/egress-proxy
+gaps, output-cap deviation, caller-resolved vault bindings and personal
+`pr_checks` divergence (`9d035ffe`) remain as recorded above. No new user
+decision or upstream change is required by this QA fix.
+
+After both full test runs, `docker ps -a --filter label=octipus-rust-test=1`
+returned only the six pre-existing `octipus-rust-db-test-2403948-*` containers.
+All containers created by this stage's tests were removed by their helpers;
+the pre-existing containers and every `octipus-arena-*` container were left
+untouched. No push, remote GitHub action, main-checkout change or store-repo
+change was made.

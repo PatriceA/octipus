@@ -68,6 +68,9 @@ if space_home:
 with open(os.path.join(world, "gh-log.jsonl"), "a") as f:
     f.write(json.dumps({"argv": argv, "cwd": norm(os.getcwd()), "env": env, "files": files}) + "\n")
 secrets = " ".join(os.environ.get(k, "-") for k in ("DEPLOY_TOKEN", "OCTI_HOST_SECRET", "SHORT_KEY", "GH_TOKEN"))
+if "o/masking-boundary" in argv:
+    sys.stdout.write(" ".join(os.environ.get(k, "-") for k in ("SEVEN_TOKEN", "EIGHT_TOKEN", "UNICODE_TOKEN")))
+    sys.exit(0)
 if "o/fail" in argv:
     sys.stderr.write("denied " + secrets + "\n")
     sys.exit(1)
@@ -86,6 +89,39 @@ fn repo_root() -> PathBuf {
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github-space.json")
+}
+
+/// Preserve the added Node-peer cases for the Rust-only check after cutover.
+fn check_extra_node_fixture(
+    world: &World,
+    name: &str,
+    ops: &[Value],
+    answers: &[Value],
+    log: &[Value],
+) {
+    let path = fixture().with_file_name("github-space-qa.json");
+    let observed = portable(
+        &json!({ "ops": ops, "answers": answers, "gh": log }),
+        &world.d,
+    );
+    if std::env::var_os("RECORD_GITHUB_SPACE_QA_FIXTURE").is_some() {
+        let mut recorded: Value = if path.exists() {
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+        } else {
+            json!({})
+        };
+        recorded[name] = observed.clone();
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&recorded).unwrap()),
+        )
+        .unwrap();
+    }
+    let recorded: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(
+        observed, recorded[name],
+        "Node moved from QA fixture {name}"
+    );
 }
 
 /// The isolated environment both sides run in: the fake first on PATH, a
@@ -107,6 +143,9 @@ fn isolated(cmd: &mut Command, d: &Path) {
         .env("SSH_AUTH_SOCK", d.join("agent.sock"))
         .env("OCTI_HOST_SECRET", "host-secret-value-1")
         .env("SHORT_KEY", "abc")
+        .env("SEVEN_TOKEN", "short77")
+        .env("EIGHT_TOKEN", "boundary")
+        .env("UNICODE_TOKEN", "🦀🦀🦀🦀")
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "core.sshCommand")
         .env("GIT_CONFIG_VALUE_0", "touch pwned")
@@ -250,6 +289,8 @@ fn context(op: &Value) -> ToolContext {
         user_id: "u1".into(),
         session_id: "s1".into(),
         role: "coding".into(),
+        in_space: op["inSpace"] == true,
+        own_turns_only: op["ownTurnsOnly"] == true,
         ..ToolContext::default()
     };
     if let Some(s) = op.get("space") {
@@ -486,6 +527,24 @@ fn rust_matches_the_recorded_fixture() {
         "Rust differs from the recorded fixture"
     );
     assert_space_runs(log.as_slice());
+    let extra: Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture().with_file_name("github-space-qa.json")).unwrap(),
+    )
+    .unwrap();
+    for (name, recorded) in extra.as_object().unwrap() {
+        let ops: Vec<Value> = serde_json::from_str(
+            &recorded["ops"]
+                .to_string()
+                .replace("<W>", &world.d.to_string_lossy()),
+        )
+        .unwrap();
+        let (answers, log) = rust(&world, &ops);
+        assert_eq!(
+            portable(&json!({ "answers": answers, "gh": log }), &world.d),
+            json!({ "answers": recorded["answers"], "gh": recorded["gh"] }),
+            "Rust differs from QA fixture {name}"
+        );
+    }
 }
 
 /// A space turn the caller did not resolve, and the backends whose runtimes
@@ -500,18 +559,183 @@ fn unresolved_spaces_and_remote_backends_never_run_gh() {
     let ops = [
         json!({ "tool": "repo_view", "args": { "repo": "o/r" }, "environment": environment(w, "ssh", false), "secrets": {} }),
         json!({ "tool": "repo_view", "args": { "repo": "o/r" }, "environment": environment(w, "sandbox", false), "secrets": {} }),
+        json!({ "tool": "repo_view", "args": { "repo": "o/r" }, "inSpace": true, "environment": environment(w, "host", true), "secrets": { "deploy": "test-binding" } }),
+        json!({ "tool": "repo_view", "args": { "repo": "o/r" }, "ownTurnsOnly": true, "environment": environment(w, "host", true), "secrets": { "deploy": "test-binding" } }),
     ];
     let (answers, log) = rust(&world, &ops);
     assert!(log.is_empty(), "{log:?}");
-    for a in &answers {
+    for a in &answers[..2] {
         assert!(
             a["notExecuted"].as_str().unwrap().contains("not supported"),
             "{a}"
         );
     }
-    let mut ctx = context(&json!({}));
-    ctx.in_space = true;
-    let args = json!({ "repo": "o/r" }).as_object().cloned().unwrap();
-    let err = call(&Github::new(), "repo_view", &args, &ctx).unwrap_err();
-    assert!(matches!(err, ToolError::NotExecuted(_)), "{err:?}");
+    for answer in &answers[2..] {
+        assert_eq!(
+            answer["notExecuted"],
+            "GitHub is unavailable in this space turn"
+        );
+    }
+}
+
+/// Space identity wins even when a host environment is also selected. Check
+/// refusal before spawning and cleanup after both successful and failed gh.
+#[test]
+fn space_identity_boundaries_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let env = environment(&world.d, "host", true);
+    let cases = [
+        (None, "o/r"),
+        (Some(""), "o/r"),
+        (Some(" \t\n"), "o/r"),
+        (Some("token\u{a0}inside"), "o/r"),
+        (Some("ghs_space"), "o/r"),
+        (Some("ghs_space"), "o/fail"),
+    ];
+    let ops: Vec<Value> = cases
+        .into_iter()
+        .map(|(token, repo)| {
+            json!({
+                "tool": "repo_view", "args": { "repo": repo },
+                "space": space("owner", token), "environment": env,
+                // A missing environment binding must not override a space run.
+                "secrets": {}
+            })
+        })
+        .collect();
+    let (node_answers, node_log) = node(&world, &ops);
+    let (rust_answers, rust_log) = rust(&world, &ops);
+    assert_eq!(rust_answers, node_answers);
+    assert_eq!(rust_log, node_log);
+    check_extra_node_fixture(&world, "space_identity", &ops, &node_answers, &node_log);
+    assert_eq!(rust_log.len(), 2, "invalid tokens must never launch gh");
+    assert!(rust_answers[..4].iter().all(|a| a["error"].is_string()));
+    assert!(rust_answers[4]["result"].is_object());
+    assert!(rust_answers[5]["error"].is_string());
+    for run in &rust_log {
+        assert_eq!(run["env"]["GH_TOKEN"], "ghs_space");
+        assert_eq!(run["env"]["HOME"], "<HOME>");
+        assert_eq!(run["env"]["GH_CONFIG_DIR"], "<HOME>/.config/gh");
+        for key in [
+            "GH_HOST",
+            "GITHUB_TOKEN",
+            "SSH_AUTH_SOCK",
+            "OCTI_HOST_SECRET",
+        ] {
+            assert!(run["env"].get(key).is_none(), "{key} in {run}");
+        }
+    }
+}
+
+/// Repeated calls must not reuse a previous space's token or selected
+/// environment's vault binding; masking applies to success and error paths.
+#[test]
+fn alternating_credentials_match_node_without_cross_call_leaks() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let host = environment(&world.d, "host", true);
+    let isolated_host = environment(&world.d, "host", false);
+    let mut ops = Vec::new();
+    for token in ["first-space-token", "second-space-token"] {
+        ops.push(json!({
+            "tool": "repo_view", "args": { "repo": "o/r" },
+            "space": space("owner", Some(token))
+        }));
+        for env in [&host, &isolated_host] {
+            for repo in ["o/r", "o/fail"] {
+                ops.push(json!({
+                    "tool": "pr_comment",
+                    "args": { "repo": repo, "number": 5, "body": "'quotes' \\ and unicode 🦀" },
+                    "environment": env, "secrets": { "deploy": token }
+                }));
+            }
+        }
+    }
+    let (node_answers, node_log) = node(&world, &ops);
+    let (rust_answers, rust_log) = rust(&world, &ops);
+    assert_eq!(rust_answers, node_answers);
+    assert_eq!(rust_log, node_log);
+    check_extra_node_fixture(
+        &world,
+        "alternating_credentials",
+        &ops,
+        &node_answers,
+        &node_log,
+    );
+    assert_eq!(rust_log.len(), ops.len());
+    for (i, answer) in rust_answers.iter().enumerate() {
+        if i % 5 == 0 {
+            assert_eq!(rust_log[i]["env"]["GH_TOKEN"], ops[i]["space"]["token"]);
+        } else {
+            let text = answer.to_string();
+            for token in [
+                "first-space-token",
+                "second-space-token",
+                "host-secret-value-1",
+            ] {
+                assert!(!text.contains(token), "credential leaked in answer {i}");
+            }
+            assert!(
+                text.contains("[REDACTED_CREDENTIAL]"),
+                "mask missing in answer {i}"
+            );
+        }
+    }
+}
+
+/// Informational benchmark: fake gh avoids network latency and owner state.
+/// No wall-clock threshold is used as a correctness assertion.
+#[test]
+#[ignore = "explicit performance benchmark"]
+fn benchmark_space_github_runs() {
+    let world = World::new();
+    let op = json!({
+        "tool": "repo_view", "args": { "repo": "o/r" },
+        "space": space("owner", Some("benchmark-test-token"))
+    });
+    let ops = vec![op; 30];
+    let start = std::time::Instant::now();
+    let (answers, log) = rust(&world, &ops);
+    let elapsed = start.elapsed();
+    assert_eq!(log.len(), ops.len());
+    assert!(answers.iter().all(|a| a["result"].is_object()));
+    println!(
+        "30 isolated space gh runs: {elapsed:?}; {:?}/run",
+        elapsed / 30
+    );
+}
+
+/// Node counts UTF-16 units, not Unicode scalars or UTF-8 bytes, when
+/// selecting inherited host credentials to mask (minimum length eight).
+#[test]
+fn inherited_credential_masking_length_boundary_matches_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let ops: Vec<Value> = [true, false]
+        .into_iter()
+        .map(|identity| {
+            json!({
+                "tool": "pr_comment", "args": { "repo": "o/masking-boundary", "number": 5, "body": "hi" },
+                "environment": environment(&world.d, "host", identity),
+                "secrets": { "deploy": "test-binding" }
+            })
+        })
+        .collect();
+    let (node_answers, node_log) = node(&world, &ops);
+    let (rust_answers, rust_log) = rust(&world, &ops);
+    assert_eq!(rust_answers, node_answers);
+    assert_eq!(rust_log, node_log);
+    check_extra_node_fixture(&world, "masking_boundary", &ops, &node_answers, &node_log);
+    assert_eq!(
+        rust_answers[0]["result"]["output"],
+        "short77 [REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL]"
+    );
+    assert_eq!(rust_answers[1]["result"]["output"], "- - -");
 }
