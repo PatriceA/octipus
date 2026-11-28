@@ -9678,3 +9678,42 @@ Serial `rust_matches_node` loops on chromium-1254: before, 2 SIGTRAPs in 15
 runs; after, 0 in 30, with no new chrome core dump. Which of the two switches
 is the trigger was not isolated. Evidence: `rust/target/sigtrap/`.
 Item 2e91a485 is covered by this change.
+
+### Independent QA: browser watchdog ownership and final serial gate — 2026-11-28
+
+Verified implementation `1fd9d7ba` on `rust-port`. The original unfiltered
+serial workspace baseline exited 0 with 858 passed, 0 failed and 20 ignored.
+Added a deterministic pipe-handshake regression for late forks from a seen
+detached parent and stale PID/start-time rejection, plus success/panic cleanup
+checks that preserve an unrelated process (and a no-op completion probe).
+The ownership regression itself has a 20-second outer watchdog. Removing the
+`.chain(...)` reseeding made it exit 101 with `late child missed`; restoring
+the implementation made it pass. Test-owned process-group guards also clean
+the deliberately missed child during this mutation.
+
+The final `cargo test --workspace --no-fail-fast -- --test-threads=1` exited 0:
+861 passed, 0 failed, 20 ignored. Its browser target passed all 9 tests in
+25.39 seconds, including live Node and recorded-fixture parity, explicit
+signal-9 exit diagnosis, relaunch, reaping, bounded stalled-runtime teardown,
+late-descendant cleanup, success/panic exit status and foreign-process safety.
+`cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`
+and `cargo deny check` exited 0. An initial clippy error in the new test helper
+placement was corrected before these passing gates. Full command evidence,
+mutation results, timing observations and limits: `rust/QA-browser-watchdog.md`;
+raw logs and exit files: `rust/target/qa66-independent/`.
+
+Conformance harness `npm run test` (205 passed), `npm run lint`,
+`npm run typecheck` and `npm run coverage` all exited 0. Contract inventory is
+unchanged: HTTP 212/796, WS 4/26 + 6/24, MCP 88/88. This stage did not run
+instrumented Rust coverage, a full application conformance comparison or
+full-stack web E2E. Proxy table and native-route registry are unchanged; no
+route group moved native. Node reference directories, web/TUIs and D1–D5 are
+unchanged. No production fix was needed in this QA stage.
+
+All stage-owned test containers were removed by their fixtures; the same
+13 pre-existing Rust test containers remain untouched. No arena container,
+main Octipus checkout or plugin-store checkout was changed. No push or GitHub
+action occurred. The Chromium switches remain a combined mitigation: this
+stage did not isolate either switch or repeat the previous 30-iteration stress
+loop. No item-66 failure remains in the executed gates. The coordinator can
+close item 2e91a485 as covered by `1fd9d7ba` and this independent verification.

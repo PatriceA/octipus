@@ -31,7 +31,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
-use std::io::{Read as _, Seek as _};
+use std::io::{Read as _, Seek as _, Write as _};
 use std::net::IpAddr;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -1182,4 +1182,133 @@ fn hosts_follow_the_fixture_map() {
     let map: HashMap<&str, &str> = HOSTS.into_iter().collect();
     assert_eq!(map["private.test"], "127.0.0.2");
     assert!(!private_ip("127.0.0.1".parse().unwrap()) && private_ip("127.0.0.2".parse().unwrap()));
+}
+
+/// Always reap explicit test helpers, including when an ownership assertion fails.
+struct Helper(Child);
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct HelperGroup(i32);
+
+impl Drop for HelperGroup {
+    fn drop(&mut self) {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{}", self.0)])
+            .status();
+    }
+}
+
+#[test]
+fn owned_rewalks_seen_parents_and_rejects_stale_identities() {
+    if !watchdog(
+        "owned_rewalks_seen_parents_and_rejects_stale_identities",
+        Duration::from_secs(20),
+    ) {
+        return;
+    }
+    let marker = format!("{WATCHDOG}={}", uuid::Uuid::new_v4());
+    let mut parent = Helper(
+        Command::new("sh")
+            .args(["-c", "read go; sleep 601 & echo $!; wait"])
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap(),
+    );
+    let parent_pid = i32::try_from(parent.0.id()).unwrap();
+    // The shell waits for its child. Kill that exact process group on drop,
+    // including when a mutation deliberately makes discovery miss the child.
+    let _group = HelperGroup(parent_pid);
+    let identity = procs().into_iter().find(|p| p.pid == parent_pid).unwrap();
+    // Neither a real process group nor a real parent: only recorded identities
+    // and the exact marker can qualify a process in this test.
+    let root = i32::MAX;
+    let mut seen = vec![(parent_pid, identity.start)];
+    let first = owned(root, &marker, &mut seen);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].pid, parent_pid);
+
+    parent.0.stdin.as_mut().unwrap().write_all(b"go\n").unwrap();
+    let mut line = String::new();
+    BufReader::new(parent.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let child_pid: i32 = line.trim().parse().unwrap();
+    let found = owned(root, &marker, &mut seen);
+    assert!(
+        found.iter().any(|p| p.pid == child_pid),
+        "late child missed"
+    );
+    assert!(
+        found
+            .iter()
+            .all(|p| [parent_pid, child_pid].contains(&p.pid))
+    );
+
+    let mut stale = vec![(parent_pid, identity.start.wrapping_add(1))];
+    assert!(owned(root, &marker, &mut stale).is_empty());
+}
+
+#[test]
+fn watchdog_cleans_success_and_failure_without_killing_unrelated_processes() {
+    let mut unrelated = Helper(
+        Command::new("sleep")
+            .arg("602")
+            .env_clear()
+            .process_group(0)
+            .spawn()
+            .unwrap(),
+    );
+    for mode in ["success", "panic"] {
+        let start = Instant::now();
+        let run = supervise(
+            "completion_probe",
+            Duration::from_secs(10),
+            &[("OCTIPUS_TEST_COMPLETION", mode)],
+        );
+        assert_eq!(
+            run.status.unwrap().success(),
+            mode == "success",
+            "{}",
+            run.log
+        );
+        assert!(run.remaining.is_empty(), "{:?}", run.remaining);
+        assert!(
+            run.killed.iter().any(|p| p.ends_with(" sleep 603")),
+            "{:?}",
+            run.killed
+        );
+        assert!(
+            unrelated.0.try_wait().unwrap().is_none(),
+            "foreign helper killed"
+        );
+        eprintln!(
+            "watchdog {mode} completion and cleanup: {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+/// A fast exit can leave a helper before the first poll observed its ancestry.
+/// Its process group still belongs to the run, even with an empty environment.
+#[test]
+fn completion_probe() {
+    let Ok(mode) = std::env::var("OCTIPUS_TEST_COMPLETION") else {
+        return;
+    };
+    #[allow(clippy::zombie_processes)]
+    let _helper = Command::new("sleep")
+        .arg("603")
+        .env_clear()
+        .spawn()
+        .unwrap();
+    assert_eq!(mode, "success", "intentional completion-probe failure");
 }
