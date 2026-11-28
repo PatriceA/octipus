@@ -8429,3 +8429,78 @@ agent runtime, and Node has no HTTP route for this tool group.
   supply `OAuthTokens`.
 - The untrusted envelope is not applied by the Rust executor yet. The
   group exposes the source (`untrusted_source`) that the executor will use.
+
+## Item #62 independent QA — 2026-11-28
+
+Tested implementation `0b00ba9e` on `rust-port`. Added four integration
+tests in `rust/crates/octipus-tools/tests/microsoft365_parity.rs`:
+
+- Every required field, independently omitted and set to null, across all
+  handlers that declare required fields (62 scenarios). Node and Rust agree;
+  missing-field errors win over an OAuth error and neither sends a Graph request.
+- Pagination and optional-field boundaries (58 scenarios): zero, negative,
+  false, empty string, hexadecimal/whitespace numeric strings, arrays, objects,
+  nullish defaults, calendar selection, contact updates and upload coercion.
+  Both answers and captured HTTP requests match Node.
+- One mixed-result batch preserves input/result order, keeps a failed detail
+  as an error entry, sends exactly one list plus three detail requests, and
+  sends the list before any details. This checks causal order separately from
+  the existing globally sorted request comparison.
+- Reusing one group across alternating users performs a fresh token lookup
+  for each call with provider `microsoft`, never reuses another user's token,
+  and sends no request for a disconnected user.
+
+Existing 29-handler manifest/parity scenarios and recorded fixture remain
+unchanged. No production behavior changed and no new defect was reproduced
+in the exercised scenarios.
+
+### Verification
+
+Durable, git-ignored gate logs and actual subprocess exit codes:
+`conformance/runs/i62-qa/` (`results.json`, individual logs). Rust totals are
+summed from all 71 test-result summaries, including doc tests.
+
+| Command | Cwd | Exit | Evidence |
+|---|---|---:|---|
+| `cargo test -p octipus-tools --test microsoft365_parity` (baseline) | `rust/` | 0 | 3 passed; 0 failed |
+| `cargo test -p octipus-tools --test microsoft365_parity -- --nocapture` | `rust/` | 0 | 7 passed; 0 failed; 62 required-field + 58 optional/pagination scenarios |
+| `cargo fmt --check` | `rust/` | 0 | no formatting errors |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | no warnings |
+| `cargo test` | `rust/` | 0 | 793 passed; 0 failed; 19 ignored; 608.74 s |
+| `cargo deny check` | `rust/` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` | `conformance/` | 0 | 205 passed; 0 failed; 0 skipped |
+| `npm run lint` | `conformance/` | 0 | Checked 53 files; no fixes applied |
+| `npm run typecheck` | `conformance/` | 0 | tsc completed |
+| `npm run coverage` | `conformance/` | 0 | HTTP 212/796; WS 4/26 + 6/24; MCP 88/88; native-group gate passes |
+
+The focused batch timing was Node 1.203800849 s and Rust 102.869986 ms.
+These observations include fake-server and peer/runtime startup; they do not
+establish backend request latency or a performance ratio. Request count and
+ordering are deterministic assertions; elapsed time has no pass threshold.
+Rust source line/branch coverage was not measured.
+
+Conformance npm invocations emit the existing environment warning:
+`npm warn Unknown env config "store-dir". This will stop working in the next major version of npm.`
+All four commands nevertheless exit 0; no global npm configuration was changed.
+
+### Acceptance, proxy state and remaining scope
+
+Microsoft365 fake-Graph parity and all four Rust gates pass. The original
+fake IMAP/SMTP/Graph/Google criterion is only met for Graph in this item;
+the broader criterion is not complete. Verified pending plan items and their
+ordering: Google `66ae9f79`, OAuth manager `6ef13bc9`, voice `f89d9682` all
+precede codemode `3h`; mail `7d59b40c` precedes native email/mail/calendar
+`4f-2`. Do not mark those groups verified from this QA.
+
+Proxy table and native-route registry unchanged. Microsoft365 is still a
+library group without native runtime registration. Existing deviations above
+(malformed JSON error text, redirect limit, OAuth host/availability and
+untrusted-envelope integration) remain open; these tests do not close them.
+No full-stack web E2E or route-level differential compare was run for this
+library-only QA item.
+
+Docker inventories before and after the gates (`docker ps -aq`, exit 0
+each) contain the same IDs: no stage-created container remains. Pre-existing
+containers and all `octipus-arena-*` containers were left untouched. Node
+reference directories and the user's main checkout were not changed. No
+push or GitHub action.

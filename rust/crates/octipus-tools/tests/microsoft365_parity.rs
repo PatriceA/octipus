@@ -525,3 +525,205 @@ fn no_token_no_request() {
         );
     }
 }
+
+/// Every required field is checked independently, before any Graph request.
+#[test]
+fn required_fields_missing_or_null_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let group = Microsoft365::with_root(Tokens, "http://127.0.0.1:1/v1.0");
+    let examples = ops();
+    let mut cases = Vec::new();
+    for handler in group.handlers() {
+        let required = handler.parameters["required"].as_array().unwrap();
+        if required.is_empty() {
+            continue;
+        }
+        let example = examples
+            .iter()
+            .find(|o| {
+                o["tool"] == handler.name
+                    && required
+                        .iter()
+                        .all(|k| !o["args"][k.as_str().unwrap()].is_null())
+            })
+            .unwrap_or_else(|| panic!("no valid example for {}", handler.name));
+        for key in required {
+            for null in [false, true] {
+                let mut case = example.clone();
+                let key = key.as_str().unwrap();
+                case["args"].as_object_mut().unwrap().remove(key);
+                if null {
+                    case["args"][key] = Value::Null;
+                }
+                // Missing fields must win over a failed OAuth lookup too.
+                case["user"] = "u-throw".into();
+                cases.push(case);
+            }
+        }
+    }
+    let d = tempfile::tempdir().unwrap();
+    let (answers, requests) = node(d.path(), &cases);
+    assert_eq!(requests, json!([]));
+    for (case, answer) in cases.iter().zip(answers.as_array().unwrap()) {
+        assert!(
+            answer["result"]["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Missing required parameter"),
+            "{case}: {answer}"
+        );
+    }
+    assert_side(
+        &cases,
+        &json!({"answers": answers, "requests": requests}),
+        rust(d.path(), &cases),
+        "Node required-field boundaries",
+    );
+    eprintln!("required-field scenarios: {}", cases.len());
+}
+
+/// Nullish defaults, truthiness and Number/ToPrimitive at pagination boundaries.
+#[test]
+fn pagination_and_optional_fields_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cases = Vec::new();
+    for limit in [
+        json!(0),
+        json!(-1),
+        json!(false),
+        json!(""),
+        json!("0x2"),
+        json!(" 2 "),
+        json!([]),
+        json!([2]),
+        json!({}),
+        json!("NaN"),
+    ] {
+        for skip in [json!(0), json!("0x2"), json!(-1), json!([])] {
+            cases.push(op(
+                "mail_search",
+                json!({"query": "boundary", "limit": limit, "skip": skip}),
+            ));
+        }
+    }
+    for value in [
+        json!(null),
+        json!(false),
+        json!(0),
+        json!(""),
+        json!([]),
+        json!({}),
+    ] {
+        cases.push(op("calendar_events", json!({"calendarId": value})));
+        cases.push(op("contacts_update", json!({"id": "c1", "givenName": value, "email": value, "emailName": value, "businessPhone": value})));
+        cases.push(op(
+            "drive_upload",
+            json!({"path": "boundary.txt", "content": value}),
+        ));
+    }
+    let d = tempfile::tempdir().unwrap();
+    let (answers, requests) = node(d.path(), &cases);
+    assert_side(
+        &cases,
+        &json!({"answers": answers, "requests": requests}),
+        rust(d.path(), &cases),
+        "Node pagination and optional fields",
+    );
+    eprintln!("pagination/optional-field scenarios: {}", cases.len());
+}
+
+/// A list precedes its detail requests; failed details stay in the result.
+/// Timing is reported, not used as a flaky wall-clock assertion.
+#[test]
+fn batch_order_and_request_budget() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cases = vec![op(
+        "mail_process_batch",
+        json!({"query": "mixed", "batch_size": 3, "skip": 0}),
+    )];
+    let d = tempfile::tempdir().unwrap();
+    let start = std::time::Instant::now();
+    let (answers, requests) = node(d.path(), &cases);
+    let node_elapsed = start.elapsed();
+    let start = std::time::Instant::now();
+    let got = rust(d.path(), &cases);
+    let rust_elapsed = start.elapsed();
+    assert_eq!(requests.as_array().unwrap().len(), 4);
+    assert_eq!(answers[0]["result"]["totalInBatch"], 3);
+    assert_eq!(
+        answers[0]["result"]["emails"][1]["error"],
+        "Failed to fetch email details"
+    );
+    assert_side(
+        &cases,
+        &json!({"answers": answers, "requests": requests}),
+        got,
+        "Node batch request budget",
+    );
+    for side in ["node", "rust"] {
+        let log = std::fs::read_to_string(d.path().join(format!("{side}-requests.jsonl"))).unwrap();
+        let ordered: Vec<Value> = log
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert!(
+            ordered[0]["path"]
+                .as_str()
+                .unwrap()
+                .starts_with("/v1.0/me/messages?")
+        );
+        assert!(ordered[1..].iter().all(|r| {
+            r["path"]
+                .as_str()
+                .unwrap()
+                .starts_with("/v1.0/me/messages/")
+        }));
+    }
+    eprintln!(
+        "batch benchmark (includes harness startup): Node={node_elapsed:?}, Rust={rust_elapsed:?}; 1 list + 3 details each"
+    );
+}
+
+/// One group reused across users must look up each request's own token.
+#[test]
+fn tokens_are_user_scoped_and_not_cached() {
+    struct PerUser(std::sync::Arc<Mutex<Vec<(String, String)>>>);
+    impl OAuthTokens for PerUser {
+        async fn valid_token(&self, user: &str, provider: &str) -> Result<Option<String>, String> {
+            self.0.lock().unwrap().push((user.into(), provider.into()));
+            Ok((user != "disconnected").then(|| user.to_owned()))
+        }
+    }
+    let d = tempfile::tempdir().unwrap();
+    let fake = Fake::start(d.path(), "isolation");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _guard = rt.enter();
+    let lookups = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let group = Microsoft365::with_root(PerUser(lookups.clone()), &format!("{}/v1.0", fake.url));
+    for user in ["alice", "bob", "disconnected", "alice"] {
+        let ctx = ToolContext {
+            user_id: user.into(),
+            ..ToolContext::default()
+        };
+        let result = call(&group, "mail_list", &Map::new(), &ctx);
+        assert_eq!(result.is_err(), user == "disconnected");
+    }
+    assert_eq!(
+        *lookups.lock().unwrap(),
+        ["alice", "bob", "disconnected", "alice"].map(|u| (u.to_owned(), "microsoft".to_owned()))
+    );
+    let requests = fake.requests();
+    let auths: Vec<_> = requests
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["auth"].as_str().unwrap())
+        .collect();
+    assert_eq!(auths, ["Bearer alice", "Bearer alice", "Bearer bob"]);
+}
