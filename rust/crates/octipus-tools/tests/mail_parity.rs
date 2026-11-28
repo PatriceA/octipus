@@ -1101,6 +1101,70 @@ fn partial_recipient_rejection_matches_node() {
     }
 }
 
+/// Recipient ordering, Cc rejection and retries must preserve Node's delivery contract.
+#[test]
+fn recipient_order_limit_and_retry_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tempfile::tempdir().unwrap();
+    let mut ops = Vec::new();
+    let mut limit: Vec<String> = (0..49).map(|i| format!("reject{i}@example.org")).collect();
+    limit.push("ok@example.org".into());
+    let cases = [
+        json!({"to": "reject@example.org, defer@example.org, ok@example.org"}),
+        json!({"to": "ok@example.org", "cc": "reject@example.org, defer@example.org"}),
+        json!({"to": "ok@example.org, ok@example.org", "cc": "ok@example.org"}),
+        json!({"to": limit}),
+        json!({"to": "defer1@example.org, defer2@example.org"}),
+        json!({"to": "reject@example.org", "cc": "defer@example.org"}),
+    ];
+    for (i, case) in cases.iter().enumerate() {
+        let mut args = json!({"account_id": acc(1), "body": "retry boundary"});
+        for (k, v) in case.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        ops.push(op("save_mail_draft", args));
+        let id = created(u8::try_from(i + 1).unwrap());
+        ops.push(op("send_mail_draft", json!({"id": id})));
+        ops.push(op("send_mail_draft", json!({"id": id})));
+    }
+    ops.push(op("#state", json!({})));
+    let got = rust(d.path(), &ops);
+    let (answers, received) = node(d.path(), &ops);
+    assert_side(
+        &ops,
+        &json!({"answers": answers, "received": received}),
+        &got,
+        "live Node recipient ordering and retry",
+    );
+    for i in 0..4 {
+        assert_eq!(got.0[3 * i + 1]["result"]["sent"], true, "case {i}");
+        assert!(
+            got.0[3 * i + 2]["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Not sent:")
+        );
+    }
+    for i in 4..6 {
+        let error = &got.0[3 * i + 1]["error"];
+        assert!(error.as_str().unwrap().contains("451 4.3.0"));
+        assert_eq!(&got.0[3 * i + 2]["error"], error);
+    }
+    let smtp: Vec<&Value> = got
+        .1
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["kind"] == "smtp")
+        .collect();
+    assert_eq!(smtp.len(), 4, "retry cannot duplicate accepted deliveries");
+    for receipt in smtp {
+        assert_eq!(receipt["to"], json!(["ok@example.org"]));
+    }
+}
+
 /// Keep the recorded oracle non-degenerate across future fixture refreshes.
 #[test]
 fn fixture_retains_send_failure_and_receipt_evidence() {

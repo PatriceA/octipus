@@ -8920,3 +8920,51 @@ not covered by the fake server, as before.
 Proxy table and native-route registry are unchanged. The mail group is still
 library-only. Voice (f89d9682) and the native OAuth integration (6ef13bc9)
 remain open.
+
+#### Item #62 mail — partial recipient QA (2026-11-28)
+
+Verified implementation `bbaead61` on `rust-port`. Before changes,
+`cargo test -p octipus-tools --test mail_parity` exited 0 (6 passed,
+1 ignored), including the six-case partial-recipient differential and its
+451/550 error selection assertions.
+
+Added `recipient_order_limit_and_retry_match_node` in
+`rust/crates/octipus-tools/tests/mail_parity.rs`. Six isolated live Node/Rust
+cases cover accepted-last after permanent and temporary rejection, rejected
+Cc, duplicate To/Cc addresses, exactly 50 recipients with only the last
+accepted, all-temporary rejection, and temporary rejection in Cc. Every
+draft is sent twice. Answers, final store state and fake SMTP/IMAP receipts
+must match Node; explicit assertions require four deliveries to the accepted
+address, no duplicate delivery on retries, and stable 451 errors on failed
+retries. Temporary directories isolate test data; the existing serial guard
+protects shared peer setup. Production code and recorded fixtures unchanged.
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| `rust/` | `cargo fmt` | 0 | Format new test |
+| `rust/` | `cargo test -p octipus-tools --test mail_parity` | 0 | 7 passed, 0 failed, 1 ignored after addition |
+| `rust/` | `cargo fmt --check` | 0 | No diff |
+| `rust/` | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | No diagnostics |
+| `rust/` | `cargo test` | 0 | 815 passed, 0 failed, 20 ignored across 73 summaries; Google 10, Microsoft365 7, mail 7 passed |
+| `rust/` | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `conformance/` | `npm test` | 0 | 205 passed, 0 failed |
+| `conformance/` | `npm run lint` | 0 | Lint gate passed |
+| `conformance/` | `npm run typecheck` | 0 | Typecheck gate passed |
+| `conformance/` | `npm run coverage` | 0 | Native-group coverage ratchet passed |
+| `rust/` | `cargo test -p octipus-tools --test mail_parity benchmark_mail_draft_parsing -- --ignored --nocapture` | 0 | 1 passed; 100 iterations of 50 recipients and 100000-char body: 368.538686 ms; no timing threshold |
+
+Evidence: `conformance/runs/i62-mail-partial-qa/` contains gate logs and
+`results.json` with commands, exit codes and elapsed times. Contract coverage
+is unchanged: HTTP 212/796 (26.6%), WS client/server 4/26 (15.4%) and 6/24
+(25.0%), MCP 88/88 (100%). No instrumented Rust line/branch coverage was
+measured. npm reports its existing unknown `store-dir` environment-config
+warning; all npm gates exit 0.
+
+Accept the mixed-recipient SMTP fix within tested library-handler scope.
+No new defect found. TLS/STARTTLS remains untested by the plain-text fake;
+other documented mail deviations and native MailHost integration remain
+outside this acceptance. Voice (`f89d9682`) and native OAuth (`6ef13bc9`)
+remain open. Proxy table and native-route registry unchanged. D1–D5 remain
+fixed; no push or GitHub action occurred. After gates, the labelled container
+list contains only the six pre-existing `octipus-rust-db-test-2403948-*`
+containers; none created by this stage remain. No arena container touched.
