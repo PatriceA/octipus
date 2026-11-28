@@ -15,6 +15,7 @@ pub mod cron_date;
 pub mod diff;
 pub mod docker;
 pub mod egress_proxy;
+pub mod environment;
 pub mod filesystem;
 pub mod format;
 pub mod git;
@@ -89,6 +90,14 @@ pub struct ToolContext {
     /// `context.space` is set: a turn in a shared space (its workspace is
     /// every member's).
     pub in_space: bool,
+    /// `context.space`, resolved for the tools that act with an identity
+    /// (the space's GitHub token, the member as git author). A tool that
+    /// needs it refuses a space turn without it rather than fall back to the
+    /// host's identity.
+    pub space: Option<environment::SpaceRun>,
+    /// `executionEnvironmentFor(context)` with its vault bindings resolved
+    /// (`None`: no environment selected, or a space turn).
+    pub environment: Option<environment::ExecutionEnvironment>,
 }
 
 /// A call that threw in Node.

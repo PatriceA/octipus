@@ -708,6 +708,25 @@ fn lines(out: &str) -> Vec<String> {
 
 // ─── Child environment (src/security/child-env.ts `buildChildEnv`) ──────────
 
+/// `isSensitiveEnvName`: Octipus's root secrets, or a name that looks like a
+/// credential.
+#[must_use]
+pub fn is_sensitive_env_name(k: &str) -> bool {
+    const EXACT: [&str; 6] = [
+        "MASTER_KEY",
+        "JWT_SECRET",
+        "SESSION_SECRET",
+        "DATABASE_URL",
+        "REDIS_URL",
+        "POSTGRES_PASSWORD",
+    ];
+    let up = k.to_uppercase();
+    EXACT.contains(&k)
+        || ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"]
+            .iter()
+            .any(|p| up.contains(p))
+}
+
 /// The host environment without credentials and without git's environment
 /// configuration (`GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`/`PARAMETERS`).
 #[must_use]
@@ -719,21 +738,6 @@ pub fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
 /// credentials (`buildChildEnv`'s `keep`).
 #[must_use]
 pub fn child_env_keeping(keep: &[&str]) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    const EXACT: [&str; 6] = [
-        "MASTER_KEY",
-        "JWT_SECRET",
-        "SESSION_SECRET",
-        "DATABASE_URL",
-        "REDIS_URL",
-        "POSTGRES_PASSWORD",
-    ];
-    let sensitive = |k: &str| {
-        let up = k.to_uppercase();
-        EXACT.contains(&k)
-            || ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"]
-                .iter()
-                .any(|p| up.contains(p))
-    };
     let git_config = |k: &str| {
         k == "GIT_CONFIG_COUNT"
             || k == "GIT_CONFIG_PARAMETERS"
@@ -745,7 +749,7 @@ pub fn child_env_keeping(keep: &[&str]) -> Vec<(std::ffi::OsString, std::ffi::Os
     std::env::vars_os()
         .filter(|(k, _)| {
             let k = k.to_string_lossy();
-            keep.contains(&k.as_ref()) || (!sensitive(&k) && !git_config(&k))
+            keep.contains(&k.as_ref()) || (!is_sensitive_env_name(&k) && !git_config(&k))
         })
         .collect()
 }

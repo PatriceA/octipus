@@ -8089,3 +8089,98 @@ No containers were created by this stage; the six pre-existing
 `octipus-rust-db-test-2403948-*` containers were left untouched. Browser test
 binaries still run serially until item `cd121396` is resolved. Nothing was
 pushed and no GitHub action was taken.
+
+## Item #61 (3g-1e): github tool group in spaces and execution environments — 2026-11-28
+
+Ported the identity rules of `runGhForCall` (src/tools/github/index.ts),
+`ghEnv` (src/utils/gh.ts), `createSpaceToolHome`/`withToolHome`
+(src/security/space-tool-env.ts), `environmentToolHome`
+(src/security/environment-identity.ts) and `environmentCredentialOptions` +
+the host path of `LocalShellOperations.exec` to the new module
+`rust/crates/octipus-tools/src/environment.rs`. `ToolContext` gained
+`space: Option<SpaceRun>` and `environment: Option<ExecutionEnvironment>`.
+As with the other tool groups, the caller resolves them: the space's GitHub
+token (`spaceGithubToken`), `can(role, 'run_agent_write')`, the member as git
+author, `executionEnvironmentFor` and the decrypted vault bindings. Token
+values are wrapped in `Secret`, whose `Debug` output does not print them.
+
+- **Space turn:** with no token (or an empty one), the call is refused with
+  Node's exact text and gh never runs. With a token, gh runs with
+  `GH_TOKEN` = the space token. `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` and
+  `GIT_CONFIG_GLOBAL` point into a fresh 0700 tool home, which is seeded with
+  `hosts.yml` and a credential helper only when the member's role may write.
+  The host's identity variables are removed. Git hardening is appended after
+  the home's `GIT_CONFIG_COUNT` pairs. The home is removed when the run ends.
+  Egress judges `github.com` as the default host. A turn marked `in_space` or
+  `own_turns_only` without a resolved `space` is refused (`NotExecuted`), so
+  the host's gh is never used for it.
+- **Host execution environment:** gh runs in `roots[0]`. Its base
+  environment is `buildHostChildEnv` (with `hostIdentity`, built from the
+  secret env vars of `contract/settings-registry.json`) or `buildChildEnv`
+  (without it, plus the persistent `~/.octipus/runtime-homes/<user>/<env>`
+  home and `HOST_IDENTITY_ENV` removed). `PATH` comes from
+  `pathDirectories`/`runtimePath`, and the vault bindings are added. The
+  answer and every error are masked with `redact_credential_data`: the
+  binding values, plus inherited host credentials of 8 or more UTF-16 units
+  when `hostIdentity` is set. An unavailable binding is an ordinary error,
+  because Node marks it for tool id `shell`, not `github`. The
+  `tokenizeSafe` refusal and the missing-cwd refusal match Node.
+- `git.rs`: `is_sensitive_env_name` was extracted (used by `child_env` and the
+  masking). This is not a behaviour change.
+
+Parity: `rust/crates/octipus-tools/tests/github_space_parity.rs` +
+`github-space-peer.test.ts` (vitest; it mocks only the caller-resolved
+inputs) + `fixtures/github-space.json`. It covers 19 ops:
+
+- refusals for a missing or empty token;
+- owner, editor and commenter roles, with and without a member;
+- a malformed token for a writer and for a commenter;
+- a non-UUID space;
+- egress allow and deny for github.com in a space;
+- host environments with and without `hostIdentity`;
+- masking of stdout and of the untrimmed stderr error;
+- accepted exit 8;
+- a missing vault binding;
+- a quoted multi-line argument;
+- a missing root.
+
+Answers and logged gh runs (argv, cwd, identity variables, `hosts.yml`,
+`.gitconfig`) show zero diff against Node. Every space tool home is checked
+to be gone after its run. A Rust-only test checks that unresolved space turns
+and SSH/sandbox backends never start gh.
+
+| Check (logs in `conformance/runs/i61/`) | Exit | Result |
+|---|---|---|
+| `cargo fmt --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | |
+| `RECORD_GITHUB_SPACE_FIXTURE=1 cargo test -p octipus-tools --test github_space_parity -- --test-threads=1` (Node vs Rust) | 0 | 3 passed, 1 ignored (child) |
+| `cargo test -p octipus-tools --test browser_parity -- --test-threads=1` | 0 | 3 passed |
+| `cargo test --no-fail-fast -- --test-threads=1` | 0 | 775 passed, 0 failed, 18 ignored |
+| conformance `npm test` / `lint` / `typecheck` / `coverage` | 0 / 0 / 0 / 0 | HTTP 212/796, WS 4/26 and 6/24, MCP 88/88 (unchanged) |
+
+A first parallel `cargo test` run hung in `browser_parity` (a defunct
+Chromium) and was killed with SIGTERM (exit 101). This is the known
+isolation issue `cd121396` (#146). The suite was rerun serially and passed,
+as shown above.
+
+### Deviations (open)
+
+- SSH and sandbox execution environments are refused (`NotExecuted`, nothing
+  runs), whereas Node runs them. Tracked as plan item `33c6d282` (3e-3c).
+- Not ported for environment runs: the managed SSH agent
+  (`security.shellSshAgent`, off by default), the command's managed temporary
+  directory, `npm_config_store_dir`, and the shell egress proxy. Output is cut
+  at 1 MiB, whereas Node drops whole chunks past the cap.
+- Vault bindings are decrypted by the caller before the call, not inside the
+  runtime consumer as Node does. The values stay in `Secret`.
+- Pre-existing personal-path divergence found: for non-array JSON, Node's
+  `pr_checks` throws `checks is not iterable` while Rust answers. Tracked as
+  plan item `9d035ffe` (3g-1f).
+- The proxy table is unchanged: `Github` is not yet registered with a native
+  executor. It may now be registered for space sessions once the caller fills
+  `ToolContext::space`.
+
+No containers were created; the six pre-existing
+`octipus-rust-db-test-2403948-*` containers were left untouched. Nothing was
+pushed and no GitHub action was taken.

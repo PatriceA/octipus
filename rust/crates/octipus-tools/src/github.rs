@@ -14,21 +14,28 @@
 //! kept) and with git's program-running settings switched off through
 //! `GIT_CONFIG_COUNT`, as Node's `ghEnv` does.
 //!
-//! Not here yet: execution environments (SSH/sandbox runtimes with their
-//! credential masking) and a space's own GitHub token and tool home — the
-//! group must not be registered for space sessions until they are (plan
-//! item "github in spaces and execution environments").
+//! In a space (coworking §9.5) gh never uses the host's identity: it runs
+//! with the space's own token and a tool home of its own for that run, or is
+//! refused when the space has no GitHub connection. In a host execution
+//! environment it runs in the environment's first root with its vault
+//! bindings, every credential masked in the answer ([`crate::environment`]).
+//! SSH and sandbox environments are refused (runtimes not ported).
 
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 use octipus_models::js;
 use octipus_models::js::{buffer_from_base64 as decode_base64, encode_uri_component};
 use serde_json::{Map, Value, json};
 
+use crate::environment::{
+    Env, HOST_IDENTITY_ENV, Secret, create_space_tool_home, environment_tool_home,
+    exec_in_environment, os_env, set_all, with_tool_home,
+};
 use crate::git::{
-    EgressJudge, EgressTarget, RemoteTarget, child_env_keeping, egress_denied, enforce_git_remotes,
-    git_remote_target, js_string,
+    EgressJudge, EgressTarget, RemoteTarget, child_env, child_env_keeping, egress_denied,
+    enforce_git_remotes, git_remote_target, js_string,
 };
 use crate::permissions::{Level, Permission};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy};
@@ -452,20 +459,94 @@ fn hosts_yml_host(line: &str) -> Option<&str> {
 
 // ─── gh ─────────────────────────────────────────────────────────────────────
 
-/// `runGh`: stdout of a `gh` run, or its stderr as the error. Exit codes in
-/// `accept` still answer stdout.
-fn run_gh(args: &[String], accept: &[i32]) -> Result<String, ToolError> {
-    let mut cmd = Command::new("gh");
-    cmd.args(args)
-        .env_clear()
-        .envs(child_env_keeping(&GH_KEEP_ENV))
-        .env("GIT_PAGER", "cat")
-        .stdin(Stdio::null());
-    for (i, (key, value)) in HARDENED_GIT_SETTINGS.iter().enumerate() {
-        cmd.env(format!("GIT_CONFIG_KEY_{i}"), key)
-            .env(format!("GIT_CONFIG_VALUE_{i}"), value);
+/// `runGhForCall`: gh for this call's caller — the space's identity in a
+/// space, the execution environment's runtime in one, else the host's gh.
+fn run_gh(ctx: &ToolContext, args: &[String], accept: &[i32]) -> Result<String, ToolError> {
+    if let Some(space) = &ctx.space {
+        let Some(Secret(token)) = space.github_token.as_ref().filter(|t| !t.0.is_empty()) else {
+            return Err(failed(
+                "This space has no GitHub connection. A space owner can add one under the space's settings → GitHub; \
+                 the host's GitHub login is never used in a space.",
+            ));
+        };
+        let seed = space.may_write.then_some(token.as_str());
+        let home = create_space_tool_home(&space.workspace_id, seed, space.author.as_ref())?;
+        let env = with_tool_home(os_env(child_env()), &home);
+        // `home` is dropped (removed) when the run is over.
+        return spawn_gh(args, accept, hardened(env), Some(token));
     }
-    cmd.env("GIT_CONFIG_COUNT", HARDENED_GIT_SETTINGS.len().to_string());
+    if ctx.in_space || ctx.own_turns_only {
+        // A space turn whose space the caller did not resolve: never the host's gh.
+        return Err(not_executed("GitHub is unavailable in this space turn"));
+    }
+    if let Some(environment) = &ctx.environment {
+        let home = environment_tool_home(environment)?;
+        let env = hardened(home.as_ref().map(|h| h.env.clone()).unwrap_or_default());
+        let unset: &[&str] = if home.is_some() {
+            &HOST_IDENTITY_ENV
+        } else {
+            &[]
+        };
+        let command: Vec<String> = std::iter::once("gh".to_owned())
+            .chain(args.iter().cloned())
+            .collect();
+        let run = exec_in_environment(environment, &command, env, unset, Duration::from_mins(2))?;
+        let code = run.exit_code.unwrap_or(-1);
+        if run.killed || (run.exit_code != Some(0) && !accept.contains(&code)) {
+            return Err(failed(if run.stderr.is_empty() {
+                "GitHub CLI did not complete".to_owned()
+            } else {
+                run.stderr
+            }));
+        }
+        return Ok(run.stdout);
+    }
+    spawn_gh(
+        args,
+        accept,
+        hardened(os_env(child_env_keeping(&GH_KEEP_ENV))),
+        None,
+    )
+}
+
+/// `withHardenedGitEnv`: git's program-running settings appended after the
+/// `GIT_CONFIG_COUNT` pairs `env` already has, and `GIT_PAGER=cat`.
+fn hardened(mut env: Env) -> Env {
+    let base = env
+        .iter()
+        .find(|(k, _)| k == "GIT_CONFIG_COUNT")
+        .and_then(|(_, v)| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut vars = vec![("GIT_PAGER".to_owned(), "cat".to_owned())];
+    for (i, (key, value)) in HARDENED_GIT_SETTINGS.iter().enumerate() {
+        vars.push((format!("GIT_CONFIG_KEY_{}", base + i), (*key).to_owned()));
+        vars.push((
+            format!("GIT_CONFIG_VALUE_{}", base + i),
+            (*value).to_owned(),
+        ));
+    }
+    vars.push((
+        "GIT_CONFIG_COUNT".to_owned(),
+        (base + HARDENED_GIT_SETTINGS.len()).to_string(),
+    ));
+    set_all(&mut env, vars);
+    env
+}
+
+/// `runGh`: stdout of a `gh` run with exactly `env` (plus `GH_TOKEN` =
+/// `token`), or its stderr as the error. Exit codes in `accept` still
+/// answer stdout.
+fn spawn_gh(
+    args: &[String],
+    accept: &[i32],
+    env: Env,
+    token: Option<&str>,
+) -> Result<String, ToolError> {
+    let mut cmd = Command::new("gh");
+    cmd.args(args).env_clear().envs(env).stdin(Stdio::null());
+    if let Some(token) = token.filter(|t| !t.is_empty()) {
+        cmd.env("GH_TOKEN", token);
+    }
     let out = cmd.output().map_err(|e| {
         failed(if e.kind() == std::io::ErrorKind::NotFound {
             "spawn gh ENOENT".into()
@@ -490,9 +571,9 @@ fn run_gh(args: &[String], accept: &[i32]) -> Result<String, ToolError> {
 }
 
 /// `this.gh`: the trimmed stdout.
-fn gh<S: AsRef<str>>(args: &[S]) -> Result<String, ToolError> {
+fn gh<S: AsRef<str>>(ctx: &ToolContext, args: &[S]) -> Result<String, ToolError> {
     let args: Vec<String> = args.iter().map(|a| a.as_ref().to_owned()).collect();
-    run_gh(&args, &[]).map(|s| js::trim(&s).to_owned())
+    run_gh(ctx, &args, &[]).map(|s| js::trim(&s).to_owned())
 }
 
 /// `JSON.parse` of gh's output, as JavaScript holds it.
@@ -1316,7 +1397,14 @@ impl Call<'_> {
 
     /// `judgeGhRepoHost`, by name (the judge owns address resolution).
     fn judge_repo_host(&self, judge: &dyn EgressJudge, repo: &str) -> Result<(), ToolError> {
-        let host = gh_repo_host(repo)?.unwrap_or_else(default_gh_host);
+        let host = gh_repo_host(repo)?.unwrap_or_else(|| {
+            // A space's run has its own tool home: no GH_HOST, the space's token is github.com's.
+            if self.ctx.space.is_some() {
+                "github.com".into()
+            } else {
+                default_gh_host()
+            }
+        });
         let target = EgressTarget {
             host,
             port: 443,
@@ -1339,9 +1427,11 @@ impl Call<'_> {
     #[allow(clippy::too_many_lines)] // one arm per handler, as Node's registry
     fn dispatch(&self, name: &str) -> Result<Value, ToolError> {
         let repo = self.s("repo");
-        let output =
-            |args: Vec<String>| -> Result<Value, ToolError> { Ok(json!({ "output": gh(&args)? })) };
-        let json_of = |args: Vec<String>| -> Result<Value, ToolError> { parse(&gh(&args)?) };
+        let output = |args: Vec<String>| -> Result<Value, ToolError> {
+            Ok(json!({ "output": gh(self.ctx, &args)? }))
+        };
+        let json_of =
+            |args: Vec<String>| -> Result<Value, ToolError> { parse(&gh(self.ctx, &args)?) };
         let push_opt = |v: &mut Vec<String>, flag: &str, key: &str| {
             if let Some(x) = self.opt(key) {
                 v.push(flag.into());
@@ -1383,7 +1473,7 @@ impl Call<'_> {
             }
             "repo_clone" => {
                 if let Some(judge) = self.egress {
-                    let urls = clone_urls(&repo)?;
+                    let urls = clone_urls(self.ctx, &repo)?;
                     enforce_git_remotes(judge, self.ctx, ID, &urls)?;
                 }
                 let mut a = vec!["repo".into(), "clone".into(), repo];
@@ -1464,7 +1554,7 @@ impl Call<'_> {
                 if files_only {
                     a.push("--name-only".into());
                 }
-                let out = gh(&a)?;
+                let out = gh(self.ctx, &a)?;
                 if files_only {
                     let files: Vec<&str> = out.split('\n').filter(|l| !l.is_empty()).collect();
                     return Ok(json!({ "files": files }));
@@ -1476,7 +1566,7 @@ impl Call<'_> {
                 assert_repo_ref(&repo)?;
                 let (owner, rname) = repo.split_once('/').unwrap_or_default();
                 let number = self.number("number", "PR number")?;
-                let raw = gh(&[
+                let raw = gh(self.ctx, &[
                     "api".into(), "graphql".into(), "-f".into(), format!("query={REVIEW_THREADS_QUERY}"),
                     "-F".into(), format!("owner={owner}"), "-F".into(), format!("name={rname}"),
                     "-F".into(), format!("number={number}"),
@@ -1497,7 +1587,7 @@ impl Call<'_> {
                 } else {
                     ("unresolveReviewThread", "mutation($id: ID!) { unresolveReviewThread(input: { threadId: $id }) { thread { id isResolved } } }")
                 };
-                let data = parse(&gh(&["api".into(), "graphql".into(), "-f".into(), format!("query={mutation}"),
+                let data = parse(&gh(self.ctx, &["api".into(), "graphql".into(), "-f".into(), format!("query={mutation}"),
                     "-F".into(), format!("id={thread_id}")])?)?;
                 let resolved = get(&data, "data").and_then(|d| get(d, key)).and_then(|t| get(t, "thread"))
                     .and_then(|t| get(t, "isResolved"));
@@ -1505,7 +1595,7 @@ impl Call<'_> {
             }
             "pr_checks" => {
                 // Exit 8 = checks pending, 1 = a check failed; both still print the JSON.
-                let raw = run_gh(&[
+                let raw = run_gh(self.ctx, &[
                     "pr".into(), "checks".into(), self.number("number", "PR number")?, "-R".into(), repo,
                     "--json".into(), "name,state,bucket,workflow,link,description,startedAt,completedAt".into(),
                 ], &[1, 8])?;
@@ -1541,7 +1631,7 @@ impl Call<'_> {
                 a.extend(["-R".into(), repo, if failed_only { "--log-failed" } else { "--log" }.into()]);
                 let mut out = Map::new();
                 out.insert("failedOnly".into(), Value::Bool(failed_only));
-                if let Value::Object(tail) = tail_lines(&gh(&a)?, lines) {
+                if let Value::Object(tail) = tail_lines(&gh(self.ctx, &a)?, lines) {
                     out.extend(tail);
                 }
                 Ok(Value::Object(out))
@@ -1561,13 +1651,13 @@ impl Call<'_> {
                 for l in &remove {
                     a.extend(["--remove-label".into(), l.clone()]);
                 }
-                Ok(json!({ "output": gh(&a)?, "added": add, "removed": remove }))
+                Ok(json!({ "output": gh(self.ctx, &a)?, "added": add, "removed": remove }))
             }
             "milestone_list" => {
                 assert_repo_ref(&repo)?;
                 let state = self.s("state");
                 let state = if ["open", "closed", "all"].contains(&state.as_str()) { state } else { "open".into() };
-                let raw = parse(&gh(&["api".into(), format!("repos/{repo}/milestones?state={state}&per_page=100")])?)?;
+                let raw = parse(&gh(self.ctx, &["api".into(), format!("repos/{repo}/milestones?state={state}&per_page=100")])?)?;
                 let list: Vec<Value> = raw.as_array().into_iter().flatten().map(|m| object(vec![
                     ("number", get(m, "number").cloned()),
                     ("title", get(m, "title").cloned()),
@@ -1589,7 +1679,7 @@ impl Call<'_> {
                     a.extend(["--milestone".into(), title.clone()]);
                 }
                 let milestone = if title.is_empty() { Value::Null } else { Value::String(title) };
-                Ok(json!({ "output": gh(&a)?, "milestone": milestone }))
+                Ok(json!({ "output": gh(self.ctx, &a)?, "milestone": milestone }))
             }
             "release_list" => json_of(vec!["release".into(), "list".into(), "-R".into(), repo, "--json".into(),
                 "tagName,name,isDraft,isPrerelease,publishedAt".into(), "--limit".into(), self.or_default("limit", "10")]),
@@ -1634,7 +1724,7 @@ impl Call<'_> {
         let git_ref = self.args.get("ref").filter(|v| !v.is_null());
         let ref_text = git_ref.filter(|v| truthy(Some(v))).map(js_string);
         let endpoint = build_contents_endpoint(repo, &path, ref_text.as_deref())?;
-        let data = parse(&gh(&["api", endpoint.as_str()])?)?;
+        let data = parse(&gh(self.ctx, &["api", endpoint.as_str()])?)?;
         if let Some(kind) = get(&data, "type").filter(|t| truthy(Some(t))) {
             let kind = js_string(kind);
             if kind != "file" {
@@ -1649,12 +1739,15 @@ impl Call<'_> {
                 // Files over ~1MB omit inline content: the same relative
                 // contents endpoint, asked for the raw blob — never the
                 // absolute download_url, a host the response names.
-                gh(&[
-                    "api",
-                    "-H",
-                    "Accept: application/vnd.github.raw",
-                    endpoint.as_str(),
-                ])?
+                gh(
+                    self.ctx,
+                    &[
+                        "api",
+                        "-H",
+                        "Accept: application/vnd.github.raw",
+                        endpoint.as_str(),
+                    ],
+                )?
             }
             _ => {
                 return Err(failed(format!(
@@ -1698,12 +1791,15 @@ impl Call<'_> {
             .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
         {
             let reply_to = self.number("reply_to", "reply_to comment id")?;
-            let raw = gh(&[
-                "api".into(),
-                format!("repos/{repo}/pulls/{number}/comments/{reply_to}/replies"),
-                "-f".into(),
-                format!("body={body}"),
-            ])?;
+            let raw = gh(
+                self.ctx,
+                &[
+                    "api".into(),
+                    format!("repos/{repo}/pulls/{number}/comments/{reply_to}/replies"),
+                    "-f".into(),
+                    format!("body={body}"),
+                ],
+            )?;
             return created(&raw, "replied");
         }
         let path = self
@@ -1719,15 +1815,18 @@ impl Call<'_> {
             ));
         }
         let line = self.number("line", "line")?;
-        let head = parse(&gh(&[
-            "pr",
-            "view",
-            number.as_str(),
-            "-R",
-            repo,
-            "--json",
-            "headRefOid",
-        ])?)?;
+        let head = parse(&gh(
+            self.ctx,
+            &[
+                "pr",
+                "view",
+                number.as_str(),
+                "-R",
+                repo,
+                "--json",
+                "headRefOid",
+            ],
+        )?)?;
         let Some(head_oid) = get(&head, "headRefOid")
             .filter(|h| truthy(Some(h)))
             .map(js_string)
@@ -1739,20 +1838,23 @@ impl Call<'_> {
         } else {
             "RIGHT"
         };
-        let raw = gh(&[
-            "api".into(),
-            format!("repos/{repo}/pulls/{number}/comments"),
-            "-f".into(),
-            format!("body={body}"),
-            "-f".into(),
-            format!("path={path}"),
-            "-F".into(),
-            format!("line={line}"),
-            "-f".into(),
-            format!("side={side}"),
-            "-f".into(),
-            format!("commit_id={head_oid}"),
-        ])?;
+        let raw = gh(
+            self.ctx,
+            &[
+                "api".into(),
+                format!("repos/{repo}/pulls/{number}/comments"),
+                "-f".into(),
+                format!("body={body}"),
+                "-f".into(),
+                format!("path={path}"),
+                "-F".into(),
+                format!("line={line}"),
+                "-f".into(),
+                format!("side={side}"),
+                "-f".into(),
+                format!("commit_id={head_oid}"),
+            ],
+        )?;
         created(&raw, "created")
     }
 }
@@ -1760,8 +1862,11 @@ impl Call<'_> {
 /// `ghCloneUrls`: the URLs `gh repo clone` will fetch — the repository's URL
 /// over the protocol gh is configured to use for its host, and a fork's
 /// parent, which gh adds as `upstream`.
-fn clone_urls(repo: &str) -> Result<Vec<String>, ToolError> {
-    let view = parse(&gh(&["repo", "view", repo, "--json", "url,sshUrl,parent"])?)?;
+fn clone_urls(ctx: &ToolContext, repo: &str) -> Result<Vec<String>, ToolError> {
+    let view = parse(&gh(
+        ctx,
+        &["repo", "view", repo, "--json", "url,sshUrl,parent"],
+    )?)?;
     let url = get(&view, "url").map_or_else(|| "undefined".into(), js_string);
     let parsed = url::Url::parse(&url).map_err(|_| failed("Invalid URL"))?;
     let host = match (parsed.host_str(), parsed.port()) {
@@ -1770,7 +1875,8 @@ fn clone_urls(repo: &str) -> Result<Vec<String>, ToolError> {
         (None, _) => String::new(),
     };
     // A failing `gh config get` means "not configured": https.
-    let protocol = gh(&["config", "get", "git_protocol", "-h", host.as_str()]).unwrap_or_default();
+    let protocol =
+        gh(ctx, &["config", "get", "git_protocol", "-h", host.as_str()]).unwrap_or_default();
     let ssh = protocol == "ssh";
     let mut urls = vec![if ssh {
         get(&view, "sshUrl").map_or_else(|| "undefined".into(), js_string)
