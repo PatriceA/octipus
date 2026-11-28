@@ -9252,3 +9252,100 @@ Container inventory after both workspace runs contains only the inherited
 `octipus-rust-db-test-cron-3843810-*` containers; all stage-created containers
 were removed by their fixtures. No arena container touched. No push or
 GitHub action; `src/`, `mcp-server/`, `web/` and native-route registry unchanged.
+
+## Item #65 (3g-2d): voice tool group over a telephony host — 2026-11-28
+
+### Completed scope
+
+- `octipus-tools::voice` (`rust/crates/octipus-tools/src/voice.rs`) ports
+  `src/tools/voice/index.ts`: `make_call` and `end_call` with Node's
+  descriptions and schemas, manifest permissions `initiate_call` (ASK) and
+  `end_call` (ALLOW; Node checks the tool name because the handler sets no
+  `permissionAction`), and the same answers and thrown errors. The model's
+  values are passed on as given (`to`, `message`, `mode` stay JSON values),
+  and the JavaScript coercions are reproduced:
+  `Math.min((timeout) || 120, 300) * 1000` (strings, booleans, `NaN`,
+  negatives), `Math.round` of the duration (halves toward +∞),
+  `Array.join(' ')` of the recipient's turns (a `null` turn joins as empty),
+  the `voice.publicUrl || http://localhost:${API_PORT || 3005}` webhook base,
+  trimmed `instructions` as `expertPrompt`, and an empty `endCall` error
+  giving no `warning`.
+- The services stay behind the `VoiceHost` trait: `getTelephonyProvider`
+  (provider name, `initiateCall`, `endCall`), `getCallManager` (`create`,
+  `get`, `updateStatus`, `waitForEnd`), `settings.get('voice.publicUrl')` and
+  `process.env.API_PORT`. Item 4d gives it a native implementation.
+  `checkAvailability` is not ported; it belongs to the registry item.
+
+### Parity
+
+`rust/crates/octipus-tools/tests/voice_parity.rs` runs 46 ops (the
+manifest plus 45 calls) through Node's `VoiceCallTool` handlers
+(`tests/voice-peer.test.ts` under `tests/voice.vitest.config.ts`) and
+through `Voice`. Both sides use the same fake telephony provider, call
+manager and settings, written twice (`Host` in the Rust test and its twin in
+the peer). Status changes follow `CallManager.updateStatus` (`answeredAt`,
+`endedAt`). The test compares each answer (result or thrown error), the
+ordered log of every service call (including the `initiateCall` options and
+the `waitForEnd` timeout) and the call records left behind.
+
+Scenarios:
+- **Provider and settings:** no provider, provider lookup throws, settings
+  read throws.
+- **Call outcomes:** answered then hung up, conversation with transcript
+  and instructions, no-answer, busy, failed, `initiateCall` error, answered
+  then rang out.
+- **Timeouts:** the wait ends while the call is answered, ringing or
+  active; the call vanishes from the manager.
+- **Values:** duration rounding, eight timeout coercions, webhook URL
+  fallbacks (`API_PORT` set, empty, numeric public URL), truthy non-string
+  `mode` and empty `mode`, blank and non-string `instructions`, numeric
+  `to`, odd transcript turns, missing required parameters.
+- **end_call:** found, not found, non-string id, provider error as
+  `warning`, empty provider error, no provider, provider lookup throws,
+  call already ended, missing `call_id`.
+
+Node's side is recorded in `tests/fixtures/voice.json`
+(`RECORD_VOICE_FIXTURE=1`), so the check still runs after Phase 6.
+
+### Deviations
+
+- `end_call` with a non-string `call_id`: Node calls `callManager.get(5)`,
+  which can never match because the manager's map has string keys. Rust
+  skips that lookup. The answer (`Call 5 not found`) is the same, and the
+  lookup has no side effect. The peer's fake logs only string-id lookups so
+  that the logs compare equal.
+- A `conversationHistory` that is truthy but not an array (only the call
+  flow writes it) counts as no history in Rust. Node throws
+  `history.filter is not a function` inside its `try`, which gives
+  `Call failed: …`. Marked `ponytail:` in the code; revisit when the call
+  flow goes native in 4d.
+- The duration of a call that has not ended uses each side's own clock
+  (`Date.now()` / `Instant`). Both are 0 s in the fake because the wait
+  returns at once.
+
+### Verification
+
+Rust commands were run from `rust/` and npm commands from `conformance/`.
+Logs are in the ignored `rust/target/voice-*`.
+
+| Command | Exit | Result |
+|---|---:|---|
+| `RECORD_VOICE_FIXTURE=1 cargo test -p octipus-tools --test voice_parity` | 0 | 2 passed (recorded `fixtures/voice.json`) |
+| `cargo test -p octipus-tools --test voice_parity` (twice) | 0 / 0 | 2 passed each (live Node and recorded fixture), zero diff |
+| `cargo fmt --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace --no-fail-fast -- --test-threads=1` | 0 | 828 passed, 0 failed, 20 ignored |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` | 0 / 0 / 0 / 0 | coverage unchanged (no route or contract change) |
+
+The first workspace run used parallel test threads. It stalled in
+`browser_parity::rust_matches_the_recorded_fixture` (still running more
+than 60 s after start) and was stopped at the 30-minute background limit
+without an exit code. No voice test had run by then. The serial rerun
+above is the gate evidence. The browser hang under parallel threads
+predates this item, which does not touch the browser group.
+
+The item created no containers (the inventory before and after is the same).
+No arena container was touched, nothing was pushed and no GitHub action was
+taken. `src/`, `mcp-server/`, `web/` and the native-route registry are
+unchanged.
