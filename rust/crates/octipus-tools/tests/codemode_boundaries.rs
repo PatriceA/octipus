@@ -160,6 +160,90 @@ async fn cancellation_interrupts_cpu_script_without_timer_races() {
 }
 
 #[tokio::test]
+async fn cancellation_drains_pending_host_calls_and_rolls_back_storage() {
+    struct PendingHost {
+        cancel: Mutex<CancellationToken>,
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+        completed: Arc<AtomicUsize>,
+        fail: bool,
+    }
+    impl CodemodeHost for PendingHost {
+        fn tools(&self) -> Vec<HostTool> {
+            Probe::new(&["probe__echo"]).tools()
+        }
+
+        fn call(&self, _: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
+            let entered = Arc::clone(&self.entered);
+            let release = Arc::clone(&self.release);
+            let completed = Arc::clone(&self.completed);
+            let fail = self.fail;
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+                completed.fetch_add(1, Ordering::SeqCst);
+                if fail {
+                    Err(ToolError::Failed("late host refusal".into()))
+                } else {
+                    Ok(NestedResult::default())
+                }
+            })
+        }
+
+        fn cancelled(&self) -> Option<CancellationToken> {
+            Some(self.cancel.lock().unwrap().clone())
+        }
+    }
+
+    // A watchdog bounds broken implementations; notifications, not sleeps,
+    // establish the order of dispatch, cancellation and host completion.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for fail in [false, true] {
+            let host = Arc::new(PendingHost {
+                cancel: Mutex::new(CancellationToken::new()),
+                entered: Arc::default(),
+                release: Arc::default(),
+                completed: Arc::default(),
+                fail,
+            });
+            let h = Codemode::new(host.clone());
+            run(&h, "store('saved',1);").await.unwrap();
+            let execution = run(
+                &h,
+                "store('saved',2); store('new',3); await tools.probe__echo({value:7});",
+            );
+            tokio::pin!(execution);
+            tokio::select! {
+                result = &mut execution => panic!("script ended before host release: {result:?}"),
+                () = host.entered.notified() => {}
+            }
+            host.cancel.lock().unwrap().cancel();
+            assert!(futures_util::poll!(execution.as_mut()).is_pending());
+            assert_eq!(host.completed.load(Ordering::SeqCst), 0);
+            host.release.notify_one();
+            let err = execution.await.unwrap_err();
+            assert_eq!(host.completed.load(Ordering::SeqCst), 1);
+            if fail {
+                assert_eq!(err, "late host refusal");
+            } else {
+                assert!(
+                    err.contains("Script failed (aborted, 1 tool call)"),
+                    "{err}"
+                );
+                assert!(err.contains("their effects stand"), "{err}");
+            }
+            *host.cancel.lock().unwrap() = CancellationToken::new();
+            let out = run(&h, "return [load('saved'),load('new')??null];")
+                .await
+                .unwrap();
+            assert_eq!(out.lines().last().unwrap(), "[1,null]");
+        }
+    })
+    .await
+    .expect("cancelled codemode did not drain its host call");
+}
+
+#[tokio::test]
 async fn repeated_vm_startup_benchmark_keeps_runs_isolated() {
     let h = empty();
     let start = std::time::Instant::now();
