@@ -1099,11 +1099,30 @@ fn prefers_q(value: &str) -> bool {
 /// RFC 2047 encoded words for `value` (Q or B as nodemailer picks), split
 /// at character boundaries and folded.
 fn encode_words(value: &str) -> String {
+    // nodemailer's `encodeWords` keeps each word within 52 characters
+    // (RFC 2047 allows 75): 12 for `=?UTF-8?X?` and `?=`, 40 for the text.
     let q = prefers_q(value);
+    let cost = |s: &str| {
+        if q {
+            s.bytes()
+                .map(|b| {
+                    if b == b' ' || b.is_ascii_alphanumeric() {
+                        1
+                    } else {
+                        3
+                    }
+                })
+                .sum::<usize>()
+        } else {
+            s.len().div_ceil(3) * 4
+        }
+    };
     let mut words = Vec::new();
     let mut chunk = String::new();
     for c in value.chars() {
-        if chunk.len() + c.len_utf8() > 30 {
+        let mut buf = [0u8; 4];
+        let next = format!("{chunk}{}", c.encode_utf8(&mut buf));
+        if !chunk.is_empty() && cost(&next) > 40 {
             words.push(std::mem::take(&mut chunk));
         }
         chunk.push(c);
@@ -1134,7 +1153,30 @@ fn encode_words(value: &str) -> String {
             }
         })
         .collect::<Vec<_>>()
-        .join("\r\n ")
+        .join(" ")
+}
+
+/// One header line as nodemailer's `buildHeaders` writes it: CR/LF in the
+/// value become spaces, so a stored value can never start a header of its
+/// own, and the line folds at whitespace before 76 characters (RFC 5322
+/// §2.2.3). Unfolding gives back the value exactly.
+fn header_line(name: &str, value: &str) -> String {
+    let value = value.replace("\r\n", " ").replace(['\r', '\n'], " ");
+    let mut out = format!("{name}:");
+    let start = out.len();
+    let mut width = start;
+    for word in value.split(' ') {
+        if width > start && width + 1 + word.len() > 76 {
+            out.push_str("\r\n ");
+            width = 1;
+        } else {
+            out.push(' ');
+            width += 1;
+        }
+        out.push_str(word);
+        width += word.len();
+    }
+    out
 }
 
 /// Plain text for nodemailer: no non-ASCII, no control but TAB/LF/CR.
@@ -1265,6 +1307,13 @@ pub fn compose_message(account: &MailAccount, draft: &MailMessage) -> Composed {
     };
     // nodemailer ends a non-empty body with CRLF.
     let end = if body.is_empty() { "" } else { "\r\n" };
+    let headers: Vec<String> = headers
+        .iter()
+        .map(|h| {
+            let (name, value) = h.split_once(": ").unwrap_or((h, ""));
+            header_line(name, value)
+        })
+        .collect();
     let raw = format!("{}\r\n\r\n{body}{end}", headers.join("\r\n")).into_bytes();
     let mut envelope_to: Vec<String> = Vec::new();
     for a in draft.to_addresses.iter().chain(&draft.cc_addresses) {
@@ -1522,6 +1571,60 @@ mod tests {
         assert!(!is_mail_address("a@.de"));
         assert!(!is_mail_address("a@de."));
         assert!(is_mail_address("a@x.de"));
+    }
+
+    /// RFC 5322 §2.1.1 / RFC 2047 §2: header lines fold (nodemailer folds at
+    /// 76), encoded words stay ≤ 75 chars, and stored CR/LF cannot start a
+    /// new header.
+    #[test]
+    fn composed_headers_fold_and_cannot_be_injected() {
+        let account: MailAccount = serde_json::from_value(json!({
+            "id": "a", "label": "a", "address": "me@x.de", "displayName": null,
+            "protocol": "imap",
+            "incoming": { "host": "h", "port": 993, "security": "tls", "username": "u" },
+            "outgoing": null, "enabled": true, "defaultProtectionLevel": null,
+            "localNetwork": false, "lastSyncAt": null
+        }))
+        .unwrap();
+        let to: Vec<Value> = (0..50)
+            .map(|i| json!({ "name": format!("Recipient Number {i}"), "address": format!("r{i}@example.com") }))
+            .collect();
+        let refs = (0..120)
+            .map(|i| format!("<id{i}@x.de>"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let draft: MailMessage = serde_json::from_value(json!({
+            "id": "d", "accountId": "a", "status": "draft", "fromAddress": null,
+            "toAddresses": to, "ccAddresses": [], "replyTo": [],
+            "subject": "Über größere Änderungen äöü ÄÖÜ ß für die nächste Woche",
+            "snippet": "", "bodyText": "hi", "bodyHtml": null, "date": "2026-01-01T00:00:00.000Z",
+            "unread": false, "attachments": [], "protectionLevel": null,
+            "messageIdHeader": null,
+            "inReplyTo": "<a@x.de>\r\nBcc: victim@evil.example",
+            "references": refs, "error": null
+        }))
+        .unwrap();
+        let raw = String::from_utf8(compose_message(&account, &draft).raw).unwrap();
+        let head = raw.split("\r\n\r\n").next().unwrap();
+        for line in head.split("\r\n") {
+            assert!(line.len() <= 998, "line over 998: {} bytes", line.len());
+            assert!(!line.starts_with("Bcc:"), "injected header: {line}");
+            for w in line.split(' ').filter(|w| w.starts_with("=?")) {
+                assert!(w.len() <= 75, "encoded word over 75: {w}");
+            }
+        }
+        let to_header: Vec<&str> = head
+            .split("\r\n")
+            .skip_while(|l| !l.starts_with("To:"))
+            .take_while(|l| l.starts_with("To:") || l.starts_with(' '))
+            .collect();
+        assert!(to_header.len() > 1, "To not folded");
+        assert!(
+            to_header.iter().all(|l| l.len() <= 78),
+            "To fold over 76: {to_header:?}"
+        );
+        // Unfolding restores every recipient.
+        assert!(to_header.join("").contains("r49@example.com"));
     }
 
     #[test]

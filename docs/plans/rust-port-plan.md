@@ -8817,3 +8817,59 @@ stages. No container created by this stage remains; no arena container was
 touched. Review this QA together with implementation `009a6e67`; native mail
 integration and disposition of the documented transport deviations remain
 separate from this tested scope.
+
+## Item #62 review fixes: mail header folding and injection — 2026-11-28
+
+The Code Review stage for item #62 (mail tool group) was refused by the
+provider ("flagged for possible cybersecurity risk", known issue #12), so the
+coordinator did the review. Its interrupted attempt had already measured two
+MIME regressions against Node: 50 recipients produced a 1,092-byte header
+line (Node 66) and an encoded word reached 102 bytes (Node 52).
+
+**Findings, all in `compose_message` (`rust/crates/octipus-tools/src/mail.rs`):**
+
+- **No header folding (blocking).** `To`/`Cc` lists and `References` (up to
+  4,000 characters from a reply chain) were written as one line. Enough
+  recipients or a long chain broke the 998-byte line limit of RFC 5322 §2.1.1,
+  which SMTP servers may refuse. nodemailer folds at 76.
+- **Encoded words over the RFC 2047 limit (blocking).** Words were split at
+  30 raw bytes, so quoted-printable words reached 102 characters (limit 75).
+  nodemailer keeps each word within 52.
+- **CR/LF from stored values reached the header (blocking, defence in
+  depth).** `In-Reply-To` and `References` are copied from the stored original
+  message without removing CR/LF, so a stored value could start a header of
+  its own (for example `Bcc:`). nodemailer replaces CR/LF with spaces in every
+  header value. Recipient names and subjects were already safe (names are
+  cleaned, subjects with control characters are encoded).
+
+**Fix:** one `header_line` builder for every header replaces CR/LF with spaces
+and folds at whitespace before 76 characters. Unfolding gives back the value
+exactly, so the decoded parity comparison is unchanged. `encode_words` now
+sizes each word by its encoded length (at most 52 characters, as nodemailer
+does) and leaves folding to `header_line`.
+
+**Regression test:** `mail::tests::composed_headers_fold_and_cannot_be_injected`
+composes a draft with 50 named recipients, 120 references, a German subject
+and an `In-Reply-To` that contains `\r\nBcc: …`. It asserts that every header
+line is at most 998 bytes, that no line starts with `Bcc:`, that every encoded
+word is at most 75 characters, and that `To` folds within 76 characters and
+still lists every recipient. On the old code it fails with
+`line over 998: 1932 bytes`; with the fix it passes.
+
+**Rest of the review:** host pinning resolves once, pins the first address,
+refuses a host when any resolved address is private unless the account may use
+the local network, and refuses unencrypted connections off the local network.
+The recipient limit is checked before sending. No other blocking finding.
+Node is not affected (nodemailer folds and strips CR/LF), so there is no
+upstream PR.
+
+**Gates (coordinator, after the fix):**
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| `rust/` | `cargo fmt --all --check` | 0 | No diff |
+| `rust/` | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `rust/` | `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `rust/` | `cargo test` | 0 | 813 passed, 0 failed, 20 ignored |
+| `rust/` | `cargo test -p octipus-tools --test mail_parity` | 0 | 5 passed, 1 ignored (Node peer vs Rust, fake SMTP/IMAP) |
+| `conformance/` | `npm test`, `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | All passed |
