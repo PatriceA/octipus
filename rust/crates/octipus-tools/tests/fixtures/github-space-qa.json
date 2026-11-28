@@ -1293,5 +1293,90 @@
         }
       }
     ]
+  },
+  "empty_binding": {
+    "ops": [
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/r",
+          "number": 5,
+          "body": "hi"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {
+          "deploy": ""
+        }
+      },
+      {
+        "tool": "pr_comment",
+        "args": {
+          "repo": "o/r",
+          "number": 5,
+          "body": "hi"
+        },
+        "environment": {
+          "id": "env-1",
+          "userId": "u1",
+          "name": "e",
+          "enabled": true,
+          "isDefault": true,
+          "workspaceId": null,
+          "backend": "host",
+          "hostIdentity": true,
+          "roots": [
+            "<W>/root"
+          ],
+          "pathDirectories": [
+            "<W>/extra-bin"
+          ],
+          "network": true,
+          "hostServices": false,
+          "installedPrograms": "approved",
+          "authority": "workspace",
+          "credentials": [
+            {
+              "variable": "DEPLOY_TOKEN",
+              "secret": "deploy"
+            }
+          ]
+        },
+        "secrets": {}
+      }
+    ],
+    "answers": [
+      {
+        "error": "Credential deploy is unavailable, expired or not permitted for execution environments. Connect it in Secrets and test readiness again."
+      },
+      {
+        "error": "Credential deploy is unavailable, expired or not permitted for execution environments. Connect it in Secrets and test readiness again."
+      }
+    ],
+    "gh": []
   }
 }

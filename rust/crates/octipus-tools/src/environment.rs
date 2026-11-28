@@ -24,7 +24,7 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt 
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use octipus_models::js;
@@ -529,7 +529,8 @@ pub fn exec_in_environment(
         set_all(&mut env, [("PATH".to_owned(), runtime_path(&joined))]);
     }
     for binding in &environment.credentials {
-        let Some(Secret(value)) = &binding.value else {
+        // Node: `if (!value)` — an empty secret is refused like a missing one.
+        let Some(Secret(value)) = binding.value.as_ref().filter(|s| !s.0.is_empty()) else {
             // Node marks this refusal for tool id `shell` (`context.toolId ?? 'shell'`),
             // so any other tool's executor sees an ordinary error.
             return Err(ToolError::Failed(format!(
@@ -640,45 +641,122 @@ fn local_exec(
                 format!("spawn {program}: {e}")
             })
         })?;
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
-    let deadline = Instant::now() + timeout;
-    let mut killed = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {}
-            Err(_) => break None,
-        }
-        if !killed && Instant::now() >= deadline {
-            killed = true;
-            if let Some(pid) = i32::try_from(child.id())
-                .ok()
-                .and_then(rustix::process::Pid::from_raw)
-            {
-                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-            }
-            let _ = child.kill();
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
-    Ok((stdout, stderr, status.and_then(|s| s.code()), killed))
+    let stdout = Drain::spawn(child.stdout.take());
+    let stderr = Drain::spawn(child.stderr.take());
+    let (status, killed) = wait_closed(&mut child, &stdout, &stderr, timeout);
+    Ok((
+        stdout.text(),
+        stderr.text(),
+        status.and_then(|s| s.code()),
+        killed,
+    ))
 }
 
-/// A stream's text, capped at [`MAX_OUTPUT_SIZE`] UTF-16 units.
-// ponytail: Node drops whole chunks past the cap (chunking-dependent); this cuts at the cap.
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut p) = pipe {
-            let _ = p.read_to_end(&mut buf);
+/// Waits for Node's `close`: the child exited and both pipes closed. The
+/// deadline kills the group even when only descendants hold the pipes
+/// (`sleep 2 & exit 0`), reporting `killed` only if the child itself ran.
+fn wait_closed(
+    child: &mut std::process::Child,
+    stdout: &Drain,
+    stderr: &Drain,
+    timeout: Duration,
+) -> (Option<std::process::ExitStatus>, bool) {
+    let deadline = Instant::now() + timeout;
+    let mut status = None;
+    let mut exited = false;
+    let mut killed = false;
+    let mut group_killed_at: Option<Instant> = None;
+    loop {
+        if !exited {
+            match child.try_wait() {
+                Ok(Some(s)) => {
+                    status = Some(s);
+                    exited = true;
+                }
+                Ok(None) => {}
+                Err(_) => exited = true,
+            }
         }
-        let text = String::from_utf8_lossy(&buf).into_owned();
+        if exited && stdout.is_finished() && stderr.is_finished() {
+            break;
+        }
+        let now = Instant::now();
+        match group_killed_at {
+            None if now >= deadline => {
+                killed = !exited;
+                if let Some(pid) = i32::try_from(child.id())
+                    .ok()
+                    .and_then(rustix::process::Pid::from_raw)
+                {
+                    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+                }
+                if !exited {
+                    let _ = child.kill();
+                }
+                group_killed_at = Some(now);
+            }
+            // ponytail: a descendant that left the group (setsid) keeps the pipe open
+            // forever; Node hangs there, this returns what was read after a grace.
+            Some(at) if now >= at + PIPE_GRACE => break,
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if !exited {
+        status = child.try_wait().ok().flatten();
+    }
+    (status, killed)
+}
+
+/// How long a killed group's pipes may stay open before the run returns.
+const PIPE_GRACE: Duration = Duration::from_millis(500);
+
+/// Bytes kept per stream: a UTF-16 unit takes at most three UTF-8 bytes, so
+/// this always holds the first [`MAX_OUTPUT_SIZE`] units.
+const MAX_OUTPUT_BYTES: usize = MAX_OUTPUT_SIZE * 3;
+
+/// A pipe read to its end on a thread, keeping at most [`MAX_OUTPUT_BYTES`]
+/// (the rest is read and discarded so the writer never blocks).
+struct Drain {
+    buf: Arc<Mutex<Vec<u8>>>,
+    handle: std::thread::JoinHandle<()>,
+}
+
+impl Drain {
+    fn spawn<R: Read + Send + 'static>(pipe: Option<R>) -> Self {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let shared = Arc::clone(&buf);
+        let handle = std::thread::spawn(move || {
+            let Some(mut p) = pipe else { return };
+            let mut chunk = [0u8; 16 * 1024];
+            loop {
+                match p.read(&mut chunk) {
+                    Ok(0) => return,
+                    Ok(n) => {
+                        let mut b = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        let room = MAX_OUTPUT_BYTES.saturating_sub(b.len());
+                        b.extend_from_slice(&chunk[..n.min(room)]);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => return,
+                }
+            }
+        });
+        Self { buf, handle }
+    }
+
+    fn is_finished(&self) -> bool {
+        self.handle.is_finished()
+    }
+
+    /// The text read so far, capped at [`MAX_OUTPUT_SIZE`] UTF-16 units.
+    // ponytail: Node drops whole chunks past the cap (chunking-dependent); this cuts at the cap.
+    fn text(&self) -> String {
+        let b = self.buf.lock().unwrap_or_else(PoisonError::into_inner);
+        let text = String::from_utf8_lossy(&b);
         let end = js::utf16_to_byte(&text, MAX_OUTPUT_SIZE);
         text[..end].to_owned()
-    })
+    }
 }
 
 #[cfg(test)]
@@ -781,6 +859,94 @@ mod tests {
         assert!(second_path.exists());
         drop(second);
         assert!(!second_path.exists());
+    }
+
+    #[test]
+    fn drain_keeps_a_bounded_prefix_of_a_large_stream() {
+        let len = u64::try_from(MAX_OUTPUT_BYTES * 2).unwrap();
+        let d = Drain::spawn(Some(std::io::repeat(b'a').take(len)));
+        while !d.is_finished() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(d.buf.lock().unwrap().len(), MAX_OUTPUT_BYTES);
+        assert_eq!(d.text().len(), MAX_OUTPUT_SIZE);
+    }
+
+    fn host_env_in(dir: &Path) -> ExecutionEnvironment {
+        ExecutionEnvironment {
+            roots: vec![path_str(dir)],
+            ..ExecutionEnvironment::default()
+        }
+    }
+
+    fn script(dir: &Path, body: &str) -> String {
+        let path = dir.join("run.sh");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path_str(&path)
+    }
+
+    #[test]
+    fn deadline_releases_pipes_held_by_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        // One descendant in the group, one that left it: neither may hold the run.
+        let cmd = script(
+            dir.path(),
+            "echo out\nsleep 30 &\nsetsid sleep 30 &\nexit 0",
+        );
+        let start = Instant::now();
+        let run = exec_in_environment(
+            &host_env_in(dir.path()),
+            &[cmd],
+            Vec::new(),
+            &[],
+            Duration::from_millis(300),
+        )
+        .unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(run.stdout, "out\n");
+        assert_eq!(run.exit_code, Some(0));
+        assert!(!run.killed, "the command itself finished in time");
+    }
+
+    #[test]
+    fn deadline_kills_a_running_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let cmd = script(dir.path(), "sleep 30");
+        let run = exec_in_environment(
+            &host_env_in(dir.path()),
+            &[cmd],
+            Vec::new(),
+            &[],
+            Duration::from_millis(200),
+        )
+        .unwrap();
+        assert!(run.killed);
+        assert_eq!(run.exit_code, None);
+    }
+
+    #[test]
+    fn empty_credential_binding_is_refused_before_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = host_env_in(dir.path());
+        env.credentials = vec![EnvironmentCredential {
+            variable: "DEPLOY_TOKEN".into(),
+            secret: "deploy".into(),
+            value: Some(Secret(String::new())),
+        }];
+        let marker = dir.path().join("ran");
+        let cmd = script(dir.path(), &format!("touch '{}'", path_str(&marker)));
+        let err =
+            exec_in_environment(&env, &[cmd], Vec::new(), &[], Duration::from_secs(5)).unwrap_err();
+        assert_eq!(
+            err.message(),
+            "Credential deploy is unavailable, expired or not permitted for execution environments. Connect it in Secrets and test readiness again."
+        );
+        assert!(!marker.exists());
     }
 
     #[test]

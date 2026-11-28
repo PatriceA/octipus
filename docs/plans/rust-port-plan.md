@@ -8289,3 +8289,42 @@ All containers created by this stage's tests were removed by their helpers;
 the pre-existing containers and every `octipus-arena-*` container were left
 untouched. No push, remote GitHub action, main-checkout change or store-repo
 change was made.
+
+### Review fixes (item #61) — 2026-11-28
+
+The code review of `f93c9bee`/`b00eed6e`/`143c86c4` found three defects in
+`rust/crates/octipus-tools/src/environment.rs`. All three are fixed:
+
+- **Unbounded output buffering.** `drain` used `read_to_end`, so a chatty
+  command could grow memory without limit before the 1 MiB UTF-16 cap was
+  applied. `Drain` now keeps at most `3 × MAX_OUTPUT_SIZE` bytes, which always
+  covers the first `MAX_OUTPUT_SIZE` UTF-16 units, and keeps reading and
+  discarding the rest so the writer never blocks.
+- **Deadline not enforced through pipe completion.** The wait loop stopped
+  watching the deadline once the direct child exited, then blocked on joining
+  the readers while descendants held the pipes (`sleep 30 & exit 0`).
+  `wait_closed` now waits for Node's `close` (child exited and both pipes
+  closed). At the deadline it kills the process group, reporting `killed`
+  only if the child itself was still running, as Node does. Deliberate
+  deviation: if a descendant has left the group (`setsid`), Node hangs, while
+  Rust returns what was read after a 500 ms grace.
+- **Empty vault binding.** Node refuses with `if (!value)`, so an empty secret
+  is refused like a missing one. Rust now does the same before anything runs.
+  Node-peer evidence is persisted as `empty_binding` in
+  `tests/fixtures/github-space-qa.json`, with zero diff and no `gh` run.
+
+New tests: four `environment::tests` unit tests (bounded drain, deadline
+with in-group and escaped descendants, deadline kill, empty binding) and
+`empty_and_missing_credential_bindings_match_node`.
+
+| Check (logs in `conformance/runs/i61-fix/`) | Exit | Result |
+|---|---|---|
+| `cargo fmt --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | |
+| `cargo test` | 0 | 784 passed, 0 failed, 19 ignored |
+| conformance `npm test` / `lint` / `typecheck` / `coverage` | 0 / 0 / 0 / 0 | coverage unchanged |
+
+Proxy and native-route registry unchanged; `Github` is still not registered
+for space sessions. No containers were created beyond those the test helpers
+remove. No push and no GitHub action.

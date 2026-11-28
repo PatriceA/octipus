@@ -739,3 +739,29 @@ fn inherited_credential_masking_length_boundary_matches_node() {
     );
     assert_eq!(rust_answers[1]["result"]["output"], "- - -");
 }
+
+/// Node refuses a binding whose secret is empty (`if (!value)`) exactly as
+/// one that is missing, before anything runs.
+#[test]
+fn empty_and_missing_credential_bindings_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let host = environment(&world.d, "host", true);
+    let ops: Vec<Value> = [json!({ "deploy": "" }), json!({})]
+        .into_iter()
+        .map(|secrets| {
+            json!({
+                "tool": "pr_comment", "args": { "repo": "o/r", "number": 5, "body": "hi" },
+                "environment": host, "secrets": secrets
+            })
+        })
+        .collect();
+    let (node_answers, node_log) = node(&world, &ops);
+    let (rust_answers, rust_log) = rust(&world, &ops);
+    assert_eq!(rust_answers, node_answers);
+    assert_eq!(rust_log, node_log);
+    check_extra_node_fixture(&world, "empty_binding", &ops, &node_answers, &node_log);
+    assert!(rust_log.is_empty(), "gh ran without its credential");
+}
