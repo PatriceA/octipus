@@ -17,7 +17,158 @@ use futures_util::future::BoxFuture;
 use octipus_models::ToolCall;
 use octipus_tools::ToolError;
 use octipus_tools::codemode::{Codemode, CodemodeHost, HostTool, MAX_SOURCE_BYTES, NestedResult};
+use octipus_tools::codemode::{RoutedTool, ToolSummary};
 use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
+
+/// Worker seam fixture: routed calls, embedding discovery and cancellation.
+struct WorkerSeam {
+    calls: Arc<Mutex<Vec<ToolCall>>>,
+    cancel: CancellationToken,
+}
+
+impl CodemodeHost for WorkerSeam {
+    fn tools(&self) -> Vec<HostTool> {
+        vec![HostTool {
+            name: "bridge".into(),
+            tool_id: Some("fixture".into()),
+            parameters: json!({"type":"object"}),
+            ..HostTool::default()
+        }]
+    }
+
+    fn routed_tools(&self) -> Vec<RoutedTool> {
+        ["bridge", "absent"]
+            .into_iter()
+            .map(|via| RoutedTool {
+                name: format!("{via}__echo"),
+                description: "Routed fixture".into(),
+                parameters: json!({"type":"object", "required":["value"]}),
+                via: via.into(),
+                wrap: Arc::new(|input| Map::from_iter([("payload".into(), Value::Object(input))])),
+            })
+            .collect()
+    }
+
+    fn call(&self, call: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
+        let result = call.arguments.clone();
+        self.calls.lock().unwrap().push(call);
+        Box::pin(async move {
+            Ok(NestedResult {
+                result,
+                ..NestedResult::default()
+            })
+        })
+    }
+
+    fn rank_tools(
+        &self,
+        tools: Vec<ToolSummary>,
+        query: String,
+        limit: usize,
+    ) -> BoxFuture<'static, Option<Vec<ToolSummary>>> {
+        assert_eq!(query, "semantic query");
+        assert_eq!(limit, 8);
+        assert!(tools.iter().all(|t| t.name != "absent__echo"));
+        Box::pin(async move {
+            Some(
+                tools
+                    .into_iter()
+                    .filter(|t| t.name == "bridge__echo")
+                    .collect(),
+            )
+        })
+    }
+
+    fn cancelled(&self) -> Option<CancellationToken> {
+        Some(self.cancel.clone())
+    }
+}
+
+#[tokio::test]
+async fn routed_tools_use_wrapped_arguments_and_embedding_rankings() {
+    let calls = Arc::default();
+    let h = Codemode::new(Arc::new(WorkerSeam {
+        calls: Arc::clone(&calls),
+        cancel: CancellationToken::new(),
+    }));
+    let out = run(&h, "const found=await searchTools('semantic query'); if(found.length!==1 || found[0].name!=='bridge__echo')throw Error('rank'); if(ALL_TOOLS.some(t=>t.name==='absent__echo'))throw Error('unavailable route'); return await tools.bridge__echo({value:7});").await.unwrap();
+    assert!(out.contains("\"payload\":{\"value\":7}"), "{out}");
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].name, "bridge");
+    assert_eq!(calls[0].arguments, json!({"payload":{"value":7}}));
+}
+
+#[tokio::test]
+async fn failed_scripts_roll_back_store_but_keep_completed_tool_effects() {
+    let probe = Probe::new(&["probe__echo"]);
+    let calls = Arc::clone(&probe.calls);
+    let h = Codemode::new(Arc::new(probe));
+    run(&h, "store('saved',1);").await.unwrap();
+    let err = run(&h, "store('saved',2); store('new',3); await tools.probe__echo({value:9}); throw Error('rollback');").await.unwrap_err();
+    assert!(err.contains("rollback"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let out = run(&h, "return [load('saved'),load('new')??null];")
+        .await
+        .unwrap();
+    assert!(out.contains("[1,null]"), "{out}");
+}
+
+#[tokio::test]
+async fn independent_runs_reset_vm_globals_and_prototypes() {
+    let h = empty();
+    run(&h, "globalThis.leaked=42; Object.prototype.polluted=true;")
+        .await
+        .unwrap();
+    let out = run(&h, "return [typeof globalThis.leaked,({}).polluted??null];")
+        .await
+        .unwrap();
+    assert!(out.contains("[\"undefined\",null]"), "{out}");
+}
+
+#[tokio::test]
+async fn malformed_routed_arguments_never_reach_host() {
+    let calls = Arc::default();
+    let h = Codemode::new(Arc::new(WorkerSeam {
+        calls: Arc::clone(&calls),
+        cancel: CancellationToken::new(),
+    }));
+    for input in ["{}", "null", "[]", "'invalid'"] {
+        assert!(
+            run(&h, &format!("await tools.bridge__echo({input});"))
+                .await
+                .is_err()
+        );
+    }
+    assert!(calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cancellation_interrupts_cpu_script_without_timer_races() {
+    let cancel = CancellationToken::new();
+    let h = Codemode::new(Arc::new(WorkerSeam {
+        calls: Arc::default(),
+        cancel: cancel.clone(),
+    }));
+    cancel.cancel();
+    let err = tokio::time::timeout(Duration::from_secs(10), run(&h, "while(true){}"))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(err.contains("aborted"), "{err}");
+}
+
+#[tokio::test]
+async fn repeated_vm_startup_benchmark_keeps_runs_isolated() {
+    let h = empty();
+    let start = std::time::Instant::now();
+    for n in 0..20 {
+        let out = run(&h, &format!("return {n};")).await.unwrap();
+        assert_eq!(out.lines().last().unwrap(), n.to_string());
+    }
+    eprintln!("codemode: 20 isolated VM starts in {:?}", start.elapsed());
+}
 
 /// The probe worker: `probe__echo` (or the given names) answering after 1 ms.
 struct Probe {

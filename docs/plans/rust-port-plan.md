@@ -9495,6 +9495,41 @@ the reference report and vendor the prelude). Proxy table and native-route
 registry unchanged. Test DB container of this run removed by the suite; no
 arena container touched. No push or GitHub action.
 
+## Item #66 independent QA — blocked workspace gate — 2026-11-28
+
+Added six codemode tests for routed argument wrapping and embedding ranking,
+invalid routed inputs, failed-script store rollback with completed tool effects,
+VM global/prototype isolation, cancellation, and twenty-start informational
+timing. The targeted suite passes 19/19, including the existing comparison of
+43 recorded Node boundary cases. Both direct execution with `PATH=/nonexistent`
+and an offline library recompile with PATH restricted to the Rust toolchain
+exit 0; the latter reused compiled dependencies. The vendored prelude and Node
+reference directories are unchanged. Evidence: `rust/QA-codemode.md`.
+
+Fmt, all-target/all-feature pedantic clippy and cargo-deny exit 0. Conformance
+test/lint/typecheck/coverage exit 0 (205 harness tests plus 14 nested security
+tests; HTTP 212/796, client WS 4/26, server WS 6/24, MCP 88/88). No line/branch
+coverage or new live Node recording is claimed. Proxy table and native-route
+registry are unchanged; worker/WS wiring remains a separate item. Existing
+codemode deviations are unchanged.
+
+The unfiltered baseline workspace run, started before the added tests, exits
+101: completed targets report 846 passes and 20 ignores; the only failed
+target is `browser_parity`. Its `rust_matches_node` stopped progressing with
+a defunct Chrome child during a serial run. QA terminated that test and its
+Python fixture with SIGTERM so `--no-fail-fast` could finish the other targets;
+this is not an inferred assertion failure or a browser root-cause diagnosis.
+Prerequisite `32c89c8c-e01b-45e6-bf78-65ce75b7b26a` now precedes this item and
+must restore bounded browser completion and the unfiltered gate.
+
+**No commit: the required green-gates condition is unmet.** Preserve the
+uncommitted codemode tests/report/handoff; after the prerequisite, rerun all
+four Rust gates against the new tests and commit locally on `rust-port`.
+Remaining labelled test containers all predate this stage; none from this
+stage remains. Existing cleanup item `3437be9a-96f8-498b-a13b-baf0d78c80bb`
+has the older-container evidence. No arena container, main checkout, push or
+GitHub action was touched.
+
 ## Bound serial browser parity hangs after Chromium exits — 2026-11-28
 
 Root cause: once Chromium's DevTools socket closes, chromiumoxide 0.9.1's
@@ -9533,3 +9568,41 @@ container was created by this stage; the 12 remaining labelled test
 containers are from 2026-11-27 22:35 and 2026-11-28 07:29. Proxy table,
 native-route registry and Node reference directories are unchanged. No
 push or GitHub action.
+
+## Independent QA: browser-exit prerequisite and pending codemode tests — 2026-11-28
+
+Verified `785de3d2` on local `rust-port`. Hardened the forced-browser-exit
+regression so SIGKILL selects only a direct Chromium child of the test binary
+and the error must identify `headless browser exited (signal 9)`. Bounded
+completion, relaunch, shutdown and child reaping all pass. The six pending
+codemode tests cover routed argument wrapping/ranking, invalid inputs,
+rollback with completed tool effects, VM isolation, cancellation and startup
+timing; targeted codemode passes 19/19, including its Node boundary fixture.
+
+Commands in `rust/`, all exit 0: `cargo test -p octipus-tools --test
+browser_parity -- --test-threads=1 --nocapture` (4 passed); `cargo test -p
+octipus-tools --test codemode_boundaries -- --test-threads=1 --nocapture`
+(19 passed; 20 isolated VM starts in 256.55426 ms, observational); `cargo fmt
+--check`; `cargo clippy --all-targets --all-features -- -D warnings`; `cargo
+test --workspace --no-fail-fast -- --test-threads=1` (856 passed, 0 failed,
+20 ignored, 2112.884812 s); `cargo deny check` (advisories, bans, licenses,
+sources ok). Browser parity also passes inside the full serial run, 4/4 in
+19.59 s. The first background baseline launcher exposed no exit code or stdout
+and is excluded from verified results; the captured rerun above supplies the
+gate evidence. Logs: `rust/target/qa-66/`; durable report: `rust/QA-codemode.md`.
+
+Conformance cwd `conformance/`: `npm test`, `npm run lint`, `npm run typecheck`,
+`npm run coverage` each exit 0. Evidence: 205 harness tests plus 14 nested
+security tests, 53 linted files, clean typecheck and coverage ratchet. Coverage
+unchanged: HTTP 212/796, client WS 4/26, server WS 6/24, MCP 88/88. No Rust
+line/branch coverage or full-stack web E2E claimed; no fixture re-recorded.
+The npm unknown `store-dir` configuration warning persists.
+
+This supersedes the earlier blocked QA gate. All stage-owned suite containers
+were removed; the 12 older labelled containers remain untouched under existing
+cleanup item `3437be9a-96f8-498b-a13b-baf0d78c80bb`. The original Chromium-exit
+trigger remains unknown, and cross-process leftover assertions remain separate
+under pipeline item #150. Proxy table, native-route registry, Node reference
+directories and D1–D5 are unchanged. No arena container, main checkout, push or
+GitHub action was touched. The pending QA tests/report/handoff are included in
+this local QA change.

@@ -843,9 +843,20 @@ fn early_browser_exit_fails_bounded_and_reaps_the_child() {
         .as_str()
         .unwrap()
         .to_owned();
-    // The browser process itself: the one Chromium without a `--type=` role.
-    let main: Vec<u32> = leftover("octipus-chromium-")
-        .iter()
+    // Restrict the signal to this test binary's children, even when another
+    // browser test runs concurrently in a separate Cargo invocation.
+    let children = Command::new("pgrep")
+        .args([
+            "-P",
+            &std::process::id().to_string(),
+            "-af",
+            "octipus-chromium-",
+        ])
+        .output()
+        .unwrap();
+    assert!(children.status.success());
+    let main: Vec<u32> = String::from_utf8_lossy(&children.stdout)
+        .lines()
         .filter(|l| !l.contains("--type="))
         .map(|l| l.split_whitespace().next().unwrap().parse().unwrap())
         .collect();
@@ -861,7 +872,7 @@ fn early_browser_exit_fails_bounded_and_reaps_the_child() {
 
     let err = bounded("get_text", json!({ "pageId": page })).unwrap_err();
     assert!(
-        err.message().contains("browser has been closed"),
+        err.message().contains("headless browser exited (signal 9)"),
         "{}",
         err.message()
     );
