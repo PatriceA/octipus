@@ -38,6 +38,8 @@ oxc_span = "=0.152.0"
 rustix = { version = "1", features = ["process"] }
 # Microsoft Graph and Google API calls of the microsoft365 and google-workspace groups.
 reqwest.workspace = true
+# Codemode scripts run in QuickJS (decision D2); no Node or WebAssembly.
+rquickjs = { version = "0.15.0", default-features = false, features = ["std"] }
 regress = { version = "0.12.0", features = ["utf16"] }
 serde.workspace = true
 # Results are serialised as JSON.stringify did: in key order.
@@ -46,6 +48,8 @@ sha2.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tempfile.workspace = true
+# The worker's abort signal a codemode script stops on.
+tokio-util.workspace = true
 tracing.workspace = true
 # Generated images get random names (`randomUUID()`).
 uuid.workspace = true

@@ -1,0 +1,278 @@
+[
+ {
+  "name": "discovery-shape",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\n{\"first\":{\"name\":\"probe__echo\",\"description\":\"Echo generated test data.\"},\"names\":[\"probe__echo\"]}",
+  "outputChars": 136
+ },
+ {
+  "name": "companion-error",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): TypeError: not a function\n    at <anonymous> (codemode.js:1:57)\n    at filter (native)\n    at <anonymous> (codemode.js:1:52)"
+ },
+ {
+  "name": "discovery-fixed",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\n[\"probe__echo\"]",
+  "outputChars": 53
+ },
+ {
+  "name": "sequential",
+  "status": "ok",
+  "calls": 2,
+  "text": "Script completed (Nms, 2 tool calls).\n2",
+  "outputChars": 39
+ },
+ {
+  "name": "parallel-100",
+  "status": "ok",
+  "calls": 100,
+  "text": "Script completed (Nms, 100 tool calls).\n100",
+  "outputChars": 43
+ },
+ {
+  "name": "parallel-1000",
+  "status": "ok",
+  "calls": 1000,
+  "text": "Script completed (Nms, 1000 tool calls).\n1000",
+  "outputChars": 45
+ },
+ {
+  "name": "all-settled",
+  "status": "ok",
+  "calls": 2,
+  "text": "Script completed (Nms, 2 tool calls).\n[{\"status\":\"fulfilled\",\"value\":1},{\"status\":\"rejected\",\"reason\":{}}]",
+  "outputChars": 106
+ },
+ {
+  "name": "forgotten-await",
+  "status": "ok",
+  "calls": 1,
+  "text": "Script completed (Nms, 1 tool call).\nfinished",
+  "outputChars": 45
+ },
+ {
+  "name": "async-filter",
+  "status": "ok",
+  "calls": 3,
+  "text": "Script completed (Nms, 3 tool calls).\n[1,2,3]",
+  "outputChars": 45
+ },
+ {
+  "name": "unknown-tool",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): TypeError: tools.not_a_tool does not exist. Available: probe__echo. ALL_TOOLS lists script-callable tools; searchTools(query) finds tools by topic. Check for a member with \"not_a_tool\" in tools.\n    at <anonymous> (codemode.js:1:35)"
+ },
+ {
+  "name": "missing-tool-args",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 1 tool call): Error: probe__echo is missing required argument: value. Use describeTool(\"probe__echo\") for its signature."
+ },
+ {
+  "name": "null-tool-args",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 1 tool call): Error: probe__echo expects one argument object, not null. Use describeTool(\"probe__echo\") for its signature."
+ },
+ {
+  "name": "array-tool-args",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 1 tool call): Error: probe__echo expects one argument object, not an array. Use describeTool(\"probe__echo\") for its signature."
+ },
+ {
+  "name": "string-tool-args",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 1 tool call): Error: probe__echo expects one argument object, not string. Use describeTool(\"probe__echo\") for its signature."
+ },
+ {
+  "name": "wrong-field",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 1 tool call): Error: probe__echo is missing required argument: value. Use describeTool(\"probe__echo\") for its signature."
+ },
+ {
+  "name": "missing-code",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: codemode: 'code' must be a string, got undefined."
+ },
+ {
+  "name": "number-code",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: codemode: 'code' must be a string, got number."
+ },
+ {
+  "name": "empty-code",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: codemode: Expected JavaScript source text (non-empty). Provide JS only, optionally with a first line `// @options: {\"max_output_tokens\": 1000}`."
+ },
+ {
+  "name": "markdown-fence",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: codemode: provide raw JavaScript without Markdown fences."
+ },
+ {
+  "name": "unknown-options",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: codemode: @options only supports `max_output_tokens` and `timeout_ms`; got `unknown`"
+ },
+ {
+  "name": "misplaced-options",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: codemode: The // @options: line must be the first line of the input; found one on line 2"
+ },
+ {
+  "name": "wrong-directive",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: codemode: use a first line // @options: with timeout_ms and max_output_tokens; @exec is not supported."
+ },
+ {
+  "name": "output-default-100k",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\nA normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sente",
+  "outputChars": 8064
+ },
+ {
+  "name": "output-zero",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\n",
+  "outputChars": 38
+ },
+ {
+  "name": "output-one",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\nA \n…113996 chars truncated…\n. ",
+  "outputChars": 68
+ },
+ {
+  "name": "output-2000",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\nA normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sentence. A normal sente",
+  "outputChars": 8064
+ },
+ {
+  "name": "many-output-items",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): RangeError: script output exceeded the limit of 16777216 characters or 100000 text(), image(), and console calls. Print a summary instead, or write large data to a file with a tool.\n    at <anonymous> (codemode.js:2:26)\nOutput before the failure:\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+ },
+ {
+  "name": "text-over-16m",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): RangeError: script output exceeded the limit of 16777216 characters or 100000 text(), image(), and console calls. Print a summary instead, or write large data to a file with a tool.\n    at <anonymous> (codemode.js:2:10)"
+ },
+ {
+  "name": "return-over-16m",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n…17825392 chars truncated…\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "outputChars": 466
+ },
+ {
+  "name": "request-256k",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\n1",
+  "outputChars": 39
+ },
+ {
+  "name": "request-2m",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: codemode: source exceeds 262144 bytes (256 KiB UTF-8). Keep data in tools or files and return a summary."
+ },
+ {
+  "name": "tool-argument-2m",
+  "status": "ok",
+  "calls": 1,
+  "text": "Script completed (Nms, 1 tool call).\n2097152",
+  "outputChars": 44
+ },
+ {
+  "name": "store-one-over-limit",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): RangeError: store(\"large\") value has 262147 characters of JSON, more than the limit of 262144. store() is for small state such as IDs or summaries. Show images with image(), keep large data in variables, or write it to a file with a tool.\n    at <anonymous> (codemode.js:1:46)"
+ },
+ {
+  "name": "store-total-over-limit",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): RangeError: store is full: stored values would exceed 1048576 characters of JSON. Delete keys with store(key, undefined). store() is for small state such as IDs or summaries. Show images with image(), keep large data in variables, or write it to a file with a tool.\n    at <anonymous> (codemode.js:1:65)"
+ },
+ {
+  "name": "store-prototype-key",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\n{\"polluted\":true}",
+  "outputChars": 55
+ },
+ {
+  "name": "undefined-result",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\n",
+  "outputChars": 38
+ },
+ {
+  "name": "bigint-result",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): TypeError: BigInt are forbidden in JSON.stringify\n    at stringify (native)"
+ },
+ {
+  "name": "cyclic-result",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): TypeError: circular reference\n    at stringify (native)"
+ },
+ {
+  "name": "cpu-timeout",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (timeout, 0 tool calls): Error: Execution timed out after 100 ms"
+ },
+ {
+  "name": "unresolved-promise",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): Error: The script is waiting on a promise that can never settle: no tool call is pending, and timers do not exist here."
+ },
+ {
+  "name": "missing-timer",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): ReferenceError: setTimeout is not defined\n    at <anonymous> (codemode.js:1:56)\n    at Promise (native)\n    at <anonymous> (codemode.js:1:39)"
+ },
+ {
+  "name": "sandbox-capabilities",
+  "status": "ok",
+  "calls": 0,
+  "text": "Script completed (Nms, 0 tool calls).\n{\"fetch\":\"undefined\",\"process\":\"undefined\",\"require\":\"undefined\",\"WebAssembly\":\"undefined\"}",
+  "outputChars": 129
+ },
+ {
+  "name": "vm-memory-limit",
+  "status": "error",
+  "calls": 0,
+  "text": "Error: Script failed (script, 0 tool calls): InternalError: out of memory\n    at <anonymous> (codemode.js:2:12)"
+ }
+]

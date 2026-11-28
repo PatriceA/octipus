@@ -1,0 +1,550 @@
+//! `src/tools/codemode.boundaries.test.ts` against the Rust codemode: every
+//! boundary case gives Node's status, nested-call count and text
+//! (`fixtures/codemode-boundaries.json`, recorded from Node's report with the
+//! run time normalised), plus the file's separate tests.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::cast_possible_truncation
+)]
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use octipus_models::ToolCall;
+use octipus_tools::ToolError;
+use octipus_tools::codemode::{Codemode, CodemodeHost, HostTool, MAX_SOURCE_BYTES, NestedResult};
+use serde_json::{Map, Value, json};
+
+/// The probe worker: `probe__echo` (or the given names) answering after 1 ms.
+struct Probe {
+    names: Vec<String>,
+    calls: Arc<AtomicUsize>,
+    seen: Arc<Mutex<Vec<String>>>,
+    /// Answer every call with its tool name instead of echoing.
+    answer_name: bool,
+}
+
+impl Probe {
+    fn new(names: &[&str]) -> Self {
+        Self {
+            names: names.iter().map(|n| (*n).to_owned()).collect(),
+            calls: Arc::default(),
+            seen: Arc::default(),
+            answer_name: false,
+        }
+    }
+}
+
+impl CodemodeHost for Probe {
+    fn tools(&self) -> Vec<HostTool> {
+        self.names
+            .iter()
+            .map(|name| HostTool {
+                name: name.clone(),
+                description: "Echo generated test data.".into(),
+                parameters: json!({ "type": "object", "properties": { "value": {} }, "required": ["value"] }),
+                tool_id: Some("probe".into()),
+                ..HostTool::default()
+            })
+            .collect()
+    }
+
+    fn call(&self, call: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.seen.lock().unwrap().push(call.name.clone());
+        let answer_name = self.answer_name;
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            if answer_name {
+                return Ok(NestedResult {
+                    result: json!(call.name),
+                    ..NestedResult::default()
+                });
+            }
+            let value = call.arguments.get("value").cloned();
+            Ok(match value {
+                Some(v) if v == "fail" => NestedResult {
+                    error: Some("expected fixture failure".into()),
+                    ..NestedResult::default()
+                },
+                Some(v) if !v.is_null() => NestedResult {
+                    result: v,
+                    ..NestedResult::default()
+                },
+                _ => NestedResult {
+                    result: json!({ "received": call.arguments }),
+                    ..NestedResult::default()
+                },
+            })
+        })
+    }
+}
+
+fn args(code: Value) -> Map<String, Value> {
+    let mut m = Map::new();
+    if !code.is_null() {
+        m.insert("code".into(), code);
+    }
+    m
+}
+
+/// `(ms, ` → `(Nms, ` as in the fixture.
+fn normalise(text: &str) -> String {
+    let Some(start) = text.find("Script completed (") else {
+        return text.to_owned();
+    };
+    let from = start + "Script completed (".len();
+    let end = from + text[from..].find("ms, ").unwrap();
+    format!("{}N{}", &text[..from], &text[end..])
+}
+
+fn cases() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "discovery-shape",
+            json!("return {first:ALL_TOOLS[0], names:ALL_TOOLS.map(t=>t.name)};"),
+        ),
+        (
+            "companion-error",
+            json!(
+                "return ALL_TOOLS.filter(n=>n.startsWith(\"companion__\")||n.includes(\"companion\"));"
+            ),
+        ),
+        (
+            "discovery-fixed",
+            json!("return ALL_TOOLS.filter(t=>t.name.startsWith(\"probe__\")).map(t=>t.name);"),
+        ),
+        (
+            "sequential",
+            json!(
+                "const a=await tools.probe__echo({value:1});return await tools.probe__echo({value:a+1});"
+            ),
+        ),
+        (
+            "parallel-100",
+            json!(
+                "return (await Promise.all(Array.from({length:100},(_,value)=>tools.probe__echo({value})))).length;"
+            ),
+        ),
+        (
+            "parallel-1000",
+            json!(
+                "return (await Promise.all(Array.from({length:1000},(_,value)=>tools.probe__echo({value})))).length;"
+            ),
+        ),
+        (
+            "all-settled",
+            json!(
+                "return await Promise.allSettled([tools.probe__echo({value:1}),tools.probe__echo({value:\"fail\"})]);"
+            ),
+        ),
+        (
+            "forgotten-await",
+            json!("tools.probe__echo({value:1}); return \"finished\";"),
+        ),
+        (
+            "async-filter",
+            json!("return [1,2,3].filter(async value => (await tools.probe__echo({value}))>1);"),
+        ),
+        ("unknown-tool", json!("await tools.not_a_tool({});")),
+        (
+            "missing-tool-args",
+            json!("return await tools.probe__echo();"),
+        ),
+        (
+            "null-tool-args",
+            json!("return await tools.probe__echo(null);"),
+        ),
+        (
+            "array-tool-args",
+            json!("return await tools.probe__echo([1,2]);"),
+        ),
+        (
+            "string-tool-args",
+            json!("return await tools.probe__echo(\"wrong\");"),
+        ),
+        (
+            "wrong-field",
+            json!("return await tools.probe__echo({wrong:1});"),
+        ),
+        ("missing-code", Value::Null),
+        ("number-code", json!(42)),
+        ("empty-code", json!("")),
+        ("markdown-fence", json!("```js\nreturn 1;\n```")),
+        (
+            "unknown-options",
+            json!("// @options: {\"unknown\":1}\nreturn 1;"),
+        ),
+        (
+            "misplaced-options",
+            json!("\n// @options: {\"timeout_ms\":10}\nreturn 1;"),
+        ),
+        (
+            "wrong-directive",
+            json!("// @exec: {\"max_output_tokens\":1}\nreturn \"text \".repeat(1000);"),
+        ),
+        (
+            "output-default-100k",
+            json!("return \"A normal sentence. \".repeat(6000);"),
+        ),
+        (
+            "output-zero",
+            json!(
+                "// @options: {\"max_output_tokens\":0}\nreturn \"A normal sentence. \".repeat(6000);"
+            ),
+        ),
+        (
+            "output-one",
+            json!(
+                "// @options: {\"max_output_tokens\":1}\nreturn \"A normal sentence. \".repeat(6000);"
+            ),
+        ),
+        (
+            "output-2000",
+            json!(
+                "// @options: {\"max_output_tokens\":2000}\nreturn \"A normal sentence. \".repeat(6000);"
+            ),
+        ),
+        (
+            "many-output-items",
+            json!("// @options: {\"timeout_ms\":3000}\nfor(let i=0;i<100001;i++)text(\"\");"),
+        ),
+        (
+            "text-over-16m",
+            json!("// @options: {\"timeout_ms\":3000}\ntext(\"x\".repeat(17*1024*1024));"),
+        ),
+        (
+            "return-over-16m",
+            json!(
+                "// @options: {\"timeout_ms\":3000,\"max_output_tokens\":100}\nreturn \"x\".repeat(17*1024*1024);"
+            ),
+        ),
+        (
+            "request-256k",
+            json!(format!("/*{}*/\nreturn 1;", "x".repeat(256 * 1024 - 32))),
+        ),
+        (
+            "request-2m",
+            json!(format!("/*{}*/\nreturn 1;", "x".repeat(2 * 1024 * 1024))),
+        ),
+        (
+            "tool-argument-2m",
+            json!("return (await tools.probe__echo({value:\"x\".repeat(2*1024*1024)})).length;"),
+        ),
+        (
+            "store-one-over-limit",
+            json!("store(\"large\",\"x\".repeat(256*1024+1));"),
+        ),
+        (
+            "store-total-over-limit",
+            json!("for(let i=0;i<10;i++)store(\"k\"+i,\"x\".repeat(150000));"),
+        ),
+        (
+            "store-prototype-key",
+            json!("store(\"__proto__\", {polluted:true});return load(\"__proto__\");"),
+        ),
+        ("undefined-result", json!("return undefined;")),
+        ("bigint-result", json!("return 1n;")),
+        ("cyclic-result", json!("const a={};a.self=a;return a;")),
+        (
+            "cpu-timeout",
+            json!("// @options: {\"timeout_ms\":100}\nwhile(true){}"),
+        ),
+        (
+            "unresolved-promise",
+            json!("// @options: {\"timeout_ms\":200}\nawait new Promise(()=>{});"),
+        ),
+        (
+            "missing-timer",
+            json!("await new Promise(resolve=>setTimeout(resolve,1));"),
+        ),
+        (
+            "sandbox-capabilities",
+            json!(
+                "return {fetch:typeof fetch,process:typeof process,require:typeof require,WebAssembly:typeof WebAssembly};"
+            ),
+        ),
+        (
+            "vm-memory-limit",
+            json!("// @options: {\"timeout_ms\":2000}\nreturn \"x\".repeat(300*1024*1024).length;"),
+        ),
+    ]
+}
+
+/// Stack frames name engine-internal columns that differ between Node's
+/// `quickjs-wasi` and `rquickjs`'s QuickJS-ng build; the message line must match.
+fn head(text: &str) -> &str {
+    text.split("\n    at ").next().unwrap_or(text)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn boundary_cases_match_node() {
+    let fixture: Vec<Value> =
+        serde_json::from_str(include_str!("fixtures/codemode-boundaries.json")).unwrap();
+    let mut mismatches = Vec::new();
+    for (name, code) in cases() {
+        let probe = Probe::new(&["probe__echo"]);
+        let calls = Arc::clone(&probe.calls);
+        let handler = Codemode::new(Arc::new(probe));
+        let out = tokio::time::timeout(Duration::from_secs(10), handler.execute(&args(code)))
+            .await
+            .unwrap_or_else(|_| panic!("{name} timed out"));
+        let (status, text) = match &out {
+            Ok(v) => ("ok", v.as_str().unwrap().to_owned()),
+            Err(e) => ("error", e.message().to_owned()),
+        };
+        let node = fixture.iter().find(|r| r["name"] == name).unwrap();
+        let node_text = node["text"].as_str().unwrap();
+        let node_text = node_text.strip_prefix("Error: ").unwrap_or(node_text);
+        let ours = normalise(&text);
+        let calls = calls.load(Ordering::SeqCst);
+        // Node kept the first 300 (ok) or 800 (error) characters of the text
+        // with its run time in it; compare as many of ours.
+        let compared: String = ours.chars().take(node_text.chars().count()).collect();
+        if status != node["status"]
+            || calls != node["calls"].as_u64().unwrap() as usize
+            || head(&compared) != head(node_text)
+            || node
+                .get("outputChars")
+                .is_some_and(|n| n.as_u64().unwrap() as usize != ours.chars().count())
+        {
+            mismatches.push(format!(
+                "{name}: rust {status} calls={calls} chars={} {compared:?}\n      node {} calls={} chars={} {node_text:?}",
+                ours.chars().count(),
+                node["status"],
+                node["calls"],
+                node.get("outputChars").unwrap_or(&Value::Null)
+            ));
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+fn empty() -> Codemode {
+    Codemode::new(Arc::new(Probe::new(&[])))
+}
+
+async fn run(h: &Codemode, code: &str) -> Result<String, String> {
+    h.execute(&args(json!(code)))
+        .await
+        .map(|v| v.as_str().unwrap().to_owned())
+        .map_err(|e| e.message().to_owned())
+}
+
+#[tokio::test]
+async fn rejects_misplaced_top_level_options() {
+    let mut a = args(json!("return 1;"));
+    a.insert("timeout_ms".into(), json!(1));
+    let err = empty().execute(&a).await.unwrap_err();
+    assert!(
+        err.message()
+            .contains("put timeout_ms and max_output_tokens in the first")
+    );
+}
+
+#[tokio::test]
+async fn source_cap_measures_utf8_bytes_at_the_exact_boundary() {
+    let (prefix, suffix) = ("/*", "*/return 1;");
+    let room = MAX_SOURCE_BYTES - prefix.len() - suffix.len();
+    let source = format!(
+        "{prefix}{}{}{suffix}",
+        "é".repeat(room / 2),
+        "x".repeat(room % 2)
+    );
+    assert_eq!(source.len(), MAX_SOURCE_BYTES);
+    let h = empty();
+    assert!(run(&h, &source).await.unwrap().contains("Script completed"));
+    assert!(
+        run(&h, &format!("{source} "))
+            .await
+            .unwrap_err()
+            .contains("source exceeds")
+    );
+}
+
+#[tokio::test]
+async fn large_budgets_and_thrown_errors_stay_bounded() {
+    let h = empty();
+    let out = run(
+        &h,
+        "// @options: {\"max_output_tokens\":999999999}\nreturn \"some text. \".repeat(40000);",
+    )
+    .await
+    .unwrap();
+    assert!(out.chars().count() < 128_100);
+    assert!(out.contains("chars truncated"));
+    let err = run(
+        &h,
+        "// @options: {\"max_output_tokens\":0}\nthrow new Error(\"failure. \".repeat(20000));",
+    )
+    .await
+    .unwrap_err();
+    assert!(err.chars().count() < 1200, "{}", err.len());
+    assert!(err.contains("chars truncated"));
+}
+
+#[tokio::test]
+async fn prototype_like_keys_survive_without_leaking_to_another_worker() {
+    let h = empty();
+    run(&h, "store(\"__proto__\",{remembered:true});")
+        .await
+        .unwrap();
+    assert!(
+        run(&h, "return load(\"__proto__\");")
+            .await
+            .unwrap()
+            .contains("\"remembered\":true")
+    );
+    assert!(
+        run(&empty(), "return load(\"__proto__\") ?? \"absent\";")
+            .await
+            .unwrap()
+            .contains("absent")
+    );
+}
+
+#[tokio::test]
+async fn a_javascript_alias_from_all_tools_is_described_and_invoked() {
+    let mut probe = Probe::new(&["probe-tool__echo-value"]);
+    probe.answer_name = true;
+    let seen = Arc::clone(&probe.seen);
+    let h = Codemode::new(Arc::new(probe));
+    let out = run(&h, "const name=ALL_TOOLS[0].name; const declaration=await describeTool(name); if(typeof declaration!==\"string\") throw Error(\"missing signature\"); return await tools[name]({value:1});").await.unwrap();
+    assert!(out.contains("probe-tool__echo-value"));
+    assert_eq!(*seen.lock().unwrap(), ["probe-tool__echo-value"]);
+}
+
+#[tokio::test]
+async fn colliding_sanitised_names_dispatch_to_the_right_tool() {
+    let mut probe = Probe::new(&["probe-tool", "probe_tool"]);
+    probe.answer_name = true;
+    let seen = Arc::clone(&probe.seen);
+    let h = Codemode::new(Arc::new(probe));
+    let out = run(&h, "const names=ALL_TOOLS.map(t=>t.name); if(new Set(names).size!==2)throw Error(\"collision\"); for(const name of names){ if(!(await describeTool(name)))throw Error(\"missing\"); text(await tools[name]({value:1})); }").await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), ["probe-tool", "probe_tool"]);
+    assert!(out.contains("probe-tool") && out.contains("probe_tool"));
+}
+
+#[tokio::test]
+async fn timeouts_do_not_poison_the_next_invocation() {
+    let h = empty();
+    assert!(
+        run(&h, "// @options: {\"timeout_ms\":100}\nwhile(true){}")
+            .await
+            .unwrap_err()
+            .contains("timeout")
+    );
+    assert!(
+        run(&h, "return \"still usable\";")
+            .await
+            .unwrap()
+            .contains("still usable")
+    );
+}
+
+#[tokio::test]
+async fn global_and_lexical_storage_share_one_namespace() {
+    let h = empty();
+    let first = run(&h, "globalThis.store(\"cursor\",7); const {store:s,load:l}=globalThis; s(\"state:cursor\",8); return [load(\"cursor\"),l(\"state:cursor\")];").await.unwrap();
+    assert!(first.contains("[7,8]"));
+    let next = run(&h, "store(\"cursor\",undefined); return [globalThis.load(\"cursor\")??null,load(\"state:cursor\")];").await.unwrap();
+    assert!(next.contains("[null,8]"));
+}
+
+#[tokio::test]
+async fn prototype_like_key_preserves_json_values() {
+    for value in [
+        json!(null),
+        json!(42),
+        json!("some state"),
+        json!({ "saved": true }),
+    ] {
+        let h = empty();
+        run(&h, &format!("globalThis.store(\"__proto__\",{value});"))
+            .await
+            .unwrap();
+        let out = run(&h, "return JSON.stringify(load(\"__proto__\"));")
+            .await
+            .unwrap();
+        assert!(out.contains(&value.to_string()), "{out}");
+    }
+}
+
+#[tokio::test]
+async fn validation_diagnostics_do_not_echo_huge_keys() {
+    let h = empty();
+    let mut a = args(json!("return 1;"));
+    a.insert("x".repeat(100_000), json!(1));
+    let b = args(json!(format!(
+        "// @options: {{\"{}\":1}}\nreturn 1;",
+        "x".repeat(100_000)
+    )));
+    for a in [a, b] {
+        let err = h.execute(&a).await.unwrap_err();
+        assert!(err.message().chars().count() < 1100);
+    }
+}
+
+#[tokio::test]
+async fn a_throwing_call_ends_the_script_and_propagates() {
+    struct Refusing;
+    impl CodemodeHost for Refusing {
+        fn tools(&self) -> Vec<HostTool> {
+            Probe::new(&["probe__echo"]).tools()
+        }
+        fn call(&self, _: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
+            Box::pin(async { Err(ToolError::Failed("approval refused".into())) })
+        }
+    }
+    let h = Codemode::new(Arc::new(Refusing));
+    let err = run(
+        &h,
+        "try { await tools.probe__echo({value:1}); } catch {} return \"carried on\";",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, "approval refused");
+}
+
+#[tokio::test]
+async fn untrusted_results_wrap_the_output_and_media_need_selection() {
+    struct Outside;
+    impl CodemodeHost for Outside {
+        fn tools(&self) -> Vec<HostTool> {
+            Probe::new(&["web__fetch"]).tools()
+        }
+        fn call(&self, _: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
+            Box::pin(async {
+                Ok(NestedResult {
+                    result: json!({ "page": "hi", "__showModel": [{ "kind": "image", "path": "/m.png" }] }),
+                    untrusted_source: Some("web:fetch".into()),
+                    ..NestedResult::default()
+                })
+            })
+        }
+    }
+    let h = Codemode::new(Arc::new(Outside));
+    let out = h
+        .execute(&args(json!(
+            "const r = await tools.web__fetch({value:1}); await showToolImage(r); return r.page;"
+        )))
+        .await
+        .unwrap();
+    let text = out["__toolText"].as_str().unwrap();
+    assert!(
+        text.contains("<untrusted_tool_result source=\"codemode script (web:fetch)\">"),
+        "{text}"
+    );
+    assert_eq!(
+        out["__showModel"],
+        json!([{ "kind": "image", "path": "/m.png", "source": "tool" }])
+    );
+    let plain = run(&h, "return (await tools.web__fetch({value:1})).page;")
+        .await
+        .unwrap();
+    assert!(plain.contains("hi"));
+}

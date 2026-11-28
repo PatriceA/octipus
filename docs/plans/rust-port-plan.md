@@ -9430,3 +9430,67 @@ for 4d. No parallel browser rerun was attempted: its prior hang/process
 isolation concern remains outside this item (existing follow-up #150,
 `cd121396-b93a-4151-b8f0-64dcce40a67f`). D1–D5 are unchanged. No push or GitHub
 action was taken; Node reference directories remain untouched.
+
+## Item #66 (3h): codemode via rquickjs (D2) — 2026-11-28
+
+### Completed scope
+
+- `rust/crates/octipus-tools/src/codemode/` ports `src/tools/codemode.ts`
+  (handler, `scriptableTools`, `compactCodemodeTools`, `scriptTimeoutMs`,
+  name aliasing with the SHA-256 collision suffix, `showToolImage`,
+  `searchTools` with keyword fallback, `describeTool`, store, output budget,
+  untrusted wrapping, late-call and fatal-throw handling) and the parts of
+  `@earendil-works/pi-codemode` 1.5.2 it used: `source.ts` (options line),
+  `identifier.ts`, `declarations.ts` (`schemaToType`/`renderDeclarations`),
+  and the host/VM protocol of `runtime/execution.ts` + `runtime/vm.ts`.
+- The script runs in QuickJS-ng 0.18 through `rquickjs` 0.15 on its own
+  thread (8 MiB thread stack, 512 KiB QuickJS stack limit, 256 MiB heap),
+  interrupted by a flag the host sets on deadline/abort. The in-VM prelude is
+  vendored verbatim (`codemode/prelude.js`, MIT, limits substituted), so the
+  script-visible globals are byte-identical to Node's.
+- `octipus-agent` gains `wrap_untrusted` / `neutralize_delimiters` /
+  `sanitize_source` (`src/security/untrusted-envelope.ts`, NFKC folding via
+  `unicode-normalization`).
+- `CodemodeHost` is the worker seam (tools, routed tools, nested call through
+  the full pipeline, optional embedding ranking, abort token). Wiring into the
+  agent worker belongs to the WS gateway/worker items; nothing is native yet.
+
+### Parity
+
+`tests/codemode_boundaries.rs` replays all 43 cases of
+`src/tools/codemode.boundaries.test.ts` and compares status, nested-call
+count, output length and message text with Node's report
+(`tests/fixtures/codemode-boundaries.json`, recorded with
+`CODEMODE_PROBE_REPORT`, run time normalised): zero diff. The file's 11 other
+tests are ported, plus fatal-throw propagation and untrusted/media selection.
+
+### Deviations
+
+- QuickJS-ng makes every `InternalError` (out of memory) uncatchable; Node's
+  build let a script `catch` it. An uncaught one reports identically
+  (`Script failed (script, …): InternalError: out of memory`); only a script
+  that catches OOM behaves differently. Stack overflow stays a catchable
+  `RangeError`.
+- Stack frame lines may differ between engines; the parity test compares the
+  message line, frames matched in all recorded cases.
+- `@options` JSON syntax errors carry serde_json's detail text instead of
+  V8's `JSON.parse` message.
+- Tool-call arguments nest at most 128 levels (serde_json default); Node had
+  no limit.
+- Lone surrogates in `text()` output become U+FFFD.
+- pi-codemode's deterministic `start()` mode is not ported (Octipus never used it).
+
+### Verification
+
+| Command (from `rust/` unless noted) | Exit | Result |
+|---|---:|---|
+| `cargo fmt --check` | 0 | clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | clean |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace --no-fail-fast -- --test-threads=1` | 0 | 849 passed, 0 failed, 20 ignored; codemode_boundaries 13 passed |
+| `conformance/`: `npm test`, `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | 14 + 205 tests pass; coverage unchanged (MCP 88/88) |
+
+No Node or npm is involved at build or run time (Node was used once to record
+the reference report and vendor the prelude). Proxy table and native-route
+registry unchanged. Test DB container of this run removed by the suite; no
+arena container touched. No push or GitHub action.

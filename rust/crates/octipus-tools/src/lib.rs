@@ -10,6 +10,7 @@
 
 pub mod browser;
 pub mod browser_ext;
+pub mod codemode;
 pub mod credential_redaction;
 pub mod cron_date;
 pub mod diff;
@@ -44,6 +45,7 @@ use serde_json::{Map, Value};
 
 pub use browser::{Browser, BrowserConfig};
 pub use browser_ext::BrowserExt;
+pub use codemode::Codemode;
 pub use docker::{Docker, DockerConfig};
 pub use filesystem::Filesystem;
 pub use git::Git;
