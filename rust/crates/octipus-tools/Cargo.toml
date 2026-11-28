@@ -54,6 +54,11 @@ url = "2"
 # The Compose policy reads the raw file as js-yaml does (YAML 1.2, merge keys
 # applied by the caller, duplicate keys refused).
 yaml-rust2 = "0.13"
+# The mail group's SMTP send (nodemailer in Node); composition is ours.
+lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "tokio1-rustls", "ring", "rustls-native-certs"] }
+# The mail group's IMAP Sent copy (imapflow in Node).
+rustls-native-certs = "0.8"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 # `os.hostname()` for the Docker daemon identity.
 whoami = "2"
 

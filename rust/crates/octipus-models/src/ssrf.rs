@@ -72,7 +72,8 @@ pub fn is_private_ip(ip: IpAddr) -> bool {
 }
 
 /// `looksLikeNonStandardIpLiteral` for a DNS-name host.
-fn non_standard_ip_literal(host: &str) -> bool {
+#[must_use]
+pub fn non_standard_ip_literal(host: &str) -> bool {
     let all = |f: fn(char) -> bool| !host.is_empty() && host.chars().all(f);
     if all(|c| c.is_ascii_digit()) {
         return true;

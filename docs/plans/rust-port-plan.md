@@ -8650,3 +8650,91 @@ OAuth-manager integration on `6ef13bc9`. No full-stack web or Node/Rust HTTP
 compare run is claimed by this QA stage. Stage-created database containers
 were removed by test cleanup; the six inherited `octipus-rust-db-test-2403948-*`
 containers remain untouched. No pushes or GitHub actions; D1–D5 preserved.
+
+## Item #62 (3g-2): mail tool group with fake SMTP/IMAP parity — 2026-11-28
+
+### Completed scope
+
+QA failed item #62 because its "fake IMAP/SMTP" criterion had no evidence.
+This stage closes it for the tool layer. `octipus-tools::mail`
+(`rust/crates/octipus-tools/src/mail.rs`) ports `src/tools/mail/index.ts`
+(`list_mail_accounts`, `list_mail`, `read_mail`, `save_mail_draft`,
+`send_mail_draft`; permissions `read`/`draft` ALLOW, `send` ASK and
+dangerous) together with the code that the tool runs:
+
+- `drafts.ts`: `parseRecipients`, `isMailAddress`, `cleanSubject`,
+  `cleanBody`, `replyDraft`, `replySubject`, the quote and
+  `replyProtectionLevel`.
+- `send.ts`: `sendDraft` (claim, recheck, outcome recorded through
+  `finishSend`), `composeMessage` and the best-effort `appendToSent`.
+- `hosts.ts`: `pinMailHost`. `octipus_models::ssrf::non_standard_ip_literal`
+  is now public so this code can use it.
+- `secrets.ts`: `outgoingPassword`.
+
+SMTP goes through lettre 0.11 (rustls/ring). The IMAP Sent copy uses a
+minimal client built on tokio-rustls (LOGIN, LIST, APPEND to `\Sent`,
+LOGOUT). The parts that are not native yet come through the `MailHost`
+trait: the Postgres mail repository with its RepoScope, the vault system
+secrets `mail:<id>:<side>`, `readLevel` and `emailChannel.accountId`.
+Implementing that trait natively is what remains of plan item `7d59b40c`;
+its detail has been updated to say so.
+
+`tests/mail_parity.rs` runs 80 ops through Node's real handlers
+(`tests/mail-peer.test.ts`, using real nodemailer and imapflow) and through
+Rust. Each side runs against a fresh fake SMTP+IMAP server
+(`tests/fake-mail.py`), and both sides start from the same seed and use the
+same in-memory store. The test compares:
+
+- every answer;
+- the store state after the run (statuses, errors, Message-ID domain);
+- the 102 recorded `readLevel` calls;
+- the 14 server receipts: envelope, SMTP login user, Sent folder and flags,
+  and the parsed message.
+
+Covered cases include list filters, limits and channel exclusion,
+truncation, replies (reply-all deduplication, Reply-To, `aw:`, Japanese
+B-encoding), recipient errors, and send outcomes. The send outcomes are:
+sent, not a draft, no recipient, no outgoing server, 550 rejection, 535
+login failure, a local host refused, no password, the shared-host password
+fallback, ECONNREFUSED, a public unencrypted host, an invalid host, an
+ambiguous IP, too many recipients, the channel mailbox, and a store failure.
+`fixtures/mail.json` holds Node's side, recorded with
+`RECORD_MAIL_FIXTURE=1`. A mutation check (wrong transfer encoding) made
+the server-receipt comparison fail as expected.
+
+### Deviations (open)
+
+- The MIME message is not byte-identical to nodemailer's. Encoded words and
+  quoted-printable soft breaks are split at different places. The test
+  compares header order, unfolded decoded values, the transfer-encoding
+  choice and the decoded body; Message-ID and Date are checked by shape.
+- Partial RCPT rejection: nodemailer still sends to the accepted
+  recipients, while lettre fails the whole send. Not exercised by the test.
+- lettre's `Address` parser may refuse addresses that `isMailAddress`
+  accepts. TLS and non-refused socket errors carry lettre's text instead of
+  Node's.
+- The IMAP command sequences differ (imapflow uses AUTHENTICATE PLAIN and a
+  delimiter query). Rust finds the Sent folder only by its `\Sent` flag;
+  imapflow also guesses from folder names.
+- UTF-16 slicing in the middle of a surrogate pair rounds up (inherited).
+  Non-ASCII case folding uses Rust's `to_lowercase`.
+- The `headers` option of `sendDraft` (Auto-Submitted for email-channel
+  replies) is not ported, because the tool never sends from the channel
+  mailbox.
+- The store is an in-memory stand-in on both sides. SQL semantics, scoping,
+  the real vault and session levels are part of `7d59b40c`.
+
+| Command (logs in `conformance/runs/i62-mail/`) | Cwd | Exit | Result |
+|---|---|---|---|
+| `RECORD_MAIL_FIXTURE=1 cargo test -p octipus-tools --test mail_parity`, then the same without the variable | `rust/` | 0 / 0 | 1 passed each |
+| `cargo fmt --check` | `rust/` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | `rust/` | 0 | |
+| `cargo deny check` | `rust/` | 0 | advisories, bans, licenses, sources ok |
+| `timeout 3600 cargo test` | `rust/` | 0 | 808 passed, 0 failed, 19 ignored (73 summaries) |
+| `npm test` / `lint` / `typecheck` / `coverage` | `conformance/` | 0 / 0 / 0 / 0 | 205 tests; HTTP 212/796, WS 4/26 and 6/24, MCP 88/88 |
+
+The proxy table and the native-route registry are unchanged. Like
+microsoft365 and google-workspace, mail is a library group. The container
+list was the same before and after the run. Voice (`f89d9682`) and the
+native OAuth manager (`6ef13bc9`) remain open. Nothing was pushed and no
+GitHub action was taken; D1–D5 are untouched.
