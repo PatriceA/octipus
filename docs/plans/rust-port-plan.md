@@ -8873,3 +8873,50 @@ upstream PR.
 | `rust/` | `cargo test` | 0 | 813 passed, 0 failed, 20 ignored |
 | `rust/` | `cargo test -p octipus-tools --test mail_parity` | 0 | 5 passed, 1 ignored (Node peer vs Rust, fake SMTP/IMAP) |
 | `conformance/` | `npm test`, `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | All passed |
+
+#### Item #62 mail — partial recipient rejection (QA fix, 2026-11-28)
+
+**Defect (major):** an expanded differential test found that when the SMTP
+server rejected some recipients but accepted others, Node delivered the message
+to the accepted recipients and marked the draft sent, while Rust failed the
+whole send. nodemailer sends `RCPT TO` for every recipient, keeps the rejected
+ones aside and goes on to `DATA` while at least one was accepted. lettre's
+transport aborted on the first rejected recipient.
+
+**Fix:** `mail.rs` no longer uses lettre's `AsyncSmtpTransport`. A new
+`smtp_send` runs the session on lettre's public `AsyncSmtpConnection`
+(connect with implicit TLS or STARTTLS, `AUTH` with PLAIN/LOGIN, `MAIL FROM`,
+one `RCPT TO` per recipient, `DATA`). It skips rejected recipients while any is
+accepted. When every recipient is rejected, the error is the first temporary
+(4xx) reply, else the last reply, which is the reply nodemailer's
+`_envelopeError` picks. lettre's own `allow_partial_recipients` option was not
+enough: it reports the last rejection, so the error stored on the draft
+differed from Node when a 451 came before a 550. `SMTPUTF8` and
+`BODY=8BITMIME` are sent only when the server announces them, as nodemailer
+does.
+
+**Tests:** the fake SMTP server answers `451 4.3.0 Try again later` for
+recipients starting with `defer`. The new live differential test
+`partial_recipient_rejection_matches_node` runs six drafts against Node and
+Rust: accepted plus rejected in `To`, rejected `To` with accepted `Cc`,
+accepted plus deferred, two rejected, deferred then rejected, and rejected then
+deferred. Answers, store state and server receipts are equal. The test also
+checks that only the three partly accepted sends reach `DATA` (each with only
+`ok@example.org` in the envelope) and that the all-rejected errors are 550,
+451 and 451. The recorded fixture did not change. TLS and STARTTLS paths are
+not covered by the fake server, as before.
+
+**Gates:**
+
+| Cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| `rust/` | `cargo fmt --check` | 0 | No diff |
+| `rust/` | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `rust/` | `cargo test` | 0 | 814 passed, 0 failed, 20 ignored |
+| `rust/` | `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `rust/` | `cargo test -p octipus-tools --test mail_parity` | 0 | 6 passed, 1 ignored |
+| `conformance/` | `npm test`, `npm run lint`, `npm run typecheck`, `npm run coverage` | 0 each | 205 passed, 0 failed |
+
+Proxy table and native-route registry are unchanged. The mail group is still
+library-only. Voice (f89d9682) and the native OAuth integration (6ef13bc9)
+remain open.

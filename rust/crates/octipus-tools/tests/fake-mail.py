@@ -7,7 +7,7 @@ Writes "<smtp-port> <imap-port>" to <port-file> once both listen on
 
 - {"kind": "smtp", "user", "from", "to": [...], "message"}: a mail sent.
   AUTH (PLAIN or LOGIN) succeeds only with password "secret"; RCPT to an
-  address starting with "reject" answers 550.
+  address starting with "reject" answers 550, "defer" 451.
 - {"kind": "imap-append", "user", "mailbox", "flags", "message"}: a copy
   APPENDed. LOGIN/AUTHENTICATE PLAIN succeed only with password
   "secret-in"; LIST has INBOX and "Gesendet" (\\Sent).
@@ -108,6 +108,8 @@ async def smtp(reader, writer):
                 rcpt = re.search(r"<([^>]*)>", cmd).group(1)
                 if rcpt.lower().startswith("reject"):
                     await say("550 5.1.1 Recipient address rejected: User unknown")
+                elif rcpt.lower().startswith("defer"):
+                    await say("451 4.3.0 Try again later")
                 else:
                     rcpts.append(rcpt)
                     await say("250 2.1.5 Ok")

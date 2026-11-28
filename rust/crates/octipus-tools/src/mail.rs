@@ -25,10 +25,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use base64::Engine as _;
-use lettre::address::Envelope;
-use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::client::{Tls, TlsParameters};
-use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
+use lettre::Address;
+use lettre::transport::smtp::authentication::{Credentials, DEFAULT_MECHANISMS};
+use lettre::transport::smtp::client::{AsyncSmtpConnection, TlsParameters};
+use lettre::transport::smtp::commands::{Data, Mail as MailFrom, Rcpt};
+use lettre::transport::smtp::extension::{ClientId, Extension, MailBodyParameter, MailParameter};
 use octipus_models::js;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -620,27 +621,104 @@ impl<H: MailHost> Mail<H> {
             .iter()
             .map(|a| a.parse::<Address>().map_err(|e| format!("{e}")))
             .collect::<Result<Vec<_>, _>>()?;
-        let envelope = Envelope::new(Some(from), to).map_err(|e| format!("{e}"))?;
         let servername = pinned.servername.clone().unwrap_or(pinned.address.clone());
-        let tls_params = || TlsParameters::new(servername.clone()).map_err(|e| e.to_string());
         let tls = match outgoing.security.as_str() {
-            "tls" => Tls::Wrapper(tls_params()?),
-            "starttls" => Tls::Required(tls_params()?),
-            _ => Tls::None,
+            "tls" | "starttls" => Some((
+                outgoing.security == "tls",
+                TlsParameters::new(servername).map_err(|e| e.to_string())?,
+            )),
+            _ => None,
         };
-        let transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&pinned.address)
-            .port(outgoing.port)
-            .tls(tls)
-            .credentials(Credentials::new(outgoing.username.clone(), password))
-            .timeout(Some(TIMEOUT))
-            .build();
-        match tokio::time::timeout(SEND_DEADLINE, transport.send_raw(&envelope, &composed.raw)).await {
+        let credentials = Credentials::new(outgoing.username.clone(), password);
+        let work = smtp_send(
+            &pinned.address,
+            outgoing.port,
+            tls,
+            &credentials,
+            &from,
+            &to,
+            &composed.raw,
+        );
+        match tokio::time::timeout(SEND_DEADLINE, work).await {
             // The server may have taken the message before it went quiet.
             Err(_) => Err("The server did not finish in time; the message may have gone out. Check the Sent folder before sending it again.".into()),
             Ok(Err(e)) => Err(smtp_error(&e, &pinned.address, outgoing.port)),
-            Ok(Ok(_)) => Ok(composed),
+            Ok(Ok(())) => Ok(composed),
         }
     }
+}
+
+/// One SMTP session the way nodemailer runs it: connect (implicit TLS when
+/// `tls.0`, STARTTLS otherwise), AUTH, MAIL FROM, one RCPT TO per recipient,
+/// DATA. Rejected recipients are skipped while any is accepted; when every
+/// one is rejected the error is the first temporary (4xx) rejection, else the
+/// last one, as nodemailer's `_envelopeError` picks it.
+async fn smtp_send(
+    address: &str,
+    port: u16,
+    tls: Option<(bool, TlsParameters)>,
+    credentials: &Credentials,
+    from: &Address,
+    to: &[Address],
+    raw: &[u8],
+) -> Result<(), lettre::transport::smtp::Error> {
+    let hello = ClientId::default();
+    let (wrapper, starttls) = match tls {
+        Some((true, p)) => (Some(p), None),
+        Some((false, p)) => (None, Some(p)),
+        None => (None, None),
+    };
+    let mut conn =
+        AsyncSmtpConnection::connect_tokio1((address, port), Some(TIMEOUT), &hello, wrapper, None)
+            .await?;
+    let result = async {
+        if let Some(p) = starttls {
+            conn.starttls(p, &hello).await?;
+        }
+        conn.auth(DEFAULT_MECHANISMS, credentials).await?;
+        // Parameters only where the server announced them (nodemailer too).
+        let info = conn.server_info();
+        let mut options = Vec::new();
+        if info.supports_feature(Extension::SmtpUtfEight)
+            && !std::iter::once(from)
+                .chain(to)
+                .all(|a| a.to_string().is_ascii())
+        {
+            options.push(MailParameter::SmtpUtfEight);
+        }
+        if info.supports_feature(Extension::EightBitMime) && !raw.is_ascii() {
+            options.push(MailParameter::Body(MailBodyParameter::EightBitMime));
+        }
+        conn.command(MailFrom::new(Some(from.clone()), options))
+            .await?;
+        let mut accepted = false;
+        let mut deferred = None;
+        let mut last = None;
+        for rcpt in to {
+            match conn.command(Rcpt::new(rcpt.clone(), vec![])).await {
+                Ok(_) => accepted = true,
+                Err(e) if e.is_transient() => {
+                    deferred.get_or_insert(e);
+                }
+                Err(e) if e.is_permanent() => last = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        if !accepted && let Some(e) = deferred.or(last) {
+            return Err(e);
+        }
+        conn.command(Data).await?;
+        conn.message(raw).await?;
+        Ok(())
+    }
+    .await;
+    match &result {
+        Ok(()) => {
+            let _ = conn.quit().await;
+        }
+        Err(_) => conn.abort().await,
+    }
+    result
 }
 
 impl<H: MailHost> ToolGroup for Mail<H> {

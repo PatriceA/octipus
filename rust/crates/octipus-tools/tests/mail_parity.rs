@@ -1043,6 +1043,64 @@ fn draft_and_send_boundaries_match_node() {
     );
 }
 
+/// Like nodemailer, a send goes out to the accepted recipients when the
+/// server rejects only some; it fails only when every recipient is rejected.
+#[test]
+fn partial_recipient_rejection_matches_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tempfile::tempdir().unwrap();
+    let mut ops = Vec::new();
+    let cases = [
+        json!({ "to": "ok@example.org, reject@example.org" }),
+        json!({ "to": "reject@example.org", "cc": "ok@example.org" }),
+        json!({ "to": "ok@example.org, defer@example.org" }),
+        json!({ "to": "reject1@example.org, reject2@example.org" }),
+        json!({ "to": "defer@example.org, reject@example.org" }),
+        json!({ "to": "reject@example.org, defer@example.org" }),
+    ];
+    for (i, case) in cases.iter().enumerate() {
+        let mut args = json!({ "account_id": acc(1), "body": "x" });
+        for (k, v) in case.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        ops.push(op("save_mail_draft", args));
+        ops.push(op(
+            "send_mail_draft",
+            json!({ "id": created(u8::try_from(i + 1).unwrap()) }),
+        ));
+    }
+    ops.push(op("#state", json!({})));
+    let got = rust(d.path(), &ops);
+    let (answers, received) = node(d.path(), &ops);
+    assert_side(
+        &ops,
+        &json!({"answers": answers, "received": received}),
+        &got,
+        "live Node partial rejection",
+    );
+    for i in 0..3 {
+        assert_eq!(got.0[2 * i + 1]["result"]["sent"], true, "case {i}");
+    }
+    let smtp: Vec<&Value> = got
+        .1
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["kind"] == "smtp")
+        .collect();
+    assert_eq!(smtp.len(), 3, "only the partly accepted sends reach DATA");
+    for r in smtp {
+        assert_eq!(r["to"], json!(["ok@example.org"]));
+    }
+    // All rejected: the first 4xx wins over any 5xx, else the last reply.
+    assert!(got.0[7]["error"].as_str().unwrap().contains("550 5.1.1"));
+    for i in [9, 11] {
+        assert!(got.0[i]["error"].as_str().unwrap().contains("451 4.3.0"));
+    }
+}
+
 /// Keep the recorded oracle non-degenerate across future fixture refreshes.
 #[test]
 fn fixture_retains_send_failure_and_receipt_evidence() {
