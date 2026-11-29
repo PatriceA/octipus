@@ -875,7 +875,8 @@ async fn answer(
             )
         })
     {
-        args.remove(RETRY_KEY);
+        // JS delete preserves the remaining properties' insertion order.
+        args.shift_remove(RETRY_KEY);
     }
     // An empty key is no key: distinct calls must not share one.
     let request_key =

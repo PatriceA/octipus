@@ -10733,3 +10733,39 @@ Results:
 Proxy table and native-route registry are unchanged. Node reference
 directories and D1–D5 are unchanged. No containers were created. Nothing was
 pushed and no GitHub action was taken.
+
+## Item #73 independent QA handoff — 2026-11-29
+
+QA of `e05b1782` adds three raw-JSON differential scenarios, the 500-entry
+retry-cache boundary regression, and an opt-in loopback benchmark in
+`rust/crates/octipus-tools/tests/cli_tool_bridge_parity.rs`. Trace comparison
+also refuses unequal trace counts. The scenarios cover nested fingerprint
+ordering, array-order conflicts, tool-scoped retry keys, recovery after executor
+faults, validation order and null arguments.
+
+The new regression reproduced one medium-severity parity defect: stripping
+`clientRequestId` with `Map::remove` moved the last argument property into its
+place. Node's `delete` preserves argument order. An executor that serializes
+arguments returned different text. `shift_remove` fixes it; the regression
+failed with exit 101 before the fix and passes after it. Existing Node fixtures
+and reference code are unchanged.
+
+All four Rust gates exit 0, including default-parallel
+`cargo test --workspace --no-fail-fast`: 967 passed, 0 failed, 27 ignored.
+Three consecutive focused bridge target runs each exit 0 with 3 passed,
+0 failed, 1 ignored, retaining zero diff against the 25-scenario live Node
+peer and recorded fixture. MCP bridge integration exits 0 with 2 passed.
+Explicit benchmark exits 0: 200 measured new-client round trips after 20 warmups
+per backend; Node median/p95 11.72/15.69 ms, Rust 9.97/11.41 ms, observational.
+
+Conformance `npm test`, `npm run lint`, `npm run typecheck`, and
+`npm run coverage` all exit 0; 205 tests pass. Contract coverage is unchanged:
+HTTP 212/796, WS client-to-server 4/26, server-to-client 6/24, MCP 88/88.
+Exact command evidence, reproduction and limits are recorded in
+`rust/QA-item73-cli-tool-bridge.md`. No instrumented Rust coverage or full-stack
+web E2E was run for this library-only item.
+
+Proxy table and native-route registry are unchanged. Existing recorded
+protocol deviations remain; worker wiring is still 3i-3. No stage-owned test
+container remains; the 23 pre-existing labelled containers were left untouched.
+No arena container was operated on. No push or GitHub action was taken.

@@ -725,6 +725,7 @@ async fn traces(node: bool) -> Vec<Value> {
 }
 
 fn diff(node: &[Value], rust: &[Value]) -> Vec<String> {
+    assert_eq!(node.len(), rust.len(), "trace counts must match");
     node.iter()
         .zip(rust)
         .filter(|(n, r)| n != r)
@@ -735,6 +736,64 @@ fn diff(node: &[Value], rust: &[Value]) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// Independent QA cases deliberately use raw JSON where insertion order matters.
+/// Every case gets a fresh bridge and executor on each side.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retry_keys_and_validation_boundaries_match_node() {
+    let cases = vec![
+        json!({ "name": "nested-fingerprint-and-tool-scope", "options": { "tools": tools(&["write", "other"]) }, "steps": [
+            { "req": "first", "raw": r#"{"name":"write","arguments":{"clientRequestId":"same","obj":{"z":1,"a":2},"arr":[1,2]}}"# }, { "await": "first" },
+            { "req": "replay", "raw": r#"{"name":"write","arguments":{"arr":[1,2],"obj":{"a":2,"z":1},"clientRequestId":"same"}}"# }, { "await": "replay" },
+            call("conflict", "write", json!({ "clientRequestId": "same", "obj": { "a": 2, "z": 1 }, "arr": [2, 1] })), { "await": "conflict" },
+            call("other", "other", json!({ "clientRequestId": "same" })), { "await": "other" },
+            call("again", "write", json!({ "clientRequestId": "new" })), { "await": "again" },
+        ] }),
+        json!({ "name": "throwing-call-does-not-poison-key", "options": { "tools": tools(&["write"]), "behaviours": { "write": [{ "throw": "private executor failure" }, { "result": text("recovered") }] } }, "steps": [
+            call("first", "write", json!({ "clientRequestId": "k" })), { "await": "first" },
+            call("retry", "write", json!({ "clientRequestId": "k" })), { "await": "retry" },
+            call("replay", "write", json!({ "clientRequestId": "k" })), { "await": "replay" },
+        ] }),
+        json!({ "name": "raw-validation-key-order", "options": { "tools": tools(&["ok"]) }, "steps": [
+            { "req": "invalid", "raw": r#"{"name":"ok","z":1,"a":2}"# }, { "await": "invalid" },
+            { "req": "null-args", "raw": r#"{"name":"ok","arguments":null}"# }, { "await": "null-args" },
+            call("valid", "ok", json!({})), { "await": "valid" },
+        ] }),
+    ];
+    for case in cases {
+        let steps = case["steps"].as_array().unwrap();
+        let node = run(Target::node(&case["options"]).await, steps).await;
+        let rust = run(Target::rust(&case["options"]).await, steps).await;
+        assert_eq!(rust, node, "QA scenario {}", case["name"]);
+        let responses = node["responses"].as_array().unwrap();
+        match case["name"].as_str().unwrap() {
+            "nested-fingerprint-and-tool-scope" => {
+                assert_eq!(node["executes"].as_array().unwrap().len(), 3);
+                assert_eq!(
+                    responses[2]["response"]["body"]["code"],
+                    "CLIENT_REQUEST_ID_REUSED"
+                );
+                assert_eq!(responses[2]["response"]["body"]["executed"], false);
+            }
+            "throwing-call-does-not-poison-key" => {
+                assert_eq!(node["executes"].as_array().unwrap().len(), 2);
+                assert_eq!(responses[0]["response"]["status"], 500);
+                assert_eq!(
+                    responses[0]["response"]["body"],
+                    json!({ "error": "Tool call failed" })
+                );
+                assert_eq!(responses[1]["response"]["status"], 200);
+            }
+            "raw-validation-key-order" => {
+                assert_eq!(node["executes"].as_array().unwrap().len(), 1);
+                assert_eq!(responses[0]["response"]["status"], 400);
+                assert_eq!(responses[1]["response"]["status"], 400);
+                assert_eq!(responses[2]["response"]["status"], 200);
+            }
+            _ => unreachable!(),
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -763,4 +822,91 @@ async fn rust_bridge_answers_like_node() {
         "Rust differs from the recorded Node fixture:\n{}",
         differences.join("\n")
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retry_cache_evicts_oldest_at_500_entries() {
+    let options = json!({ "tools": tools(&["write"]) });
+    let mut counts = Vec::new();
+    for node in [true, false] {
+        let target = if node {
+            Target::node(&options).await
+        } else {
+            Target::rust(&options).await
+        };
+        for n in 0..501 {
+            let response = request(
+                &target,
+                &call(
+                    "fill",
+                    "write",
+                    json!({ "clientRequestId": format!("k{n}") }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response["status"], 200);
+            assert_eq!(response["body"]["content"].as_array().unwrap().len(), 1);
+        }
+        // k1 is the oldest surviving entry, k500 the newest. Replaying k1
+        // must not refresh its insertion position or grow the cache.
+        for key in ["k1", "k500"] {
+            let response = request(
+                &target,
+                &call("replay", "write", json!({ "clientRequestId": key })),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response["status"], 200);
+            assert_eq!(response["body"]["content"].as_array().unwrap().len(), 2);
+        }
+        for key in ["k0", "k1"] {
+            let response = request(
+                &target,
+                &call("evicted", "write", json!({ "clientRequestId": key })),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response["status"], 200);
+            assert_eq!(response["body"]["content"].as_array().unwrap().len(), 1);
+        }
+        // Let the Node peer's event reader drain before inspecting call count.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        counts.push(target.executes());
+        target.shutdown().await;
+    }
+    assert_eq!(counts, [503, 503]);
+}
+
+/// Diagnostic benchmark, excluded from normal gates: no wall-clock threshold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "explicit loopback HTTP latency benchmark"]
+async fn benchmark_bridge_round_trips() {
+    let options =
+        json!({ "tools": tools(&["read"]), "behaviours": { "read": [{ "result": text("ok") }] } });
+    for node in [true, false] {
+        let target = if node {
+            Target::node(&options).await
+        } else {
+            Target::rust(&options).await
+        };
+        let mut times = Vec::new();
+        for n in 0..220 {
+            let start = std::time::Instant::now();
+            let response = request(&target, &call("bench", "read", json!({})))
+                .await
+                .unwrap();
+            assert_eq!(response["status"], 200);
+            assert_eq!(response["body"], text("ok"));
+            if n >= 20 {
+                times.push(start.elapsed());
+            }
+        }
+        times.sort_unstable();
+        eprintln!(
+            "bridge benchmark node={node} samples=200 median={:?} p95={:?}",
+            times[100], times[189]
+        );
+        target.shutdown().await;
+    }
 }
