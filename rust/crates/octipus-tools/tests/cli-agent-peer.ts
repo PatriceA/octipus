@@ -14,21 +14,28 @@
  *
  * Deleted with src/ in phase 6 (the parity it checks ends there).
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agyIsolationError } from '@/core/agy-cli-runtime';
-import { CLIArgumentBuilder, CLIOutputParser, isCodexHookTrustWarning, resolveCliMcpEntry } from '@/core/cli-adapters';
+import { CLIArgumentBuilder, CLIOutputParser, disposeMuseHome, isCodexHookTrustWarning, museProtocolStep, museWorkspaceFor, prepareMuseHome, resolveCliMcpEntry } from '@/core/cli-adapters';
+import { getShellGuardScriptPath, shellGuardBlockReason } from '@/core/cli-shell-guard';
+import { grokToolIsolationError } from '@/core/grok-cli-runtime';
+import { CLI_TOOLS } from '@/models/providers/cli-provider';
 
 type Scenario = {
   name: string; adapter: string; displayName: string; prompt: string; settings: Record<string, unknown>;
   systemMessages: string[]; systemPrompt?: string; agentId?: string; connection?: Record<string, unknown>;
   resume?: { id: string; isFirstRun: boolean }; script: string[]; octipusToolsOnly?: boolean; timeoutMs?: number;
   permission?: unknown; permissionError?: string; bridged?: string[]; expectedConversation?: string;
+  muse?: boolean; bridgeTools?: string[]; fakeSkills?: string; maxTokenBudget?: number; bufferOutput?: boolean;
 };
 type Signal = Record<string, unknown>;
 
-const input = JSON.parse(process.argv[2]) as { root: string; fakeBin: string; scenarios: Scenario[] };
+const input = JSON.parse(process.argv[2]) as { root: string; fakeBin: string; scenarios: Scenario[];
+  guard: { commands: string[]; payloads: string[] } };
+// configuredCliBinary('muse') resolves through the server's PATH.
+process.env.PATH = `${input.fakeBin}:${process.env.PATH ?? ''}`;
 
 /** Every entry under `dir`, sorted, as `{ path, mode, content | link | dir }`. */
 function snapshot(base: string, dir = base): unknown[] {
@@ -60,12 +67,24 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
   writeFileSync(scriptPath, s.script.join('\n') + '\n');
   process.env.HOME = home;
   process.env.TMPDIR = tmp;
-  const connection = s.connection ? { ...s.connection, workingDirectory: s.connection.workingDirectory === '<WORK>' ? work : s.connection.workingDirectory } : undefined;
+  const shared = join(input.root, 'shared');
+  mkdirSync(shared, { recursive: true });
+  const wd = s.connection?.workingDirectory === '<WORK>' ? work : s.connection?.workingDirectory === '<SHARED>' ? shared : s.connection?.workingDirectory;
+  const connection: Record<string, unknown> | undefined = s.connection ? { ...s.connection, workingDirectory: wd } : undefined;
+  // The worker's muse step before the build (cli-agent-worker.ts: museWorkspaceFor, prepareMuseHome).
+  const museEnv = { PATH: `${input.fakeBin}:/usr/bin:/bin`, HOME: home, FAKE_CLI_SKILLS: s.fakeSkills ?? '' };
+  let museHome: string | undefined;
   let built;
   try {
+    if (s.muse && connection) {
+      const workspace = museWorkspaceFor(String(wd));
+      museHome = await prepareMuseHome({ workspace, tools: s.bridgeTools ?? [], env: museEnv });
+      connection.muse = { workspace, home: museHome };
+    }
     built = new CLIArgumentBuilder().build(s.adapter, s.prompt, s.settings as never, s.systemMessages, s.systemPrompt ?? null,
-      undefined, s.agentId, connection as never, s.resume);
+      s.maxTokenBudget, s.agentId, connection as never, s.resume);
   } catch (err) {
+    if (museHome) disposeMuseHome(museHome, museEnv);
     return { name: s.name, buildError: (err as Error).message };
   }
   const files = [...snapshot(tmp).map(f => ({ ...(f as object), root: 'tmp' })), ...snapshot(home).map(f => ({ ...(f as object), root: 'home' }))];
@@ -103,15 +122,17 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
       setTimeout(() => { if (!exited) try { proc.kill('SIGKILL'); } catch { /* gone */ } }, 5000).unref();
     };
     proc.stdin.on('error', () => {});
+    if (s.bufferOutput) signals.push({ emit: 'thought', data: { status: 'running', message: `${s.displayName} is running. Live progress and iteration counts are unavailable; output arrives when it finishes.` } });
     if (built.stdinPrompt) proc.stdin.write(built.stdinPrompt);
-    if (!built.keepStdinOpen) proc.stdin.end();
+    if (!built.keepStdinOpen && !built.museTurn) proc.stdin.end();
     const timer = s.timeoutMs ? setTimeout(() => stop(`CLI agent ${s.displayName} timed out after ${s.timeoutMs}ms of active work`), s.timeoutMs) : undefined;
     let text = '';
     let stderr = '';
     let lineBuffer = '';
     let consecutiveNonJson = 0;
     let nonJsonWarned = false;
-    let isolationVerified = !s.octipusToolsOnly;
+    let rawStdout = '';
+    let isolationVerified = !s.octipusToolsOnly || s.adapter === 'Muse Code';
     let agyResultReceived = false;
     const parse = (event: Record<string, unknown>) => {
       const r = parser.parse(event, s.adapter);
@@ -127,7 +148,7 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
       }
       const init = agy ? event.event === 'init' : event.type === 'system' && event.subtype === 'init';
       const reason = !init && !isolationVerified ? `${s.displayName} did not provide verified scoped tool isolation before output.`
-        : agy ? agyIsolationError(event, cwd, s.expectedConversation) : undefined;
+        : agy ? agyIsolationError(event, cwd, s.expectedConversation) : init ? grokToolIsolationError(event) : undefined;
       if (reason) { runError ??= reason; stop(reason); return false; }
       if (agy) {
         if (agyResultReceived) { const r = 'Antigravity emitted activity after its terminal result.'; runError ??= r; stop(r); return false; }
@@ -138,6 +159,7 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
     };
     proc.stdout.on('data', (chunk: Buffer) => {
       if (stopped) return;
+      if (s.bufferOutput) { rawStdout += chunk.toString(); return; }
       lineBuffer += chunk.toString();
       const lines = lineBuffer.split('\n');
       lineBuffer = lines.pop() || '';
@@ -146,6 +168,11 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
         try {
           const event = JSON.parse(line);
           if (!verifyIsolation(event)) continue;
+          if (built.museTurn) {
+            const step = museProtocolStep(event, built.museTurn);
+            if (step.write && proc.stdin?.writable) proc.stdin.write(step.write);
+            if (step.end) proc.stdin?.end();
+          }
           if (built.keepStdinOpen && event.type === 'control_request') {
             const answer = s.permissionError ? Promise.reject(new Error(s.permissionError)) : Promise.resolve(s.permission);
             answer.then(response => { if (!stopped && proc.stdin?.writable) proc.stdin.write(JSON.stringify(response) + '\n'); })
@@ -169,7 +196,11 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
     });
     proc.on('close', (code, signal) => {
       clearTimeout(timer);
-      if (lineBuffer.trim()) {
+      if (s.bufferOutput) {
+        const tool = CLI_TOOLS.find(t => t.name === s.displayName)!;
+        try { text = tool.parseOutput(rawStdout, Date.now()).content; } catch { text = rawStdout.trim(); }
+        parser.postParseBufferedEvents(s.displayName, rawStdout);
+      } else if (lineBuffer.trim()) {
         try {
           const event = JSON.parse(lineBuffer);
           if (verifyIsolation(event)) parse(event);
@@ -194,14 +225,15 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
         const diagnostic = stderr.split('\n').filter(line => !isCodexHookTrustWarning(line)).join('\n').trim().slice(-1000);
         outcome = { failed: `CLI ${built.binary} exited with ${signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`}: ${diagnostic || 'no failure diagnostic reported'}` };
       } else outcome = { completed: text || '(no response)' };
-      for (const path of built.cleanupPaths ?? []) rmSync(path, { recursive: true, force: true });
+      for (const path of [...(built.cleanupPaths ?? []), built.env?.VIBE_HOME]) if (path) rmSync(path, { recursive: true, force: true });
+      if (museHome) disposeMuseHome(museHome, museEnv);
       resolve({ outcome, exitCode: code, signal, stderr, counters: parser.getSideEffectCounters() });
     });
   });
   return {
     name: s.name,
     built: { binary: built.binary, args: built.args, stdinPrompt: built.stdinPrompt, keepStdinOpen: !!built.keepStdinOpen,
-      env: built.env ?? {}, cwd: built.cwd, cleanupPaths: built.cleanupPaths ?? [] },
+      env: built.env ?? {}, cwd: built.cwd, cleanupPaths: built.cleanupPaths ?? [], museTurn: built.museTurn },
     files,
     signals,
     ...result,
@@ -211,4 +243,10 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
 
 const traces = [];
 for (const s of input.scenarios) traces.push(await runScenario(s));
-process.stdout.write(JSON.stringify({ node: process.execPath, entry: resolveCliMcpEntry(join(process.cwd(), 'src/core')), traces }) + '\n');
+// The guard itself: the decision, and Node's real hook script on each payload.
+process.env.TMPDIR = join(input.root, 'tmp');
+const guard = {
+  reasons: input.guard.commands.map(command => shellGuardBlockReason(command)),
+  hook: input.guard.payloads.map(payload => execFileSync(process.execPath, [getShellGuardScriptPath()], { input: payload, encoding: 'utf8' })),
+};
+process.stdout.write(JSON.stringify({ node: process.execPath, entry: resolveCliMcpEntry(join(process.cwd(), 'src/core')), traces, guard }) + '\n');

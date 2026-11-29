@@ -21,6 +21,7 @@ fn spec(root: &std::path::Path, script: &str) -> RunSpec {
             env: vec![],
             cwd: None,
             cleanup_paths: vec![],
+            muse_turn: None,
         },
         base_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         workspace_cwd: root.into(),
@@ -28,6 +29,7 @@ fn spec(root: &std::path::Path, script: &str) -> RunSpec {
         expected_conversation: None,
         timeout: Some(Duration::from_millis(100)),
         mask: Vec::new(),
+        buffer_output: false,
     }
 }
 
@@ -219,6 +221,7 @@ fn native_launch(root: &std::path::Path, adapter: &str) -> (BuiltCommand, String
             command: command.clone(),
             args: vec![],
         },
+        shell_guard_hook: None,
         var: &no_var,
     };
     std::fs::create_dir_all(&env.home).unwrap();
@@ -238,6 +241,7 @@ fn native_launch(root: &std::path::Path, adapter: &str) -> (BuiltCommand, String
             system_prompt: None,
             agent_id: Some("qa-native"),
             connection: Some(&connection),
+            max_token_budget: None,
             resume: None,
         },
     )

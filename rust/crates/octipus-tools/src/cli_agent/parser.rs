@@ -2,8 +2,9 @@
 //! streamed JSON events into Octipus agent events and worker callbacks.
 //!
 //! Ported vendors: Claude Code (and the Claude-binary vendors and Grok Build,
-//! which share its stream-json), Codex CLI (`exec --json`) and Antigravity
-//! (`agy` stream-json). Every emission and callback is recorded, in order,
+//! which share its stream-json), Codex CLI (`exec --json`), Antigravity
+//! (`agy` stream-json), Muse Code (`muse serve`, MSP) and Mistral Vibe
+//! (buffered, [`CliOutputParser::post_parse_buffered_events`]). Every emission and callback is recorded, in order,
 //! as a [`CliSignal`]; the worker drains them after each [`CliOutputParser::parse`].
 //!
 //! Event contract (consumed by the web chat and the TUI gateway adapter):
@@ -49,6 +50,9 @@ pub enum CliSignal {
     SessionInit,
     /// `onVendorReply()`: the vendor answered this run's prompt.
     VendorReply,
+    /// `onAllowance({ usedPercent, resetsAt? })`: the vendor's subscription
+    /// allowance (Muse Code); `resetsAt` as `JSON.stringify` prints a `Date`.
+    Allowance(Value),
 }
 
 impl CliSignal {
@@ -71,6 +75,7 @@ impl CliSignal {
             Self::VendorSession(v) => cb("onVendorSession", v.clone()),
             Self::SessionInit => cb("onSessionInit", None),
             Self::VendorReply => cb("onVendorReply", None),
+            Self::Allowance(v) => cb("onAllowance", Some(v.clone())),
         }
     }
 }
@@ -284,6 +289,10 @@ pub struct CliOutputParser {
     agy_done_steps: HashSet<String>,
     agy_model_steps: HashSet<String>,
     agy_response_text: HashMap<String, String>,
+    muse_open_tools: HashSet<String>,
+    muse_replied: bool,
+    /// The agent message being streamed: `(itemId, text so far)`.
+    muse_turn: Option<(String, String)>,
 }
 
 impl CliOutputParser {
@@ -313,6 +322,9 @@ impl CliOutputParser {
             agy_done_steps: HashSet::new(),
             agy_model_steps: HashSet::new(),
             agy_response_text: HashMap::new(),
+            muse_open_tools: HashSet::new(),
+            muse_replied: false,
+            muse_turn: None,
         }
     }
 
@@ -467,7 +479,296 @@ impl CliOutputParser {
                 self.stream_recognized = true;
                 self.parse_codex(event)
             }
+            "Muse Code" => {
+                self.stream_recognized = true;
+                self.parse_muse(event)
+            }
             _ => None,
+        }
+    }
+
+    // ---- Muse Code (`muse serve`, MSP / JSON-RPC 2.0) ------------------------
+
+    fn muse_fail(&mut self, reason: String) {
+        self.emit("error", json!({ "error": reason }));
+        self.run_error(reason);
+    }
+
+    fn muse_replied(&mut self) {
+        if !self.muse_replied {
+            self.muse_replied = true;
+            self.signal(CliSignal::VendorReply);
+        }
+    }
+
+    fn muse_start_tool(&mut self, item_id: &str, item: &Value) {
+        self.muse_replied();
+        self.flush_commentary();
+        self.signal(CliSignal::ToolCall);
+        self.muse_open_tools.insert(item_id.to_owned());
+        self.emit(
+            "action",
+            obj([
+                ("type", Some(json!("cli_tool_use"))),
+                ("id", (!item_id.is_empty()).then(|| json!(item_id))),
+                ("toolName", Some(json!(muse_tool_name(item)))),
+            ]),
+        );
+    }
+
+    /// A muse run has no native tools (`prepareMuseHome`): every tool is a bridge tool.
+    #[allow(clippy::too_many_lines)] // one method per arm, as Node's switch
+    fn parse_muse(&mut self, event: &Value) -> Option<ParsedText> {
+        if let Some(error) = event.get("error").filter(|e| truthy(Some(e))) {
+            let data = error.get("data");
+            let kind: Vec<String> = [
+                data.and_then(|d| d.get("kind")),
+                data.and_then(|d| d.get("reason")),
+            ]
+            .into_iter()
+            .filter(|v| truthy(*v))
+            .map(js_string)
+            .collect();
+            let kind = if kind.is_empty() {
+                "error".into()
+            } else {
+                kind.join(": ")
+            };
+            let message = match error.get("message") {
+                None | Some(Value::Null) => "unknown error".into(),
+                m => js_string(m),
+            };
+            self.muse_fail(format!("Muse Code refused the run ({kind}): {message}"));
+            return None;
+        }
+        let method = str_of(event, "method")?;
+        if event.get("id").is_some() {
+            self.muse_fail(format!(
+                "Muse Code asked for {method}, which an Octipus run does not answer"
+            ));
+            return None;
+        }
+        let empty = json!({});
+        let params = event
+            .get("params")
+            .filter(|p| !p.is_null())
+            .unwrap_or(&empty);
+        let item = params
+            .get("item")
+            .filter(|p| !p.is_null())
+            .unwrap_or(&empty);
+        let item_id = str_of(item, "itemId").unwrap_or("").to_owned();
+        match method {
+            "turn/started" => self.signal(CliSignal::SessionInit),
+            "turn/modelAttemptStarted" => self.signal(CliSignal::Turn),
+            "item/started" => match str_of(item, "kind") {
+                Some("toolCall") => self.muse_start_tool(&item_id, item),
+                Some("agentMessage") => self.muse_turn = Some((item_id, String::new())),
+                _ => {}
+            },
+            "item/delta" => {
+                let field = match params.get("field") {
+                    None | Some(Value::Null) => Some("text"),
+                    Some(f) => f.as_str(),
+                };
+                let delta = str_of(params, "delta")?;
+                let (id, text) = self.muse_turn.as_ref()?;
+                if params.get("itemId") != Some(&json!(id)) || field != Some("text") {
+                    return None;
+                }
+                let first = text.is_empty();
+                let (id, text) = (id.clone(), format!("{text}{delta}"));
+                self.muse_replied();
+                self.muse_turn = Some((id.clone(), text.clone()));
+                self.remember_commentary(&id, &text);
+                return Some(ParsedText {
+                    text: delta.to_owned(),
+                    replace: first,
+                });
+            }
+            "item/completed" => match str_of(item, "kind") {
+                Some("toolCall") => {
+                    // A call muse refused before it ran completes without a start.
+                    if !self.muse_open_tools.contains(&item_id) {
+                        self.muse_start_tool(&item_id, item);
+                    }
+                    self.muse_open_tools.remove(&item_id);
+                    let output = ["visibleOutput", "failureReason", "status"]
+                        .iter()
+                        .find_map(|k| item.get(*k).filter(|v| !v.is_null()))
+                        .map_or_else(String::new, |v| js_string(Some(v)));
+                    self.emit(
+                        "action",
+                        obj([
+                            ("type", Some(json!("cli_tool_result"))),
+                            ("id", (!item_id.is_empty()).then(|| json!(item_id))),
+                            ("toolName", Some(json!(muse_tool_name(item)))),
+                            ("output", Some(json!(js_prefix(&output, 2000)))),
+                            (
+                                "isError",
+                                Some(json!(item.get("status") != Some(&json!("completed")))),
+                            ),
+                        ]),
+                    );
+                }
+                Some("agentMessage") => {
+                    let text = str_of(item, "text").filter(|t| !t.is_empty())?.to_owned();
+                    self.muse_replied();
+                    self.muse_turn = Some((item_id.clone(), text.clone()));
+                    self.remember_commentary(&item_id, &text);
+                    return Some(ParsedText::replace(text));
+                }
+                _ => {}
+            },
+            "session/contextUsage" => {
+                let finite = |k: &str| {
+                    params
+                        .get(k)
+                        .and_then(Value::as_f64)
+                        .filter(|f| f.is_finite())
+                };
+                if let Some(used) = finite("usedTokens").filter(|u| *u >= 0.0) {
+                    self.signal(CliSignal::Context(obj([
+                        ("usedTokens", Some(number(used))),
+                        (
+                            "contextWindow",
+                            finite("windowTokens").filter(|w| *w > 0.0).map(number),
+                        ),
+                        ("source", Some(json!("CLI context event"))),
+                    ])));
+                }
+            }
+            "session/tokenUsage" => {
+                let raw = params.get("usage").filter(|u| truthy(Some(u)))?;
+                let n = |k: &str| raw.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                let (input, cache_read, output) =
+                    muse_usage(n("inputTokens"), n("cachedTokens"), n("outputTokens"));
+                let total = input + output;
+                self.emit(
+                    "thought",
+                    json!({ "status": "completed", "stats": { "totalTokens": number(total),
+                        "inputTokens": number(input), "outputTokens": number(output), "cacheRead": number(cache_read) } }),
+                );
+                self.reported_tokens += total;
+                self.signal(CliSignal::TokenUsage(json!({ "input": number(input),
+                    "output": number(output), "total": number(total), "cacheRead": number(cache_read) })));
+            }
+            "usage/changed" => {
+                if let Some(a) = muse_allowance(params) {
+                    self.signal(CliSignal::Allowance(a));
+                }
+            }
+            "turn/completed" if params.get("terminal") != Some(&json!("completed")) => {
+                let error = params.get("error");
+                if let Some(quota) = error
+                    .and_then(|e| e.get("quota"))
+                    .filter(|q| truthy(Some(q)))
+                {
+                    self.signal(CliSignal::Allowance(obj([
+                        ("usedPercent", Some(json!(100))),
+                        (
+                            "resetsAt",
+                            quota.get("resetsAtMs").and_then(Value::as_f64).map(js_date),
+                        ),
+                    ])));
+                }
+                let or = |v: Option<&Value>, d: &str| {
+                    match v {
+                        None | Some(Value::Null) => None,
+                        some => Some(js_string(some)),
+                    }
+                    .unwrap_or_else(|| d.to_owned())
+                };
+                let terminal = or(params.get("terminal"), "failed");
+                let message = match error.and_then(|e| e.get("message")) {
+                    None | Some(Value::Null) => or(params.get("reason"), "unknown reason"),
+                    m => js_string(m),
+                };
+                self.muse_fail(format!("Muse Code run {terminal}: {message}"));
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// `postParseBufferedEvents`: tool events from a buffered CLI's whole
+    /// stdout (vibe's JSON message array; Antigravity's plain text summary).
+    pub fn post_parse_buffered_events(&mut self, tool_name: &str, raw_stdout: &str) {
+        if tool_name == "Antigravity" {
+            let summary = js_prefix(trim(raw_stdout), 500).to_owned();
+            if !summary.is_empty() {
+                self.emit(
+                    "thought",
+                    json!({ "status": "completed", "summary": summary }),
+                );
+            }
+            return;
+        }
+        if tool_name != "Mistral Vibe" {
+            return;
+        }
+        let Ok(Value::Array(messages)) = serde_json::from_str::<Value>(raw_stdout) else {
+            return;
+        };
+        for msg in &messages {
+            let role = msg.get("role");
+            if role == Some(&json!("assistant"))
+                && let Some(Value::Array(calls)) = msg.get("tool_calls")
+            {
+                for tc in calls {
+                    let func = tc.get("function");
+                    let name = [func.and_then(|f| f.get("name")), tc.get("name")]
+                        .into_iter()
+                        .find(|v| truthy(*v))
+                        .flatten()
+                        .cloned()
+                        .unwrap_or_else(|| json!("tool"));
+                    let id = tc.get("id").filter(|v| truthy(Some(v)));
+                    if let Some(id) = id {
+                        self.tool_names_by_id
+                            .insert(js_string(Some(id)), Some(js_string(Some(&name))));
+                    }
+                    let args = match func
+                        .and_then(|f| f.get("arguments"))
+                        .filter(|a| !a.is_null())
+                    {
+                        Some(a) => Some(a),
+                        None => tc.get("arguments"),
+                    }
+                    .cloned()
+                    .map(|a| match &a {
+                        Value::String(s) => {
+                            serde_json::from_str(s).map_or(a, octipus_models::js::normalize)
+                        }
+                        _ => a,
+                    });
+                    self.signal(CliSignal::ToolCall);
+                    self.emit(
+                        "action",
+                        obj([
+                            ("type", Some(json!("cli_tool_use"))),
+                            ("id", id.cloned()),
+                            ("toolName", Some(name)),
+                            ("args", args),
+                        ]),
+                    );
+                }
+            }
+            if role == Some(&json!("tool")) {
+                let id = msg.get("tool_call_id").filter(|v| truthy(Some(v)));
+                let key = id.map_or_else(String::new, |v| js_string(Some(v)));
+                let output = str_of(msg, "content").map_or("", |c| js_prefix(c, 2000));
+                self.emit(
+                    "action",
+                    obj([
+                        ("type", Some(json!("cli_tool_result"))),
+                        ("id", id.cloned()),
+                        ("toolName", Some(self.tool_name_of(&key, "tool"))),
+                        ("output", Some(json!(output))),
+                        ("isError", Some(json!(false))),
+                    ]),
+                );
+            }
         }
     }
 
@@ -1437,6 +1738,89 @@ fn codex_mcp_tool_name(item: &Value) -> String {
     } else {
         parts.join(".")
     }
+}
+
+/// `String(item.tool ?? 'tool')`.
+fn muse_tool_name(item: &Value) -> String {
+    match item.get("tool") {
+        None | Some(Value::Null) => "tool".into(),
+        t => js_string(t),
+    }
+}
+
+/// `museUsage` of one MSP `session/tokenUsage`: `(input, cacheRead, output)`,
+/// cached tokens being a subset of input (`foldCacheCounters`, `OpenAI` shape).
+fn muse_usage(input: f64, cached: f64, output: f64) -> (f64, f64, f64) {
+    let reported = if input.is_finite() && input >= 0.0 {
+        input
+    } else {
+        0.0
+    };
+    let cache_read = if cached.is_finite() && cached > 0.0 {
+        cached
+    } else {
+        0.0
+    };
+    (reported.max(cache_read), cache_read, output)
+}
+
+/// `JSON.stringify(new Date(ms))`: ISO with milliseconds, `null` when invalid.
+fn js_date(ms: f64) -> Value {
+    #[allow(clippy::cast_possible_truncation)] // TimeClip: |ms| <= 8.64e15
+    let at = (ms.is_finite() && ms.abs() <= 8.64e15)
+        .then(|| chrono::DateTime::from_timestamp_millis(ms.trunc() as i64))
+        .flatten();
+    at.map_or(Value::Null, |d| {
+        json!(d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+    })
+}
+
+/// JavaScript's `Number(v)` for the reset stamps an allowance carries.
+fn js_number(v: Option<&Value>) -> f64 {
+    match v {
+        None | Some(Value::Null) => 0.0,
+        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
+        Some(Value::String(s)) => octipus_models::js::string_to_number(s).unwrap_or(f64::NAN),
+        Some(_) => f64::NAN,
+    }
+}
+
+/// `museAllowance`: the fuller of the `window`/`weekly` periods (`snake_case`
+/// from `muse exec`, camelCase from MSP) as `{ usedPercent, resetsAt? }`.
+#[must_use]
+pub fn muse_allowance(allowance: &Value) -> Option<Value> {
+    if !allowance.is_object() {
+        return None;
+    }
+    let pick = |p: Option<&Value>, a: &str, b: &str| -> Option<Value> {
+        let p = p?;
+        match p.get(a) {
+            None | Some(Value::Null) => p.get(b).cloned(),
+            v => v.cloned(),
+        }
+    };
+    let periods: Vec<(f64, Option<Value>)> = ["window", "weekly"]
+        .iter()
+        .filter_map(|k| {
+            let p = allowance.get(*k);
+            let used = pick(p, "used_percent", "usedPercent")?.as_f64()?;
+            Some((used, pick(p, "resets_at_ms", "resetsAtMs")))
+        })
+        .collect();
+    let mut fullest = periods.first()?.clone();
+    for b in periods.into_iter().skip(1) {
+        // The fuller window blocks first; at a tie the later reset is when work resumes.
+        let later = js_number(b.1.as_ref()) > js_number(fullest.1.as_ref());
+        if b.0 > fullest.0 || (b.0.total_cmp(&fullest.0).is_eq() && later) {
+            fullest = b;
+        }
+    }
+    let resets = fullest.1.as_ref().and_then(Value::as_f64).map(js_date);
+    Some(obj([
+        ("usedPercent", Some(number(fullest.0))),
+        ("resetsAt", resets),
+    ]))
 }
 
 #[cfg(test)]

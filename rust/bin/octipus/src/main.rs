@@ -36,16 +36,24 @@ enum Command {
     /// skills, skill-topic assignments, roles) into `DATABASE_URL`, with
     /// Node's idempotent rules. Fails if any seed step failed.
     Seed,
+    /// The managed CLI agents' `PreToolUse` shell guard: reads the vendor's
+    /// hook payload on stdin and prints a denial for integration-bypassing
+    /// shell commands. Needs no configuration; failures let the call through.
+    CliShellGuard,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::CliShellGuard) {
+        return cli_shell_guard();
+    }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let env = load_env_file(process_env(), &cwd)?;
     let required: &[Requirement] = match cli.command {
         Command::Serve => &[Requirement::Upstream],
         Command::Migrate { .. } | Command::Seed => &[Requirement::DatabaseUrl],
+        Command::CliShellGuard => &[],
     };
     let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
@@ -53,7 +61,20 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve => serve(config, env).await,
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
         Command::Seed => seed(&config).await,
+        Command::CliShellGuard => cli_shell_guard(),
     }
+}
+
+/// `octipus cli-shell-guard`: the hook a guarded Claude or Codex run calls.
+fn cli_shell_guard() -> anyhow::Result<()> {
+    use std::io::{Read as _, Write as _};
+    let mut raw = String::new();
+    // Unreadable input fails open, as Node's hook script: a guard bug must not wedge every shell call.
+    if std::io::stdin().read_to_string(&mut raw).is_ok() {
+        let out = octipus_tools::cli_agent::shell_guard::hook_output(&raw);
+        std::io::stdout().write_all(out.as_bytes())?;
+    }
+    Ok(())
 }
 
 /// The seed steps of Node's boot (src/index.ts), on their own.

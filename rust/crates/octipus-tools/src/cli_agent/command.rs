@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use octipus_models::js::{js_space, trim, utf16_len, utf16_to_byte};
 use regress::{Match, Regex};
 
-fn re(pattern: &str, flags: &str) -> Regex {
+pub(crate) fn re(pattern: &str, flags: &str) -> Regex {
     Regex::with_flags(pattern, flags).unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 }
 
@@ -62,12 +62,12 @@ static RE: LazyLock<Patterns> = LazyLock::new(|| Patterns {
     short_user_inline: re(r"^-[uU].+", ""),
 });
 
-fn group<'a>(m: &Match, text: &'a str, i: usize) -> Option<&'a str> {
+pub(crate) fn group<'a>(m: &Match, text: &'a str, i: usize) -> Option<&'a str> {
     m.group(i).map(|r| &text[r])
 }
 
 /// `text.replace(re /g, f)`.
-fn replace_all(re: &Regex, text: &str, f: impl Fn(&Match) -> String) -> String {
+pub(crate) fn replace_all(re: &Regex, text: &str, f: impl Fn(&Match) -> String) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for m in re.find_iter(text) {

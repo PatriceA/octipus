@@ -2944,5 +2944,2452 @@
       "toolErrors": 0,
       "byName": {}
     }
+  },
+  {
+    "name": "claude-shell-guard",
+    "built": {
+      "binary": "claude",
+      "args": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "acceptEdits",
+        "--strict-mcp-config",
+        "--max-turns",
+        "3",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-g.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/claude-shell-guard.json"
+      ],
+      "stdinPrompt": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"guarded\"}}\n",
+      "keepStdinOpen": true,
+      "env": {
+        "MCP_TOOL_TIMEOUT": "7200000"
+      },
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onTurnCount",
+        "arg": 1
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 0,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheRead": 0,
+            "cacheCreation": 0,
+            "numTurns": 1
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "ok"
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "acceptEdits",
+        "--strict-mcp-config",
+        "--max-turns",
+        "3",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-g.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/claude-shell-guard.json"
+      ],
+      "cwd": "<ROOT>/claude-shell-guard/work\n",
+      "env": "MCP_TOOL_TIMEOUT=7200000\n",
+      "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"guarded\"}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "claude-space-guarded",
+    "built": {
+      "binary": "claude",
+      "args": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "default",
+        "--strict-mcp-config",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-h.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--setting-sources=",
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/claude-space-guarded.json"
+      ],
+      "stdinPrompt": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"space guarded\"}}\n",
+      "keepStdinOpen": true,
+      "env": {
+        "MCP_TOOL_TIMEOUT": "7200000"
+      },
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 0,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheRead": 0,
+            "cacheCreation": 0
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "ok"
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "default",
+        "--strict-mcp-config",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-h.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--setting-sources=",
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/claude-space-guarded.json"
+      ],
+      "cwd": "<ROOT>/claude-space-guarded/work\n",
+      "env": "MCP_TOOL_TIMEOUT=7200000\n",
+      "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"space guarded\"}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "codex-shell-guard",
+    "built": {
+      "binary": "codex",
+      "args": [
+        "exec",
+        "--skip-git-repo-check",
+        "--json",
+        "--ephemeral",
+        "--sandbox",
+        "workspace-write",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "-c",
+        "mcp_servers={octipus_run_9fa16d1df876ddb1={ command = \"<NODE>\", args = [\"<ENTRY>\"], env_vars = [\"OCTIPUS_AGENT_URL\", \"OCTIPUS_AGENT_KEY\"], default_tools_approval_mode = \"approve\", tool_timeout_sec = 7200 }}",
+        "--dangerously-bypass-hook-trust",
+        "-c",
+        "hooks.PreToolUse=[{ matcher = \"Bash|PowerShell\", hooks = [{ type = \"command\", command = \"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\" }] }]",
+        "guarded codex"
+      ],
+      "keepStdinOpen": false,
+      "env": {},
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onVendorSession",
+        "arg": "th-g"
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "th-g"
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "(no response)"
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "exec",
+        "--skip-git-repo-check",
+        "--json",
+        "--ephemeral",
+        "--sandbox",
+        "workspace-write",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "-c",
+        "mcp_servers={octipus_run_9fa16d1df876ddb1={ command = \"<NODE>\", args = [\"<ENTRY>\"], env_vars = [\"OCTIPUS_AGENT_URL\", \"OCTIPUS_AGENT_KEY\"], default_tools_approval_mode = \"approve\", tool_timeout_sec = 7200 }}",
+        "--dangerously-bypass-hook-trust",
+        "-c",
+        "hooks.PreToolUse=[{ matcher = \"Bash|PowerShell\", hooks = [{ type = \"command\", command = \"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\" }] }]",
+        "guarded codex"
+      ],
+      "cwd": "<ROOT>/codex-shell-guard/work\n",
+      "env": "",
+      "stdin": ""
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "grok-ok",
+    "built": {
+      "binary": "grok",
+      "args": [
+        "--no-leader",
+        "--prompt-file",
+        "<ROOT>/tmp/octipus-cli/grok-<rand>/.grok/prompt.txt",
+        "--output-format",
+        "streaming-messages-json",
+        "--tools",
+        "search_tool,use_tool",
+        "--no-subagents",
+        "--disable-web-search",
+        "--always-approve",
+        "--max-turns",
+        "4",
+        "--model",
+        "grok-code-fast",
+        "--session-id",
+        "<uuid>"
+      ],
+      "keepStdinOpen": false,
+      "env": {
+        "HOME": "<ROOT>/tmp/octipus-cli/grok-<rand>",
+        "USERPROFILE": "<ROOT>/tmp/octipus-cli/grok-<rand>",
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/grok-<rand>/.config",
+        "GROK_HOME": "<ROOT>/tmp/octipus-cli/grok-<rand>/.grok",
+        "GROK_AUTH_PATH": "<ROOT>/grok-ok/home/.grok/auth.json",
+        "GROK_LOGIN_ENV": "0",
+        "GROK_MANAGED_MCPS_ENABLED": "0",
+        "GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED": "0"
+      },
+      "cwd": "<ROOT>/grok-ok/home/.octipus/grok-build/<id>/work",
+      "cleanupPaths": [
+        "<ROOT>/tmp/octipus-cli/grok-<rand>"
+      ]
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/config.toml",
+        "mode": "600",
+        "content": "[cli]\nauto_update = false\nuse_leader = false\n\n[compat.claude]\nskills = false\nrules = false\nagents = false\nmcps = false\nhooks = false\nsessions = false\n\n[compat.cursor]\nskills = false\nrules = false\nagents = false\nmcps = false\nhooks = false\nsessions = false\n\n[compat.codex]\nskills = false\nrules = false\nagents = false\nmcps = false\nhooks = false\nsessions = false\n\n[subagents]\nenabled = false\n\n[memory]\nenabled = false\n\n[mcp_servers.octipus]\ncommand = \"<NODE>\"\nargs = [ \"<ENTRY>\" ]\nstartup_timeout_sec = 30\ntool_timeout_sec = 7200\n\n[mcp_servers.octipus.env]\nOCTIPUS_AGENT_URL = \"http://127.0.0.1:4555\"\nOCTIPUS_AGENT_KEY = \"cap-g\"\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/managed_config.toml",
+        "mode": "600",
+        "content": "allow_managed_hooks_only = true\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/prompt.txt",
+        "mode": "600",
+        "content": "sys one\n\nsys two\n\ngrok task",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/sessions",
+        "link": "<ROOT>/grok-ok/home/.octipus/grok-build/<id>/sessions",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>/sessions",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>/work",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>/work/.git",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onContext",
+        "arg": {
+          "model": "grok-code-fast",
+          "source": "CLI initialization"
+        }
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "g-1"
+        }
+      },
+      {
+        "cb": "onSessionInit"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onCommentary",
+        "arg": "Grok "
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "u1",
+          "toolName": "use_tool",
+          "args": {
+            "name": "octipus__notes__read"
+          }
+        }
+      },
+      {
+        "cb": "onContext",
+        "arg": {
+          "usedTokens": 8,
+          "source": "CLI latest request input"
+        }
+      },
+      {
+        "cb": "onTokenUsage",
+        "arg": {
+          "input": 8,
+          "output": 2,
+          "total": 10,
+          "cacheRead": 0,
+          "cacheCreation": 0
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "u1",
+          "toolName": "use_tool",
+          "output": "note",
+          "isError": false
+        }
+      },
+      {
+        "cb": "onTurnCount",
+        "arg": 2
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 13,
+            "inputTokens": 8,
+            "outputTokens": 5,
+            "cacheRead": 0,
+            "cacheCreation": 0,
+            "numTurns": 2
+          }
+        }
+      },
+      {
+        "cb": "onTokenUsage",
+        "arg": {
+          "input": 0,
+          "output": 3,
+          "total": 3,
+          "cacheRead": 0,
+          "cacheCreation": 0
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "Grok done."
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "--no-leader",
+        "--prompt-file",
+        "<ROOT>/tmp/octipus-cli/grok-<rand>/.grok/prompt.txt",
+        "--output-format",
+        "streaming-messages-json",
+        "--tools",
+        "search_tool,use_tool",
+        "--no-subagents",
+        "--disable-web-search",
+        "--always-approve",
+        "--max-turns",
+        "4",
+        "--model",
+        "grok-code-fast",
+        "--session-id",
+        "<uuid>"
+      ],
+      "cwd": "<ROOT>/grok-ok/home/.octipus/grok-build/<id>/work\n",
+      "env": "GROK_AUTH_PATH=<ROOT>/grok-ok/home/.grok/auth.json\nGROK_HOME=<ROOT>/tmp/octipus-cli/grok-<rand>/.grok\nGROK_LOGIN_ENV=0\nGROK_MANAGED_MCPS_ENABLED=0\nGROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED=0\nHOME=<ROOT>/tmp/octipus-cli/grok-<rand>\nUSERPROFILE=<ROOT>/tmp/octipus-cli/grok-<rand>\nXDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/grok-<rand>/.config\n",
+      "stdin": ""
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 1,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {
+        "use_tool": 1
+      }
+    }
+  },
+  {
+    "name": "grok-resume-breach",
+    "built": {
+      "binary": "grok",
+      "args": [
+        "--no-leader",
+        "--prompt-file",
+        "<ROOT>/tmp/octipus-cli/grok-<rand>/.grok/prompt.txt",
+        "--output-format",
+        "streaming-messages-json",
+        "--tools",
+        "search_tool,use_tool",
+        "--no-subagents",
+        "--disable-web-search",
+        "--always-approve",
+        "--max-turns",
+        "2",
+        "--resume",
+        "<uuid>"
+      ],
+      "keepStdinOpen": false,
+      "env": {
+        "HOME": "<ROOT>/tmp/octipus-cli/grok-<rand>",
+        "USERPROFILE": "<ROOT>/tmp/octipus-cli/grok-<rand>",
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/grok-<rand>/.config",
+        "GROK_HOME": "<ROOT>/tmp/octipus-cli/grok-<rand>/.grok",
+        "GROK_AUTH_PATH": "<ROOT>/grok-resume-breach/home/.grok/auth.json",
+        "GROK_LOGIN_ENV": "0",
+        "GROK_MANAGED_MCPS_ENABLED": "0",
+        "GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED": "0"
+      },
+      "cwd": "<ROOT>/grok-resume-breach/home/.octipus/grok-build/<id>/work",
+      "cleanupPaths": [
+        "<ROOT>/tmp/octipus-cli/grok-<rand>"
+      ]
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/config.toml",
+        "mode": "600",
+        "content": "[cli]\nauto_update = false\nuse_leader = false\n\n[compat.claude]\nskills = false\nrules = false\nagents = false\nmcps = false\nhooks = false\nsessions = false\n\n[compat.cursor]\nskills = false\nrules = false\nagents = false\nmcps = false\nhooks = false\nsessions = false\n\n[compat.codex]\nskills = false\nrules = false\nagents = false\nmcps = false\nhooks = false\nsessions = false\n\n[subagents]\nenabled = false\n\n[memory]\nenabled = false\n\n[mcp_servers.octipus]\ncommand = \"<NODE>\"\nargs = [ \"<ENTRY>\" ]\nstartup_timeout_sec = 30\ntool_timeout_sec = 7200\n\n[mcp_servers.octipus.env]\nOCTIPUS_AGENT_URL = \"http://127.0.0.1:4555\"\nOCTIPUS_AGENT_KEY = \"cap-g\"\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/managed_config.toml",
+        "mode": "600",
+        "content": "allow_managed_hooks_only = true\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/prompt.txt",
+        "mode": "600",
+        "content": "again",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/sessions",
+        "link": "<ROOT>/grok-resume-breach/home/.octipus/grok-build/<id>/sessions",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>/sessions",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>/work",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>/work/.git",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      }
+    ],
+    "signals": [],
+    "outcome": {
+      "stopped": {
+        "reason": "Grok Build did not honour scoped tool isolation. The run was stopped; check the installed Grok CLI version.",
+        "text": ""
+      }
+    },
+    "exitCode": null,
+    "signal": "SIGTERM",
+    "stderr": "",
+    "counters": null,
+    "fake": {
+      "argv": [
+        "--no-leader",
+        "--prompt-file",
+        "<ROOT>/tmp/octipus-cli/grok-<rand>/.grok/prompt.txt",
+        "--output-format",
+        "streaming-messages-json",
+        "--tools",
+        "search_tool,use_tool",
+        "--no-subagents",
+        "--disable-web-search",
+        "--always-approve",
+        "--max-turns",
+        "2",
+        "--resume",
+        "<uuid>"
+      ],
+      "cwd": "<ROOT>/grok-resume-breach/home/.octipus/grok-build/<id>/work\n",
+      "env": "GROK_AUTH_PATH=<ROOT>/grok-resume-breach/home/.grok/auth.json\nGROK_HOME=<ROOT>/tmp/octipus-cli/grok-<rand>/.grok\nGROK_LOGIN_ENV=0\nGROK_MANAGED_MCPS_ENABLED=0\nGROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED=0\nHOME=<ROOT>/tmp/octipus-cli/grok-<rand>\nUSERPROFILE=<ROOT>/tmp/octipus-cli/grok-<rand>\nXDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/grok-<rand>/.config\n",
+      "stdin": ""
+    }
+  },
+  {
+    "name": "grok-no-init",
+    "built": {
+      "binary": "grok",
+      "args": [
+        "--no-leader",
+        "--prompt-file",
+        "<ROOT>/tmp/octipus-cli/grok-<rand>/.grok/prompt.txt",
+        "--output-format",
+        "streaming-messages-json",
+        "--tools",
+        "search_tool,use_tool",
+        "--no-subagents",
+        "--disable-web-search",
+        "--always-approve",
+        "--max-turns",
+        "1",
+        "--session-id",
+        "<uuid>"
+      ],
+      "keepStdinOpen": false,
+      "env": {
+        "HOME": "<ROOT>/tmp/octipus-cli/grok-<rand>",
+        "USERPROFILE": "<ROOT>/tmp/octipus-cli/grok-<rand>",
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/grok-<rand>/.config",
+        "GROK_HOME": "<ROOT>/tmp/octipus-cli/grok-<rand>/.grok",
+        "GROK_AUTH_PATH": "<ROOT>/grok-no-init/home/.grok/auth.json",
+        "GROK_LOGIN_ENV": "0",
+        "GROK_MANAGED_MCPS_ENABLED": "0",
+        "GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED": "0"
+      },
+      "cwd": "<ROOT>/grok-no-init/home/.octipus/grok-build/<id>/work",
+      "cleanupPaths": [
+        "<ROOT>/tmp/octipus-cli/grok-<rand>"
+      ]
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/config.toml",
+        "mode": "600",
+        "content": "[cli]\nauto_update = false\nuse_leader = false\n\n[compat.claude]\nskills = false\nrules = false\nagents = false\nmcps = false\nhooks = false\nsessions = false\n\n[compat.cursor]\nskills = false\nrules = false\nagents = false\nmcps = false\nhooks = false\nsessions = false\n\n[compat.codex]\nskills = false\nrules = false\nagents = false\nmcps = false\nhooks = false\nsessions = false\n\n[subagents]\nenabled = false\n\n[memory]\nenabled = false\n\n[mcp_servers.octipus]\ncommand = \"<NODE>\"\nargs = [ \"<ENTRY>\" ]\nstartup_timeout_sec = 30\ntool_timeout_sec = 7200\n\n[mcp_servers.octipus.env]\nOCTIPUS_AGENT_URL = \"u\"\nOCTIPUS_AGENT_KEY = \"k\"\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/managed_config.toml",
+        "mode": "600",
+        "content": "allow_managed_hooks_only = true\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/prompt.txt",
+        "mode": "600",
+        "content": "x",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/grok-<rand>/.grok/sessions",
+        "link": "<ROOT>/grok-no-init/home/.octipus/grok-build/<id>/sessions",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>/sessions",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>/work",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/grok-build/<id>/work/.git",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      }
+    ],
+    "signals": [],
+    "outcome": {
+      "stopped": {
+        "reason": "Grok Build did not provide verified scoped tool isolation before output.",
+        "text": ""
+      }
+    },
+    "exitCode": null,
+    "signal": "SIGTERM",
+    "stderr": "",
+    "counters": null,
+    "fake": {
+      "argv": [
+        "--no-leader",
+        "--prompt-file",
+        "<ROOT>/tmp/octipus-cli/grok-<rand>/.grok/prompt.txt",
+        "--output-format",
+        "streaming-messages-json",
+        "--tools",
+        "search_tool,use_tool",
+        "--no-subagents",
+        "--disable-web-search",
+        "--always-approve",
+        "--max-turns",
+        "1",
+        "--session-id",
+        "<uuid>"
+      ],
+      "cwd": "<ROOT>/grok-no-init/home/.octipus/grok-build/<id>/work\n",
+      "env": "GROK_AUTH_PATH=<ROOT>/grok-no-init/home/.grok/auth.json\nGROK_HOME=<ROOT>/tmp/octipus-cli/grok-<rand>/.grok\nGROK_LOGIN_ENV=0\nGROK_MANAGED_MCPS_ENABLED=0\nGROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED=0\nHOME=<ROOT>/tmp/octipus-cli/grok-<rand>\nUSERPROFILE=<ROOT>/tmp/octipus-cli/grok-<rand>\nXDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/grok-<rand>/.config\n",
+      "stdin": ""
+    }
+  },
+  {
+    "name": "grok-without-bridge",
+    "buildError": "Grok Build requires the scoped Octipus tool bridge"
+  },
+  {
+    "name": "grok-tools-on-row",
+    "buildError": "Grok Build uses only this session’s Octipus tools; configure tools on the topic instead."
+  },
+  {
+    "name": "vibe-bridge",
+    "built": {
+      "binary": "vibe",
+      "args": [
+        "-p",
+        "vibe task",
+        "--output",
+        "json",
+        "--trust",
+        "--agent",
+        "accept-edits",
+        "--max-turns",
+        "6",
+        "--max-price",
+        "0.5",
+        "--max-tokens",
+        "5000",
+        "--enabled-tools",
+        "octipus_*",
+        "--enabled-tools",
+        "read_file"
+      ],
+      "keepStdinOpen": false,
+      "env": {
+        "VIBE_HOME": "<ROOT>/tmp/octipus-cli/vibe-home-<rand>"
+      },
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/vibe-home-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/vibe-home-<rand>/.env",
+        "mode": "644",
+        "content": "MISTRAL_API_KEY=abc\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/vibe-home-<rand>/config.toml",
+        "mode": "600",
+        "content": "active_model = \"devstral\"\n\n[[mcp_servers]]\nname = \"octipus\"\ntransport = \"stdio\"\ncommand = \"<NODE>\"\nargs = [ \"<ENTRY>\" ]\ntool_timeout_sec = 7200\n\n[mcp_servers.env]\nOCTIPUS_AGENT_URL = \"http://127.0.0.1:4555\"\nOCTIPUS_AGENT_KEY = \"cap-v\"\n\n[session]\nlog = true\nratio = 1.5\n",
+        "root": "tmp"
+      },
+      {
+        "path": ".vibe",
+        "mode": "755",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".vibe/.env",
+        "mode": "644",
+        "content": "MISTRAL_API_KEY=abc\n",
+        "root": "home"
+      },
+      {
+        "path": ".vibe/config.toml",
+        "mode": "644",
+        "content": "active_model = \"devstral\"\nmcp_servers = []\n\n[session]\nlog = true\nratio = 1.5\n",
+        "root": "home"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "message": "Mistral Vibe is running. Live progress and iteration counts are unavailable; output arrives when it finishes."
+        }
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "c1",
+          "toolName": "read_file",
+          "args": {
+            "path": "a.txt",
+            "n": 2
+          }
+        }
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "c2",
+          "toolName": "octipus_notes",
+          "args": {
+            "x": 1
+          }
+        }
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "toolName": "tool",
+          "args": "not json"
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "c1",
+          "toolName": "read_file",
+          "output": "file body",
+          "isError": false
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "zz",
+          "toolName": "tool",
+          "output": "",
+          "isError": false
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "Vibe answer."
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "-p",
+        "vibe task",
+        "--output",
+        "json",
+        "--trust",
+        "--agent",
+        "accept-edits",
+        "--max-turns",
+        "6",
+        "--max-price",
+        "0.5",
+        "--max-tokens",
+        "5000",
+        "--enabled-tools",
+        "octipus_*",
+        "--enabled-tools",
+        "read_file"
+      ],
+      "cwd": "<ROOT>/vibe-bridge/work\n",
+      "env": "VIBE_HOME=<ROOT>/tmp/octipus-cli/vibe-home-<rand>\n",
+      "stdin": ""
+    },
+    "stderr": "",
+    "counters": null
+  },
+  {
+    "name": "vibe-unscoped",
+    "built": {
+      "binary": "vibe",
+      "args": [
+        "-p",
+        "plain",
+        "--output",
+        "json",
+        "--trust",
+        "--agent",
+        "plan"
+      ],
+      "keepStdinOpen": false,
+      "env": {
+        "VIBE_HOME": "<ROOT>/tmp/octipus-cli/vibe-home-<rand>"
+      },
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/vibe-home-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/vibe-home-<rand>/config.toml",
+        "mode": "600",
+        "content": "active_model = \"x\"\n\n[[mcp_servers]]\nname = \"github\"\ntransport = \"http\"\nurl = \"https://example.com/mcp\"\n\n[[mcp_servers]]\nname = \"octipus\"\ntransport = \"stdio\"\ncommand = \"<NODE>\"\nargs = [ \"<ENTRY>\" ]\n\n[mcp_servers.env]\nOCTIPUS_URL = \"http://127.0.0.1:3005\"\nOCTIPUS_API_KEY = \"tok-1\"\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/vibe-home-<rand>/trusted_folders.toml",
+        "mode": "644",
+        "content": "trusted = []\n",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "755",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/mcp-token",
+        "mode": "644",
+        "content": "tok-1\n",
+        "root": "home"
+      },
+      {
+        "path": ".vibe",
+        "mode": "755",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".vibe/config.toml",
+        "mode": "644",
+        "content": "active_model = \"x\"\n\n[[mcp_servers]]\nname = \"assistant\"\ntransport = \"stdio\"\ncommand = \"old\"\n\n[[mcp_servers]]\nname = \"github\"\ntransport = \"http\"\nurl = \"https://example.com/mcp\"\n",
+        "root": "home"
+      },
+      {
+        "path": ".vibe/trusted_folders.toml",
+        "mode": "644",
+        "content": "trusted = []\n",
+        "root": "home"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "message": "Mistral Vibe is running. Live progress and iteration counts are unavailable; output arrives when it finishes."
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "not json output\n  tail"
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "-p",
+        "plain",
+        "--output",
+        "json",
+        "--trust",
+        "--agent",
+        "plan"
+      ],
+      "cwd": "<ROOT>/vibe-unscoped/work\n",
+      "env": "VIBE_HOME=<ROOT>/tmp/octipus-cli/vibe-home-<rand>\n",
+      "stdin": ""
+    },
+    "stderr": "",
+    "counters": null
+  },
+  {
+    "name": "vibe-no-config",
+    "built": {
+      "binary": "vibe",
+      "args": [
+        "-p",
+        "x",
+        "--output",
+        "json",
+        "--trust",
+        "--agent",
+        "auto-approve"
+      ],
+      "keepStdinOpen": false,
+      "env": {},
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "message": "Mistral Vibe is running. Live progress and iteration counts are unavailable; output arrives when it finishes."
+        }
+      }
+    ],
+    "outcome": {
+      "failed": "CLI vibe exited with code 2: Error: rate limit reached"
+    },
+    "exitCode": 2,
+    "fake": {
+      "argv": [
+        "-p",
+        "x",
+        "--output",
+        "json",
+        "--trust",
+        "--agent",
+        "auto-approve"
+      ],
+      "cwd": "<ROOT>/vibe-no-config/work\n",
+      "env": "",
+      "stdin": ""
+    },
+    "stderr": "Error: rate limit reached\n",
+    "counters": null
+  },
+  {
+    "name": "vibe-bad-mode",
+    "buildError": "Unsupported Mistral Vibe permission mode: bypassPermissions"
+  },
+  {
+    "name": "muse-turn",
+    "built": {
+      "binary": "muse",
+      "args": [
+        "serve",
+        "--disable-request-user-input",
+        "-c",
+        "run.reminder_roster=[]"
+      ],
+      "stdinPrompt": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<id>\"],\"approvalMode\":\"allowAll\",\"modelId\":\"muse-1\"}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/muse-home-<rand>"
+      },
+      "cleanupPaths": [],
+      "museTurn": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"input\":[{\"type\":\"text\",\"text\":\"Be brief.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/shared; reach them only through the Octipus tools.\\n\\n---\\n\\nmuse task\"},{\"type\":\"image\",\"base64Data\":\"bW0=\",\"mediaType\":\"image/png\"}],\"reasoningEffort\":\"high\"}}\n"
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/auth-base",
+        "mode": "600",
+        "content": "1700000000500 13",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse/auth.json",
+        "link": "<ROOT>/muse-turn/home/.config/muse/auth.json",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse/settings.json",
+        "mode": "600",
+        "content": "{\n  \"schema_version\": 1,\n  \"provider\": \"meta\",\n  \"model\": \"muse-1\",\n  \"model_reasoning_efforts\": {\n    \"muse-1\": \"high\"\n  },\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes__read\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      },\n      \"bundled\": {\n        \"/s/b\": \"off\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse/trust.json",
+        "mode": "600",
+        "content": "{\"schema_version\":1,\"projects\":{\"<ROOT>/tmp/octipus-cli/muse-ws/<id>\":{\"decision\":\"trusted\"}}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": ".config",
+        "mode": "755",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".config/muse",
+        "mode": "755",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".config/muse/auth.json",
+        "mode": "644",
+        "content": "{\"token\":\"t\"}",
+        "root": "home"
+      },
+      {
+        "path": ".config/muse/settings.json",
+        "mode": "644",
+        "content": "{\"provider\":\"meta\",\"model\":\"muse-1\",\"theme\":\"dark\",\"model_reasoning_efforts\":{\"muse-1\":\"high\"},\"n\":1.0}",
+        "root": "home"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onSessionInit"
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onCommentary",
+        "arg": "Looking up."
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "k1",
+          "toolName": "mcp__octipus__notes__read"
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "k1",
+          "toolName": "mcp__octipus__notes__read",
+          "output": "note text",
+          "isError": false
+        }
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "k2",
+          "toolName": "shell"
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "k2",
+          "toolName": "shell",
+          "output": "unknown tool",
+          "isError": true
+        }
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 209,
+            "inputTokens": 200,
+            "outputTokens": 9,
+            "cacheRead": 200
+          }
+        }
+      },
+      {
+        "cb": "onTokenUsage",
+        "arg": {
+          "input": 200,
+          "output": 9,
+          "total": 209,
+          "cacheRead": 200
+        }
+      },
+      {
+        "cb": "onContext",
+        "arg": {
+          "usedTokens": 4000,
+          "source": "CLI context event"
+        }
+      },
+      {
+        "cb": "onAllowance",
+        "arg": {
+          "usedPercent": 40,
+          "resetsAt": "2026-01-02T00:00:00.123Z"
+        }
+      },
+      {
+        "cb": "onTurn"
+      }
+    ],
+    "outcome": {
+      "completed": "Muse answer."
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "serve",
+        "--disable-request-user-input",
+        "-c",
+        "run.reminder_roster=[]"
+      ],
+      "cwd": "<ROOT>/muse-turn/work\n",
+      "env": "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/muse-home-<rand>\n",
+      "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<id>\"],\"approvalMode\":\"allowAll\",\"modelId\":\"muse-1\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"input\":[{\"type\":\"text\",\"text\":\"Be brief.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/shared; reach them only through the Octipus tools.\\n\\n---\\n\\nmuse task\"},{\"type\":\"image\",\"base64Data\":\"bW0=\",\"mediaType\":\"image/png\"}],\"reasoningEffort\":\"high\"}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 1,
+      "filesChanged": 0,
+      "commandsRun": 1,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 1,
+      "byName": {
+        "shell": 1
+      }
+    }
+  },
+  {
+    "name": "muse-quota",
+    "built": {
+      "binary": "muse",
+      "args": [
+        "serve",
+        "--disable-request-user-input",
+        "-c",
+        "run.reminder_roster=[]"
+      ],
+      "stdinPrompt": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/resume\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"excludeItems\":true}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/muse-home-<rand>"
+      },
+      "cleanupPaths": [],
+      "museTurn": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"input\":[{\"type\":\"text\",\"text\":\"Muse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/shared; reach them only through the Octipus tools.\\n\\n---\\n\\nagain\"}],\"reasoningEffort\":\"low\"}}\n"
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/auth-base",
+        "mode": "600",
+        "content": "none",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse/settings.json",
+        "mode": "600",
+        "content": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes__read\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse/trust.json",
+        "mode": "600",
+        "content": "{\"schema_version\":1,\"projects\":{\"<ROOT>/tmp/octipus-cli/muse-ws/<id>\":{\"decision\":\"trusted\"}}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onAllowance",
+        "arg": {
+          "usedPercent": 100,
+          "resetsAt": "2026-01-01T00:00:00.000Z"
+        }
+      },
+      {
+        "emit": "error",
+        "data": {
+          "error": "Muse Code run failed: allowance spent"
+        }
+      },
+      {
+        "cb": "onRunError",
+        "arg": "Muse Code run failed: allowance spent"
+      }
+    ],
+    "outcome": {
+      "failed": "Muse Code run failed: allowance spent"
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "serve",
+        "--disable-request-user-input",
+        "-c",
+        "run.reminder_roster=[]"
+      ],
+      "cwd": "<ROOT>/muse-quota/work\n",
+      "env": "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/muse-home-<rand>\n",
+      "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/resume\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"excludeItems\":true}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"input\":[{\"type\":\"text\",\"text\":\"Muse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/shared; reach them only through the Octipus tools.\\n\\n---\\n\\nagain\"}],\"reasoningEffort\":\"low\"}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "muse-session-gone",
+    "built": {
+      "binary": "muse",
+      "args": [
+        "serve",
+        "--disable-request-user-input",
+        "-c",
+        "run.reminder_roster=[]"
+      ],
+      "stdinPrompt": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/resume\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"excludeItems\":true}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/muse-home-<rand>"
+      },
+      "cleanupPaths": [],
+      "museTurn": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"input\":[{\"type\":\"text\",\"text\":\"again\"}]}}\n"
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/auth-base",
+        "mode": "600",
+        "content": "none",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse/settings.json",
+        "mode": "600",
+        "content": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "error",
+        "data": {
+          "error": "Muse Code refused the run (sessionNotFound): no such session"
+        }
+      },
+      {
+        "cb": "onRunError",
+        "arg": "Muse Code refused the run (sessionNotFound): no such session"
+      }
+    ],
+    "outcome": {
+      "failed": "Muse Code refused the run (sessionNotFound): no such session"
+    },
+    "exitCode": 1,
+    "fake": {
+      "argv": [
+        "serve",
+        "--disable-request-user-input",
+        "-c",
+        "run.reminder_roster=[]"
+      ],
+      "cwd": "<ROOT>/muse-session-gone/work\n",
+      "env": "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/muse-home-<rand>\n",
+      "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/resume\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"excludeItems\":true}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "muse-asks",
+    "built": {
+      "binary": "muse",
+      "args": [
+        "serve",
+        "--disable-request-user-input",
+        "-c",
+        "run.reminder_roster=[]",
+        "--no-session-log"
+      ],
+      "stdinPrompt": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<id>\"],\"approvalMode\":\"allowAll\"}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/muse-home-<rand>"
+      },
+      "cleanupPaths": [],
+      "museTurn": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"input\":[{\"type\":\"text\",\"text\":\"Muse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/shared; reach them only through the Octipus tools.\\n\\n---\\n\\nx\"}]}}\n"
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-shell-guard.json",
+        "mode": "644",
+        "content": "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space-guarded.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|PowerShell\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"<NODE>\\\" \\\"<ROOT>/tmp/octipus-cli/shell-guard.cjs\\\"\"}]}]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-g.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-h.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/auth-base",
+        "mode": "600",
+        "content": "none",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse/settings.json",
+        "mode": "600",
+        "content": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes__read\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-home-<rand>/muse/trust.json",
+        "mode": "600",
+        "content": "{\"schema_version\":1,\"projects\":{\"<ROOT>/tmp/octipus-cli/muse-ws/<id>\":{\"decision\":\"trusted\"}}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/muse-ws/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "error",
+        "data": {
+          "error": "Muse Code asked for approval/request, which an Octipus run does not answer"
+        }
+      },
+      {
+        "cb": "onRunError",
+        "arg": "Muse Code asked for approval/request, which an Octipus run does not answer"
+      }
+    ],
+    "outcome": {
+      "failed": "Muse Code asked for approval/request, which an Octipus run does not answer"
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "serve",
+        "--disable-request-user-input",
+        "-c",
+        "run.reminder_roster=[]",
+        "--no-session-log"
+      ],
+      "cwd": "<ROOT>/muse-asks/work\n",
+      "env": "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/muse-home-<rand>\n",
+      "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<uuid>\",\"sessionId\":\"<uuid>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<id>\"],\"approvalMode\":\"allowAll\"}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "muse-without-bridge",
+    "buildError": "Muse Code runs only with the Octipus tool bridge, which did not start"
+  },
+  {
+    "name": "muse-permission-mode",
+    "buildError": "Muse Code runs with Octipus tools only, so a CLI permission mode does not apply: Octipus's tool permissions decide every call. Clear the permission mode on this model."
   }
 ]

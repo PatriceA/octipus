@@ -660,6 +660,8 @@ async fn rust_trace(root: &Path, s: &Value) -> Value {
         }),
         prompt_dumps: true,
         shell_guard: false,
+        shell_guard_hook: None,
+        bridge_tool_names: Vec::new(),
         mcp: McpLaunch {
             command: "<NODE>".into(),
             args: vec!["<ENTRY>".into()],

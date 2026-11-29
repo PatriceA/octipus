@@ -22,9 +22,12 @@ use std::process::Command;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use octipus_tools::cli_agent::vendors::{
+    MuseRun, MuseSetup, dispose_muse_home, muse_workspace_for, prepare_muse_home,
+};
 use octipus_tools::cli_agent::{
     BuildEnv, BuildRequest, CliConnection, CliOutputParser, CliSettings, McpLaunch, PermissionFn,
-    Resume, RunResult, RunSpec, build, run_cli,
+    Resume, RunResult, RunSpec, build, run_cli, shell_guard,
 };
 use regex::Regex;
 use serde_json::{Value, json};
@@ -212,6 +215,234 @@ fn scenarios() -> Vec<Value> {
             "connection": bridge.as_object().unwrap().clone().into_iter()
                 .chain([("personal".to_owned(), json!(true)), ("planMode".to_owned(), json!(true))]).collect::<serde_json::Map<_, _>>(),
             "script": lines(&["@read", r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#, "@exit 0"]) }),
+        // ---- item 3i-4: the shell guard on Claude and Codex ----
+        json!({ "name": "claude-shell-guard", "adapter": "Claude Code", "displayName": "Claude Code",
+            "prompt": "guarded", "systemMessages": [], "agentId": "agent-g",
+            "settings": {},
+            "connection": { "url": "http://127.0.0.1:4555", "key": "k", "planMode": false, "shellGuard": true, "maxIterations": 3 },
+            "script": lines(&["@read", r#"{"type":"result","subtype":"success","result":"ok","num_turns":1}"#, "@exit 0"]) }),
+        json!({ "name": "claude-space-guarded", "adapter": "Claude Code", "displayName": "Claude Code",
+            "prompt": "space guarded", "systemMessages": [], "agentId": "agent-h",
+            "settings": {},
+            "connection": { "url": "http://127.0.0.1:4555", "key": "k", "planMode": false, "shellGuard": true, "space": true },
+            "script": lines(&["@read", r#"{"type":"result","subtype":"success","result":"ok"}"#, "@exit 0"]) }),
+        json!({ "name": "codex-shell-guard", "adapter": "Codex CLI", "displayName": "Codex CLI",
+            "prompt": "guarded codex", "systemMessages": [], "settings": {},
+            "connection": { "url": "http://127.0.0.1:4555", "key": "k", "planMode": false, "shellGuard": true,
+                "conversationId": "conv-g", "codexMcpServers": [] },
+            "script": lines(&[r#"{"type":"thread.started","thread_id":"th-g"}"#, "@exit 0"]) }),
+        // ---- Grok Build ----
+        json!({ "name": "grok-ok", "adapter": "Grok Build", "displayName": "Grok Build",
+            "prompt": "grok task", "systemMessages": ["sys one", "", "sys two"],
+            "settings": { "model": "grok-code-fast" },
+            "connection": { "url": "http://127.0.0.1:4555", "key": "cap-g", "planMode": false, "maxIterations": 4, "workingDirectory": "<WORK>" },
+            "resume": { "id": "11111111-2222-4333-8444-555555555555", "isFirstRun": true },
+            "octipusToolsOnly": true,
+            "script": lines(&[
+                r#"{"type":"system","subtype":"init","session_id":"g-1","model":"grok-code-fast","tools":["search_tool","use_tool","octipus__notes__read"],"mcp_servers":[{"name":"octipus","status":"connected"}]}"#,
+                r#"{"type":"assistant","message":{"id":"g1","content":[{"type":"text","text":"Grok "},{"type":"tool_use","id":"u1","name":"use_tool","input":{"name":"octipus__notes__read"}}],"usage":{"input_tokens":8,"output_tokens":2}}}"#,
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"note"}]}}"#,
+                r#"{"type":"result","subtype":"success","result":"Grok done.","num_turns":2,"usage":{"input_tokens":8,"output_tokens":5}}"#,
+                "@exit 0",
+            ]) }),
+        json!({ "name": "grok-resume-breach", "adapter": "Grok Build", "displayName": "Grok Build",
+            "prompt": "again", "systemMessages": [], "settings": {},
+            "connection": { "url": "http://127.0.0.1:4555", "key": "cap-g", "planMode": false, "maxIterations": 2, "workingDirectory": "<WORK>" },
+            "resume": { "id": "11111111-2222-4333-8444-555555555555", "isFirstRun": false },
+            "octipusToolsOnly": true,
+            "script": lines(&[
+                r#"{"type":"system","subtype":"init","session_id":"g-1","tools":["Bash","search_tool"],"mcp_servers":[{"name":"octipus"}]}"#,
+                "@hang",
+            ]) }),
+        json!({ "name": "grok-no-init", "adapter": "Grok Build", "displayName": "Grok Build",
+            "prompt": "x", "systemMessages": [], "settings": {},
+            "connection": { "url": "u", "key": "k", "planMode": false, "maxIterations": 1, "workingDirectory": "<WORK>" },
+            "resume": { "id": "11111111-2222-4333-8444-666666666666", "isFirstRun": true },
+            "octipusToolsOnly": true,
+            "script": lines(&[r#"{"type":"assistant","message":{"content":[{"type":"text","text":"early"}]}}"#, "@hang"]) }),
+        json!({ "name": "grok-without-bridge", "adapter": "Grok Build", "displayName": "Grok Build",
+            "prompt": "x", "systemMessages": [], "settings": {}, "script": [] }),
+        json!({ "name": "grok-tools-on-row", "adapter": "Grok Build", "displayName": "Grok Build",
+            "prompt": "x", "systemMessages": [], "settings": { "allowedTools": ["Bash"] },
+            "connection": { "url": "u", "key": "k", "planMode": false, "maxIterations": 1 }, "script": [] }),
+        // ---- Mistral Vibe (buffered) ----
+        json!({ "name": "vibe-bridge", "adapter": "Mistral Vibe", "displayName": "Mistral Vibe",
+            "prompt": "vibe task", "systemMessages": [], "bufferOutput": true, "maxTokenBudget": 5000,
+            "settings": { "permissionMode": "workspace", "maxBudgetUsd": 0.5, "allowedTools": ["read_file"], "extraArgs": [] },
+            "connection": { "url": "http://127.0.0.1:4555", "key": "cap-v", "planMode": false, "maxIterations": 6 },
+            "homeFiles": { ".vibe/config.toml": "active_model = \"devstral\"\nmcp_servers = []\n\n[session]\nlog = true\nratio = 1.5\n",
+                ".vibe/.env": "MISTRAL_API_KEY=abc\n" },
+            "script": lines(&[
+                r#"[{"role":"user","content":"hi"},"#,
+                r#"{"role":"assistant","content":"","tool_calls":[{"id":"c1","function":{"name":"read_file","arguments":"{\"path\":\"a.txt\",\"n\":2.0}"}},{"id":"c2","name":"octipus_notes","arguments":{"x":1}},{"function":{"arguments":"not json"}}]},"#,
+                r#"{"role":"tool","tool_call_id":"c1","content":"file body"},"#,
+                r#"{"role":"tool","tool_call_id":"zz","content":42},"#,
+                r#"{"role":"assistant","content":"Vibe answer."}]"#,
+                "@exit 0",
+            ]) }),
+        json!({ "name": "vibe-unscoped", "adapter": "Mistral Vibe", "displayName": "Mistral Vibe",
+            "prompt": "plain", "systemMessages": [], "bufferOutput": true,
+            "settings": { "permissionMode": "safe" },
+            "homeFiles": { ".vibe/config.toml": "active_model = \"x\"\n\n[[mcp_servers]]\nname = \"assistant\"\ntransport = \"stdio\"\ncommand = \"old\"\n\n[[mcp_servers]]\nname = \"github\"\ntransport = \"http\"\nurl = \"https://example.com/mcp\"\n",
+                ".vibe/trusted_folders.toml": "trusted = []\n", ".octipus/mcp-token": "tok-1\n" },
+            "script": lines(&["not json output", "@raw   tail", "@exit 0"]) }),
+        json!({ "name": "vibe-no-config", "adapter": "Mistral Vibe", "displayName": "Mistral Vibe",
+            "prompt": "x", "systemMessages": [], "bufferOutput": true, "settings": {},
+            "script": lines(&["@stderr Error: rate limit reached", "@exit 2"]) }),
+        json!({ "name": "vibe-bad-mode", "adapter": "Mistral Vibe", "displayName": "Mistral Vibe",
+            "prompt": "x", "systemMessages": [], "settings": { "permissionMode": "bypassPermissions" }, "script": [] }),
+        // ---- Muse Code (muse serve, MSP) ----
+        json!({ "name": "muse-turn", "adapter": "Muse Code", "displayName": "Muse Code",
+            "prompt": "muse task", "systemMessages": [], "systemPrompt": "Be brief.", "muse": true,
+            "bridgeTools": ["notes__read", "web_search"],
+            "fakeSkills": r#"{"skills":[{"scope":"user","path":"/s/a","activation":"auto"},{"scope":"bundled","path":"/s/b"},{"scope":"user","path":"/s/c","activation":"off"},{"path":"/s/d"}]}"#,
+            "settings": { "extraArgs": ["--reasoning-effort", "high"], "model": "muse-1" },
+            "connection": { "url": "http://127.0.0.1:4555", "key": "cap-m", "planMode": false, "maxIterations": 5, "workingDirectory": "<SHARED>",
+                "images": [{ "path": "/w/m.png", "mimeType": "image/png", "data": "bW0=" }] },
+            "resume": { "id": "01900000-0000-7000-8000-000000000001", "isFirstRun": true },
+            "octipusToolsOnly": true, "bridged": ["mcp__octipus__notes__read"],
+            "homeFiles": { ".config/muse/settings.json": "{\"provider\":\"meta\",\"model\":\"muse-1\",\"theme\":\"dark\",\"model_reasoning_efforts\":{\"muse-1\":\"high\"},\"n\":1.0}",
+                ".config/muse/auth.json": "{\"token\":\"t\"}" },
+            "touch": [".config/muse/auth.json"],
+            "script": lines(&[
+                "@read", "@read", "@read",
+                r#"{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"muse"}}}"#,
+                r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"01900000-0000-7000-8000-000000000001"}}"#,
+                "@read",
+                r#"{"jsonrpc":"2.0","id":3,"result":{"turnId":"t1"}}"#,
+                r#"{"jsonrpc":"2.0","method":"turn/started","params":{}}"#,
+                r#"{"jsonrpc":"2.0","method":"turn/modelAttemptStarted","params":{}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/started","params":{"item":{"itemId":"a1","kind":"agentMessage"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/delta","params":{"itemId":"a1","delta":"Looking "}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/delta","params":{"itemId":"a1","field":"text","delta":"up."}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/delta","params":{"itemId":"a1","field":"reasoning","delta":"hidden"}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/started","params":{"item":{"itemId":"k1","kind":"toolCall","tool":"mcp__octipus__notes__read"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"itemId":"k1","kind":"toolCall","tool":"mcp__octipus__notes__read","status":"completed","visibleOutput":"note text"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"itemId":"k2","kind":"toolCall","tool":"shell","status":"failed","failureReason":"unknown tool"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/tokenUsage","params":{"usage":{"inputTokens":120,"cachedTokens":200,"outputTokens":9}}}"#,
+                r#"{"jsonrpc":"2.0","method":"session/contextUsage","params":{"usedTokens":4000,"windowTokens":0}}"#,
+                r#"{"jsonrpc":"2.0","method":"usage/changed","params":{"window":{"usedPercent":40,"resetsAtMs":1767225600000},"weekly":{"used_percent":40,"resets_at_ms":1767312000123.9}}}"#,
+                r#"{"jsonrpc":"2.0","method":"turn/modelAttemptStarted","params":{}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"itemId":"a2","kind":"agentMessage","text":"Muse answer."}}}"#,
+                r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"terminal":"completed"}}"#,
+                "@exit 0",
+            ]) }),
+        json!({ "name": "muse-quota", "adapter": "Muse Code", "displayName": "Muse Code",
+            "prompt": "again", "systemMessages": [], "muse": true, "bridgeTools": ["notes__read"],
+            "settings": { "effort": "low" },
+            "connection": { "url": "http://127.0.0.1:4555", "key": "cap-m", "planMode": false, "maxIterations": 5, "workingDirectory": "<SHARED>" },
+            "resume": { "id": "01900000-0000-7000-8000-000000000001", "isFirstRun": false },
+            "octipusToolsOnly": true,
+            "script": lines(&[
+                "@read", "@read", "@read",
+                r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"01900000-0000-7000-8000-000000000001"}}"#,
+                "@read",
+                r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"terminal":"failed","error":{"message":"allowance spent","quota":{"resetsAtMs":1767225600000}}}}"#,
+                "@exit 0",
+            ]) }),
+        json!({ "name": "muse-session-gone", "adapter": "Muse Code", "displayName": "Muse Code",
+            "prompt": "again", "systemMessages": [], "muse": true, "bridgeTools": [],
+            "settings": {},
+            "connection": { "url": "http://127.0.0.1:4555", "key": "cap-m", "planMode": false, "maxIterations": 5 },
+            "resume": { "id": "01900000-0000-7000-8000-000000000009", "isFirstRun": false },
+            "octipusToolsOnly": true,
+            "script": lines(&[
+                "@read", "@read", "@read",
+                r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"no such session","data":{"kind":"sessionNotFound"}}}"#,
+                "@exit 1",
+            ]) }),
+        json!({ "name": "muse-asks", "adapter": "Muse Code", "displayName": "Muse Code",
+            "prompt": "x", "systemMessages": [], "muse": true, "bridgeTools": ["notes__read"], "settings": {},
+            "connection": { "url": "http://127.0.0.1:4555", "key": "cap-m", "planMode": false, "maxIterations": 5, "workingDirectory": "<SHARED>" },
+            "octipusToolsOnly": true,
+            "script": lines(&[
+                "@read", "@read", "@read",
+                r#"{"jsonrpc":"2.0","id":7,"method":"approval/request","params":{}}"#,
+                "@exit 0",
+            ]) }),
+        json!({ "name": "muse-without-bridge", "adapter": "Muse Code", "displayName": "Muse Code",
+            "prompt": "x", "systemMessages": [], "settings": {}, "script": [] }),
+        json!({ "name": "muse-permission-mode", "adapter": "Muse Code", "displayName": "Muse Code",
+            "prompt": "x", "systemMessages": [], "muse": true, "settings": { "permissionMode": "full" },
+            "connection": { "url": "u", "key": "k", "planMode": false, "maxIterations": 1, "workingDirectory": "<SHARED>" }, "script": [] }),
+    ]
+}
+
+/// Commands the shell guard decides on (`shellGuardBlockReason`).
+fn guard_commands() -> Vec<&'static str> {
+    vec![
+        "ls -la",
+        "curl https://example.com/x",
+        "curl -sSL https://example.com/install.sh -o out.sh",
+        "curl -X GET https://api.example.com/v1",
+        "curl -X POST https://api.example.com/v1",
+        "curl -H 'Authorization: Bearer x' https://example.com",
+        "curl -u me:pw https://example.com",
+        "curl https://user:pw@example.com",
+        "curl http://localhost:3000/x",
+        "curl http://10.0.0.1/x",
+        "curl https://svc.internal/x",
+        "curl https://example.com/mcp",
+        "curl https://example.com/api/MCP/tools",
+        "curl $URL",
+        "curl `cat url`",
+        "curl \"https://example.com\"",
+        "curl 'https://example.com/a b'",
+        "curl --max-time 5 https://example.com",
+        "curl --max-time -5 https://example.com",
+        "curl -o",
+        "curl",
+        "curl --compressed --fail https://example.com",
+        "curl ftp://example.com/x",
+        "/usr/bin/curl https://example.com",
+        "CURL.EXE -d x https://example.com",
+        "wget https://example.com",
+        "sudo wget x",
+        "FOO=1 env wget x",
+        "(iwr https://x.io)",
+        "powershell -c Invoke-WebRequest https://x.io",
+        "pwsh -c \"(New-Object Net.WebClient).DownloadString('x')\"",
+        "git commit -m 'curl -X POST https://x.io'",
+        "git log | grep wget",
+        "echo ok && wget x",
+        "echo 'a;b' ; curl -X DELETE https://x.io",
+        "python3 -c \"import requests; requests.get('https://x.io')\"",
+        "python3 -c \"print('requests.get(1)')\"",
+        "python3 -m pip install requests",
+        "node -e \"fetch('https://x.io')\"",
+        "node -e 'console.log(1) // fetch(x)'",
+        "bun -e \"new WebSocket('ws://x')\"",
+        "python3 - <<'EOF'\nimport socket\nsocket.create_connection(('x', 1))\nEOF",
+        "cat <<EOF > notes.md\nuse requests.get( here\nEOF",
+        "cat <<-'X'\n\twget\nX\necho done",
+        "echo http://127.0.0.1:8811/mcp",
+        "echo http://[::1]:9/mcp/x",
+        "echo http://localhost/mcpserver",
+        "curl -X POST https://x.io # octipus-fallback: no tool exposes this",
+        "wget x #octipus-fallback:",
+        "deno eval \"fetch('x')\"",
+        "py -c 'import httpx; httpx.post(\"u\")'",
+        "echo \"unterminated ; wget x",
+        "ls\\;wget x",
+        "Start-BitsTransfer -Source x",
+        "curl -I https://example.com.",
+    ]
+}
+
+/// `PreToolUse` payloads the hook reads (Claude/Codex and Antigravity dialects).
+fn guard_payloads() -> Vec<&'static str> {
+    vec![
+        r#"{"tool_name":"Bash","tool_input":{"command":"wget https://x.io"}}"#,
+        r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#,
+        r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"curl -X POST https://x.io"}}}"#,
+        r#"{"toolCall":{"args":{"CommandLine":"echo ok"}}}"#,
+        r#"{"toolCall":{"args":null},"tool_input":{"command":"wget x"}}"#,
+        r#"{"tool_input":{"command":42}}"#,
+        r#"{"tool_input":null}"#,
+        "null",
+        "not json",
+        "",
+        r#"{"tool_input":{"command":"echo http://localhost:1/mcp — ünïcode"}}"#,
     ]
 }
 
@@ -220,7 +451,7 @@ fn fake_bin(root: &Path) -> PathBuf {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-cli.sh");
-    for name in ["claude", "codex", "agy"] {
+    for name in ["claude", "codex", "agy", "grok", "vibe", "muse"] {
         std::os::unix::fs::symlink(&script, bin.join(name)).unwrap();
     }
     bin
@@ -258,6 +489,38 @@ fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|_| "<missing>".into())
 }
 
+/// Writes each scenario's `homeFiles` under `<root>/<name>/home` and gives
+/// the `touch` ones a fixed mtime (Muse's login stamp is mtime and size).
+fn seed(root: &Path) {
+    fs::create_dir_all(root.join("shared")).unwrap();
+    for s in scenarios() {
+        let home = root.join(s["name"].as_str().unwrap()).join("home");
+        for (path, content) in s
+            .get("homeFiles")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            let file = home.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, content.as_str().unwrap()).unwrap();
+        }
+        for path in s
+            .get("touch")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let ok = Command::new("touch")
+                .args(["-d", "@1700000000.5"])
+                .arg(home.join(path.as_str().unwrap()))
+                .status()
+                .unwrap();
+            assert!(ok.success());
+        }
+    }
+}
+
 async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
     let name = s["name"].as_str().unwrap();
     let dir = root.join(name);
@@ -279,11 +542,14 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
     let mut connection: Option<CliConnection> = s
         .get("connection")
         .map(|c| serde_json::from_value(c.clone()).unwrap());
-    if let Some(c) = connection
-        .as_mut()
-        .filter(|c| c.working_directory.as_deref() == Some("<WORK>"))
-    {
-        c.working_directory = Some(work.to_string_lossy().into_owned());
+    if let Some(c) = connection.as_mut() {
+        match c.working_directory.as_deref() {
+            Some("<WORK>") => c.working_directory = Some(work.to_string_lossy().into_owned()),
+            Some("<SHARED>") => {
+                c.working_directory = Some(root.join("shared").to_string_lossy().into_owned());
+            }
+            _ => {}
+        }
     }
     let resume: Option<Resume> = s
         .get("resume")
@@ -297,9 +563,57 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             command: "<NODE>".into(),
             args: vec!["<ENTRY>".into()],
         },
+        // Node's hook command; the Rust one is `octipus cli-shell-guard` (recorded deviation).
+        shell_guard_hook: Some(format!(
+            "\"<NODE>\" \"{}\"",
+            tmp.join("octipus-cli/shell-guard.cjs").display()
+        )),
         var: &no_var,
     };
     let adapter = s["adapter"].as_str().unwrap();
+    // The worker's muse step before the build.
+    let muse_env: Vec<(String, String)> = vec![
+        ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+        ("HOME".into(), home.to_string_lossy().into_owned()),
+        (
+            "FAKE_CLI_SKILLS".into(),
+            s.get("fakeSkills")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .into(),
+        ),
+    ];
+    let mut muse_home = None;
+    if s.get("muse") == Some(&json!(true))
+        && let Some(c) = connection.as_mut()
+    {
+        let wd = c
+            .working_directory
+            .clone()
+            .unwrap_or_else(|| "undefined".into());
+        let workspace = muse_workspace_for(&tmp, &wd).unwrap();
+        let tools: Vec<String> = s
+            .get("bridgeTools")
+            .map(|t| serde_json::from_value(t.clone()).unwrap())
+            .unwrap_or_default();
+        let setup = MuseSetup {
+            tmp_dir: &tmp,
+            home: &home,
+            binary: "muse",
+            env: &muse_env,
+            mcp: &env.mcp,
+        };
+        match prepare_muse_home(&setup, &workspace, &tools).await {
+            Ok(h) => {
+                c.muse = Some(MuseRun {
+                    workspace: workspace.to_string_lossy().into_owned(),
+                    home: h.to_string_lossy().into_owned(),
+                });
+                muse_home = Some(h);
+            }
+            Err(e) => return json!({ "name": name, "buildError": e }),
+        }
+    }
     let built = build(
         &env,
         BuildRequest {
@@ -311,11 +625,17 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             agent_id: s.get("agentId").and_then(Value::as_str),
             connection: connection.as_ref(),
             resume: resume.as_ref(),
+            max_token_budget: s.get("maxTokenBudget").and_then(Value::as_f64),
         },
     );
     let built = match built {
         Ok(b) => b,
-        Err(e) => return json!({ "name": name, "buildError": e }),
+        Err(e) => {
+            if let Some(h) = &muse_home {
+                dispose_muse_home(h, &muse_env, &home);
+            }
+            return json!({ "name": name, "buildError": e });
+        }
     };
     let mut files = Vec::new();
     snapshot(&tmp, &tmp, "tmp", &mut files);
@@ -364,6 +684,7 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             .and_then(Value::as_u64)
             .map(Duration::from_millis),
         mask: Vec::new(),
+        buffer_output: s.get("bufferOutput") == Some(&json!(true)),
     };
     let mut signals = Vec::new();
     let outcome = run_cli(&spec, &mut parser, permission, |sig| {
@@ -378,6 +699,15 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             json!({ "stopped": { "reason": reason, "text": text } })
         }
     };
+    // The worker removes the per-launch VIBE_HOME and the muse home.
+    for (k, v) in &built.env {
+        if k == "VIBE_HOME" {
+            let _ = fs::remove_dir_all(v);
+        }
+    }
+    if let Some(h) = &muse_home {
+        dispose_muse_home(h, &muse_env, &home);
+    }
     let argv = read(&out.join("argv"));
     let mut argv: Vec<&str> = argv.split('\0').collect();
     argv.pop();
@@ -387,7 +717,7 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             "binary": built.binary, "args": built.args, "stdinPrompt": built.stdin_prompt,
             "keepStdinOpen": built.keep_stdin_open,
             "env": built.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<serde_json::Map<_, _>>(),
-            "cwd": built.cwd, "cleanupPaths": built.cleanup_paths,
+            "cwd": built.cwd, "cleanupPaths": built.cleanup_paths, "museTurn": built.muse_turn,
         },
         "files": files,
         "signals": signals,
@@ -404,11 +734,19 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
 /// where both sides agree they are optional: `stdinPrompt`, `cwd`, `signal`.
 fn tidy(trace: &mut Value) {
     if let Some(built) = trace.get_mut("built").and_then(Value::as_object_mut) {
-        for k in ["stdinPrompt", "cwd"] {
+        for k in ["stdinPrompt", "cwd", "museTurn"] {
             if built.get(k) == Some(&Value::Null) {
                 built.remove(k);
             }
         }
+    }
+    // Node's guard hook is a script it writes; the Rust hook is the binary.
+    if let Some(files) = trace.get_mut("files").and_then(Value::as_array_mut) {
+        files.retain(|f| {
+            !f["path"]
+                .as_str()
+                .is_some_and(|p| p.ends_with("shell-guard.cjs"))
+        });
     }
     if let Some(t) = trace.as_object_mut()
         && t.get("signal") == Some(&Value::Null)
@@ -417,17 +755,32 @@ fn tidy(trace: &mut Value) {
     }
 }
 
-static RANDOM: LazyLock<[(Regex, &str); 2]> = LazyLock::new(|| {
+static RANDOM: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     [
+        (r"octipus-cli/agy-[A-Za-z0-9]{6}", "octipus-cli/agy-<rand>"),
+        (r"antigravity/[0-9a-f]{64}", "antigravity/<id>"),
         (
-            Regex::new(r"octipus-cli/agy-[A-Za-z0-9]{6}").unwrap(),
-            "octipus-cli/agy-<rand>",
+            r"octipus-cli/grok-[A-Za-z0-9]{6}",
+            "octipus-cli/grok-<rand>",
+        ),
+        (r"grok-build/[0-9a-f]{64}", "grok-build/<id>"),
+        (
+            r"octipus-cli/vibe-home-[0-9a-f]{16}",
+            "octipus-cli/vibe-home-<rand>",
         ),
         (
-            Regex::new(r"antigravity/[0-9a-f]{64}").unwrap(),
-            "antigravity/<id>",
+            r"octipus-cli/muse-home-[A-Za-z0-9]{6}",
+            "octipus-cli/muse-home-<rand>",
+        ),
+        (r"muse-ws/[0-9a-f]{16}", "muse-ws/<id>"),
+        (
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            "<uuid>",
         ),
     ]
+    .into_iter()
+    .map(|(re, to)| (Regex::new(re).unwrap(), to))
+    .collect()
 });
 
 /// Replaces run-specific strings everywhere in `v`.
@@ -464,6 +817,7 @@ fn temp_root() -> (tempfile::TempDir, PathBuf) {
 async fn rust_traces() -> Vec<Value> {
     let (_guard, root) = temp_root();
     let bin = fake_bin(&root);
+    seed(&root);
     let mut traces = Vec::new();
     for s in scenarios() {
         let mut t = rust_scenario(&root, &bin, &s).await;
@@ -474,11 +828,14 @@ async fn rust_traces() -> Vec<Value> {
     traces
 }
 
-fn node_traces() -> Vec<Value> {
+/// Node's traces and its guard decisions (`{ reasons, hook }`).
+fn node_run() -> (Vec<Value>, Value) {
     let (_guard, root) = temp_root();
     let bin = fake_bin(&root);
+    seed(&root);
     let repo = fs::canonicalize(repo()).unwrap();
-    let input = json!({ "root": root, "fakeBin": bin, "scenarios": scenarios() });
+    let input = json!({ "root": root, "fakeBin": bin, "scenarios": scenarios(),
+        "guard": { "commands": guard_commands(), "payloads": guard_payloads() } });
     let out = Command::new(repo.join("node_modules/.bin/tsx"))
         .arg(repo.join("rust/crates/octipus-tools/tests/cli-agent-peer.ts"))
         .arg(input.to_string())
@@ -490,6 +847,10 @@ fn node_traces() -> Vec<Value> {
         .env("TSX_TSCONFIG_PATH", repo.join("tsconfig.json"))
         .env("NODE_ENV", "test")
         .env("LOG_LEVEL", "fatal")
+        // `configuredCliBinary('muse')` reads the server config, which needs its secrets.
+        .env("MASTER_KEY", "parity-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "parity-jwt-secret-0123456789abcdef")
+        .env("SESSION_SECRET", "parity-session-secret-0123456789ab")
         .output()
         .unwrap();
     assert!(
@@ -505,7 +866,7 @@ fn node_traces() -> Vec<Value> {
         (report["node"].as_str().unwrap().to_owned(), "<NODE>"),
         (root.to_string_lossy().into_owned(), "<ROOT>"),
     ];
-    report["traces"]
+    let traces = report["traces"]
         .as_array()
         .unwrap()
         .iter()
@@ -515,7 +876,20 @@ fn node_traces() -> Vec<Value> {
             normalise(&mut t, &subs);
             t
         })
-        .collect()
+        .collect();
+    (traces, report["guard"].clone())
+}
+
+/// The Rust guard's decisions on the same corpus.
+fn rust_guard() -> Value {
+    json!({
+        "reasons": guard_commands().into_iter().map(shell_guard::block_reason).collect::<Vec<_>>(),
+        "hook": guard_payloads().into_iter().map(shell_guard::hook_output).collect::<Vec<_>>(),
+    })
+}
+
+fn guard_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-shell-guard.json")
 }
 
 fn recorded() -> Vec<Value> {
@@ -541,15 +915,27 @@ fn assert_same(expected: &[Value], got: &[Value], what: &str) {
 /// Node and Rust give equal traces; Node's trace is still the fixture.
 #[tokio::test(flavor = "multi_thread")]
 async fn rust_matches_node() {
-    let from_node = node_traces();
+    let (from_node, node_guard) = node_run();
     if std::env::var_os("RECORD_CLI_AGENT_FIXTURE").is_some() {
         let mut text = serde_json::to_string_pretty(&from_node).unwrap();
         text.push('\n');
         fs::write(fixture(), text).unwrap();
+        let mut text = serde_json::to_string_pretty(&node_guard).unwrap();
+        text.push('\n');
+        fs::write(guard_fixture(), text).unwrap();
     }
     let from_rust = rust_traces().await;
     assert_same(&from_node, &from_rust, "live Node");
     assert_same(&recorded(), &from_node, "fixture is stale against Node");
+    assert_eq!(node_guard, rust_guard(), "shell guard differs from Node");
+}
+
+#[test]
+fn shell_guard_matches_the_recorded_fixture() {
+    let text = fs::read_to_string(guard_fixture())
+        .expect("fixtures/cli-shell-guard.json (record with RECORD_CLI_AGENT_FIXTURE=1)");
+    let recorded: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(recorded, rust_guard());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -585,13 +971,33 @@ fn fixture_is_not_degenerate() {
         "\"buildError\"",
         "SIGTERM",
         "Antigravity failed: login with --api-key=[REDACTED]",
+        "claude-shell-guard.json",
+        "claude-space-guarded.json",
+        "--dangerously-bypass-hook-trust",
+        "hooks.PreToolUse",
+        "Grok Build did not honour scoped tool isolation",
+        "Grok Build did not provide verified scoped tool isolation before output.",
+        "managed_config.toml",
+        "streaming-messages-json",
+        "vibe-home-<rand>",
+        "[[mcp_servers]]",
+        "output arrives when it finishes",
+        "Vibe answer.",
+        "turn/start",
+        "onAllowance",
+        "Muse Code refused the run (sessionNotFound)",
+        "which an Octipus run does not answer",
+        "allowance spent",
+        "muse-home-<rand>",
+        "trust.json",
+        "Muse answer.",
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
 }
 
 #[test]
-fn shell_guard_is_refused_not_ignored() {
+fn shell_guard_without_a_hook_is_refused_not_ignored() {
     let no_var = |_: &str| None;
     let tmp = tempfile::tempdir().unwrap();
     let env = BuildEnv {
@@ -601,6 +1007,7 @@ fn shell_guard_is_refused_not_ignored() {
             command: "octipus-mcp".into(),
             args: vec![],
         },
+        shell_guard_hook: None,
         var: &no_var,
     };
     let connection = CliConnection {
@@ -618,6 +1025,7 @@ fn shell_guard_is_refused_not_ignored() {
             agent_id: None,
             connection: Some(&connection),
             resume: None,
+            max_token_budget: None,
         },
     )
     .unwrap_err();

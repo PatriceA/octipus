@@ -29,6 +29,7 @@ use tokio::time::{Instant, sleep_until};
 use super::args::{BuiltCommand, agy_isolation_error};
 use super::command::js_prefix;
 use super::parser::{CliOutputParser, CliSignal, is_codex_hook_trust_warning};
+use super::vendors::{grok_tool_isolation_error, muse_protocol_step, vibe_answer};
 use crate::credential_redaction::redact_credential_data;
 
 /// Characters of stderr kept for the failure diagnostic.
@@ -61,6 +62,9 @@ pub struct RunSpec {
     /// Runtime credential values (`environmentCredentialOptions().mask`):
     /// masked in every event, the non-JSON sample, the trailing text and stderr.
     pub mask: Vec<String>,
+    /// `bufferOutput`: the CLI prints its whole result at exit (Mistral Vibe),
+    /// parsed once the process closes.
+    pub buffer_output: bool,
 }
 
 /// How a run ended.
@@ -350,6 +354,8 @@ impl<H: RunHooks> State<'_, H> {
         } else if agy {
             agy_isolation_error(event, cwd, spec.expected_conversation.as_deref())
                 .map(str::to_owned)
+        } else if init {
+            grok_tool_isolation_error(event).map(str::to_owned)
         } else {
             None
         };
@@ -541,7 +547,9 @@ pub async fn run_cli_hooked<H: RunHooks>(
         text: String::new(),
         run_error: None,
         stopped: None,
-        isolation_verified: !spec.octipus_tools_only,
+        // Muse's isolation is its per-run config, which muse enforces; it
+        // reports none in-stream (`prepareMuseHome`).
+        isolation_verified: !spec.octipus_tools_only || spec.adapter == "Muse Code",
         agy_result_received: false,
         consecutive_non_json: 0,
         non_json_warned: false,
@@ -549,9 +557,15 @@ pub async fn run_cli_hooked<H: RunHooks>(
     if let Some(prompt) = &built.stdin_prompt {
         st.stdin.send(prompt.clone());
     }
-    if !built.keep_stdin_open {
+    // muse serve: input stays open until the turn ends (`museProtocolStep`).
+    if !built.keep_stdin_open && built.muse_turn.is_none() {
         st.stdin_open = false;
         st.stdin.finish();
+    }
+    if spec.buffer_output {
+        st.emit("thought", json!({ "status": "running", "message": format!(
+            "{} is running. Live progress and iteration counts are unavailable; output arrives when it finishes.",
+            spec.display_name) }));
     }
     st.with_hooks(H::spawned);
     let mut pending: FuturesUnordered<BoxFuture<'static, Result<Value, String>>> =
@@ -562,6 +576,8 @@ pub async fn run_cli_hooked<H: RunHooks>(
     let mut status = None;
     let mut line = Vec::new();
     let mut tail_line = String::new();
+    // Buffer-at-end tools: the whole stdout, parsed at close.
+    let mut raw_stdout = String::new();
     let mut stderr = String::new();
     let mut ebuf = [0u8; 4096];
 
@@ -601,6 +617,10 @@ pub async fn run_cli_hooked<H: RunHooks>(
                 let complete = line.last() == Some(&b'\n');
                 let text = String::from_utf8_lossy(&line).into_owned();
                 line.clear();
+                if spec.buffer_output {
+                    if !stopped_now { raw_stdout.push_str(&text); }
+                    continue;
+                }
                 if !complete {
                     // EOF without a newline: the close handler's lineBuffer.
                     if !stopped_now { tail_line.push_str(&text); }
@@ -631,6 +651,16 @@ pub async fn run_cli_hooked<H: RunHooks>(
                 };
                 if !st.verify_isolation(spec, &cwd, &event) {
                     continue;
+                }
+                if let Some(turn) = &built.muse_turn {
+                    let step = muse_protocol_step(&event, turn);
+                    if let Some(write) = step.write.filter(|_| st.stdin_open) {
+                        st.stdin.send(write);
+                    }
+                    if step.end {
+                        st.stdin_open = false;
+                        st.stdin.finish();
+                    }
                 }
                 let mut before = Before::Parse;
                 st.with_hooks(|h, io| before = h.before_parse(&event, io));
@@ -729,7 +759,13 @@ pub async fn run_cli_hooked<H: RunHooks>(
     let signal = std::os::unix::process::ExitStatusExt::signal(&status).map(signal_name);
     let stderr = st.mask_text(&stderr);
 
-    if !tail_line.trim().is_empty() {
+    if spec.buffer_output {
+        // ponytail: Mistral Vibe is the only buffered agent CLI, so its parseOutput is the one applied.
+        st.text = vibe_answer(&raw_stdout);
+        st.parser
+            .post_parse_buffered_events(&spec.display_name, &raw_stdout);
+        st.drain();
+    } else if !tail_line.trim().is_empty() {
         match serde_json::from_str::<Value>(&tail_line) {
             Ok(event) if !event.is_null() => {
                 let event = st.mask_value(event);

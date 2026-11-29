@@ -336,3 +336,26 @@ fn serve_exposes_health_and_drains_on_sigterm_and_sigint() {
         assert!(logs.contains("shut down"), "{logs}");
     }
 }
+
+#[test]
+fn cli_shell_guard_denies_without_configuration() {
+    let mut child = command()
+        .arg("cli-shell-guard")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"tool_input":{"command":"wget https://x.io"}}"#)
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.contains(r#""permissionDecision":"deny""#),
+        "{stdout}"
+    );
+}

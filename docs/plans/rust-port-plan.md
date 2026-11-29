@@ -11081,3 +11081,165 @@ test `scratch_rejects_unsafe_bases` covers a symlinked base (nothing is
 written into the symlink target) and a root-owned base, and it checks that
 creation works once the base is safe. The parity fixtures are unchanged, and
 this adds no deviation.
+
+## Item #75 (3i-4) handoff: Grok Build, Mistral Vibe, Muse Code and the shell guard — 2026-11-29
+
+### Completed scope
+
+Rust `build()` no longer refuses Grok Build, Mistral Vibe, Muse Code or
+`connection.shellGuard`. New modules under `rust/crates/octipus-tools/src/cli_agent/`:
+
+- `shell_guard.rs` ports `src/core/cli-shell-guard.ts`. `block_reason` is
+  `shellGuardBlockReason`, with JavaScript regex semantics through `regress`
+  and WHATWG URL parsing through `url`. `hook_output` is the hook script's
+  stdin-to-stdout body, for both the Claude/Codex and the Antigravity
+  dialect. Node ran a generated `.cjs` file with `node`. In Rust the hook is
+  the new `octipus cli-shell-guard` subcommand, which needs no configuration
+  and fails open. `hook_command(exe)` builds its command line.
+- Launch wiring in `args.rs`:
+  - Claude gets `--settings claude-shell-guard.json`. A space or personal run
+    gets `claude-space-guarded.json` instead.
+  - Codex gets `--dangerously-bypass-hook-trust -c hooks.PreToolUse=[…]`.
+  - `BuildEnv.shell_guard_hook` carries the command. A guarded launch without
+    one is refused, never run unguarded.
+- `vendors.rs`:
+  - Grok Build: `prepareGrokRuntime`, including the isolated `GROK_HOME`,
+    `config.toml`/`managed_config.toml`/`prompt.txt`, the state directory
+    keyed by login and workspace, the linked sessions directory and the env.
+    Also `grokToolIsolationError`, which `run.rs` checks on `system/init`.
+  - Mistral Vibe: `buildVibeArgs`, `resolveVibeMode`, the per-launch
+    `VIBE_HOME` seeded from `~/.vibe` (`getOrCreateVibeHome`), and
+    `injectVibeMcpServer`, both scoped and unscoped (the latter with the
+    `~/.octipus/mcp-token` fallback). Also vibe's `parseOutput`.
+  - Muse Code: `buildMuseArgs` (MSP over stdio, `museTurn`), `mspLine`,
+    `museProtocolStep`, `museWorkspaceFor`, `prepareMuseHome` (including
+    `muse skills list --json`, which switches every skill off),
+    `disposeMuseHome` (the login move-back, with the mtime/size stamp),
+    the stale-home sweep and `museSessionLogExists`.
+- `toml_js.rs`: TOML parsing through the `toml` crate, keys in file order,
+  plus a byte-exact port of smol-toml 1.9 `stringify`.
+- `parser.rs`:
+  - `parseMuseEvent`: error responses, unanswerable requests, turn and
+    model-attempt events, agent-message deltas and completions, tool calls
+    (including the ones muse refused before they ran), context and token
+    usage, allowance, and the terminal turn.
+  - `museAllowance` and the new `CliSignal::Allowance`.
+  - `postParseBufferedEvents` for vibe and Antigravity.
+- `run.rs`:
+  - Buffered output (`RunSpec.buffer_output`): the running thought at spawn,
+    raw stdout, and the answer parsed at close with post-parsed tool events.
+  - The muse turn write and stdin end (`museProtocolStep`); stdin stays open
+    while a turn is pending.
+  - Muse counts as isolation-verified at start.
+  - Grok's init isolation check.
+- `worker.rs`:
+  - The Muse home is prepared before the build and disposed when the
+    invocation ends.
+  - A missing Muse session log means a cold start.
+  - When the allowance is spent (`usedPercent >= 100`), `markExhausted` runs
+    with the vendor's reset time, and the quota failure takes the vendor's
+    reset.
+  - The per-launch `VIBE_HOME` is removed.
+  - Vibe runs are buffered.
+  - Quota patterns are corrected for Vibe and Muse (Muse includes
+    `isProviderQuotaMessage`).
+  - The Grok model pattern `cli/grok-build` was missing; the Rust table only
+    had `cli/grok`.
+  - New `WorkerSetup` fields: `shell_guard_hook` and `bridge_tool_names`.
+
+### Parity
+
+`tests/cli_agent_parity.rs` grew from 21 to 39 scenarios against the fake CLI,
+now also installed as `grok`, `vibe` and `muse`. `muse skills list` prints
+`$FAKE_CLI_SKILLS`. The new scenarios are:
+
+- **Shell guard:** Claude guarded, Claude space-guarded, Codex guarded.
+- **Grok Build:** success with bridged `use_tool`; resume with a tool-isolation
+  breach; output before init; no bridge; tools set on the row.
+- **Vibe:**
+  - a bridged buffered run with `tool_calls`, tool results and the
+    last-assistant answer;
+  - an unscoped run whose seeded config has existing `[[mcp_servers]]` and the
+    token fallback, with non-JSON output;
+  - no config and a failing exit;
+  - an invalid permission mode.
+- **Muse Code:**
+  - a full MSP turn with skills switched off, the linked login with a fixed
+    mtime, images, effort from `extraArgs`, bridged and refused tool calls,
+    deltas incl. a non-text field, token, context and allowance events with
+    the tie on the later reset;
+  - a quota-stopped resumed turn;
+  - `sessionNotFound` on resume;
+  - an unanswerable request;
+  - no bridge;
+  - a permission mode on the row.
+
+The Node peer (`tests/cli-agent-peer.ts`) follows executeCLI's handlers. It
+covers the buffered stdout path, the `museProtocolStep` writes, the Muse/Grok
+isolation rules and the worker's muse prepare/dispose and `VIBE_HOME` removal.
+Its `muse` binary is resolved through `configuredCliBinary`, which loads the
+server config, so the harness passes test-only `MASTER_KEY`/`JWT_SECRET`/
+`SESSION_SECRET`.
+
+Normalisation adds: `grok-<rand>`, `grok-build/<id>`, `vibe-home-<rand>`,
+`muse-home-<rand>`, `muse-ws/<id>` and UUIDs (muse command ids are UUIDv7).
+
+The guard has its own differential check, run in the same test against Node:
+
+- 57 commands through `shellGuardBlockReason` vs `block_reason`;
+- 11 hook payloads through Node's real generated hook script (`node shell-guard.cjs`)
+  vs `hook_output`.
+
+The guard's fixture is `tests/fixtures/cli-shell-guard.json`.
+
+Results:
+
+- Live Node vs Rust: zero diff.
+- Full target: 5 tests, passed in 5 of 5 consecutive runs.
+- The 21 existing recorded scenarios are byte-identical after re-recording,
+  which was done from Node only.
+- Mutation check: dropping the allowance tie-break makes `muse-turn` differ
+  from the fixture. Restored afterwards.
+
+### Deviations
+
+- **Shell guard hook.** In Rust the hook is the `octipus` binary, not a Node
+  script. The parity runs pass Node's hook command string as
+  `shell_guard_hook`, so the launch files compare equal. Node's
+  `shell-guard.cjs` is filtered out of the file snapshots. The decision and
+  the hook output are compared separately (above).
+  `bin/octipus/tests/process.rs` runs the real subcommand.
+- **Windows.** The Codex `.cmd` wrapper and stdin prompts for vibe are not
+  ported; the crate is unix-only. Antigravity gets no shell guard, as in
+  Node's code.
+- **TOML.** Datetimes are re-written as strings, and integers beyond ±2^53
+  lose precision. smol-toml keeps a `TomlDate` and refuses such integers.
+  Vendor configs hold neither.
+- **Grok turn limit.** Grok's `--max-turns` without a finite limit is
+  `Infinity`, where Node prints `undefined`. The worker always passes a
+  finite limit.
+- **Buffered parsing.** The buffered path applies vibe's `parseOutput`,
+  because vibe is the only buffered agent CLI.
+- **Muse skills error text.** The message for a failed `muse skills list` is
+  worded differently from Node's `execFile` error text. This affects the
+  error path only.
+- **No worker-level parity yet.** The worker-level parts above are ported but
+  not yet covered by `cli_agent_worker_parity` (unchanged, still passing).
+  New follow-up item 3i-4b covers that, together with filling
+  `bridge_tool_names`/`shell_guard_hook` from the run layer (3i-5).
+- **Space runs** are still refused by the worker; this belongs to 3i-6.
+
+### Verification
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --workspace --no-fail-fast` (rust/) | 0 | 989 passed, 0 failed, 28 ignored |
+| `cargo test -p octipus-tools --test cli_agent_parity` ×5 | 0 | 5 passed each run |
+| `npm run test` / `lint` / `typecheck` / `coverage` (conformance/) | 0 / 0 / 0 / 0 | 205 passed; HTTP 212/796, WS 4/26 + 6/24, MCP 88/88 (unchanged) |
+
+The proxy table and the native-route registry are unchanged. The Node
+reference directories and D1–D5 are unchanged. No containers were created.
+Nothing was pushed and no GitHub action was taken.

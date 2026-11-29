@@ -39,6 +39,10 @@ use super::session_store::{
     ResumeStyle, child_cli_session_key, claim_cli_session, cli_session_holder, fingerprint_run,
     owned_resume_key, release_cli_sessions, resume_style, root_cli_session_key, usable_record,
 };
+use super::vendors::{
+    MuseRun, MuseSetup, dispose_muse_home, muse_session_log_exists, muse_workspace_for,
+    prepare_muse_home,
+};
 use crate::credential_redaction::redact_credential_data;
 use crate::environment::runtime_path_in;
 use crate::format::FILE_CHANGE_TOOLS;
@@ -125,8 +129,6 @@ static CLI_TOOLS: [CliTool; 8] = [
         patterns: &["cli/codex", "cli/codex-cli"],
         quota: "(?:hit|reached|exceeded).{0,20}(?:usage|subscription) limit|quota.{0,20}(?:exhaust|exceed)|insufficient.quota|rate.?limit|quota|exceeded|limit reached",
     },
-    // ponytail: Vibe, Muse and Grok are refused by `build` (item 3i-4), so
-    // their quota patterns are never consulted here.
     CliTool {
         name: "Mistral Vibe",
         adapter: "Mistral Vibe",
@@ -134,7 +136,7 @@ static CLI_TOOLS: [CliTool; 8] = [
         model_provider: "mistral",
         octipus_tools_only: false,
         patterns: &["cli/vibe", "cli/mistral-vibe"],
-        quota: CLAUDE_QUOTA,
+        quota: "rate.?limit|quota|exceeded|insufficient|limit reached",
     },
     CliTool {
         name: "Muse Code",
@@ -143,7 +145,8 @@ static CLI_TOOLS: [CliTool; 8] = [
         model_provider: "meta",
         octipus_tools_only: true,
         patterns: &["cli/muse"],
-        quota: CLAUDE_QUOTA,
+        // isProviderQuotaMessage, then Muse's own wording.
+        quota: "(?:hit|reached|exceeded).{0,20}(?:usage|subscription) limit|quota.{0,20}(?:exhaust|exceed)|insufficient.quota|rate.?limit|quota|allowance|exceeded|limit reached|usage limit",
     },
     CliTool {
         name: "Claude Code (z.ai GLM)",
@@ -169,7 +172,7 @@ static CLI_TOOLS: [CliTool; 8] = [
         quota_provider: "grok-build",
         model_provider: "grok",
         octipus_tools_only: true,
-        patterns: &["cli/grok"],
+        patterns: &["cli/grok-build", "cli/grok"],
         quota: "rate.?limit|quota|too many requests|usage limit",
     },
 ];
@@ -725,7 +728,7 @@ pub struct WorkerSetup {
     pub resume_key: Option<String>,
     /// The session is a room (`isRoomSession`): never resumed.
     pub room: bool,
-    /// A shared-space run (refused here: its tool home is item 3i-4's).
+    /// A shared-space run (refused here: its tool home is item 3i-6's).
     pub space: bool,
     pub max_iterations: u32,
     pub max_token_budget: u64,
@@ -747,6 +750,10 @@ pub struct WorkerSetup {
     pub shell_guard: bool,
     /// How the bridge server starts (`octipus-mcp`).
     pub mcp: McpLaunch,
+    /// The shell guard's hook command (`"<octipus>" cli-shell-guard`).
+    pub shell_guard_hook: Option<String>,
+    /// The bridge's tool names (`bridge.toolNames()`): a Muse run's toolset.
+    pub bridge_tool_names: Vec<String>,
     /// `os.tmpdir()` and the home the adapters write under.
     pub tmp_dir: PathBuf,
     pub home: PathBuf,
@@ -1026,6 +1033,8 @@ struct Invocation {
     context_writes: Effects,
     commentary: Effects,
     cli_run: Map<String, Value>,
+    /// The vendor's last reported subscription allowance (Muse Code).
+    allowance: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -1292,6 +1301,7 @@ impl Invocation {
                 let ack = self.previously_acknowledged.clone();
                 self.record_session(&id, ack.as_ref());
             }
+            CliSignal::Allowance(a) => self.allowance = Some(a),
             CliSignal::VendorReply => {
                 if self.vendor_replied {
                     return;
@@ -2030,6 +2040,38 @@ impl CliWorker {
                     .as_ref()
                     .and_then(|c| usable_record(c, &store.key, &legacy));
             }
+            // A muse session muse no longer holds would fail the resume: start cold.
+            if adapter == "Muse Code"
+                && let Some(id) = existing
+                    .as_ref()
+                    .and_then(|e| e.get("id"))
+                    .and_then(Value::as_str)
+            {
+                let env = cli_env_for(
+                    owner,
+                    tool,
+                    &Vec::new(),
+                    false,
+                    &setup.process_env,
+                    &setup.workspace_root,
+                )
+                .map_err(CliError::plain)?;
+                let data_home = get(&env, "XDG_DATA_HOME")
+                    .filter(|v| !v.is_empty())
+                    .map_or_else(
+                        || {
+                            get(&env, "HOME")
+                                .filter(|v| !v.is_empty())
+                                .map_or_else(|| setup.home.clone(), PathBuf::from)
+                                .join(".local/share")
+                        },
+                        PathBuf::from,
+                    );
+                if !muse_session_log_exists(id, &data_home) {
+                    tracing::warn!(agent = %setup.agent_id, id, "Muse Code session log is gone — starting cold");
+                    existing = None;
+                }
+            }
             // A root record without a cursor never proved it holds the conversation.
             if setup.root
                 && existing
@@ -2093,7 +2135,7 @@ impl CliWorker {
         });
 
         if setup.space {
-            // ponytail: a space run's own tool home (openSpaceToolHome) is not wired yet (item 3i-4).
+            // ponytail: a space run's own tool home (openSpaceToolHome) is not wired yet (item 3i-6).
             return Err(CliError::plain(
                 "A CLI model in a shared space is not supported by the Rust worker yet",
             ));
@@ -2135,6 +2177,49 @@ impl CliWorker {
             None
         };
         let caches = self.host.build_caches().map_err(CliError::plain)?;
+        // Muse: a per-run config whose only tools are this bridge's.
+        let muse_env = if adapter == "Muse Code" {
+            Some(
+                cli_env_for(
+                    owner,
+                    tool,
+                    &Vec::new(),
+                    false,
+                    &setup.process_env,
+                    &setup.workspace_root,
+                )
+                .map_err(CliError::plain)?,
+            )
+        } else {
+            None
+        };
+        let muse = match (&setup.connection, &muse_env) {
+            (Some(_), Some(menv)) => {
+                let workspace =
+                    muse_workspace_for(&setup.tmp_dir, &cwd_str).map_err(CliError::plain)?;
+                let binary = self.host.cli_binary("muse");
+                let muse_setup = MuseSetup {
+                    tmp_dir: &setup.tmp_dir,
+                    home: &setup.home,
+                    binary: &binary,
+                    env: menv,
+                    mcp: &setup.mcp,
+                };
+                let home = prepare_muse_home(&muse_setup, &workspace, &setup.bridge_tool_names)
+                    .await
+                    .map_err(CliError::plain)?;
+                Some(MuseRun {
+                    workspace: workspace.to_string_lossy().into_owned(),
+                    home: home.to_string_lossy().into_owned(),
+                })
+            }
+            _ => None,
+        };
+        let _muse_cleanup = MuseGuard(
+            muse.as_ref().map(|m| PathBuf::from(&m.home)),
+            muse_env.clone().unwrap_or_default(),
+            setup.home.clone(),
+        );
         let connection = setup.connection.clone().map(|mut c| {
             let iteration = self.lock().iteration;
             let max = self.lock().max_iterations;
@@ -2146,6 +2231,7 @@ impl CliWorker {
             c.max_iterations = Some(f64::from(max.saturating_sub(iteration).max(1)));
             c.space = setup.space;
             c.personal = owner.is_some();
+            c.muse.clone_from(&muse);
             c
         });
         let built = {
@@ -2154,6 +2240,7 @@ impl CliWorker {
                 tmp_dir: setup.tmp_dir.clone(),
                 home: setup.home.clone(),
                 mcp: setup.mcp.clone(),
+                shell_guard_hook: setup.shell_guard_hook.clone(),
                 var: &var_fn,
             };
             let prompt_for_build = if tool.name == "Mistral Vibe"
@@ -2175,10 +2262,22 @@ impl CliWorker {
                     agent_id: Some(&setup.agent_id),
                     connection: connection.as_ref(),
                     resume: resume.as_ref(),
+                    #[allow(clippy::cast_precision_loss)] // token counts stay far below 2^52
+                    max_token_budget: Some(
+                        setup.max_token_budget.saturating_sub(self.lock().billable) as f64,
+                    ),
                 },
             )
             .map_err(CliError::plain)?
         };
+        // The per-launch VIBE_HOME is the worker's to remove.
+        let _vibe_cleanup = PathGuard(
+            built
+                .env
+                .iter()
+                .find(|(k, _)| k == "VIBE_HOME")
+                .map(|(_, v)| PathBuf::from(v)),
+        );
         // The bridge's MCP config is the worker's to remove (Node's launchCleanup).
         let mcp_config = setup.connection.as_ref().and_then(|_| {
             built
@@ -2340,6 +2439,7 @@ impl CliWorker {
             context_writes: Effects::new(),
             commentary: Effects::new(),
             cli_run,
+            allowance: None,
         };
         if adapter == "Codex CLI" {
             let defaults = self.host.codex_runtime_info(&env, &cwd).await;
@@ -2394,6 +2494,7 @@ impl CliWorker {
             // ponytail: wall-clock; Node's elapsed() excludes approval and delegation pauses (recorded deviation).
             timeout: (setup.timeout_ms > 0).then(|| Duration::from_millis(setup.timeout_ms)),
             mask: secrets.clone(),
+            buffer_output: tool.name == "Mistral Vibe",
         };
         let mut parser =
             CliOutputParser::new(cwd.clone()).with_bridged_tools(|n| matches(&BRIDGED_TOOL, n));
@@ -2434,6 +2535,7 @@ impl CliWorker {
             usage,
             captured_vendor_id,
             vendor_session_started,
+            allowance,
             ..
         } = inv;
         let mut usage = usage;
@@ -2515,6 +2617,24 @@ impl CliWorker {
         self.host
             .record_usage(record, code != Some(0) || aborted || run_error.is_some())
             .await;
+        // The vendor said its subscription allowance is spent (muse): the next
+        // run would fail, so the quota is marked now, until the reported reset.
+        let allowance_spent = allowance
+            .as_ref()
+            .and_then(|a| a.get("usedPercent"))
+            .and_then(Value::as_f64)
+            .is_some_and(|p| p >= 100.0);
+        let allowance_resets = allowance
+            .as_ref()
+            .and_then(|a| a.get("resetsAt"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if allowance_spent {
+            self.host
+                .mark_exhausted(&quota_key, allowance_resets.clone())
+                .await
+                .map_err(CliError::plain)?;
+        }
         session_writes.settle().await;
 
         let generation = self.lock().turn.generation.clone();
@@ -2600,12 +2720,19 @@ impl CliWorker {
             Self::diagnostics(code, signal.as_deref(), &stderr, owner_id.as_deref(), tool);
         let failed = code != Some(0) || signal.is_some() || run_error.is_some();
         let evidence = format!("{stderr}\n{}", run_error.as_deref().unwrap_or_default());
-        if failed && tool.is_quota_error(&evidence) {
-            let resets_at = provider_reset_at(&evidence);
-            self.host
-                .mark_exhausted(&quota_key, resets_at.clone())
-                .await
-                .map_err(CliError::plain)?;
+        if failed && (allowance_spent || tool.is_quota_error(&evidence)) {
+            let resets_at = if allowance_spent {
+                allowance_resets.clone()
+            } else {
+                None
+            }
+            .or_else(|| provider_reset_at(&evidence));
+            if !allowance_spent {
+                self.host
+                    .mark_exhausted(&quota_key, resets_at.clone())
+                    .await
+                    .map_err(CliError::plain)?;
+            }
             return Err(CliError {
                 message: format!("Quota exhausted for {}: {evidence}", tool.name),
                 kind: CliErrorKind::Quota {
@@ -2715,7 +2842,18 @@ impl Drop for PathGuard {
     fn drop(&mut self) {
         if let Some(p) = &self.0 {
             // ponytail: best effort, as Node's launch cleanup.
-            let _ = std::fs::remove_file(p);
+            let _ = std::fs::remove_dir_all(p).or_else(|_| std::fs::remove_file(p));
+        }
+    }
+}
+
+/// Disposes a run's muse home however the invocation ends (`launchCleanup`).
+struct MuseGuard(Option<PathBuf>, Env, PathBuf);
+
+impl Drop for MuseGuard {
+    fn drop(&mut self) {
+        if let Some(home) = &self.0 {
+            dispose_muse_home(home, &self.1, &self.2);
         }
     }
 }

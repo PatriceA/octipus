@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use super::parser::{resolve_path, truthy};
 
 /// Seconds a bridged tool call may run before the CLI gives up on it.
-const CLI_BRIDGE_TOOL_TIMEOUT_SECONDS: u64 = 7200;
+pub(crate) const CLI_BRIDGE_TOOL_TIMEOUT_SECONDS: u64 = 7200;
 /// Name of Antigravity's managed custom agent.
 pub const AGY_MANAGED_AGENT: &str = "octipus-managed";
 /// Claude's native subagent tools; delegation goes through `spawn_child` only.
@@ -80,6 +80,8 @@ pub struct CliConnection {
     pub shell_guard: bool,
     pub space: bool,
     pub personal: bool,
+    /// Muse Code's isolated config home and workspace (`prepare_muse_home`).
+    pub muse: Option<super::vendors::MuseRun>,
 }
 
 /// A vendor session to start (`is_first_run`) or resume.
@@ -104,6 +106,9 @@ pub struct BuildEnv<'a> {
     /// `os.homedir()`.
     pub home: PathBuf,
     pub mcp: McpLaunch,
+    /// The shell guard's hook command line (`octipus cli-shell-guard`); a
+    /// guarded launch is refused without one.
+    pub shell_guard_hook: Option<String>,
     /// `process.env` lookup (model overrides, `ANTIGRAVITY_GEMINI_DIR`).
     pub var: &'a dyn Fn(&str) -> Option<String>,
 }
@@ -119,6 +124,8 @@ pub struct BuildRequest<'a> {
     pub agent_id: Option<&'a str>,
     pub connection: Option<&'a CliConnection>,
     pub resume: Option<&'a Resume>,
+    /// The run's remaining token budget (vibe `--max-tokens`).
+    pub max_token_budget: Option<f64>,
 }
 
 /// A built launch.
@@ -134,6 +141,8 @@ pub struct BuiltCommand {
     pub cwd: Option<PathBuf>,
     /// Removed when the run ends.
     pub cleanup_paths: Vec<PathBuf>,
+    /// Muse Code: the turn, written once the session is open (`museTurn`).
+    pub muse_turn: Option<String>,
 }
 
 /// `CLI_SPACE_MODES`: the locked mode of an adapter, if it has one.
@@ -380,12 +389,12 @@ pub fn stable_first(parts: &[String]) -> Vec<String> {
     stable
 }
 
-fn io_error(context: &str) -> impl Fn(std::io::Error) -> String + '_ {
+pub(crate) fn io_error(context: &str) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{context}: {e}")
 }
 
 /// Writes `content` to `path`, created with mode 0600 (`writeFileSync(…, { mode })`).
-fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
     OpenOptions::new()
         .write(true)
         .create(true)
@@ -395,7 +404,7 @@ fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
         .write_all(content.as_bytes())
 }
 
-fn mkdir_private(path: &Path) -> std::io::Result<()> {
+pub(crate) fn mkdir_private(path: &Path) -> std::io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
 
@@ -434,16 +443,16 @@ pub fn sweep_stale_files(dir: &Path, prefix: &str, max_age: Duration) {
 }
 
 impl BuildEnv<'_> {
-    fn cli_dir(&self) -> PathBuf {
+    pub(crate) fn cli_dir(&self) -> PathBuf {
         self.tmp_dir.join("octipus-cli")
     }
 
-    fn var(&self, name: &str) -> Option<String> {
+    pub(crate) fn var(&self, name: &str) -> Option<String> {
         (self.var)(name).filter(|v| !v.is_empty())
     }
 
     /// `(override ? model : undefined) || process.env[…] || model`.
-    fn model(&self, settings: &CliSettings, vars: &[&str]) -> Option<String> {
+    pub(crate) fn model(&self, settings: &CliSettings, vars: &[&str]) -> Option<String> {
         let model = settings.model.clone().filter(|m| !m.is_empty());
         settings
             .session_model_override
@@ -486,15 +495,42 @@ impl BuildEnv<'_> {
         Ok(path.to_string_lossy().into_owned())
     }
 
-    /// `getClaudeSpaceSettingsPath(false)`: the locked settings of a space run.
-    fn claude_space_settings(&self) -> Result<String, String> {
+    /// The guard's hook command, or the refusal of a guarded launch without one.
+    fn hook(&self) -> Result<&str, String> {
+        self.shell_guard_hook.as_deref().ok_or_else(|| {
+            "The CLI shell guard hook is not configured; turn agent.cliShellGuard off or start the run from the octipus binary.".into()
+        })
+    }
+
+    /// `getClaudeShellGuardSettingsPath`: a `--settings` layer adding only the guard hook.
+    fn claude_shell_guard_settings(&self) -> Result<String, String> {
         let dir = self.cli_dir();
         fs::create_dir_all(&dir).map_err(io_error("Cannot create the CLI config directory"))?;
-        let path = dir.join("claude-space.json");
+        let path = dir.join("claude-shell-guard.json");
+        let settings = json!({ "hooks": super::shell_guard::claude_hooks(self.hook()?) });
+        fs::write(&path, stringify(&settings))
+            .map_err(io_error("Cannot write the Claude shell guard settings"))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// `getClaudeSpaceSettingsPath(shellGuard)`: the locked settings of a space run.
+    fn claude_space_settings(&self, shell_guard: bool) -> Result<String, String> {
+        let dir = self.cli_dir();
+        fs::create_dir_all(&dir).map_err(io_error("Cannot create the CLI config directory"))?;
+        let path = dir.join(if shell_guard {
+            "claude-space-guarded.json"
+        } else {
+            "claude-space.json"
+        });
+        let hooks = if shell_guard {
+            super::shell_guard::claude_hooks(self.hook()?)
+        } else {
+            json!({})
+        };
         let settings = json!({
             "permissions": { "allow": [], "defaultMode": "default", "disableBypassPermissionsMode": "disable" },
             "enableAllProjectMcpServers": false,
-            "hooks": {},
+            "hooks": hooks,
         });
         write_private(&path, &stringify(&settings))
             .map_err(io_error("Cannot write the Claude space settings"))?;
@@ -502,14 +538,14 @@ impl BuildEnv<'_> {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut out, b| {
         let _ = write!(out, "{b:02x}");
         out
     })
 }
 
-fn hex_random(bytes: usize) -> String {
+pub(crate) fn hex_random(bytes: usize) -> String {
     hex(&uuid::Uuid::new_v4().as_bytes()[..bytes])
 }
 
@@ -551,19 +587,15 @@ pub fn build(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, 
         if c.personal {
             assert_cli_personal_mode(tool_name)?;
         }
-        if c.shell_guard {
-            // ponytail: the network-shell guard hook (src/core/cli-shell-guard.ts) is not ported; refuse rather than run unguarded.
-            return Err("The CLI shell guard is not available in this build; turn agent.cliShellGuard off or use the Node backend.".into());
-        }
     }
     let req = BuildRequest { prompt, ..req };
     match tool_name {
         "Claude Code" => build_claude(env, req),
         "Codex CLI" => build_codex(env, req),
         "Antigravity" => build_antigravity(env, req),
-        "Grok Build" | "Mistral Vibe" | "Muse Code" => Err(format!(
-            "CLI adapter {tool_name} is not available in this build"
-        )),
+        "Grok Build" => super::vendors::build_grok(env, &req),
+        "Mistral Vibe" => super::vendors::build_vibe(env, &req),
+        "Muse Code" => super::vendors::build_muse(env, &req),
         other => Err(format!("Unknown CLI tool: {other}")),
     }
 }
@@ -673,12 +705,15 @@ fn build_claude(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltComman
         }
     }
     args.extend(["--disallowedTools".into(), merged.join(",")]);
+    let guarded = connection.is_some_and(|c| c.shell_guard);
     if locked(connection) {
         args.extend([
             "--setting-sources=".into(),
             "--settings".into(),
-            env.claude_space_settings()?,
+            env.claude_space_settings(guarded)?,
         ]);
+    } else if guarded {
+        args.extend(["--settings".into(), env.claude_shell_guard_settings()?]);
     }
     args.extend(rest);
     let stdin_prompt = connection.map(|c| {
@@ -788,6 +823,19 @@ fn build_codex(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand
     } else {
         // `-c mcp_servers={}` merges; only skipping config.toml reaches zero servers.
         args.push("--ignore-user-config".into());
+    }
+    if connection.is_some_and(|c| c.shell_guard) {
+        // Hooks from -c are untrusted until reviewed in the TUI, and exec
+        // skips untrusted hooks silently, hence the bypass.
+        args.extend([
+            "--dangerously-bypass-hook-trust".into(),
+            "-c".into(),
+            format!(
+                "hooks.PreToolUse=[{{ matcher = {}, hooks = [{{ type = \"command\", command = {} }}] }}]",
+                json_str(super::shell_guard::SHELL_GUARD_TOOL_MATCHER),
+                json_str(env.hook()?)
+            ),
+        ]);
     }
     for image in connection.map_or(&[][..], |c| c.images.as_slice()) {
         args.extend(["--image".into(), image.path.clone()]);
@@ -990,6 +1038,7 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
         ],
         cwd: Some(cwd),
         cleanup_paths: vec![home],
+        muse_turn: None,
     })
 }
 
