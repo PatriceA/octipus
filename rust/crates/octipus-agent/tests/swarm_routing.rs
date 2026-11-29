@@ -139,6 +139,164 @@ fn charged(root: &SwarmNode) -> (u64, u32) {
     (b.child_tokens_used, b.fan_out_used)
 }
 
+/// Observational benchmark: no machine-dependent timing assertion.
+#[tokio::test]
+async fn benchmark_one_hundred_primary_gate_passes() {
+    let started = std::time::Instant::now();
+    for _ in 0..100 {
+        let root = SwarmNode::root("root", "general", &LevelDefaults::default());
+        let backup = Backup(Some(model("backup")), AtomicUsize::new(0));
+        let log = Arc::new(Mutex::new(Log::default()));
+        let r = spawn_child_routed(
+            &root,
+            req(),
+            &SpawnBrief::default(),
+            &LevelDefaults::default(),
+            SpawnPolicy::default(),
+            routing(&backup, &[contains("PASS")], 2),
+            fake(
+                vec![Turn::Answer("PASS", 3)],
+                Arc::clone(&log),
+                Some(SideEffectCounters::default()),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status, ChildStatus::Ok);
+        assert_eq!(r.discarded_tokens, 0);
+        assert_eq!(log.lock().unwrap().runs.len(), 1);
+        assert_eq!(backup.1.load(Ordering::SeqCst), 0);
+        assert_eq!(charged(&root), (3, 0));
+    }
+    eprintln!("100 primary gate passes: {:?}", started.elapsed());
+}
+
+#[tokio::test]
+async fn zero_contract_retries_keeps_the_first_gate_failure() {
+    let root = SwarmNode::root("root", "general", &LevelDefaults::default());
+    let backup = Backup(Some(model("backup")), AtomicUsize::new(0));
+    let log = Arc::new(Mutex::new(Log::default()));
+    let r = spawn_child_routed(
+        &root,
+        req(),
+        &SpawnBrief::default(),
+        &LevelDefaults::default(),
+        SpawnPolicy::default(),
+        routing(&backup, &[contains("PASS")], 0),
+        fake(
+            vec![Turn::Answer("nope", 13), Turn::Answer("PASS", 17)],
+            Arc::clone(&log),
+            Some(SideEffectCounters::default()),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status, ChildStatus::ContractFailed);
+    assert_eq!((r.used_tokens, r.discarded_tokens), (13, 0));
+    assert_eq!(log.lock().unwrap().runs.len(), 1);
+    assert_eq!(backup.1.load(Ordering::SeqCst), 0);
+    assert_eq!(charged(&root), (13, 0));
+}
+
+#[tokio::test]
+async fn disabled_backup_never_resolves_or_runs_after_provider_quota() {
+    let root = SwarmNode::root("root", "general", &LevelDefaults::default());
+    let backup = Backup(Some(model("backup")), AtomicUsize::new(0));
+    let log = Arc::new(Mutex::new(Log::default()));
+    let mut plan = routing(&backup, &[], 2);
+    plan.allow_backup = false;
+    let r = spawn_child_routed(
+        &root,
+        req(),
+        &SpawnBrief::default(),
+        &LevelDefaults::default(),
+        SpawnPolicy::default(),
+        plan,
+        fake(
+            vec![Turn::Fail(provider_quota, 19), Turn::Answer("done", 23)],
+            Arc::clone(&log),
+            None,
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status, ChildStatus::ProviderError);
+    assert_eq!((r.used_tokens, r.discarded_tokens), (19, 0));
+    assert_eq!(log.lock().unwrap().runs.len(), 1);
+    assert_eq!(backup.1.load(Ordering::SeqCst), 0);
+    assert_eq!(charged(&root), (19, 0));
+}
+
+#[tokio::test]
+async fn backup_gate_retry_stays_on_backup_and_charges_all_three_attempts() {
+    let root = SwarmNode::root("root", "general", &LevelDefaults::default());
+    let backup = Backup(Some(model("backup")), AtomicUsize::new(0));
+    let log = Arc::new(Mutex::new(Log::default()));
+    let r = spawn_child_routed(
+        &root,
+        req(),
+        &SpawnBrief::default(),
+        &LevelDefaults::default(),
+        SpawnPolicy::default(),
+        routing(&backup, &[contains("PASS")], 1),
+        fake(
+            vec![
+                Turn::Fail(provider_quota, 11),
+                Turn::Answer("nope", 29),
+                Turn::Answer("PASS", 37),
+            ],
+            Arc::clone(&log),
+            Some(SideEffectCounters::default()),
+        ),
+    )
+    .await
+    .unwrap();
+    let runs = &log.lock().unwrap().runs;
+    assert_eq!(runs.len(), 3);
+    assert_eq!((runs[1].1.as_str(), runs[1].2), ("backup", Route::Backup));
+    assert_eq!((runs[2].1.as_str(), runs[2].2), ("backup", Route::Backup));
+    assert_ne!(runs[1].0, runs[2].0);
+    assert_eq!(runs[2].3, "PREVIOUS ATTEMPT REJECTED.");
+    assert_eq!(r.status, ChildStatus::Ok);
+    assert_eq!((r.used_tokens, r.discarded_tokens), (37, 40));
+    assert_eq!(r.receipt.unwrap().status, ChildStatus::Ok);
+    assert_eq!(backup.1.load(Ordering::SeqCst), 1);
+    assert_eq!(charged(&root), (77, 0));
+}
+
+#[tokio::test]
+async fn unrelated_contract_retry_failure_keeps_gate_diagnosis_and_charges_spend() {
+    let root = SwarmNode::root("root", "general", &LevelDefaults::default());
+    let backup = Backup(Some(model("backup")), AtomicUsize::new(0));
+    let log = Arc::new(Mutex::new(Log::default()));
+    let r = spawn_child_routed(
+        &root,
+        req(),
+        &SpawnBrief::default(),
+        &LevelDefaults::default(),
+        SpawnPolicy::default(),
+        routing(&backup, &[contains("PASS")], 3),
+        fake(
+            vec![
+                Turn::Answer("nope", 31),
+                Turn::Fail(user_quota, 7),
+                Turn::Answer("PASS", 41),
+            ],
+            Arc::clone(&log),
+            Some(SideEffectCounters::default()),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status, ChildStatus::ContractFailed);
+    assert_eq!((r.used_tokens, r.discarded_tokens), (31, 7));
+    assert!(!r.scorer_outcome.unwrap().passed);
+    assert_eq!(r.receipt.unwrap().status, ChildStatus::ContractFailed);
+    assert_eq!(log.lock().unwrap().runs.len(), 2);
+    assert_eq!(backup.1.load(Ordering::SeqCst), 0);
+    assert_eq!(charged(&root), (38, 0));
+}
+
 #[tokio::test]
 async fn provider_failure_moves_to_the_backup_and_charges_both() {
     let root = SwarmNode::root("root", "general", &LevelDefaults::default());

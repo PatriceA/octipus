@@ -10224,3 +10224,30 @@ Unchanged (no route went native).
   availability, the registry-backed `BackupResolver` and fork/ordinary
   messages → new item `887b9ff4`; worktrees, attempt history, verification
   evidence rows, events and persistence → `c98c595d` / gateway item.
+
+## Item #70 independent QA handoff — 2026-11-29
+
+Added five fake-provider tests in `swarm_routing.rs`: zero contract retries,
+disabled backup after provider quota, a contract retry staying on the backup
+with all three attempts charged, an unrelated quota failure preserving the
+original scorer diagnosis while charging discarded spend, and an isolated
+100-primary-spawn observational benchmark (88.695495 ms including setup).
+No timing threshold. Baseline targeted tests: 7 behaviour + 3 parity passed;
+final: 12 behaviour + 3 parity passed, including 113 live Node/fixture results.
+The known cancellation-test blind spot remains protected by the ladder parity
+scenario; no claim that its fake-provider case alone detects guard removal.
+
+All required gates exit 0: `cargo fmt --all --check`,
+`cargo clippy --all-targets --all-features -- -D warnings`,
+`cargo deny check`, `cargo test --workspace --no-fail-fast` (922 passed,
+0 failed, 22 ignored across 83 target/doc-test summaries), and conformance
+`npm test` (205 passed), `npm run lint`, `npm run typecheck`,
+`npm run coverage`. Contract coverage unchanged: HTTP 212/796, WS 4/26 +
+6/24, MCP 88/88. Native-group ratchet passes. Rust code coverage unmeasured.
+Commands, evidence and limits: `rust/QA-item70.md`.
+
+No new product defect reproduced; implementation deviations and follow-up
+owners above remain unchanged. Proxy table unchanged; no native route switch,
+Node reference edit, push or GitHub action. No stage-owned labelled container
+remains; 19 older Rust test containers were left untouched (creation dates
+predate this stage; existing cleanup item `3437be9a`).
