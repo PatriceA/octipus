@@ -1532,6 +1532,7 @@ impl Scratch {
             .mode(0o700)
             .create(&base)
             .map_err(|e| e.to_string())?;
+        owned_base(&base)?;
         let root = tempfile::Builder::new()
             .prefix("run-")
             .tempdir_in(&base)
@@ -1558,6 +1559,19 @@ impl Scratch {
             ("TMP".into(), d.clone()),
             ("TEMP".into(), d),
         ]
+    }
+}
+
+/// Node's base check (`temporary-directory.ts`): `recursive` mkdir accepts a
+/// pre-existing symlink or another user's directory, so `lstat` must show a
+/// real directory owned by us before any run root is placed inside it.
+fn owned_base(base: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = std::fs::symlink_metadata(base).map_err(|e| e.to_string())?;
+    if meta.is_dir() && meta.uid() == rustix::process::getuid().as_raw() {
+        Ok(())
+    } else {
+        Err("Managed temporary directory base is not an owned directory".into())
     }
 }
 
@@ -2709,6 +2723,27 @@ impl Drop for PathGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scratch_rejects_unsafe_bases() {
+        let bad = "Managed temporary directory base is not an owned directory";
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let base = tmp.path().join(format!(
+            "octipus-owned-temp-{}",
+            rustix::process::getuid().as_raw()
+        ));
+        std::os::unix::fs::symlink(target.path(), &base).unwrap();
+        assert_eq!(Scratch::create(tmp.path()).err().as_deref(), Some(bad));
+        assert_eq!(std::fs::read_dir(target.path()).unwrap().count(), 0);
+        std::fs::remove_file(&base).unwrap();
+        let ok = Scratch::create(tmp.path()).unwrap();
+        assert!(ok.dir.is_dir() && ok.dir.starts_with(&base));
+        // Foreign owner: `/` belongs to root (meaningless when run as root).
+        if rustix::process::getuid().as_raw() != 0 {
+            assert_eq!(owned_base(Path::new("/")).err().as_deref(), Some(bad));
+        }
+    }
 
     #[test]
     fn cold_history_keeps_checkpoint_and_newest() {

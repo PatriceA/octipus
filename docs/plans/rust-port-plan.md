@@ -11065,3 +11065,19 @@ other checkouts are unchanged. Nothing was pushed; no GitHub action occurred.
 Next stage: review the null-generation compatibility fix and test PATH
 pinning, preserving exact live comparison. Continue outer worker wiring and
 the space/interrupt-timeout work only in their existing 3i-5/3i-6 items.
+
+### Item #74 review fix: scratch-base ownership — 2026-11-29
+
+The review found that `Scratch::create` accepted an existing
+`octipus-owned-temp-<uid>` base without checking it, because a recursive
+`mkdir` succeeds on a pre-existing symlink to a directory or on a directory
+owned by another user. A planted base would then receive the run root, the
+owner marker and the CLI's `TMPDIR`. Node's `createManagedTemporaryDirectory`
+already refuses this (`src/core/temporary-directory.ts:102`). The Rust worker
+now runs the same check through `owned_base`: `lstat` must show a real
+directory owned by the current uid, otherwise it fails with Node's message
+"Managed temporary directory base is not an owned directory". The regression
+test `scratch_rejects_unsafe_bases` covers a symlinked base (nothing is
+written into the symlink target) and a root-owned base, and it checks that
+creation works once the base is safe. The parity fixtures are unchanged, and
+this adds no deviation.
