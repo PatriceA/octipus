@@ -102,3 +102,43 @@ describe('QA: doc frames through canonicalisation and normalization', () => {
     t.diagnostic(`1000 doc updates: ${elapsed.toFixed(2)} ms (observational)`);
   });
 });
+
+describe('QA: decoded document content is opaque to key rules', () => {
+  const mapUpdate = (value: unknown) => {
+    const doc = new Y.Doc();
+    doc.clientID = 7;
+    doc.getMap('m').set('k', value);
+    const update = b64(Y.encodeStateAsUpdate(doc));
+    doc.destroy();
+    return update;
+  };
+  const awareness = (state: unknown) => {
+    const json = Buffer.from(JSON.stringify(state));
+    // [count=1][client=5][clock=1][len][json] — json shorter than 128 bytes, so each varuint is one byte.
+    return b64(Uint8Array.from([1, 5, 1, json.length, ...json]));
+  };
+  const aw = (update: string) => [{ dir: 'in', data: { type: 'doc.awareness', noteId: 'note', update } }];
+
+  it('keeps time-, id- and secret-looking user keys inside Yjs content', () => {
+    for (const k of ['updatedAt', 'createdAt', 'token', 'id']) {
+      assert.notDeepEqual(comparable([frame(mapUpdate({ [k]: 1700000000000 }))]), comparable([frame(mapUpdate({ [k]: 1800000000000 }))]), k);
+    }
+    assert.notDeepEqual(comparable([frame(mapUpdate('{"updatedAt":1}'))]), comparable([frame(mapUpdate('{"updatedAt":2}'))]), 'JSON-looking string');
+  });
+
+  it('keeps time-looking keys inside awareness states', () => {
+    assert.notDeepEqual(normalize(canonicalWsFrames(aw(awareness({ updatedAt: 1 }))), { replace: [] }), normalize(canonicalWsFrames(aw(awareness({ updatedAt: 2 }))), { replace: [] }));
+  });
+
+  it('still applies string patterns (uuid labels) inside content', () => {
+    const a = normalize(canonicalWsFrames(aw(awareness({ user: { id: '11111111-1111-4111-8111-111111111111' } }))), { replace: [], ids: new Map() });
+    const b = normalize(canonicalWsFrames(aw(awareness({ user: { id: '22222222-2222-4222-8222-222222222222' } }))), { replace: [], ids: new Map() });
+    assert.deepEqual(a, b);
+    assert.match(JSON.stringify(a), /<uuid:1>/);
+  });
+
+  it('leaves frame-level protocol keys under the normal rules', () => {
+    const saved = (savedAt: string) => normalize(canonicalWsFrames([{ dir: 'in', data: { type: 'doc.saved', noteId: 'n', savedAt } }]), { replace: [] });
+    assert.deepEqual(saved('2026-01-01T00:00:00Z'), saved('2027-01-01T00:00:00Z'));
+  });
+});

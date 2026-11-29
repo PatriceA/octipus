@@ -207,9 +207,27 @@ function normString(s: string, ctx: NormalizeContext): string {
   return out;
 }
 
+/**
+ * Decoded Yjs content (canonicalDocFrames): its keys are user document data, not protocol fields, so no key rule
+ * (time, redact, id, anchor, clock sections) and no JSON-in-string parsing applies inside; only string patterns do.
+ * Otherwise e.g. a map entry `{ updatedAt }` would mask to `<time>` and a changed value would compare equal.
+ */
+const DOC_CONTENT = new WeakSet<object>();
+
+function normalizeDocContent(value: unknown, ctx: NormalizeContext): unknown {
+  if (typeof value === 'string') return normString(value, ctx);
+  if (Array.isArray(value)) return value.map((v) => normalizeDocContent(v, ctx));
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(obj).sort().map((k) => [normString(k, ctx), normalizeDocContent(obj[k], ctx)]));
+  }
+  return value ?? null;
+}
+
 /** Recursively normalise a JSON value. Object keys are sorted so key order never counts as a difference. */
 export function normalize(value: unknown, ctx: NormalizeContext, key = ''): unknown {
   if (value === null || value === undefined) return value ?? null;
+  if (typeof value === 'object' && DOC_CONTENT.has(value)) return normalizeDocContent(value, ctx);
   if (key && RULES.redactKeys.test(key) && !RULES.keepKeys.test(key) && (typeof value === 'string' || typeof value === 'number')) return value === '' ? '' : '<redacted>';
   if (key && typeof value === 'string' && RULES.anchorKeys.test(key) && RULES.anchorValue.test(value)) return label(value, ctx, 'anchor');
   if (key && typeof value === 'number' && RULES.clockOrderKeys.test(key) && value < 0 && Math.abs(value + Date.now()) <= RULES.clockOrderWindowMs) return '<time>';
@@ -362,7 +380,8 @@ export function canonicalWsFrames<T extends { dir: string; data: unknown }>(raw:
  * (`Y.encodeStateAsUpdate` writes clients by descending id). Entries are emitted in label order.
  * Clocks, lengths, parents, content, deletes and awareness states stay, so any content difference still diffs.
  * Bytes that do not decode, and non-string values, are kept as `{ undecodable: <raw> }`, so they diff and no key
- * rule masks them (`update` ends in `date`).
+ * rule masks them (`update` ends in `date`). Decoded results are marked DOC_CONTENT: `normalize` applies only string
+ * patterns inside them, never key rules, so user keys such as `updatedAt` keep their values.
  */
 export function canonicalDocFrames<T extends { dir: string; data: unknown }>(frames: T[]): T[] {
   const epochs = new Map<string, string>();
@@ -431,7 +450,9 @@ export function canonicalDocFrames<T extends { dir: string; data: unknown }>(fra
     // A failed decode may have labelled clients already; restore so the bytes leave no trace.
     const before = new Map(clients);
     try {
-      return fn(v);
+      const out = fn(v);
+      if (out && typeof out === 'object') DOC_CONTENT.add(out);
+      return out;
     } catch {
       clients.clear();
       for (const [k, l] of before) clients.set(k, l);

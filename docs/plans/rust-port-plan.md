@@ -11551,3 +11551,45 @@ After all gates, `docker ps -a --filter label=octipus-conformance=1` is empty;
 remaining `octipus-rust-test=1` containers were created before this QA run
 (latest remaining creation: 2026-11-29 17:31 CET). Test-created containers
 were removed by their harnesses. No arena container was touched.
+
+### Item #76 follow-up: document content opaque to key rules — 2026-11-29
+
+A QA regression showed that decoded Yjs content was still subject to the
+generic key rules in `normalize`: a map entry `{ updatedAt: 1700000000000 }`
+and `{ updatedAt: 1800000000000 }` both rendered as `<time>`, so a native
+gateway that wrote a different value would have compared equal (false parity).
+The same applied to keys such as `createdAt`, `token` and `id`, to JSON-looking
+strings (re-parsed as `$json` and masked), and to awareness states.
+
+`canonicalDocFrames` now marks each successfully decoded `state`, `update`,
+`stateVector` and awareness result (in-process `WeakSet`, no change to the
+recorded shape). `normalize` treats a marked object as user document data:
+keys are sorted and string patterns still apply (uuid labels, path
+replacements), but no key rule (time, redact, id, anchor, clock sections) and no
+JSON-in-string parsing. Frame-level protocol keys (`savedAt`, `noteId`, …) keep
+the normal rules. `{ undecodable }` wrappers are unchanged.
+
+New tests in `conformance/test/doc-frames-edge.test.ts` ("decoded document
+content is opaque to key rules"): two fail against `9d43dadf`'s
+`normalize.ts` (Yjs map keys, awareness state keys); two guard the
+unchanged behaviour (uuid labels inside content, frame-level time masking).
+
+No baseline was re-recorded: recorded doc content holds only text, cursor
+anchors (numbers) and a uuid user id, which normalise identically under both
+rules, confirmed by the compares below.
+
+| Command | Cwd | Exit | Result |
+|---|---|---|---|
+| `npm test` | conformance/ | 0 | 223 passed, 0 failed |
+| `npm run lint` | conformance/ | 0 | Clean |
+| `npm run typecheck` | conformance/ | 0 | No errors |
+| `npm run coverage` | conformance/ | 0 | WS c2s 26/26, s2c 23/24 |
+| `npm run compare` (Node) ×2 | conformance/ | 0, 0 | No differences from the baseline |
+| `CONFORMANCE_TARGET=rust npm run compare` ×2 | conformance/ | 0, 0 | No differences from the baseline |
+| `cargo fmt --all --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo deny check`, `cargo test --workspace --no-fail-fast` | rust/ | 0, 0, 0, 0 | 992 passed, 0 failed, 29 ignored; logs `conformance/runs/item76-opaque-*.log` |
+
+Still not met for #76: WS s2c 23/24 (`remote.link`, item 3j-2 `e98d5184`,
+needs a second Node install as federation host) and native `/gateway`, event
+bus and replay buffer (item 3j-3 `1bcb2442`, depends on agent wiring, yrs
+DocHub, rooms, voice and the federation visitor). Proxy table and
+`native-routes.json` unchanged.
