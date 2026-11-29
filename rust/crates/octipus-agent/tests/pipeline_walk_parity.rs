@@ -1,0 +1,676 @@
+//! Differential check of the pipeline walker (`octipus_agent::pipeline_walk`)
+//! against Node's `PipelineManager`: every scenario runs through Node
+//! (`tests/pipeline-walk-peer.ts`, the real `src/` manager with the worker,
+//! approval channel and replay review stubbed) and through the Rust walker
+//! with the same scripted stage replies and answers, on one throwaway
+//! Postgres (Docker, labelled `octipus-rust-test=1`, removed on drop). The
+//! traces compared are the worker calls, the questions asked, and what each
+//! run persisted: pipeline status and summary head, node visits and status,
+//! plan-item statuses, edge traversals and every checkpoint's node, step,
+//! item and traversal counters.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+
+#[path = "../../octipus-db/tests/common/mod.rs"]
+mod common;
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+use common::{Pg, node_command, repo_root};
+use octipus_agent::pipeline::Stage;
+use octipus_agent::pipeline_walk::{
+    Answer, Ask, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
+    StageSpec, Verdict,
+};
+use serde_json::{Value, json};
+use sqlx::{PgPool, Row};
+
+const USER: &str = "00000000-0000-4000-8000-0000000000a7";
+const SESSION: &str = "00000000-0000-4000-8000-0000000000c7";
+
+const QA_PASS: &str = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"Implement: ran the item end to end.\",\n \"whatIDidNotCheck\": [\"performance under load\"], \"confidence\": \"high\"}\n```";
+
+fn qa_fail(issue: &str) -> String {
+    format!(
+        "```json\n{{\"passed\": false, \"issues\": [\"{issue}\"], \"feedback\": \"Implement: {issue}\",\n \"whatIDidNotCheck\": [], \"confidence\": \"high\"}}\n```"
+    )
+}
+
+fn templates() -> Value {
+    let loop_steps = |implement: Value| {
+        json!([
+            { "name": "Plan", "topic": "architecture", "producesPlan": true, "promptTemplate": "plan: {{description}}" },
+            implement,
+            { "name": "QA", "runsCommands": true, "topic": "qa", "loopOverPlan": true, "stageType": "qa_validation",
+              "maxRetries": 2, "promptTemplate": "qa: {{description}}" },
+        ])
+    };
+    json!({
+        "walk-loop": loop_steps(json!({ "name": "Implement", "topic": "coding", "loopOverPlan": true, "promptTemplate": "implement: {{description}}" })),
+        "walk-capped": loop_steps(json!({ "name": "Implement", "topic": "coding", "loopOverPlan": true, "maxPlanItems": 1, "promptTemplate": "implement: {{description}}" })),
+        "walk-approve": loop_steps(json!({ "name": "Implement", "topic": "coding", "loopOverPlan": true, "requiresApproval": true,
+            "autoApproveUnattended": true, "promptTemplate": "implement: {{description}}" })),
+        "walk-human": [
+            { "name": "Ask", "topic": "coding", "stageType": "human_input", "promptTemplate": "which colour for {{description}}?" },
+            { "name": "Do", "topic": "coding", "promptTemplate": "paint: {{previousOutput}}" },
+        ],
+        "walk-gated": [
+            { "name": "Draft", "topic": "coding", "promptTemplate": "draft {{description}}" },
+            { "name": "Publish", "topic": "coding", "requiresApproval": true, "promptTemplate": "publish {{previousOutput}}" },
+        ],
+    })
+}
+
+fn scenarios() -> Vec<Value> {
+    let fail = qa_fail("the tests do not pass");
+    let stuck = qa_fail("still broken");
+    let yes = json!({ "approved": true, "response": "Approve" });
+    let timed_out = json!({ "approved": false, "reason": "Approval timed out" });
+    let go_on = json!({ "approved": true, "response": "Continue Anyway" });
+    vec![
+        json!({ "name": "success", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "qa_retry", "template": "walk-loop", "replies": { "QA": [fail, QA_PASS] }, "answers": [] }),
+        json!({ "name": "qa_exhausted_abort", "template": "walk-loop", "replies": { "QA": [stuck] }, "answers": [] }),
+        json!({ "name": "qa_exhausted_continue", "template": "walk-loop", "replies": { "QA": [stuck] }, "answers": [go_on, go_on] }),
+        json!({ "name": "audit_exhausted", "template": "walk-loop", "replies": { "QA": ["Nothing to report yet."] }, "answers": [] }),
+        json!({ "name": "contract_retry", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "contractFail": { "QA": [0] }, "answers": [] }),
+        json!({ "name": "capped", "template": "walk-capped", "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "plan_rejected", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+                "answers": [{ "approved": false, "response": "Stop Pipeline" }] }),
+        json!({ "name": "plan_unanswered", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "answers": [timed_out] }),
+        json!({ "name": "plan_approved", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true, "answers": [yes] }),
+        json!({ "name": "plan_unattended", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": false, "answers": [] }),
+        json!({ "name": "human_answered", "template": "walk-human", "replies": {}, "answers": [{ "approved": true, "response": "  blue \n" }] }),
+        json!({ "name": "human_wait_resume", "template": "walk-human", "replies": {}, "resumes": 1,
+                "answers": [timed_out, { "approved": true, "response": "green" }] }),
+        json!({ "name": "step_skip", "template": "walk-gated", "replies": {}, "answers": [{ "approved": true, "response": "Skip" }] }),
+        json!({ "name": "step_unanswered", "template": "walk-gated", "replies": {}, "answers": [timed_out] }),
+        json!({ "name": "stop_resume", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "stopAt": { "QA": 0 }, "resumes": 1, "answers": [] }),
+        json!({ "name": "pause_resume", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "pauseAt": { "Implement": 0 }, "resumes": 1, "answers": [] }),
+    ]
+}
+
+fn spec(step: &Value) -> StageSpec {
+    let s = |k: &str| step.get(k).and_then(Value::as_str).map(str::to_owned);
+    let b = |k: &str| step.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let n = |k: &str| step.get(k).and_then(Value::as_u64);
+    StageSpec {
+        stage: Stage {
+            name: s("name").unwrap(),
+            stage_type: s("stageType"),
+            max_retries: n("maxRetries").map(|v| u32::try_from(v).unwrap()),
+            retry_target_stage: step.get("retryTargetStage").and_then(Value::as_i64),
+            loop_over_plan: b("loopOverPlan"),
+        },
+        role: s("role").unwrap_or_else(|| "general".into()),
+        prompt_template: s("promptTemplate").unwrap_or_default(),
+        requires_approval: b("requiresApproval"),
+        auto_approve_unattended: b("autoApproveUnattended"),
+        produces_plan: b("producesPlan"),
+        max_plan_items: n("maxPlanItems").map(|v| u32::try_from(v).unwrap()),
+        ..StageSpec::default()
+    }
+}
+
+#[derive(Default)]
+struct Script {
+    scenario: Value,
+    replies: HashMap<String, Vec<String>>,
+    calls: Vec<Value>,
+    asks: Vec<String>,
+    answers: VecDeque<Value>,
+    per_stage: HashMap<String, u64>,
+}
+
+struct Fx {
+    pool: PgPool,
+    script: Mutex<Script>,
+    manager: OnceLock<Weak<PipelineManager<Fx>>>,
+}
+
+impl Fx {
+    fn manager(&self) -> Arc<PipelineManager<Self>> {
+        self.manager.get().and_then(Weak::upgrade).unwrap()
+    }
+}
+
+/// `gateQaVerdict` for the shapes these scenarios script: a JSON block is
+/// judged, anything else is an unreadable report (a verdict repair).
+fn gate(reply: &str) -> Verdict {
+    let block = reply
+        .split_once("```json")
+        .and_then(|(_, rest)| rest.split_once("```"))
+        .and_then(|(body, _)| serde_json::from_str::<Value>(body).ok());
+    let Some(v) = block else {
+        let reason = "the stage produced no machine-readable verdict. Emit the required ```json block with passed / confidence / issues / feedback / whatIDidNotCheck — a verdict nobody can read cannot be audited, and an unaudited pass is not a pass.";
+        return Verdict {
+            issues: vec![reason.into()],
+            feedback: reason.into(),
+            audit_gate_failed: true,
+            audit_gate_reason: Some("unparseable".into()),
+            ..Verdict::default()
+        };
+    };
+    Verdict {
+        passed: v["passed"].as_bool().unwrap_or(false),
+        issues: v["issues"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|i| i.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        feedback: v["feedback"].as_str().unwrap_or_default().into(),
+        ..Verdict::default()
+    }
+}
+
+impl PipelineEffects for Fx {
+    async fn run_stage(&self, run: StageRun) -> StageResult {
+        let (n, stop, pause, broken) = {
+            let mut s = self.script.lock().unwrap();
+            let n = *s.per_stage.get(&run.name).unwrap_or(&0);
+            s.per_stage.insert(run.name.clone(), n + 1);
+            let correcting = run
+                .qa
+                .as_ref()
+                .is_some_and(|q| q.correcting_report.is_some());
+            s.calls.push(json!({
+                "stage": run.name,
+                // The correction prompt replaces the composed input, item block included.
+                "item": run.item.as_ref().filter(|_| !correcting).map(|(_, title)| title.clone()),
+                "feedback": run.input.starts_with("Previous attempt had issues:"),
+                "contract": run.input.contains("Previous attempt failed its stage contract"),
+                "repair": correcting,
+            }));
+            let at = |k: &str| s.scenario[k][&run.name].as_u64() == Some(n);
+            let broken = s.scenario["contractFail"][&run.name]
+                .as_array()
+                .is_some_and(|a| a.contains(&json!(n)));
+            (n, at("stopAt"), at("pauseAt"), broken)
+        };
+        let _ = n;
+        if stop {
+            self.manager().stop(&run.pipeline_id, None).await.unwrap();
+        }
+        if pause {
+            self.manager().pause(&run.pipeline_id).await.unwrap();
+        }
+        if broken {
+            return StageResult::ContractFailure {
+                message: format!(
+                    "Stage \"{}\" declared runsCommands but ran no command.",
+                    run.name
+                ),
+                tokens: 0,
+            };
+        }
+        let reply = if run.name == "Plan" {
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM plan_items WHERE pipeline_id = $1::uuid")
+                    .bind(&run.pipeline_id)
+                    .fetch_one(&self.pool)
+                    .await
+                    .unwrap();
+            if count > 0 {
+                "retained existing plan".to_owned()
+            } else {
+                sqlx::query(
+                    "INSERT INTO plan_items (pipeline_id, ordinal, title) VALUES ($1::uuid, 0, 'item one'), ($1::uuid, 1, 'item two')",
+                )
+                .bind(&run.pipeline_id)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+                "planned 2 items".to_owned()
+            }
+        } else {
+            let mut s = self.script.lock().unwrap();
+            match s.replies.get_mut(&run.name) {
+                Some(r) if r.len() > 1 => r.remove(0),
+                Some(r) if !r.is_empty() => r[0].clone(),
+                _ => format!("{} ok", run.name),
+            }
+        };
+        StageResult::Reply {
+            output: reply.clone(),
+            raw: reply,
+            tokens: 0,
+        }
+    }
+
+    async fn gate_verdict(&self, reply: &str, _acceptance: &[String]) -> Verdict {
+        gate(reply)
+    }
+
+    async fn ask(&self, _pipeline_id: &str, ask: Ask) -> Answer {
+        let mut s = self.script.lock().unwrap();
+        s.asks.push(
+            match ask {
+                Ask::Step { .. } => "step",
+                Ask::Plan { .. } => "plan",
+                Ask::Human { .. } => "human",
+                Ask::QaEscalation { .. } => "qa_escalation",
+            }
+            .into(),
+        );
+        let a = s
+            .answers
+            .pop_front()
+            .unwrap_or_else(|| json!({ "approved": false, "response": "Abort Pipeline" }));
+        Answer {
+            approved: a["approved"].as_bool().unwrap_or(false),
+            response: a["response"].as_str().map(str::to_owned),
+            reason: a["reason"].as_str().map(str::to_owned),
+        }
+    }
+
+    async fn handoff(
+        &self,
+        from: &NodeRow,
+        to: &NodeRow,
+        _description: &str,
+        _raw: &str,
+        output: &str,
+    ) -> Value {
+        json!({ "timestamp": "2026-11-29T10:00:00.000Z", "from": from.name, "to": to.name, "completedWork": output })
+    }
+
+    fn format_handoffs(&self, chain: &[Value]) -> String {
+        chain
+            .iter()
+            .map(|h| h["completedWork"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
+
+async fn migrated() -> (Pg, PgPool) {
+    let pg = Pg::start();
+    let pool = PgPool::connect(&pg.url).await.unwrap();
+    let migrations = octipus_db::read_migrations(&repo_root().join("src/db/migrations")).unwrap();
+    octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
+        .await
+        .unwrap();
+    for sql in [
+        format!(
+            "INSERT INTO users (id, username, email) VALUES ('{USER}', 'walker', 'walker@example.test')"
+        ),
+        format!(
+            "INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ('{SESSION}', '{USER}', 'webchat', 'walk-1')"
+        ),
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    (pg, pool)
+}
+
+fn node_runs(url: &str) -> Vec<Value> {
+    let arg = json!({ "userId": USER, "sessionId": SESSION, "templates": templates(), "scenarios": scenarios() });
+    let out = node_command(
+        url,
+        &repo_root().join("rust/crates/octipus-agent/tests/pipeline-walk-peer.ts"),
+    )
+    .arg(arg.to_string())
+    .output()
+    .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "walk peer failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
+}
+
+fn config(scenario: &Value) -> RunConfig {
+    RunConfig {
+        root_agent_id: "orch-parity".into(),
+        session_id: SESSION.into(),
+        user_id: USER.into(),
+        workspace_id: None,
+        title: scenario["name"].as_str().unwrap().into(),
+        type_: scenario["template"].as_str().unwrap().into(),
+        description: format!("parity {}", scenario["name"].as_str().unwrap()),
+        params: Vec::new(),
+        max_retries: None,
+        attended: scenario["attended"].as_bool(),
+        default_token_budget: 0,
+    }
+}
+
+async fn rust_run(manager: &Arc<PipelineManager<Fx>>, scenario: &Value) -> Value {
+    let specs: Vec<StageSpec> = templates()[scenario["template"].as_str().unwrap()]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(spec)
+        .collect();
+    {
+        let mut s = manager.effects().script.lock().unwrap();
+        *s = Script {
+            scenario: scenario.clone(),
+            replies: serde_json::from_value(scenario["replies"].clone()).unwrap(),
+            answers: scenario["answers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .cloned()
+                .collect(),
+            ..Script::default()
+        };
+    }
+    let cfg = config(scenario);
+    let (id, _) = manager.create_and_run(&cfg, &specs, |_| {}).await.unwrap();
+    for _ in 0..scenario["resumes"].as_u64().unwrap_or(0) {
+        manager
+            .resume(&cfg, &id, &specs, None, false)
+            .await
+            .unwrap();
+    }
+    let s = manager.effects().script.lock().unwrap();
+    json!({ "pipelineId": id, "calls": s.calls, "asks": s.asks })
+}
+
+/// Everything one run persisted, with ids replaced by what they name.
+async fn persisted(pool: &PgPool, id: &str) -> Value {
+    let p = sqlx::query("SELECT status::text, COALESCE(summary, ''), completed_at IS NOT NULL FROM pipelines WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let summary: String = p.get(1);
+    let items: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT id::text, title, status::text, COALESCE(error, '') FROM plan_items WHERE pipeline_id = $1::uuid ORDER BY ordinal, created_at",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let titles: HashMap<String, String> = items
+        .iter()
+        .map(|(i, t, _, _)| (i.clone(), t.clone()))
+        .collect();
+    let nodes: Vec<(String, i32, String)> =
+        sqlx::query_as("SELECT name, visits, status::text FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal")
+            .bind(id)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let edges: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT from_node_key || '->' || to_node_key || ':' || condition::text, traversals FROM pipeline_edges
+          WHERE pipeline_id = $1::uuid ORDER BY 1",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let checkpoints: Vec<(String, String)> =
+        sqlx::query_as("SELECT node_key, state::text FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid ORDER BY seq")
+            .bind(id)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let rename = |v: &Value| -> Value {
+        // `<itemId>:<node>` keys and item ids → the item's title.
+        let Some(o) = v.as_object() else {
+            return json!({});
+        };
+        o.iter()
+            .map(|(k, v)| {
+                let k = titles.iter().fold(k.clone(), |k, (id, t)| k.replace(id, t));
+                (k, v.clone())
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let checkpoints: Vec<Value> = checkpoints
+        .iter()
+        .map(|(node, state)| {
+            let s: Value = serde_json::from_str(state).unwrap();
+            json!({
+                "node": node,
+                "steps": s["steps"],
+                "item": s["currentItemId"].as_str().map(|i| titles.get(i).cloned().unwrap_or_else(|| "?".into())),
+                "traversals": rename(&s["traversals"]),
+                "contractRetries": rename(&s["contractRetries"]),
+                "verdictRepairs": rename(&s["verdictRepairs"]),
+                "pendingFeedback": s["pendingFeedback"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()),
+                "pendingRejection": s["pendingRejection"].is_string(),
+                "loopMarks": s["loopMarks"],
+                "resumable": s["attemptId"].is_string(),
+            })
+        })
+        .collect();
+    json!({
+        "status": p.get::<String, _>(0),
+        "completedAt": p.get::<bool, _>(2),
+        "summaryHead": summary.lines().next().unwrap_or_default(),
+        "items": items.iter().map(|(_, t, s, e)| json!([t, s, e])).collect::<Vec<_>>(),
+        "nodes": nodes.iter().map(|(n, v, s)| json!([n, v, s])).collect::<Vec<_>>(),
+        "edges": edges.iter().map(|(e, t)| json!([e, t])).collect::<Vec<_>>(),
+        "checkpoints": checkpoints,
+    })
+}
+
+/// The run as compared: calls and questions from the run, the rest from the rows.
+async fn trace(pool: &PgPool, run: &Value) -> Value {
+    let mut t = persisted(pool, run["pipelineId"].as_str().unwrap()).await;
+    t["calls"] = run["calls"].clone();
+    t["asks"] = run["asks"].clone();
+    t
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the Node reference (npm ci at the repo root)"]
+async fn walker_matches_node() {
+    let (pg, pool) = migrated().await;
+    let from_node = node_runs(&pg.url);
+    let fx = Fx {
+        pool: pool.clone(),
+        script: Mutex::new(Script::default()),
+        manager: OnceLock::new(),
+    };
+    let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+    manager.effects().manager.set(Arc::downgrade(&manager)).ok();
+
+    let mut by_name = HashMap::new();
+    for (scenario, node_run) in scenarios().iter().zip(&from_node) {
+        let name = scenario["name"].as_str().unwrap();
+        assert_eq!(node_run["name"], name);
+        let rust = rust_run(&manager, scenario).await;
+        let expected = trace(&pool, node_run).await;
+        let got = trace(&pool, &rust).await;
+        assert_eq!(
+            got, expected,
+            "scenario {name}: Rust walk differs from Node\nrust: {got:#}\nnode: {expected:#}"
+        );
+        by_name.insert(name.to_owned(), got);
+    }
+
+    // What the traces must say, so a shared regression cannot pass as parity.
+    let t = |n: &str| &by_name[n];
+    let visits = |n: &str| -> Vec<i64> {
+        t(n)["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r[1].as_i64().unwrap())
+            .collect()
+    };
+    let stages = |n: &str| -> Vec<String> {
+        t(n)["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["stage"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(t("success")["status"], "completed");
+    assert_eq!(t("success")["completedAt"], true);
+    assert_eq!(visits("success"), [1, 3, 2, 2]);
+    assert_eq!(t("qa_retry")["calls"][3]["feedback"], true);
+    assert_eq!(visits("qa_retry"), [1, 3, 3, 3]);
+    assert_eq!(
+        (
+            t("qa_exhausted_abort")["status"].clone(),
+            t("qa_exhausted_abort")["asks"].clone()
+        ),
+        (json!("failed"), json!(["qa_escalation"]))
+    );
+    assert_eq!(t("qa_exhausted_continue")["status"], "failed");
+    assert_eq!(
+        t("qa_exhausted_continue")["asks"],
+        json!(["qa_escalation", "qa_escalation"])
+    );
+    assert_eq!(t("audit_exhausted")["status"], "failed");
+    assert_eq!(
+        stages("audit_exhausted"),
+        ["Plan", "Implement", "QA", "QA", "QA"]
+    );
+    assert_eq!(t("audit_exhausted")["calls"][4]["repair"], true);
+    assert_eq!(t("contract_retry")["calls"][3]["contract"], true);
+    assert_eq!(
+        t("capped")["items"][1],
+        json!([
+            "item two",
+            "skipped",
+            "Not run: the plan loop is limited to 1 item per run."
+        ])
+    );
+    assert_eq!(
+        (
+            t("plan_rejected")["status"].clone(),
+            t("plan_rejected")["summaryHead"].clone()
+        ),
+        (json!("paused"), json!("Plan rejected by user."))
+    );
+    assert_eq!(t("plan_unattended")["asks"], json!([]));
+    assert_eq!(t("plan_unattended")["status"], "completed");
+    assert_eq!(t("human_wait_resume")["asks"], json!(["human", "human"]));
+    assert_eq!(t("human_wait_resume")["status"], "completed");
+    assert_eq!(t("step_skip")["nodes"][1], json!(["Publish", 1, "skipped"]));
+    assert_eq!(t("step_unanswered")["status"], "paused");
+    // Resume never repeats a completed stage: the stopped QA visit re-runs,
+    // then only the remaining item; Plan and item one's Implement stay at one.
+    assert_eq!(
+        stages("stop_resume"),
+        ["Plan", "Implement", "QA", "QA", "Implement", "QA"]
+    );
+    assert_eq!(visits("stop_resume"), [1, 3, 2, 3]);
+    assert_eq!(
+        t("stop_resume")["items"],
+        json!([["item one", "done", ""], ["item two", "done", ""]])
+    );
+    assert_eq!(
+        stages("pause_resume"),
+        ["Plan", "Implement", "QA", "Implement", "QA"]
+    );
+    assert_eq!(t("pause_resume")["status"], "completed");
+    drop(pool);
+}
+
+/// The boot sweep and resume after a crash, Rust alone: a run left
+/// `running` with a node mid-flight is paused and re-runs that node once.
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn reconcile_then_resume_reruns_only_the_interrupted_node() {
+    let (_pg, pool) = migrated().await;
+    let fx = Fx {
+        pool: pool.clone(),
+        script: Mutex::new(Script::default()),
+        manager: OnceLock::new(),
+    };
+    let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+    manager.effects().manager.set(Arc::downgrade(&manager)).ok();
+    let scenario = json!({ "name": "crash", "template": "walk-loop" });
+    let specs: Vec<StageSpec> = templates()["walk-loop"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(spec)
+        .collect();
+    let cfg = config(&scenario);
+    let run = rust_run(&manager, &json!({ "name": "crash", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "answers": [], "stopAt": { "QA": 1 } })).await;
+    let id = run["pipelineId"].as_str().unwrap();
+    // Simulate a process that died inside item two's QA: status running, node running.
+    sqlx::query("UPDATE pipelines SET status = 'running' WHERE id = $1::uuid")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE pipeline_nodes SET status = 'running' WHERE pipeline_id = $1::uuid AND name = 'QA'",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(
+        manager.resume(&cfg, id, &specs, None, false).await.is_err(),
+        "a running pipeline is not resumable"
+    );
+    assert_eq!(manager.reconcile_interrupted().await.unwrap(), 1);
+    let after = persisted(&pool, id).await;
+    assert_eq!(after["status"], "paused");
+    assert_eq!(after["nodes"][3], json!(["QA", 2, "pending"]));
+    assert_eq!(manager.reconcile_interrupted().await.unwrap(), 0);
+    manager.effects().script.lock().unwrap().calls.clear();
+    manager.resume(&cfg, id, &specs, None, false).await.unwrap();
+    let calls: Vec<String> = manager
+        .effects()
+        .script
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .map(|c| {
+            format!(
+                "{}:{}",
+                c["stage"].as_str().unwrap(),
+                c["item"].as_str().unwrap_or("-")
+            )
+        })
+        .collect();
+    assert_eq!(calls, ["QA:item two"]);
+    let done = persisted(&pool, id).await;
+    assert_eq!(done["status"], "completed");
+    assert_eq!(
+        done["items"],
+        json!([["item one", "done", ""], ["item two", "done", ""]])
+    );
+    // Rewind: back to the checkpoint entering item two's Implement re-runs from there.
+    let seq: i64 = sqlx::query_scalar(
+        "SELECT seq FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid AND node_key = 'n1' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE pipelines SET status = 'paused' WHERE id = $1::uuid")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE plan_items SET status = 'pending' WHERE pipeline_id = $1::uuid AND title = 'item two'").bind(id).execute(&pool).await.unwrap();
+    manager.effects().script.lock().unwrap().calls.clear();
+    manager
+        .resume(&cfg, id, &specs, Some(seq), true)
+        .await
+        .unwrap();
+    let calls: Vec<String> = manager
+        .effects()
+        .script
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .map(|c| c["stage"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(calls, ["Implement", "QA"]);
+    assert_eq!(persisted(&pool, id).await["status"], "completed");
+}

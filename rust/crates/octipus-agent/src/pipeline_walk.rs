@@ -1,0 +1,2867 @@
+//! The pipeline manager's walker and its persistence
+//! (`src/core/agent/pipeline-manager.ts`: `createAndRun`, `runGraphInner`,
+//! `walk`, `runForeachNode`, `nextPlanItem`, `skipOverLimit`,
+//! `runHumanNode`, `approveStepNode`, `escalateQaFailure`, `pause`, `stop`,
+//! `resume`, `reconcileInterrupted`, `serializeWalk`/`hydrateWalk`) over the
+//! graph library in [`crate::pipeline`].
+//!
+//! Every effect that is not walk bookkeeping goes through
+//! [`PipelineEffects`]: running a stage worker, gating a QA verdict, asking a
+//! person, building a handoff. The walker owns routing, checkpoints, node /
+//! plan-item / pipeline status transitions and the retry / repair / loop
+//! counters, written to the same tables Node writes.
+//!
+//! Not ported here (each owned by a later plan item, see the plan's item #72
+//! handoff): evidence hooks and `verifyCommand`, coordinator-owned criteria,
+//! structured-handoff stops (`deferredUntil`, `blockedOnDecision`,
+//! `stopped`), environment / policy rechecks, permission profiles and
+//! environment auto-approval, queued plan edits, replay review on resume,
+//! run events, gateway events, chat messages and notifications.
+
+// Prompts are assembled the way Node concatenates them; `Option<Option<_>>`
+// in the row updates is "leave / clear / set", as drizzle's partial `set`.
+#![allow(
+    clippy::format_push_string,
+    clippy::too_many_lines,
+    clippy::option_option
+)]
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::future::Future;
+use std::sync::{Mutex, PoisonError};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sqlx::{PgPool, Row};
+use tokio_util::sync::CancellationToken;
+
+use crate::pipeline::{
+    EdgeCondition, GraphNode, NodeKind, NodeOutcome, PipelineGraph, Stage,
+    compile_template_to_graph, is_retry_exhausted, route_exhausted, select_edge, validate_graph,
+};
+
+/// `MAX_STEPS`: node visits before a run is declared not converging.
+pub const MAX_STEPS: u32 = 500;
+/// `VERDICT_REPAIR_LIMIT`.
+pub const VERDICT_REPAIR_LIMIT: u32 = 2;
+/// `CHECKPOINT_HISTORY`: checkpoints kept per pipeline.
+pub const CHECKPOINT_HISTORY: i64 = 50;
+const STOPPED_SUMMARY: &str = "Pipeline stopped; resume from the saved stage checkpoint.";
+
+/// One template stage as the walker needs it (`StageTemplate` + the fields
+/// `buildStagesFromTemplate` resolves).
+#[derive(Debug, Clone, Default)]
+pub struct StageSpec {
+    pub stage: Stage,
+    pub role: String,
+    pub prompt_template: String,
+    pub requires_approval: bool,
+    pub auto_approve_unattended: bool,
+    pub produces_plan: bool,
+    pub max_plan_items: Option<u32>,
+    pub max_tokens: Option<i32>,
+    pub tool_ids: Vec<String>,
+    pub system_prompt: String,
+}
+
+impl StageSpec {
+    fn is_qa(&self) -> bool {
+        self.stage.stage_type.as_deref() == Some("qa_validation")
+    }
+}
+
+/// `QAValidationResult` as the walker routes on it and checkpoints it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Verdict {
+    pub passed: bool,
+    pub issues: Vec<String>,
+    pub feedback: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub audit_gate_failed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audit_gate_reason: Option<String>,
+    /// Everything else the gate reported (confidence, criteria, …).
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Verdict {
+    /// `isVerdictRepair`.
+    #[must_use]
+    pub fn is_repair(&self) -> bool {
+        self.audit_gate_failed
+            && matches!(
+                self.audit_gate_reason.as_deref(),
+                Some("unparseable" | "report")
+            )
+    }
+}
+
+/// An interrupted attempt's progress (`StagePartial`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagePartial {
+    pub attempt_id: String,
+    pub item_id: Option<String>,
+    pub text: String,
+    pub at: String,
+}
+
+/// The end-of-run evidence marker (`WalkState.finalEvidence`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinalEvidence {
+    pub node_key: String,
+}
+
+/// `WalkState`: one `pipeline_checkpoints.state`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalkState {
+    /// `QaAttempt[]` per auditor node; carried and reset per item, not yet
+    /// appended to (the attempt ledger arrives with the verdict gate).
+    pub qa_attempts: BTreeMap<String, Value>,
+    pub contract_retries: BTreeMap<String, u32>,
+    pub verdict_repairs: BTreeMap<String, u32>,
+    pub evidence_repairs: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_evidence: Option<FinalEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract_feedback: Option<String>,
+    pub cursor: String,
+    pub previous_output: String,
+    /// `HandoffContext`s, built by [`PipelineEffects::handoff`].
+    pub handoff_chain: Vec<Value>,
+    pub pipeline_sources: Vec<String>,
+    pub traversals: BTreeMap<String, u32>,
+    pub loop_marks: BTreeMap<String, usize>,
+    pub pending_feedback: BTreeMap<String, Verdict>,
+    pub judged_context: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_rejection: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejected_report: Option<String>,
+    pub current_item_id: Option<String>,
+    pub steps: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partial: Option<StagePartial>,
+}
+
+impl WalkState {
+    fn fresh(cursor: &str) -> Self {
+        Self {
+            cursor: cursor.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    /// `serializeWalk`.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+
+    /// `hydrateWalk`: lenient per field (a checkpoint is user-editable), but
+    /// `None` without a cursor or with a malformed handoff entry.
+    #[must_use]
+    pub fn hydrate(raw: &Value) -> Option<Self> {
+        let r = raw.as_object()?;
+        let cursor = r.get("cursor")?.as_str().filter(|c| !c.is_empty())?;
+        let mut handoff_chain = Vec::new();
+        for h in r
+            .get("handoffChain")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let ts = h.as_object()?.get("timestamp")?.as_str()?;
+            chrono::DateTime::parse_from_rfc3339(ts).ok()?;
+            handoff_chain.push(h.clone());
+        }
+        let str_of = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_owned);
+        let counts = |k: &str| -> BTreeMap<String, u32> {
+            obj(r.get(k))
+                .filter_map(|(k, v)| Some((k.clone(), u32::try_from(v.as_u64()?).ok()?)))
+                .collect()
+        };
+        Some(Self {
+            cursor: cursor.to_owned(),
+            contract_retries: counts("contractRetries"),
+            verdict_repairs: counts("verdictRepairs"),
+            evidence_repairs: counts("evidenceRepairs"),
+            final_evidence: r
+                .get("finalEvidence")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()),
+            contract_feedback: str_of("contractFeedback"),
+            previous_output: str_of("previousOutput").unwrap_or_default(),
+            handoff_chain,
+            pipeline_sources: r
+                .get("pipelineSources")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            qa_attempts: obj(r.get("qaAttempts"))
+                .filter(|(_, v)| v.is_array())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            traversals: counts("traversals"),
+            loop_marks: obj(r.get("loopMarks"))
+                .filter_map(|(k, v)| Some((k.clone(), usize::try_from(v.as_u64()?).ok()?)))
+                .collect(),
+            pending_feedback: obj(r.get("pendingFeedback"))
+                .filter_map(|(k, v)| Some((k.clone(), serde_json::from_value(v.clone()).ok()?)))
+                .collect(),
+            judged_context: obj(r.get("judgedContext"))
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .collect(),
+            pending_rejection: str_of("pendingRejection"),
+            rejected_report: str_of("rejectedReport"),
+            current_item_id: str_of("currentItemId"),
+            steps: r
+                .get("steps")
+                .and_then(Value::as_u64)
+                .and_then(|s| u32::try_from(s).ok())
+                .unwrap_or(0),
+            attempt_id: str_of("attemptId").filter(|a| !a.is_empty()),
+            partial: r
+                .get("partial")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()),
+        })
+    }
+}
+
+/// A `jsonb` column read as `::text`.
+fn json_col(r: &sqlx::postgres::PgRow, i: usize) -> Value {
+    r.get::<Option<String>, _>(i)
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null)
+}
+
+fn obj(v: Option<&Value>) -> impl Iterator<Item = (&String, &Value)> {
+    v.and_then(Value::as_object).into_iter().flatten()
+}
+
+/// One stage visit handed to [`PipelineEffects::run_stage`].
+#[derive(Debug, Clone)]
+pub struct StageRun {
+    pub pipeline_id: String,
+    pub node_key: String,
+    pub name: String,
+    pub role: String,
+    pub visit: i32,
+    /// The composed prompt (template, item block, QA feedback, handoff
+    /// instruction marker, contract feedback). For a QA stage the effect
+    /// wraps it in the verdict contract (`withQaVerdictContract`) or, when
+    /// [`QaPrompt::correcting_report`] is set, replaces it with the
+    /// correction prompt (`qaVerdictCorrectionInput`).
+    pub input: String,
+    /// `stageContext`: what the previous stage produced.
+    pub stage_context: String,
+    pub item: Option<(String, String)>,
+    pub attempt_id: String,
+    pub resumed: bool,
+    /// What this attempt said before it was interrupted; the effect prepends
+    /// `incompleteAttemptNote` to `input`.
+    pub partial: Option<StagePartial>,
+    /// Whether the node has an outgoing edge (`HANDOFF_EMIT_INSTRUCTION`).
+    pub emits_handoff: bool,
+    pub qa: Option<QaPrompt>,
+    pub max_tokens: Option<i32>,
+    /// Cancelled when the pipeline is stopped.
+    pub cancel: CancellationToken,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct QaPrompt {
+    pub rejection: Option<String>,
+    pub correcting_report: Option<String>,
+    pub acceptance: Vec<String>,
+}
+
+/// What a stage worker returned.
+#[derive(Debug, Clone)]
+pub enum StageResult {
+    /// The reply, raw (with its control fences) and stripped
+    /// (`stripPipelineControlBlocks`), and the tokens it cost.
+    Reply {
+        raw: String,
+        output: String,
+        tokens: i64,
+    },
+    /// The stage broke its declared contract (`StageContractError`): retried
+    /// on the same node and item.
+    ContractFailure { message: String, tokens: i64 },
+    /// The worker failed: the pipeline fails here.
+    Failed { message: String, tokens: i64 },
+}
+
+/// A question for a person (`requestPipelineApproval`).
+#[derive(Debug, Clone)]
+pub enum Ask {
+    /// Sign-off before a `requiresApproval` step: Approve / Skip / Stop Pipeline.
+    Step { node: String, summary: String },
+    /// The plan, once, before the loop: Approve / Stop Pipeline.
+    Plan { node: String, items: Vec<String> },
+    /// A `human` node's question; the answer is its output.
+    Human { node: String, question: String },
+    /// QA retries exhausted: Continue Anyway / Abort Pipeline.
+    QaEscalation {
+        node: String,
+        attempts: u32,
+        verdict: Verdict,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Answer {
+    pub approved: bool,
+    pub response: Option<String>,
+    pub reason: Option<String>,
+}
+
+impl Answer {
+    /// `unansweredApproval`.
+    fn unanswered(&self) -> bool {
+        self.response.as_deref().is_none_or(str::is_empty)
+            && self.reason.as_deref().is_some_and(|r| {
+                let r = r.to_lowercase();
+                r.contains("timed out") || r.contains("expired")
+            })
+    }
+}
+
+/// The walker's effects. Production wires these to the worker spawner, the
+/// QA gate, the approval channel and `createHandoffContext`; tests script them.
+pub trait PipelineEffects: Send + Sync {
+    fn run_stage(&self, run: StageRun) -> impl Future<Output = StageResult> + Send;
+    /// `gateQaVerdict` on the raw reply (the effect strips the handoff block).
+    fn gate_verdict(
+        &self,
+        reply: &str,
+        acceptance: &[String],
+    ) -> impl Future<Output = Verdict> + Send;
+    fn ask(&self, pipeline_id: &str, ask: Ask) -> impl Future<Output = Answer> + Send;
+    /// `createHandoffContext` for a forward edge, from the last reply: `raw`
+    /// when it carries a structured handoff block, else the stripped `output`.
+    fn handoff(
+        &self,
+        from: &NodeRow,
+        to: &NodeRow,
+        description: &str,
+        raw: &str,
+        output: &str,
+    ) -> impl Future<Output = Value> + Send;
+    /// `formatHandoffChain`.
+    fn format_handoffs(&self, chain: &[Value]) -> String;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PipelineError {
+    #[error("{0}")]
+    Db(#[from] sqlx::Error),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+type Result<T> = std::result::Result<T, PipelineError>;
+
+fn invalid(m: impl Into<String>) -> PipelineError {
+    PipelineError::Invalid(m.into())
+}
+
+/// A `pipeline_nodes` row, as far as the walker reads it.
+#[derive(Debug, Clone)]
+pub struct NodeRow {
+    pub id: String,
+    pub node_key: String,
+    pub kind: String,
+    pub name: String,
+    pub role: String,
+    pub requires_approval: bool,
+    pub ordinal: i32,
+    pub visits: i32,
+    pub tokens_used: i64,
+    pub max_tokens: Option<i32>,
+}
+
+/// A `plan_items` row, as far as the walker reads it.
+#[derive(Debug, Clone)]
+pub struct PlanItem {
+    pub id: String,
+    pub ordinal: i32,
+    pub title: String,
+    pub detail: Option<String>,
+    pub acceptance: Vec<String>,
+    pub status: String,
+    pub completed: bool,
+}
+
+/// A `pipelines` row, as far as the walker reads it.
+#[derive(Debug, Clone)]
+pub struct PipelineRow {
+    pub id: String,
+    pub user_id: String,
+    pub session_id: String,
+    pub title: String,
+    pub description: String,
+    pub status: String,
+    pub summary: Option<String>,
+    pub current_node_key: Option<String>,
+    pub metadata: Value,
+}
+
+/// How a run was started; the parts of `AgentContext` the walker reads.
+#[derive(Debug, Clone)]
+pub struct RunConfig {
+    pub root_agent_id: String,
+    pub session_id: String,
+    pub user_id: String,
+    pub workspace_id: Option<String>,
+    pub title: String,
+    pub type_: String,
+    pub description: String,
+    /// Recipe params as template variables (`param.<key>`).
+    pub params: Vec<(String, String)>,
+    pub max_retries: Option<u32>,
+    /// `context.attended`; `None` = unknown (Node's `undefined`).
+    pub attended: Option<bool>,
+    /// `agent.pipelineTokenBudget`.
+    pub default_token_budget: i64,
+}
+
+// ---------------------------------------------------------------- store
+
+async fn get_pipeline(db: &PgPool, id: &str) -> Result<Option<PipelineRow>> {
+    let row = sqlx::query(
+        "SELECT id::text, user_id::text, session_id::text, title, COALESCE(description, '') AS description,
+                status::text, summary, current_node_key, COALESCE(metadata, '{}'::jsonb)::text AS metadata
+           FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|r| PipelineRow {
+        id: r.get(0),
+        user_id: r.get(1),
+        session_id: r.get(2),
+        title: r.get(3),
+        description: r.get(4),
+        status: r.get(5),
+        summary: r.get(6),
+        current_node_key: r.get(7),
+        metadata: json_col(&r, 8),
+    }))
+}
+
+/// `updatePipeline`. `metadata` is merged (`||`); `drop` keys are removed.
+#[derive(Default)]
+struct PipelineUpdate<'a> {
+    status: Option<&'a str>,
+    summary: Option<&'a str>,
+    current_node_key: Option<&'a str>,
+    merge: Option<Value>,
+    drop: &'a [&'a str],
+    completed: bool,
+}
+
+async fn update_pipeline(db: &PgPool, id: &str, u: PipelineUpdate<'_>) -> Result<()> {
+    let drop: Vec<String> = u.drop.iter().map(|s| (*s).to_owned()).collect();
+    sqlx::query(
+        "UPDATE pipelines SET
+            status = COALESCE($2::pipeline_status, status),
+            summary = COALESCE($3, summary),
+            current_node_key = COALESCE($4, current_node_key),
+            metadata = (COALESCE(metadata, '{}'::jsonb) || COALESCE($5::jsonb, '{}'::jsonb)) - $6::text[],
+            completed_at = CASE WHEN $7 THEN now() ELSE completed_at END,
+            updated_at = now()
+          WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(u.status)
+    .bind(u.summary)
+    .bind(u.current_node_key)
+    .bind(u.merge.as_ref().map(Value::to_string))
+    .bind(&drop)
+    .bind(u.completed)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn set_status(db: &PgPool, id: &str, status: &str, summary: &str) -> Result<()> {
+    update_pipeline(
+        db,
+        id,
+        PipelineUpdate {
+            status: Some(status),
+            summary: Some(summary),
+            ..PipelineUpdate::default()
+        },
+    )
+    .await
+}
+
+async fn get_nodes(db: &PgPool, pipeline_id: &str) -> Result<Vec<NodeRow>> {
+    let rows = sqlx::query(
+        "SELECT id::text, node_key, kind::text, name, role, requires_approval, ordinal, visits,
+                tokens_used::bigint, max_tokens
+           FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+    )
+    .bind(pipeline_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| NodeRow {
+            id: r.get(0),
+            node_key: r.get(1),
+            kind: r.get(2),
+            name: r.get(3),
+            role: r.get(4),
+            requires_approval: r.get(5),
+            ordinal: r.get(6),
+            visits: r.get(7),
+            tokens_used: r.get(8),
+            max_tokens: r.get(9),
+        })
+        .collect())
+}
+
+/// `updateNode`. `None` leaves a column as it is; `Some(None)` clears it.
+#[derive(Default)]
+struct NodeUpdate<'a> {
+    status: Option<&'a str>,
+    input: Option<&'a str>,
+    output: Option<Option<&'a str>>,
+    error: Option<Option<&'a str>>,
+    completed_at: Option<bool>,
+    approved_at: bool,
+    approved_by: Option<&'a str>,
+    visits: Option<i32>,
+    tokens_used: Option<i64>,
+}
+
+async fn update_node(db: &PgPool, id: &str, u: NodeUpdate<'_>) -> Result<()> {
+    sqlx::query(
+        "UPDATE pipeline_nodes SET
+            status = COALESCE($2::stage_status, status),
+            input = COALESCE($3, input),
+            output = CASE WHEN $4 THEN $5 ELSE output END,
+            error = CASE WHEN $6 THEN $7 ELSE error END,
+            completed_at = CASE WHEN $8 IS NULL THEN completed_at WHEN $8 THEN now() ELSE NULL END,
+            approved_at = CASE WHEN $9 THEN now() ELSE approved_at END,
+            approved_by = COALESCE($10::uuid, approved_by),
+            visits = COALESCE($11, visits),
+            tokens_used = COALESCE($12::int, tokens_used)
+          WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(u.status)
+    .bind(u.input)
+    .bind(u.output.is_some())
+    .bind(u.output.flatten())
+    .bind(u.error.is_some())
+    .bind(u.error.flatten())
+    .bind(u.completed_at)
+    .bind(u.approved_at)
+    .bind(u.approved_by)
+    .bind(u.visits)
+    .bind(u.tokens_used)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn set_node_status(db: &PgPool, id: &str, status: &str) -> Result<()> {
+    update_node(
+        db,
+        id,
+        NodeUpdate {
+            status: Some(status),
+            ..NodeUpdate::default()
+        },
+    )
+    .await
+}
+
+/// `getPlanItems`.
+///
+/// # Errors
+/// Database failures.
+pub async fn get_plan_items(db: &PgPool, pipeline_id: &str) -> Result<Vec<PlanItem>> {
+    let rows = sqlx::query(
+        "SELECT id::text, ordinal, title, detail, COALESCE(acceptance, '[]'::jsonb)::text, status::text,
+                completed_at IS NOT NULL
+           FROM plan_items WHERE pipeline_id = $1::uuid ORDER BY ordinal, created_at",
+    )
+    .bind(pipeline_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let acceptance = json_col(&r, 4);
+            PlanItem {
+                id: r.get(0),
+                ordinal: r.get(1),
+                title: r.get(2),
+                detail: r.get(3),
+                acceptance: acceptance
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                status: r.get(5),
+                completed: r.get(6),
+            }
+        })
+        .collect())
+}
+
+/// `updatePlanItem` (status, and optionally `result` / `error` / `completed_at`).
+// ponytail: no `syncWorkPlan` projection here; octipus-tools' plan projection
+// wraps these writes when the walker is wired to routes (item 74afb27c).
+async fn update_item(
+    db: &PgPool,
+    id: &str,
+    status: &str,
+    result: Option<&str>,
+    error: Option<&str>,
+    completed: bool,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE plan_items SET status = $2::plan_item_status,
+            result = COALESCE($3, result), error = COALESCE($4, error),
+            completed_at = CASE WHEN $5 THEN now() ELSE completed_at END, updated_at = now()
+          WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(result)
+    .bind(error)
+    .bind(completed)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// `saveCheckpoint` with the per-pipeline history prune; returns the seq.
+async fn save_checkpoint(
+    db: &PgPool,
+    pipeline_id: &str,
+    node_key: &str,
+    state: &Value,
+) -> Result<i64> {
+    let seq: i64 = sqlx::query_scalar(
+        "INSERT INTO pipeline_checkpoints (pipeline_id, node_key, state) VALUES ($1::uuid, $2, $3::jsonb)
+         RETURNING seq",
+    )
+    .bind(pipeline_id)
+    .bind(node_key)
+    .bind(state.to_string())
+    .fetch_one(db)
+    .await?;
+    sqlx::query(
+        "DELETE FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid AND seq < (
+            SELECT MIN(seq) FROM (SELECT seq FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid
+                                   ORDER BY seq DESC LIMIT $2) keep)",
+    )
+    .bind(pipeline_id)
+    .bind(CHECKPOINT_HISTORY)
+    .execute(db)
+    .await?;
+    Ok(seq)
+}
+
+async fn get_checkpoint(
+    db: &PgPool,
+    pipeline_id: &str,
+    seq: Option<i64>,
+) -> Result<Option<(i64, Value)>> {
+    let row = sqlx::query(
+        "SELECT seq, state::text FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid
+            AND ($2::bigint IS NULL OR seq = $2) ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(pipeline_id)
+    .bind(seq)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|r| (r.get(0), json_col(&r, 1))))
+}
+
+// ---------------------------------------------------------------- helpers
+
+/// `expandPromptTemplate`: `{{ key }}` (whitespace allowed) → value, one key
+/// at a time in the given order.
+#[must_use]
+pub fn expand_prompt_template(template: &str, vars: &[(&str, &str)]) -> String {
+    let mut result = template.to_owned();
+    for (key, value) in vars {
+        let mut out = String::with_capacity(result.len());
+        let mut rest = result.as_str();
+        while let Some(start) = rest.find("{{") {
+            let after = &rest[start + 2..];
+            let matched = after.find("}}").filter(|&end| after[..end].trim() == *key);
+            out.push_str(&rest[..start]);
+            if let Some(end) = matched {
+                out.push_str(value);
+                rest = &after[end + 2..];
+            } else {
+                out.push_str("{{");
+                rest = after;
+            }
+        }
+        out.push_str(rest);
+        result = out;
+    }
+    result
+}
+
+/// `Number.prototype.toLocaleString('en-US')` for an integer.
+fn grouped(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+/// `poolExhaustedSummary`.
+#[must_use]
+pub fn pool_exhausted_summary(pool: i64, spent: i64, next_node_name: &str) -> Option<String> {
+    if pool <= 0 || spent < pool {
+        return None;
+    }
+    Some(format!(
+        "Pipeline exhausted its {}-token pool ({} spent) before \"{next_node_name}\". Raise tokenBudget on resume_pipeline to continue. This is this run's saved pool, separate from the daily cap. An admin can change the default agent.pipelineTokenBudget in Settings → System → Advanced configuration → Agent; changing the default does not replace a saved run budget.",
+        grouped(pool),
+        grouped(spent)
+    ))
+}
+
+/// `appendSources`.
+fn append_sources(content: String, sources: &[String]) -> String {
+    if sources.is_empty() {
+        content
+    } else {
+        format!("{content}\n\n_Sources: {}_", sources.join(", "))
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// ---------------------------------------------------------------- manager
+
+/// The pipeline manager: one per process. Owns the one-walker-per-pipeline
+/// lease and each walk's cancellation.
+pub struct PipelineManager<E> {
+    db: PgPool,
+    effects: E,
+    walking: Mutex<HashSet<String>>,
+    resuming: Mutex<HashSet<String>>,
+    controllers: Mutex<HashMap<String, CancellationToken>>,
+}
+
+/// The compiled template a walk runs over.
+struct Run<'a> {
+    id: String,
+    cfg: &'a RunConfig,
+    specs: Vec<StageSpec>,
+    graph: PipelineGraph,
+    cancel: CancellationToken,
+}
+
+impl Run<'_> {
+    fn spec(&self, n: &GraphNode) -> Option<&StageSpec> {
+        usize::try_from(n.template_index)
+            .ok()
+            .and_then(|i| self.specs.get(i))
+    }
+    fn node(&self, key: &str) -> Option<&GraphNode> {
+        self.graph.nodes.iter().find(|n| n.key == key)
+    }
+    fn body(&self, head: &str) -> Vec<&GraphNode> {
+        self.graph
+            .nodes
+            .iter()
+            .filter(|n| n.parent_key.as_deref() == Some(head))
+            .collect()
+    }
+    fn body_keys(&self, head: Option<&str>) -> HashSet<String> {
+        self.graph
+            .nodes
+            .iter()
+            .filter(|n| n.parent_key.as_deref() == head)
+            .map(|n| n.key.clone())
+            .collect()
+    }
+}
+
+/// Compile the template (with the run's `maxRetries` override) and refuse a
+/// graph that cannot run.
+fn compile(
+    specs: &[StageSpec],
+    max_retries: Option<u32>,
+) -> Result<(Vec<StageSpec>, PipelineGraph)> {
+    let mut specs = specs.to_vec();
+    if let Some(m) = max_retries {
+        for s in &mut specs {
+            s.stage.max_retries = Some(m);
+        }
+    }
+    let stages: Vec<Stage> = specs.iter().map(|s| s.stage.clone()).collect();
+    let graph = compile_template_to_graph(&stages);
+    let errors = validate_graph(&graph);
+    if errors.is_empty() {
+        Ok((specs, graph))
+    } else {
+        Err(invalid(errors.join("; ")))
+    }
+}
+
+/// Why the walk left the loop without a route.
+struct StoppedShort {
+    node: String,
+    outcome: &'static str,
+}
+
+impl<E: PipelineEffects> PipelineManager<E> {
+    pub fn new(db: PgPool, effects: E) -> Self {
+        Self {
+            db,
+            effects,
+            walking: Mutex::new(HashSet::new()),
+            resuming: Mutex::new(HashSet::new()),
+            controllers: Mutex::new(HashMap::new()),
+        }
+    }
+
+    #[must_use]
+    pub fn effects(&self) -> &E {
+        &self.effects
+    }
+
+    /// `createAndRun` without permission profiles, plan linking or recipe
+    /// parameter validation: compile, refuse a bad graph, persist the run,
+    /// its nodes, edges and entry checkpoint, then walk.
+    /// `on_created` gets the id before any stage runs.
+    ///
+    /// # Errors
+    /// An invalid graph or `maxRetries`, or a database failure.
+    pub async fn create_and_run(
+        &self,
+        cfg: &RunConfig,
+        specs: &[StageSpec],
+        on_created: impl FnOnce(&str),
+    ) -> Result<(String, String)> {
+        if cfg.max_retries.is_some_and(|m| m > 10) {
+            return Err(invalid("maxRetries must be an integer between 0 and 10"));
+        }
+        let (specs, graph) = compile(specs, cfg.max_retries).map_err(|e| {
+            invalid(format!(
+                "Pipeline template \"{}\" does not compile to a runnable graph: {e}",
+                cfg.type_
+            ))
+        })?;
+        let mut metadata = json!({ "params": cfg.params.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<Map<_, _>>() });
+        if let Some(m) = cfg.max_retries {
+            metadata["maxRetries"] = json!(m);
+        }
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type,
+                 description, status, current_node_key, metadata)
+             VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, 'running', $8, $9::jsonb)
+             RETURNING id::text",
+        )
+        .bind(&cfg.root_agent_id)
+        .bind(&cfg.session_id)
+        .bind(&cfg.user_id)
+        .bind(&cfg.workspace_id)
+        .bind(&cfg.title)
+        .bind(&cfg.type_)
+        .bind(&cfg.description)
+        .bind(&graph.entry_key)
+        .bind(metadata.to_string())
+        .fetch_one(&self.db)
+        .await?;
+
+        // A `foreach` head carries its first body node's approval and role;
+        // the body node drops the flag (the plan is approved once).
+        for n in &graph.nodes {
+            let (kind, spec) = match n.kind {
+                NodeKind::Foreach => {
+                    let head = graph
+                        .nodes
+                        .iter()
+                        .find(|b| b.parent_key.as_deref() == Some(&n.key));
+                    (
+                        "foreach",
+                        head.and_then(|b| usize::try_from(b.template_index).ok())
+                            .and_then(|i| specs.get(i)),
+                    )
+                }
+                NodeKind::Human => (
+                    "human",
+                    usize::try_from(n.template_index)
+                        .ok()
+                        .and_then(|i| specs.get(i)),
+                ),
+                NodeKind::Step => (
+                    "step",
+                    usize::try_from(n.template_index)
+                        .ok()
+                        .and_then(|i| specs.get(i)),
+                ),
+            };
+            let is_head = n.kind == NodeKind::Foreach;
+            sqlx::query(
+                "INSERT INTO pipeline_nodes (pipeline_id, node_key, kind, name, role, skill_ids,
+                     system_prompt, input, requires_approval, ordinal, parent_node_key, max_tokens)
+                 VALUES ($1::uuid, $2, $3::pipeline_node_kind, $4, $5, $6::jsonb, $7, '', $8, $9, $10, $11)",
+            )
+            .bind(&id)
+            .bind(&n.key)
+            .bind(kind)
+            .bind(if is_head { n.name.clone() } else { spec.map(|s| s.stage.name.clone()).unwrap_or_default() })
+            .bind(spec.map_or_else(|| "general".to_owned(), |s| s.role.clone()))
+            .bind(json!(if is_head { Vec::new() } else { spec.map(|s| s.tool_ids.clone()).unwrap_or_default() }).to_string())
+            .bind(if is_head { String::new() } else { spec.map(|s| s.system_prompt.clone()).unwrap_or_default() })
+            .bind(spec.is_some_and(|s| s.requires_approval) && (is_head || n.parent_key.is_none()))
+            .bind(i32::try_from(n.ordinal).unwrap_or(i32::MAX))
+            .bind(&n.parent_key)
+            .bind(if is_head { None } else { spec.and_then(|s| s.max_tokens) })
+            .execute(&self.db)
+            .await?;
+        }
+        for e in &graph.edges {
+            sqlx::query(
+                "INSERT INTO pipeline_edges (pipeline_id, from_node_key, to_node_key, condition,
+                     max_traversals, ordinal)
+                 VALUES ($1::uuid, $2, $3, $4::pipeline_edge_condition, $5, $6)",
+            )
+            .bind(&id)
+            .bind(&e.from)
+            .bind(&e.to)
+            .bind(e.condition.as_str())
+            .bind(
+                e.max_traversals
+                    .map(|m| i32::try_from(m).unwrap_or(i32::MAX)),
+            )
+            .bind(i32::try_from(e.ordinal).unwrap_or(i32::MAX))
+            .execute(&self.db)
+            .await?;
+        }
+        save_checkpoint(
+            &self.db,
+            &id,
+            &graph.entry_key,
+            &WalkState::fresh(&graph.entry_key).to_json(),
+        )
+        .await?;
+        on_created(&id);
+        let run = Run {
+            id: id.clone(),
+            cfg,
+            specs,
+            graph,
+            cancel: CancellationToken::new(),
+        };
+        let result = self.run_graph(&run, None).await?;
+        Ok((id, result))
+    }
+
+    /// `pause`: a request the walker honours at the next node boundary.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn pause(&self, pipeline_id: &str) -> Result<bool> {
+        let Some(p) = get_pipeline(&self.db, pipeline_id).await? else {
+            return Ok(false);
+        };
+        if p.status != "running" {
+            return Ok(false);
+        }
+        update_pipeline(
+            &self.db,
+            pipeline_id,
+            PipelineUpdate {
+                merge: Some(json!({ "pauseRequested": true })),
+                ..PipelineUpdate::default()
+            },
+        )
+        .await?;
+        Ok(true)
+    }
+
+    /// `stop`: mark the run stopped, cancel its walk, and put interrupted
+    /// nodes back to `pending` so a resume re-runs them.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn stop(&self, pipeline_id: &str, actor: Option<&str>) -> Result<bool> {
+        let Some(p) = get_pipeline(&self.db, pipeline_id).await? else {
+            return Ok(false);
+        };
+        if matches!(p.status.as_str(), "completed" | "failed") {
+            return Ok(false);
+        }
+        let interruption = json!({ "interruption": {
+            "reason": if actor.is_some() { "explicit_user_stop" } else { "pipeline_stop" },
+            "actor": actor.unwrap_or("system_or_unknown"),
+            "event": "pipeline_stop",
+            "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "checkpoint": { "nodeKey": p.current_node_key },
+        }});
+        update_pipeline(
+            &self.db,
+            pipeline_id,
+            PipelineUpdate {
+                status: Some("stopped"),
+                summary: Some(if actor.is_some() {
+                    "Pipeline stopped by user; resume from the saved stage checkpoint."
+                } else {
+                    STOPPED_SUMMARY
+                }),
+                merge: Some(interruption),
+                ..PipelineUpdate::default()
+            },
+        )
+        .await?;
+        if let Some(c) = lock(&self.controllers).get(pipeline_id) {
+            c.cancel();
+        }
+        sqlx::query("UPDATE pipeline_nodes SET status = 'pending' WHERE pipeline_id = $1::uuid AND status IN ('running', 'awaiting_approval')")
+            .bind(pipeline_id)
+            .execute(&self.db)
+            .await?;
+        Ok(true)
+    }
+
+    /// `reconcileInterrupted`: boot sweep turning runs a dead process left
+    /// `running` / `awaiting_approval` into resumable `paused` ones.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn reconcile_interrupted(&self) -> Result<u64> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "UPDATE pipelines SET status = 'paused',
+                summary = 'Interrupted by a restart — resume to continue from the last checkpoint.',
+                metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('interruption',
+                    jsonb_build_object('reason', 'server_restart', 'actor', 'server', 'at', now())),
+                updated_at = now()
+              WHERE status IN ('running', 'awaiting_approval') RETURNING id::text",
+        )
+        .fetch_all(&self.db)
+        .await?;
+        if !ids.is_empty() {
+            sqlx::query("UPDATE pipeline_nodes SET status = 'pending' WHERE pipeline_id = ANY($1::uuid[]) AND status IN ('running', 'awaiting_approval')")
+                .bind(&ids)
+                .execute(&self.db)
+                .await?;
+        }
+        Ok(ids.len() as u64)
+    }
+
+    /// `resume`: continue from the newest checkpoint, or rewind to `from_seq`
+    /// (dropping the later ones). `specs` is the run's template, re-read by
+    /// the caller; it must still compile to the persisted nodes.
+    ///
+    /// # Errors
+    /// The run is live, has no readable checkpoint, its template changed, or
+    /// a database failure.
+    pub async fn resume(
+        &self,
+        cfg: &RunConfig,
+        pipeline_id: &str,
+        specs: &[StageSpec],
+        from_seq: Option<i64>,
+        fresh_attempt: bool,
+    ) -> Result<String> {
+        if !lock(&self.resuming).insert(pipeline_id.to_owned()) {
+            return Err(invalid(format!(
+                "Pipeline {pipeline_id} is already awaiting resume or running."
+            )));
+        }
+        let result = self
+            .resume_inner(cfg, pipeline_id, specs, from_seq, fresh_attempt)
+            .await;
+        if let Err(e) = &result
+            && let Ok(Some(p)) = get_pipeline(&self.db, pipeline_id).await
+            && !matches!(
+                p.status.as_str(),
+                "running" | "paused" | "stopped" | "completed" | "failed"
+            )
+        {
+            set_status(
+                &self.db,
+                pipeline_id,
+                "failed",
+                &format!("Resume failed: Error: {e}"),
+            )
+            .await?;
+        }
+        lock(&self.resuming).remove(pipeline_id);
+        result
+    }
+
+    async fn resume_inner(
+        &self,
+        cfg: &RunConfig,
+        pipeline_id: &str,
+        specs: &[StageSpec],
+        from_seq: Option<i64>,
+        fresh_attempt: bool,
+    ) -> Result<String> {
+        let p = get_pipeline(&self.db, pipeline_id)
+            .await?
+            .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
+        if let Some(after) = p.metadata.get("resumeAfter").and_then(Value::as_str)
+            && chrono::DateTime::parse_from_rfc3339(after).is_ok_and(|t| t > chrono::Utc::now())
+        {
+            return Err(invalid(format!(
+                "Pipeline deferred until {after}. Edit the item's scope with evidence to waive this constraint before resuming."
+            )));
+        }
+        if matches!(p.status.as_str(), "running" | "awaiting_approval") {
+            return Err(invalid(format!(
+                "Pipeline {pipeline_id} is already {}.",
+                p.status
+            )));
+        }
+        if lock(&self.walking).contains(pipeline_id) {
+            return Err(invalid(format!(
+                "Pipeline {pipeline_id} is already being walked in this process."
+            )));
+        }
+        let (seq, state) = get_checkpoint(&self.db, pipeline_id, from_seq)
+            .await?
+            .ok_or_else(|| {
+                invalid(format!(
+                    "Pipeline {pipeline_id} has no checkpoint to resume from."
+                ))
+            })?;
+        let mut resume = WalkState::hydrate(&state).ok_or_else(|| {
+            invalid(format!(
+                "Checkpoint {seq} does not hold a readable walk state."
+            ))
+        })?;
+        set_status(
+            &self.db,
+            pipeline_id,
+            "planning",
+            "Scheduling resume from the saved checkpoint.",
+        )
+        .await?;
+
+        let max_retries = p
+            .metadata
+            .get("maxRetries")
+            .and_then(Value::as_u64)
+            .and_then(|m| u32::try_from(m).ok());
+        let (specs, graph) = compile(specs, max_retries).map_err(|e| {
+            invalid(format!(
+                "Pipeline \"{}\" no longer compiles: {e}",
+                cfg.type_
+            ))
+        })?;
+        let persisted: HashSet<String> = get_nodes(&self.db, pipeline_id)
+            .await?
+            .into_iter()
+            .map(|n| n.node_key)
+            .collect();
+        let missing: Vec<&str> = graph
+            .nodes
+            .iter()
+            .filter(|n| !persisted.contains(&n.key))
+            .map(|n| n.key.as_str())
+            .collect();
+        if !missing.is_empty() || persisted.len() != graph.nodes.len() {
+            return Err(invalid(format!(
+                "Recipe \"{}\" has changed since this run started ({}). Start a new run instead of resuming this one.",
+                cfg.type_,
+                if missing.is_empty() {
+                    "node count differs".to_owned()
+                } else {
+                    format!("new nodes {}", missing.join(", "))
+                }
+            )));
+        }
+        update_pipeline(
+            &self.db,
+            pipeline_id,
+            PipelineUpdate {
+                drop: &[
+                    "pauseRequested",
+                    "resumeAfter",
+                    "deferredItemId",
+                    "deferredReason",
+                    "deferredWakeError",
+                ],
+                ..PipelineUpdate::default()
+            },
+        )
+        .await?;
+        if from_seq.is_some() {
+            sqlx::query(
+                "DELETE FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid AND seq > $2",
+            )
+            .bind(pipeline_id)
+            .bind(seq)
+            .execute(&self.db)
+            .await?;
+        }
+        if fresh_attempt {
+            resume.attempt_id = None;
+            resume.partial = None;
+        }
+        update_pipeline(
+            &self.db,
+            pipeline_id,
+            PipelineUpdate {
+                status: Some("running"),
+                current_node_key: Some(&resume.cursor),
+                summary: Some(&format!("Resumed from stage {}.", resume.cursor)),
+                ..PipelineUpdate::default()
+            },
+        )
+        .await?;
+        let mut cfg = cfg.clone();
+        cfg.title.clone_from(&p.title);
+        cfg.description.clone_from(&p.description);
+        let run = Run {
+            id: pipeline_id.to_owned(),
+            cfg: &cfg,
+            specs,
+            graph,
+            cancel: CancellationToken::new(),
+        };
+        self.run_graph(&run, Some(resume)).await
+    }
+
+    /// `runGraphInner`: the lease, the cancellation, and the terminal
+    /// bookkeeping around [`Self::walk`].
+    async fn run_graph(&self, run: &Run<'_>, resume: Option<WalkState>) -> Result<String> {
+        if !lock(&self.walking).insert(run.id.clone()) {
+            return Err(invalid(format!(
+                "Pipeline {} is already being walked in this process.",
+                run.id
+            )));
+        }
+        lock(&self.controllers).insert(run.id.clone(), run.cancel.clone());
+        let outcome = self.walk(run, resume).await;
+        let result = self.settle(run, outcome).await;
+        lock(&self.walking).remove(&run.id);
+        lock(&self.controllers).remove(&run.id);
+        result
+    }
+
+    async fn settle(&self, run: &Run<'_>, outcome: Result<String>) -> Result<String> {
+        let db = &self.db;
+        let current = get_pipeline(db, &run.id).await?;
+        let status = current.as_ref().map_or("", |p| p.status.as_str());
+        let stopped = run.cancel.is_cancelled() && status != "failed";
+        match outcome {
+            Ok(_) if stopped => {
+                set_status(db, &run.id, "stopped", STOPPED_SUMMARY).await?;
+                Ok(STOPPED_SUMMARY.to_owned())
+            }
+            Ok(mut result) => {
+                if status == "failed" {
+                    let summary = current
+                        .and_then(|p| p.summary)
+                        .unwrap_or_else(|| result.clone());
+                    let items = get_plan_items(db, &run.id).await?;
+                    for i in items.iter().filter(|i| i.status == "running") {
+                        update_item(db, &i.id, "failed", Some(&summary), None, false).await?;
+                    }
+                    if !result.contains("Remaining items:") {
+                        let remaining: Vec<&str> = items
+                            .iter()
+                            .filter(|i| i.status != "done" && i.status != "skipped")
+                            .map(|i| i.title.as_str())
+                            .collect();
+                        let list = if remaining.is_empty() {
+                            "none".to_owned()
+                        } else {
+                            remaining.join("; ")
+                        };
+                        result.push_str(&format!(" Remaining items: {list}."));
+                    }
+                    update_pipeline(
+                        db,
+                        &run.id,
+                        PipelineUpdate {
+                            summary: Some(&result),
+                            ..PipelineUpdate::default()
+                        },
+                    )
+                    .await?;
+                }
+                Ok(result)
+            }
+            Err(e) => {
+                if stopped {
+                    set_status(db, &run.id, "stopped", STOPPED_SUMMARY).await?;
+                } else if !matches!(status, "paused" | "stopped" | "failed") {
+                    let items = get_plan_items(db, &run.id).await?;
+                    let message = e.to_string();
+                    for i in items.iter().filter(|i| i.status == "running") {
+                        update_item(db, &i.id, "failed", Some(&message), None, false).await?;
+                    }
+                    let remaining: Vec<&str> = items
+                        .iter()
+                        .filter(|i| i.status != "done" && i.status != "skipped")
+                        .map(|i| i.title.as_str())
+                        .collect();
+                    let list = if remaining.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        remaining.join("; ")
+                    };
+                    set_status(
+                        db,
+                        &run.id,
+                        "failed",
+                        &format!("Pipeline execution failed: {message}. Remaining items: {list}."),
+                    )
+                    .await?;
+                }
+                Err(e)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn walk(&self, run: &Run<'_>, resume: Option<WalkState>) -> Result<String> {
+        let db = &self.db;
+        let id = run.id.as_str();
+        let cfg = run.cfg;
+        let mut nodes: HashMap<String, NodeRow> = get_nodes(db, id)
+            .await?
+            .into_iter()
+            .map(|n| (n.node_key.clone(), n))
+            .collect();
+        let mut s = WalkState::fresh(&run.graph.entry_key);
+        let mut cursor: Option<String> = Some(run.graph.entry_key.clone());
+        let mut previous_raw = String::new();
+        let mut stopped_short: Option<StoppedShort> = None;
+        let mut unescalated: Option<StoppedShort> = None;
+        let mut current_item: Option<PlanItem> = None;
+        let mut resumed_attempt: Option<String> = None;
+        let mut resumed_partial: Option<StagePartial> = None;
+
+        if let Some(r) = resume {
+            resumed_attempt.clone_from(&r.attempt_id);
+            resumed_partial.clone_from(&r.partial);
+            cursor = Some(r.cursor.clone());
+            let final_evidence = r.final_evidence.clone();
+            current_item = self.restore(run, &mut s, r, false).await?;
+            let loop_head = cursor
+                .as_deref()
+                .and_then(|c| run.node(c))
+                .and_then(|n| n.parent_key.clone());
+            if let (Some(item), Some(head)) = (&current_item, &loop_head)
+                && item.status == "skipped"
+            {
+                let _ = item;
+                cursor = Some(head.clone());
+                current_item = None;
+                resumed_attempt = None;
+                resumed_partial = None;
+            } else if let Some(item) = current_item.as_mut()
+                && matches!(item.status.as_str(), "failed" | "pending")
+            {
+                update_item(db, &item.id, "running", None, None, false).await?;
+                "running".clone_into(&mut item.status);
+            }
+            if let Some(f) = final_evidence {
+                // ponytail: evidence hooks are not ported; the end-of-run check
+                // they would re-run has nothing to run, so the walk just ends.
+                if !nodes.contains_key(&f.node_key) {
+                    return Err(invalid(format!(
+                        "Checkpoint names an unknown node \"{}\" for the end-of-run evidence check.",
+                        f.node_key
+                    )));
+                }
+                cursor = None;
+            }
+        }
+
+        while let Some(cur) = cursor.clone() {
+            let persisted = get_pipeline(db, id).await?;
+            if let Some(p) = &persisted
+                && matches!(p.status.as_str(), "paused" | "stopped")
+            {
+                return Ok(p
+                    .summary
+                    .clone()
+                    .unwrap_or_else(|| "Pipeline paused.".to_owned()));
+            }
+            if persisted.as_ref().is_some_and(|p| {
+                p.metadata
+                    .get("pendingItemEdits")
+                    .is_some_and(|v| !v.is_null())
+            }) {
+                // ponytail: `applyItemEdits` is not ported; refusing loudly beats
+                // walking a plan the user already changed (item 74afb27c).
+                return Err(invalid(
+                    "Queued plan-item edits are not supported by the Rust pipeline walker yet.",
+                ));
+            }
+            let is_resumed_attempt = resumed_attempt.is_some();
+            let attempt_id = resumed_attempt
+                .take()
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let item_id = current_item.as_ref().map(|i| i.id.clone());
+            let partial = resumed_partial
+                .take()
+                .filter(|p| p.attempt_id == attempt_id && p.item_id == item_id);
+            s.cursor.clone_from(&cur);
+            s.current_item_id.clone_from(&item_id);
+            s.attempt_id = Some(attempt_id.clone());
+            s.partial.clone_from(&partial);
+
+            // A pending item ahead of the active one is a prerequisite: park
+            // the active item's walk in `deferredItems` and go back to the head.
+            if let Some(item) = &current_item {
+                let ordered = get_plan_items(db, id).await?;
+                let active = ordered.iter().find(|i| i.id == item.id);
+                let prerequisite = active.and_then(|a| {
+                    ordered
+                        .iter()
+                        .find(|i| i.status == "pending" && i.ordinal < a.ordinal)
+                });
+                let gnode = run.node(&cur);
+                let head = gnode.and_then(|n| n.parent_key.clone()).or_else(|| {
+                    (gnode.map(|n| n.kind) == Some(NodeKind::Foreach)).then(|| cur.clone())
+                });
+                let auditor = head.as_deref().and_then(|h| {
+                    run.body(h)
+                        .into_iter()
+                        .find(|n| run.spec(n).is_some_and(StageSpec::is_qa))
+                        .map(|n| n.key.clone())
+                });
+                let resume_cursor = if gnode.and_then(|n| n.parent_key.as_ref()).is_some() {
+                    Some(cur.clone())
+                } else {
+                    auditor
+                };
+                if let (Some(_), Some(head), Some(rc)) = (prerequisite, head, resume_cursor) {
+                    let mut saved = s.clone();
+                    saved.cursor.clone_from(&rc);
+                    if gnode.map(|n| n.kind) == Some(NodeKind::Foreach) {
+                        saved.previous_output = s
+                            .judged_context
+                            .get(&rc)
+                            .cloned()
+                            .unwrap_or_else(|| s.previous_output.clone());
+                    }
+                    let latest = get_pipeline(db, id).await?;
+                    let existing = latest
+                        .as_ref()
+                        .and_then(|p| p.metadata.get("deferredItems"))
+                        .and_then(|d| d.get(&item.id))
+                        .cloned();
+                    let entry = existing.unwrap_or_else(|| saved.to_json());
+                    update_pipeline(db, id, PipelineUpdate {
+                        merge: Some(json!({ "deferredItems": merged(latest.as_ref(), "deferredItems", &item.id, entry) })),
+                        ..PipelineUpdate::default()
+                    }).await?;
+                    update_item(db, &item.id, "pending", None, None, false).await?;
+                    cursor = Some(head);
+                    current_item = None;
+                    continue;
+                }
+            }
+            save_checkpoint(db, id, &cur, &s.to_json()).await?;
+
+            let node_name = run.node(&cur).map_or_else(
+                || cur.clone(),
+                |n| {
+                    nodes
+                        .get(&n.key)
+                        .map_or_else(|| n.name.clone(), |r| r.name.clone())
+                },
+            );
+            if self.pause_requested(id).await? {
+                set_status(
+                    db,
+                    id,
+                    "paused",
+                    &format!("Paused at \"{node_name}\". Resume to continue from here."),
+                )
+                .await?;
+                return Ok(format!("Pipeline paused before \"{node_name}\"."));
+            }
+
+            // Token pool, at the node boundary. The active item's body (and
+            // its loop head) may finish; anything else pauses.
+            let pool = persisted
+                .as_ref()
+                .and_then(|p| p.metadata.get("tokenBudget"))
+                .and_then(Value::as_i64)
+                .unwrap_or(cfg.default_token_budget);
+            let spent: i64 = nodes.values().map(|n| n.tokens_used).sum();
+            let budget_node = run.node(&cur);
+            let finishing_item = current_item.is_some()
+                && budget_node
+                    .is_some_and(|n| n.parent_key.is_some() || n.kind == NodeKind::Foreach);
+            if let Some(summary) = pool_exhausted_summary(pool, spent, &node_name)
+                && !finishing_item
+            {
+                set_status(db, id, "paused", &summary).await?;
+                return Ok(summary);
+            }
+
+            s.steps += 1;
+            if s.steps > MAX_STEPS {
+                set_status(
+                    db,
+                    id,
+                    "failed",
+                    &format!(
+                        "Pipeline exceeded {MAX_STEPS} node visits — the graph is not converging."
+                    ),
+                )
+                .await?;
+                return Ok(format!(
+                    "Pipeline stopped: exceeded {MAX_STEPS} node visits without finishing."
+                ));
+            }
+            let (Some(gnode), Some(node)) = (run.node(&cur).cloned(), nodes.get_mut(&cur)) else {
+                set_status(db, id, "failed", &format!("Unknown node '{cur}'.")).await?;
+                return Ok(format!("Pipeline failed: unknown node '{cur}'."));
+            };
+            let running = format!(
+                "Running \"{}\"{}.",
+                node.name,
+                current_item
+                    .as_ref()
+                    .map(|i| format!(" for \"{}\"", i.title))
+                    .unwrap_or_default()
+            );
+            update_pipeline(
+                db,
+                id,
+                PipelineUpdate {
+                    current_node_key: Some(&cur),
+                    status: Some("running"),
+                    summary: Some(&running),
+                    ..PipelineUpdate::default()
+                },
+            )
+            .await?;
+            node.visits += 1;
+            update_node(
+                db,
+                &node.id,
+                NodeUpdate {
+                    visits: Some(node.visits),
+                    ..NodeUpdate::default()
+                },
+            )
+            .await?;
+            let node = node.clone();
+            let spec = run.spec(&gnode).cloned();
+
+            let outcome;
+            if gnode.kind == NodeKind::Step
+                && node.requires_approval
+                && !s.previous_output.is_empty()
+            {
+                let auto = spec.as_ref().is_some_and(|sp| sp.auto_approve_unattended)
+                    && cfg.attended == Some(false);
+                match self.approve_step(id, &node, &s, auto).await? {
+                    Approval::Stop => return Ok(format!("Pipeline stopped at \"{}\".", node.name)),
+                    Approval::Skip => {
+                        set_node_status(db, &node.id, "skipped").await?;
+                        let skipped = if spec.as_ref().is_some_and(StageSpec::is_qa) {
+                            NodeOutcome::QaPass
+                        } else {
+                            NodeOutcome::Ok
+                        };
+                        let Some(edge) = select_edge(&run.graph, &cur, skipped, &trav(&s)).cloned()
+                        else {
+                            stopped_short = route_exhausted(&run.graph, &cur, skipped, &trav(&s))
+                                .then(|| StoppedShort {
+                                    node: node.name.clone(),
+                                    outcome: outcome_str(skipped),
+                                });
+                            break;
+                        };
+                        *s.traversals.entry(edge.id()).or_insert(0) += 1;
+                        cursor = Some(edge.to.clone());
+                        continue;
+                    }
+                    Approval::Go => {}
+                }
+            }
+
+            match gnode.kind {
+                NodeKind::Human => {
+                    let feedback = s.pending_feedback.remove(&cur);
+                    let Some(answer) = self
+                        .run_human(
+                            run,
+                            &node,
+                            spec.as_ref(),
+                            &s.previous_output,
+                            feedback.as_ref(),
+                        )
+                        .await?
+                    else {
+                        return Ok(format!(
+                            "Pipeline paused at \"{}\": no answer. Resume to ask again.",
+                            node.name
+                        ));
+                    };
+                    s.previous_output.clone_from(&answer);
+                    previous_raw = answer;
+                    s.pipeline_sources.push(format!(
+                        "stage({}: {}/human)",
+                        node.ordinal + 1,
+                        node.name
+                    ));
+                    outcome = NodeOutcome::Ok;
+                }
+                NodeKind::Foreach => {
+                    let body = run.body(&cur);
+                    let max_items = body
+                        .iter()
+                        .find_map(|n| run.spec(n).and_then(|sp| sp.max_plan_items));
+                    let first = body.first().and_then(|n| run.spec(n));
+                    let auto = first.is_some_and(|sp| sp.auto_approve_unattended)
+                        && cfg.attended == Some(false);
+                    let step = self
+                        .run_foreach(
+                            run,
+                            &node,
+                            current_item.as_ref(),
+                            &s.previous_output,
+                            max_items,
+                            auto,
+                        )
+                        .await?;
+                    if let Some(stopped) = step.stopped {
+                        return Ok(stopped);
+                    }
+                    current_item = step.item;
+                    outcome = step.outcome;
+                    if outcome == NodeOutcome::LoopNext
+                        && let Some(item) = &current_item
+                    {
+                        let latest = get_pipeline(db, id).await?;
+                        let saved = latest
+                            .as_ref()
+                            .and_then(|p| p.metadata.get("deferredItems"))
+                            .and_then(|d| d.get(&item.id))
+                            .and_then(WalkState::hydrate);
+                        if let Some(saved) = saved {
+                            let prerequisite_output = s.previous_output.clone();
+                            let mut remaining = latest
+                                .as_ref()
+                                .and_then(|p| p.metadata.get("deferredItems"))
+                                .and_then(Value::as_object)
+                                .cloned()
+                                .unwrap_or_default();
+                            remaining.remove(&item.id);
+                            resumed_attempt.clone_from(&saved.attempt_id);
+                            resumed_partial.clone_from(&saved.partial);
+                            let saved_cursor = saved.cursor.clone();
+                            current_item = self.restore(run, &mut s, saved.clone(), true).await?;
+                            s.previous_output.push_str(&format!(
+                                "\n\nCompleted prerequisite evidence: {}",
+                                tail(&prerequisite_output, 8000)
+                            ));
+                            let mut checkpoint = saved;
+                            checkpoint.previous_output.clone_from(&s.previous_output);
+                            checkpoint.steps = s.steps;
+                            checkpoint.traversals.clone_from(&s.traversals);
+                            checkpoint.pipeline_sources.clone_from(&s.pipeline_sources);
+                            save_checkpoint(db, id, &saved_cursor, &checkpoint.to_json()).await?;
+                            update_pipeline(
+                                db,
+                                id,
+                                PipelineUpdate {
+                                    merge: Some(json!({ "deferredItems": remaining })),
+                                    ..PipelineUpdate::default()
+                                },
+                            )
+                            .await?;
+                            cursor = Some(saved_cursor);
+                            continue;
+                        }
+                    }
+                    if outcome == NodeOutcome::LoopNext {
+                        // Per item: the body's retry budget and the handoff chain.
+                        let mark = *s
+                            .loop_marks
+                            .entry(cur.clone())
+                            .or_insert(s.handoff_chain.len());
+                        s.handoff_chain.truncate(mark);
+                        let body_keys = run.body_keys(Some(&cur));
+                        for e in run
+                            .graph
+                            .edges
+                            .iter()
+                            .filter(|e| body_keys.contains(&e.from))
+                        {
+                            s.traversals.remove(&e.id());
+                        }
+                        s.qa_attempts.retain(|k, _| !body_keys.contains(k));
+                    }
+                }
+                NodeKind::Step => {
+                    let Some(spec) = spec.as_ref() else {
+                        return Err(invalid(format!("Node '{cur}' has no template stage.")));
+                    };
+                    match self
+                        .visit_step(
+                            run,
+                            &mut s,
+                            &gnode,
+                            &node,
+                            spec,
+                            current_item.as_ref(),
+                            &attempt_id,
+                            is_resumed_attempt,
+                            partial,
+                            &mut previous_raw,
+                            &mut nodes,
+                        )
+                        .await?
+                    {
+                        StepVisit::Stopped(r) => return Ok(r),
+                        StepVisit::Again => {
+                            cursor = Some(cur);
+                            continue;
+                        }
+                        StepVisit::Exhausted(short) => {
+                            stopped_short = Some(short);
+                            break;
+                        }
+                        StepVisit::Unescalated(o, short) => {
+                            unescalated = Some(short);
+                            outcome = o;
+                        }
+                        StepVisit::Done(o) => outcome = o,
+                    }
+                }
+            }
+
+            let Some(edge) = select_edge(&run.graph, &cur, outcome, &trav(&s)).cloned() else {
+                stopped_short = unescalated.take().or_else(|| {
+                    route_exhausted(&run.graph, &cur, outcome, &trav(&s)).then(|| StoppedShort {
+                        node: node.name.clone(),
+                        outcome: outcome_str(outcome),
+                    })
+                });
+                break;
+            };
+            *s.traversals.entry(edge.id()).or_insert(0) += 1;
+            sqlx::query(
+                "UPDATE pipeline_edges SET traversals = traversals + 1 WHERE pipeline_id = $1::uuid
+                    AND from_node_key = $2 AND to_node_key = $3 AND condition = $4::pipeline_edge_condition",
+            )
+            .bind(id).bind(&edge.from).bind(&edge.to).bind(edge.condition.as_str())
+            .execute(db)
+            .await?;
+            // A handoff only moving forward; a loop head hands nothing off.
+            if gnode.kind != NodeKind::Foreach
+                && matches!(
+                    edge.condition,
+                    EdgeCondition::Always | EdgeCondition::QaPass
+                )
+                && let Some(target) = nodes.get(&edge.to)
+            {
+                let handoff = self
+                    .effects
+                    .handoff(
+                        &node,
+                        target,
+                        &cfg.description,
+                        &previous_raw,
+                        &s.previous_output,
+                    )
+                    .await;
+                s.handoff_chain.push(handoff);
+            }
+            cursor = Some(edge.to.clone());
+        }
+
+        let summary = match &stopped_short {
+            Some(short) => format!(
+                "Pipeline \"{}\" STOPPED at \"{}\" ({}) — no route out of that stage was left to take, so the remaining stages never ran. Last output:\n\n{}",
+                cfg.title, short.node, short.outcome, s.previous_output
+            ),
+            None => format!(
+                "Pipeline \"{}\" completed successfully. Final output:\n\n{}",
+                cfg.title, s.previous_output
+            ),
+        };
+        let summary = append_sources(summary, &s.pipeline_sources);
+        update_pipeline(
+            db,
+            id,
+            PipelineUpdate {
+                status: Some(if stopped_short.is_some() {
+                    "failed"
+                } else {
+                    "completed"
+                }),
+                summary: Some(&summary),
+                completed: stopped_short.is_none(),
+                ..PipelineUpdate::default()
+            },
+        )
+        .await?;
+        Ok(summary)
+    }
+
+    /// `restoreWalk`. `deferred` keeps the prerequisite's counters outside
+    /// the restored item's loop body.
+    async fn restore(
+        &self,
+        run: &Run<'_>,
+        s: &mut WalkState,
+        r: WalkState,
+        deferred: bool,
+    ) -> Result<Option<PlanItem>> {
+        let mut sources = r.pipeline_sources.clone();
+        for src in &s.pipeline_sources {
+            if !sources.contains(src) {
+                sources.push(src.clone());
+            }
+        }
+        let mut dedup = Vec::new();
+        for src in sources {
+            if !dedup.contains(&src) {
+                dedup.push(src);
+            }
+        }
+        let body_head = run.node(&r.cursor).and_then(|n| n.parent_key.clone());
+        let body_keys = run.body_keys(body_head.as_deref());
+        let mut traversals = if deferred {
+            s.traversals.clone()
+        } else {
+            BTreeMap::new()
+        };
+        if deferred {
+            for e in run
+                .graph
+                .edges
+                .iter()
+                .filter(|e| body_keys.contains(&e.from))
+            {
+                traversals.remove(&e.id());
+            }
+        }
+        for (k, v) in &r.traversals {
+            if !deferred
+                || run
+                    .graph
+                    .edges
+                    .iter()
+                    .any(|e| &e.id() == k && body_keys.contains(&e.from))
+            {
+                traversals.insert(k.clone(), *v);
+            }
+        }
+        let mut loop_marks = s.loop_marks.clone();
+        loop_marks.extend(r.loop_marks.clone());
+        let steps = s.steps.max(r.steps);
+        let item_id = r.current_item_id.clone();
+        *s = WalkState {
+            traversals,
+            loop_marks,
+            pipeline_sources: dedup,
+            steps,
+            ..r
+        };
+        Ok(match item_id {
+            Some(item) => get_plan_items(&self.db, &run.id)
+                .await?
+                .into_iter()
+                .find(|i| i.id == item),
+            None => None,
+        })
+    }
+
+    /// `pauseRequested`: true once, then cleared.
+    async fn pause_requested(&self, id: &str) -> Result<bool> {
+        let requested = get_pipeline(&self.db, id)
+            .await?
+            .is_some_and(|p| p.metadata.get("pauseRequested").is_some_and(truthy));
+        if requested {
+            update_pipeline(
+                &self.db,
+                id,
+                PipelineUpdate {
+                    drop: &["pauseRequested"],
+                    ..PipelineUpdate::default()
+                },
+            )
+            .await?;
+        }
+        Ok(requested)
+    }
+
+    /// One visit of a `step` node: compose the prompt, run the stage, gate a
+    /// QA verdict and decide the outcome.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn visit_step(
+        &self,
+        run: &Run<'_>,
+        s: &mut WalkState,
+        gnode: &GraphNode,
+        node: &NodeRow,
+        spec: &StageSpec,
+        item: Option<&PlanItem>,
+        attempt_id: &str,
+        resumed: bool,
+        partial: Option<StagePartial>,
+        previous_raw: &mut String,
+        nodes: &mut HashMap<String, NodeRow>,
+    ) -> Result<StepVisit> {
+        let db = &self.db;
+        let cur = gnode.key.as_str();
+        let is_qa = spec.is_qa();
+        let in_loop = item.filter(|_| gnode.parent_key.is_some());
+        let acceptance: Vec<String> = in_loop.map(|i| i.acceptance.clone()).unwrap_or_default();
+        if is_qa
+            && s.pending_rejection.is_some()
+            && let Some(judged) = s.judged_context.get(cur)
+        {
+            s.previous_output.clone_from(judged);
+        }
+        let handoff_text = if s.handoff_chain.is_empty() {
+            String::new()
+        } else {
+            self.effects.format_handoffs(&s.handoff_chain)
+        };
+        let context = if handoff_text.is_empty() {
+            s.previous_output.clone()
+        } else {
+            handoff_text.clone()
+        };
+        let mut vars: Vec<(&str, &str)> = vec![
+            ("description", &run.cfg.description),
+            ("previousOutput", &context),
+        ];
+        vars.extend(run.cfg.params.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        let mut input = expand_prompt_template(&spec.prompt_template, &vars);
+        if spec.produces_plan {
+            let existing = get_plan_items(db, &run.id).await?;
+            if !existing.is_empty() {
+                input.push_str("\n\nThe pipeline already contains the linked work plan. Call plan__list_items and refine it with plan__update_item. Preserve completed items and all remaining scope; do not append duplicates. Append only newly discovered work.\n");
+                input.push_str(
+                    &existing
+                        .iter()
+                        .map(|i| format!("- {}: [{}] {}", i.id, i.status, i.title))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            }
+        }
+        if let Some(i) = in_loop {
+            input.push_str(&format!(
+                "\n\n---\nCURRENT PLAN ITEM (#{}): {}",
+                i.ordinal + 1,
+                i.title
+            ));
+            if let Some(d) = i.detail.as_deref().filter(|d| !d.is_empty()) {
+                input.push_str(&format!("\n{d}"));
+            }
+            if !acceptance.is_empty() {
+                input.push_str(&format!(
+                    "\n\nAcceptance criteria (QA will check each one):\n{}",
+                    acceptance
+                        .iter()
+                        .map(|c| format!("- {c}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ));
+            }
+            input.push_str("\n\nWork ONLY on this item. Anything else you discover: add it to the plan with `plan__add_items` instead of doing it here.");
+        }
+        let feedback = s.pending_feedback.remove(cur);
+        if let Some(f) = &feedback {
+            input = format!(
+                "Previous attempt had issues:\n{}\n\nPlease fix these issues:\n{}\n\nOriginal task:\n{input}",
+                f.feedback,
+                f.issues.join("\n")
+            );
+        }
+        let emits_handoff = run.graph.edges.iter().any(|e| e.from == cur);
+        let correcting = is_qa && s.pending_rejection.is_some() && s.rejected_report.is_some();
+        let report_under_correction = if correcting {
+            s.rejected_report.clone()
+        } else {
+            None
+        };
+        if is_qa {
+            s.judged_context.insert(cur.to_owned(), context.clone());
+        }
+        let retry_key = format!("{}:{cur}", item.map_or("run", |i| i.id.as_str()));
+        if correcting && s.verdict_repairs.get(&retry_key).copied().unwrap_or(0) == 0 {
+            s.verdict_repairs.insert(retry_key.clone(), 1);
+        }
+        let retry_count = s.contract_retries.get(&retry_key).copied().unwrap_or(0);
+        let retry_limit = spec.stage.max_retries.unwrap_or(3);
+        if let Some(cf) = &s.contract_feedback {
+            input.push_str(&format!("\n\nPrevious attempt failed its stage contract: {cf}\nCorrect this failure and provide evidence of the required work. If a real pending user decision blocks work, report blockedOnDecision with its plan item id and question. Do not fabricate edits, weaken assertions, or repeat a noisy benchmark to satisfy a file count."));
+        }
+
+        update_node(
+            db,
+            &node.id,
+            NodeUpdate {
+                input: Some(&input),
+                status: Some("running"),
+                error: Some(None),
+                completed_at: Some(false),
+                output: Some(None),
+                ..NodeUpdate::default()
+            },
+        )
+        .await?;
+        let stage = StageRun {
+            pipeline_id: run.id.clone(),
+            node_key: cur.to_owned(),
+            name: node.name.clone(),
+            role: node.role.clone(),
+            visit: node.visits,
+            input,
+            stage_context: if correcting { String::new() } else { context },
+            item: item.map(|i| (i.id.clone(), i.title.clone())),
+            attempt_id: attempt_id.to_owned(),
+            resumed,
+            partial,
+            emits_handoff,
+            qa: is_qa.then(|| QaPrompt {
+                rejection: s.pending_rejection.clone(),
+                correcting_report: report_under_correction.clone(),
+                acceptance: acceptance.clone(),
+            }),
+            max_tokens: node.max_tokens,
+            cancel: run.cancel.clone(),
+        };
+        let result = self.effects.run_stage(stage).await;
+        let tokens = match &result {
+            StageResult::Reply { tokens, .. }
+            | StageResult::ContractFailure { tokens, .. }
+            | StageResult::Failed { tokens, .. } => *tokens,
+        };
+        if tokens > 0
+            && let Some(n) = nodes.get_mut(cur)
+        {
+            n.tokens_used += tokens;
+            update_node(
+                db,
+                &n.id,
+                NodeUpdate {
+                    tokens_used: Some(n.tokens_used),
+                    ..NodeUpdate::default()
+                },
+            )
+            .await?;
+            if let Some(i) = item {
+                let p = get_pipeline(db, &run.id).await?;
+                let spent = p
+                    .as_ref()
+                    .and_then(|p| p.metadata.get("tokensByItem"))
+                    .and_then(|t| t.get(&i.id))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                update_pipeline(db, &run.id, PipelineUpdate { merge: Some(json!({ "tokensByItem": merged(p.as_ref(), "tokensByItem", &i.id, json!(spent + tokens)) })), ..PipelineUpdate::default() }).await?;
+            }
+        }
+        let status_now = get_pipeline(db, &run.id)
+            .await?
+            .map(|p| p.status)
+            .unwrap_or_default();
+        let halted = || async {
+            if run.cancel.is_cancelled() && status_now != "failed" {
+                set_status(db, &run.id, "stopped", STOPPED_SUMMARY).await?;
+            }
+            let status = get_pipeline(db, &run.id)
+                .await?
+                .map(|p| p.status)
+                .unwrap_or_default();
+            Ok::<_, PipelineError>(matches!(status.as_str(), "paused" | "stopped"))
+        };
+        let (raw, output) = match result {
+            StageResult::Reply { raw, .. } if raw.trim().is_empty() => {
+                let message = format!(
+                    "Stage \"{}\" returned an empty result. The worker ended without producing any output (commonly a truncated turn or an exhausted budget), so there is nothing to hand to the next stage.",
+                    node.name
+                );
+                return self.fail_stage(run, node, &message, &halted().await?).await;
+            }
+            StageResult::Reply { raw, output, .. } => {
+                if matches!(status_now.as_str(), "paused" | "stopped") || run.cancel.is_cancelled()
+                {
+                    set_node_status(db, &node.id, "pending").await?;
+                    if run.cancel.is_cancelled() && status_now != "failed" {
+                        set_status(db, &run.id, "stopped", STOPPED_SUMMARY).await?;
+                    }
+                    return Ok(StepVisit::Stopped(STOPPED_SUMMARY.to_owned()));
+                }
+                (raw, output)
+            }
+            StageResult::ContractFailure { message, .. } => {
+                if halted().await? {
+                    set_node_status(db, &node.id, "pending").await?;
+                    return Ok(StepVisit::Stopped(STOPPED_SUMMARY.to_owned()));
+                }
+                if retry_count < retry_limit {
+                    update_node(
+                        db,
+                        &node.id,
+                        NodeUpdate {
+                            status: Some("pending"),
+                            error: Some(Some(&message)),
+                            ..NodeUpdate::default()
+                        },
+                    )
+                    .await?;
+                    s.contract_retries.insert(retry_key, retry_count + 1);
+                    s.contract_feedback = Some(message);
+                    return Ok(StepVisit::Again);
+                }
+                return self.fail_stage(run, node, &message, &false).await;
+            }
+            StageResult::Failed { message, .. } => {
+                let message = strip_worker_prefix(&message);
+                return self.fail_stage(run, node, &message, &halted().await?).await;
+            }
+        };
+        update_node(
+            db,
+            &node.id,
+            NodeUpdate {
+                status: Some("completed"),
+                output: Some(Some(&output)),
+                completed_at: Some(true),
+                ..NodeUpdate::default()
+            },
+        )
+        .await?;
+        s.contract_feedback = None;
+
+        let verdict_text = raw.clone();
+        *previous_raw = raw;
+        s.previous_output = match &report_under_correction {
+            Some(report) => format!("{report}\n\n{output}"),
+            None => output,
+        };
+        if report_under_correction.is_some() {
+            update_node(
+                db,
+                &node.id,
+                NodeUpdate {
+                    output: Some(Some(&s.previous_output)),
+                    ..NodeUpdate::default()
+                },
+            )
+            .await?;
+        }
+        s.pipeline_sources.push(format!(
+            "stage({}: {}/{})",
+            node.ordinal + 1,
+            node.name,
+            node.role
+        ));
+        s.pending_rejection = None;
+        s.rejected_report = None;
+        if !is_qa {
+            return Ok(StepVisit::Done(NodeOutcome::Ok));
+        }
+
+        let verdict = self.effects.gate_verdict(&verdict_text, &acceptance).await;
+        if verdict.is_repair() {
+            let used = s.verdict_repairs.get(&retry_key).copied().unwrap_or(0);
+            if used < VERDICT_REPAIR_LIMIT {
+                s.verdict_repairs.insert(retry_key, used + 1);
+                s.pending_rejection = Some(verdict.feedback.clone());
+                s.rejected_report = Some(report_under_correction.unwrap_or(verdict_text));
+                return Ok(StepVisit::Again);
+            }
+            s.verdict_repairs.remove(&retry_key);
+            return Ok(StepVisit::Exhausted(StoppedShort {
+                node: node.name.clone(),
+                outcome: "audit_gate_failed",
+            }));
+        }
+        s.verdict_repairs.remove(&retry_key);
+        let outcome = if verdict.passed {
+            NodeOutcome::QaPass
+        } else if verdict.audit_gate_failed {
+            s.pending_rejection = Some(verdict.feedback.clone());
+            s.rejected_report = None;
+            NodeOutcome::AuditGateFailed
+        } else {
+            NodeOutcome::QaFail
+        };
+        if outcome != NodeOutcome::QaPass {
+            if let Some(next) = select_edge(&run.graph, cur, outcome, &trav(s)) {
+                s.pending_feedback.insert(next.to.clone(), verdict);
+            } else if outcome == NodeOutcome::QaFail
+                && is_retry_exhausted(&run.graph, cur, &trav(s))
+            {
+                let retry = run
+                    .graph
+                    .edges
+                    .iter()
+                    .find(|e| e.from == cur && e.condition == EdgeCondition::QaFail);
+                let attempts = retry
+                    .and_then(|e| s.traversals.get(&e.id()).copied())
+                    .unwrap_or(0);
+                if let Some(stopped) = self.escalate(&run.id, node, verdict, attempts).await? {
+                    return Ok(StepVisit::Stopped(stopped));
+                }
+                return Ok(StepVisit::Unescalated(
+                    NodeOutcome::QaPass,
+                    StoppedShort {
+                        node: node.name.clone(),
+                        outcome: "qa_fail",
+                    },
+                ));
+            }
+        }
+        Ok(StepVisit::Done(outcome))
+    }
+
+    /// The failure exit of `runStepNode`: a stopped run keeps the node
+    /// pending; anything else fails the node and the pipeline.
+    async fn fail_stage(
+        &self,
+        run: &Run<'_>,
+        node: &NodeRow,
+        message: &str,
+        halted: &bool,
+    ) -> Result<StepVisit> {
+        let db = &self.db;
+        if *halted {
+            set_node_status(db, &node.id, "pending").await?;
+            return Ok(StepVisit::Stopped(STOPPED_SUMMARY.to_owned()));
+        }
+        let remaining: Vec<String> = get_plan_items(db, &run.id)
+            .await?
+            .into_iter()
+            .filter(|i| i.status != "done" && i.status != "skipped")
+            .map(|i| i.title)
+            .collect();
+        let remaining_note = if remaining.is_empty() {
+            String::new()
+        } else {
+            format!(" Remaining items: {}.", remaining.join("; "))
+        };
+        update_node(
+            db,
+            &node.id,
+            NodeUpdate {
+                status: Some("failed"),
+                error: Some(Some(message)),
+                ..NodeUpdate::default()
+            },
+        )
+        .await?;
+        set_status(
+            db,
+            &run.id,
+            "failed",
+            &format!("Failed at stage: {} — {message}{remaining_note}", node.name),
+        )
+        .await?;
+        Ok(StepVisit::Stopped(format!(
+            "Pipeline failed at \"{}\": {message}{remaining_note}",
+            node.name
+        )))
+    }
+
+    /// `approveStepNode` (auto-approval only for `autoApproveUnattended` with
+    /// nobody watching; environment and profile grants are not ported).
+    async fn approve_step(
+        &self,
+        id: &str,
+        node: &NodeRow,
+        s: &WalkState,
+        auto: bool,
+    ) -> Result<Approval> {
+        let db = &self.db;
+        if auto {
+            self.auto_approve(id, node, &format!("\"{}\"", node.name))
+                .await?;
+            return Ok(Approval::Go);
+        }
+        set_node_status(db, &node.id, "awaiting_approval").await?;
+        let summary = match s
+            .handoff_chain
+            .last()
+            .and_then(|h| h.get("completedWork"))
+            .and_then(Value::as_str)
+        {
+            Some(work) => format!(
+                "Previous stage completed.\n\n**Work done:** {}",
+                head(work, 1500)
+            ),
+            None => format!(
+                "Previous stage completed.\n\nResult:\n{}",
+                head(&s.previous_output, 2000)
+            ),
+        };
+        let answer = self
+            .effects
+            .ask(
+                id,
+                Ask::Step {
+                    node: node.name.clone(),
+                    summary,
+                },
+            )
+            .await;
+        if !answer.approved || answer.response.as_deref() == Some("Stop Pipeline") {
+            set_node_status(db, &node.id, "skipped").await?;
+            let summary = if answer.unanswered() {
+                format!(
+                    "Nobody answered the approval for \"{}\" in time. Resume the pipeline to be asked again.",
+                    node.name
+                )
+            } else {
+                format!("Stopped by user at stage: {}", node.name)
+            };
+            set_status(db, id, "paused", &summary).await?;
+            return Ok(Approval::Stop);
+        }
+        if answer.response.as_deref() == Some("Skip") {
+            return Ok(Approval::Skip);
+        }
+        update_node(
+            db,
+            &node.id,
+            NodeUpdate {
+                status: Some("approved"),
+                approved_at: true,
+                ..NodeUpdate::default()
+            },
+        )
+        .await?;
+        set_status(
+            db,
+            id,
+            "running",
+            &format!("Approval granted for \"{}\".", node.name),
+        )
+        .await?;
+        Ok(Approval::Go)
+    }
+
+    async fn auto_approve(&self, id: &str, node: &NodeRow, what: &str) -> Result<()> {
+        update_node(
+            &self.db,
+            &node.id,
+            NodeUpdate {
+                status: Some("approved"),
+                approved_at: true,
+                ..NodeUpdate::default()
+            },
+        )
+        .await?;
+        set_status(
+            &self.db,
+            id,
+            "running",
+            &format!("Approved automatically: {what} (no one was watching this run)."),
+        )
+        .await
+    }
+
+    /// `runForeachNode` (budget acknowledgement and queued edits are not
+    /// ported): close the item just finished, then claim the next one.
+    async fn run_foreach(
+        &self,
+        run: &Run<'_>,
+        node: &NodeRow,
+        current: Option<&PlanItem>,
+        last_output: &str,
+        max_items: Option<u32>,
+        auto: bool,
+    ) -> Result<ForeachStep> {
+        let db = &self.db;
+        let id = run.id.as_str();
+        if let Some(c) = current {
+            let still = get_plan_items(db, id)
+                .await?
+                .into_iter()
+                .find(|i| i.id == c.id)
+                .is_some_and(|i| i.status != "skipped");
+            if still {
+                update_item(
+                    db,
+                    &c.id,
+                    "done",
+                    Some(&head(last_output, 4000)),
+                    None,
+                    true,
+                )
+                .await?;
+            }
+        }
+        let items = get_plan_items(db, id).await?;
+        let pending: Vec<&PlanItem> = items.iter().filter(|i| i.status == "pending").collect();
+        if items.is_empty() && node.visits == 1 {
+            let summary = format!(
+                "Pipeline \"{}\" reached its plan loop with an empty plan. A step before the loop must declare producesPlan and call `plan__add_items`.",
+                run.cfg.title
+            );
+            set_node_status(db, &node.id, "failed").await?;
+            set_status(db, id, "failed", &summary).await?;
+            return Ok(ForeachStep {
+                outcome: NodeOutcome::LoopDone,
+                item: None,
+                stopped: Some(summary),
+            });
+        }
+        if node.requires_approval && node.visits == 1 {
+            if auto {
+                self.auto_approve(
+                    id,
+                    node,
+                    &format!("the plan ({})", plural(items.len(), "item", "items")),
+                )
+                .await?;
+                return self.next_item(id, node).await;
+            }
+            set_node_status(db, &node.id, "awaiting_approval").await?;
+            let answer = self
+                .effects
+                .ask(
+                    id,
+                    Ask::Plan {
+                        node: node.name.clone(),
+                        items: items.iter().map(|i| i.title.clone()).collect(),
+                    },
+                )
+                .await;
+            if !answer.approved || answer.response.as_deref() == Some("Stop Pipeline") {
+                set_node_status(db, &node.id, "skipped").await?;
+                let summary = if answer.unanswered() {
+                    "Nobody answered the plan approval in time. Resume the pipeline to be asked again."
+                } else {
+                    "Plan rejected by user."
+                };
+                set_status(db, id, "paused", summary).await?;
+                return Ok(ForeachStep {
+                    outcome: NodeOutcome::LoopDone,
+                    item: None,
+                    stopped: Some("Pipeline stopped: plan not approved.".to_owned()),
+                });
+            }
+            update_node(
+                db,
+                &node.id,
+                NodeUpdate {
+                    status: Some("approved"),
+                    approved_at: true,
+                    ..NodeUpdate::default()
+                },
+            )
+            .await?;
+            set_status(
+                db,
+                id,
+                "running",
+                &format!("Approval granted for \"{}\".", node.name),
+            )
+            .await?;
+            return self.next_item(id, node).await;
+        }
+        if pending.is_empty() {
+            update_node(
+                db,
+                &node.id,
+                NodeUpdate {
+                    status: Some("completed"),
+                    completed_at: Some(true),
+                    ..NodeUpdate::default()
+                },
+            )
+            .await?;
+            return Ok(ForeachStep {
+                outcome: NodeOutcome::LoopDone,
+                item: None,
+                stopped: None,
+            });
+        }
+        if let Some(max) = max_items {
+            let ran = items
+                .iter()
+                .filter(|i| i.status == "done" && i.completed)
+                .count();
+            if ran >= max as usize {
+                let reason = format!(
+                    "Not run: the plan loop is limited to {} per run.",
+                    plural(max as usize, "item", "items")
+                );
+                for i in pending {
+                    update_item(db, &i.id, "skipped", None, Some(&reason), false).await?;
+                }
+                update_node(
+                    db,
+                    &node.id,
+                    NodeUpdate {
+                        status: Some("completed"),
+                        completed_at: Some(true),
+                        ..NodeUpdate::default()
+                    },
+                )
+                .await?;
+                return Ok(ForeachStep {
+                    outcome: NodeOutcome::LoopDone,
+                    item: None,
+                    stopped: None,
+                });
+            }
+        }
+        self.next_item(id, node).await
+    }
+
+    /// `nextPlanItem`.
+    async fn next_item(&self, id: &str, node: &NodeRow) -> Result<ForeachStep> {
+        let items = get_plan_items(&self.db, id).await?;
+        let Some(next) = items.into_iter().find(|i| i.status == "pending") else {
+            update_node(
+                &self.db,
+                &node.id,
+                NodeUpdate {
+                    status: Some("completed"),
+                    completed_at: Some(true),
+                    ..NodeUpdate::default()
+                },
+            )
+            .await?;
+            return Ok(ForeachStep {
+                outcome: NodeOutcome::LoopDone,
+                item: None,
+                stopped: None,
+            });
+        };
+        update_item(&self.db, &next.id, "running", None, None, false).await?;
+        Ok(ForeachStep {
+            outcome: NodeOutcome::LoopNext,
+            item: Some(PlanItem {
+                status: "running".to_owned(),
+                ..next
+            }),
+            stopped: None,
+        })
+    }
+
+    /// `runHumanNode`: `None` when the question went unanswered (paused).
+    async fn run_human(
+        &self,
+        run: &Run<'_>,
+        node: &NodeRow,
+        spec: Option<&StageSpec>,
+        previous: &str,
+        feedback: Option<&Verdict>,
+    ) -> Result<Option<String>> {
+        let db = &self.db;
+        let mut vars: Vec<(&str, &str)> = vec![
+            ("description", &run.cfg.description),
+            ("previousOutput", previous),
+        ];
+        vars.extend(run.cfg.params.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        let mut question =
+            expand_prompt_template(spec.map_or("", |sp| sp.prompt_template.as_str()), &vars);
+        if let Some(f) = feedback {
+            question = format!(
+                "QA rejected the previous attempt:\n{}\n{}\n\n{question}",
+                f.feedback,
+                f.issues
+                    .iter()
+                    .map(|i| format!("- {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
+        update_node(
+            db,
+            &node.id,
+            NodeUpdate {
+                input: Some(&question),
+                status: Some("awaiting_approval"),
+                ..NodeUpdate::default()
+            },
+        )
+        .await?;
+        let answer = self
+            .effects
+            .ask(
+                &run.id,
+                Ask::Human {
+                    node: node.name.clone(),
+                    question,
+                },
+            )
+            .await;
+        if !answer.approved {
+            set_node_status(db, &node.id, "skipped").await?;
+            set_status(
+                db,
+                &run.id,
+                "paused",
+                &format!(
+                    "Waiting on \"{}\" — the question was not answered.",
+                    node.name
+                ),
+            )
+            .await?;
+            return Ok(None);
+        }
+        let output = answer.response.unwrap_or_default().trim().to_owned();
+        update_node(
+            db,
+            &node.id,
+            NodeUpdate {
+                status: Some("completed"),
+                output: Some(Some(&output)),
+                completed_at: Some(true),
+                approved_at: true,
+                ..NodeUpdate::default()
+            },
+        )
+        .await?;
+        update_pipeline(
+            db,
+            &run.id,
+            PipelineUpdate {
+                status: Some("running"),
+                ..PipelineUpdate::default()
+            },
+        )
+        .await?;
+        Ok(Some(output))
+    }
+
+    /// `escalateQaFailure` (overnight mode and the best-attempt note are not
+    /// ported): `Some` stops the run.
+    async fn escalate(
+        &self,
+        id: &str,
+        node: &NodeRow,
+        verdict: Verdict,
+        attempts: u32,
+    ) -> Result<Option<String>> {
+        let issues = verdict.issues.join("\n");
+        let answer = self
+            .effects
+            .ask(
+                id,
+                Ask::QaEscalation {
+                    node: node.name.clone(),
+                    attempts,
+                    verdict,
+                },
+            )
+            .await;
+        if !answer.approved || answer.response.as_deref() == Some("Abort Pipeline") {
+            set_status(
+                &self.db,
+                id,
+                "failed",
+                &format!(
+                    "QA failed after {attempts} attempts. Aborted by user.\n\nIssues:\n{issues}"
+                ),
+            )
+            .await?;
+            return Ok(Some(format!(
+                "Pipeline aborted: QA failed after {attempts} attempts.\n\nUnresolved issues:\n{issues}"
+            )));
+        }
+        update_pipeline(
+            &self.db,
+            id,
+            PipelineUpdate {
+                status: Some("running"),
+                ..PipelineUpdate::default()
+            },
+        )
+        .await?;
+        Ok(None)
+    }
+}
+
+enum Approval {
+    Go,
+    Skip,
+    Stop,
+}
+
+enum StepVisit {
+    Done(NodeOutcome),
+    /// Re-enter the same node (contract retry, verdict repair).
+    Again,
+    Stopped(String),
+    Exhausted(StoppedShort),
+    /// Retries exhausted and the user chose to continue: route on the
+    /// outcome, but report the run as stopped short if nothing follows.
+    Unescalated(NodeOutcome, StoppedShort),
+}
+
+struct ForeachStep {
+    outcome: NodeOutcome,
+    item: Option<PlanItem>,
+    stopped: Option<String>,
+}
+
+fn trav(s: &WalkState) -> HashMap<String, u32> {
+    s.traversals.iter().map(|(k, v)| (k.clone(), *v)).collect()
+}
+
+const fn outcome_str(o: NodeOutcome) -> &'static str {
+    match o {
+        NodeOutcome::Ok => "ok",
+        NodeOutcome::QaPass => "qa_pass",
+        NodeOutcome::QaFail => "qa_fail",
+        NodeOutcome::AuditGateFailed => "audit_gate_failed",
+        NodeOutcome::LoopNext => "loop_next",
+        NodeOutcome::LoopDone => "loop_done",
+        NodeOutcome::Error => "error",
+    }
+}
+
+fn truthy(v: &Value) -> bool {
+    !matches!(v, Value::Null | Value::Bool(false))
+        && v.as_str() != Some("")
+        && v.as_f64() != Some(0.0)
+}
+
+/// `{...metadata[key], [entry]: value}`.
+fn merged(p: Option<&PipelineRow>, key: &str, entry: &str, value: Value) -> Value {
+    let mut map = p
+        .and_then(|p| p.metadata.get(key))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    map.insert(entry.to_owned(), value);
+    Value::Object(map)
+}
+
+/// First `n` UTF-16 units, as `String.prototype.slice(0, n)` (never half a
+/// character).
+fn head(s: &str, n: usize) -> String {
+    let mut units = 0;
+    s.chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= n
+        })
+        .collect()
+}
+
+/// Last `n` UTF-16 units, as `slice(-n)`.
+fn tail(s: &str, n: usize) -> String {
+    let mut units = 0;
+    let mut out: Vec<char> = s
+        .chars()
+        .rev()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= n
+        })
+        .collect();
+    out.reverse();
+    out.into_iter().collect()
+}
+
+/// The stage's own reason, without the spawner's `Worker "x" failed: ` prefix.
+fn strip_worker_prefix(message: &str) -> String {
+    if let Some(rest) = message.strip_prefix("Worker \"")
+        && let Some(end) = rest.find("\" failed: ")
+    {
+        return rest[end + "\" failed: ".len()..].to_owned();
+    }
+    message.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_like_node() {
+        let vars = [("description", "do $& it"), ("param.x", "X")];
+        assert_eq!(
+            expand_prompt_template("a {{description}} b {{ param.x }} {{param_x}} {{", &vars),
+            "a do $& it b X {{param_x}} {{"
+        );
+    }
+
+    #[test]
+    fn pool_summary_groups_digits() {
+        assert!(pool_exhausted_summary(0, 5, "n").is_none());
+        assert!(pool_exhausted_summary(1000, 999, "n").is_none());
+        let s = pool_exhausted_summary(1_000_000, 1_234_567, "QA").unwrap_or_default();
+        assert!(s.starts_with(
+            "Pipeline exhausted its 1,000,000-token pool (1,234,567 spent) before \"QA\"."
+        ));
+    }
+
+    #[test]
+    fn hydrate_round_trips_and_refuses_bad_state() {
+        let mut s = WalkState::fresh("n1");
+        s.traversals.insert("n2->n1:qa_fail".into(), 2);
+        s.pending_feedback.insert(
+            "n1".into(),
+            Verdict {
+                feedback: "f".into(),
+                issues: vec!["i".into()],
+                ..Verdict::default()
+            },
+        );
+        s.handoff_chain
+            .push(json!({ "timestamp": "2026-11-29T10:00:00.000Z", "completedWork": "w" }));
+        s.current_item_id = Some("item".into());
+        s.attempt_id = Some("a".into());
+        assert_eq!(WalkState::hydrate(&s.to_json()), Some(s.clone()));
+        assert!(WalkState::hydrate(&json!({ "cursor": "" })).is_none());
+        assert!(
+            WalkState::hydrate(
+                &json!({ "cursor": "n0", "handoffChain": [{ "timestamp": "nope" }] })
+            )
+            .is_none()
+        );
+        let lenient = WalkState::hydrate(&json!({ "cursor": "n0", "steps": -1, "traversals": [] }))
+            .unwrap_or_default();
+        assert_eq!((lenient.steps, lenient.traversals.len()), (0, 0));
+    }
+
+    #[test]
+    fn utf16_slices_never_split_characters() {
+        assert_eq!(head("a😀b", 2), "a");
+        assert_eq!(tail("a😀b", 2), "b");
+        assert_eq!(strip_worker_prefix("Worker \"coder\" failed: boom"), "boom");
+    }
+}

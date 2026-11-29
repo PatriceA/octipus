@@ -10468,3 +10468,84 @@ The read-only review of `4e29137a` reproduced four correctness defects. All four
 The spawn futures grew past `clippy::large_futures`, so `run_node` is now boxed inside `run_child` and the routed attempt. There is one known limit, marked with a `ponytail:` comment. If a dropped `INSERT` is still in flight, it may commit after the drop's cancel has already run. The reaper's running-older-than sweep is the backstop for that case.
 
 Verification (exit codes): `cargo fmt --check` 0, `cargo clippy --all-targets --all-features -- -D warnings` 0, `cargo deny check` 0, `cargo test` (workspace) 0 with 948 passed, 0 failed and 23 ignored. Conformance `npm run test`, `lint`, `typecheck` and `coverage` each exited 0. The native-route registry and `coverage.json` are unchanged. The proxy table is unchanged. No route was switched to native, nothing was pushed and no GitHub action was taken. No containers were created. Open deferrals are unchanged: `09a2e3ac` (worktree isolation) and `74afb27c` (gateway, worker and boot/reaper integration).
+
+## Item #72 (3c-5) handoff: pipeline manager walker, checkpoints and status transitions — 2026-11-29
+
+### Completed scope
+
+New module `rust/crates/octipus-agent/src/pipeline_walk.rs`. It is library code; no route uses it yet. It ports the Node pipeline manager's walk over the item #43 graph library (`compile_template_to_graph`, `validate_graph`, `select_edge`, `route_exhausted`, `is_retry_exhausted`). It writes the same tables Node writes: `pipelines`, `pipeline_nodes`, `pipeline_edges`, `pipeline_checkpoints` and `plan_items`.
+
+- **Template validation.** `createAndRun` is ported: the `maxRetries` override (0–10), compile-and-refuse of a bad graph, persistence of nodes and edges, and the entry checkpoint. A `foreach` head takes its first body stage's approval flag and role.
+- **Checkpoints.** `WalkState` serialises to and hydrates from checkpoints with `serializeWalk`/`hydrateWalk` semantics: lenient per field, and `None` without a cursor or with a malformed handoff timestamp. A checkpoint is saved before every node entry, keeping the newest 50.
+- **The walk itself.** Ported: pause and stop checks at each boundary, the consumed pause request, the token-pool pause (`poolExhaustedSummary`, en-US digit grouping), `MAX_STEPS`, and unknown nodes. Also ported are visit counting and step approval (Approve / Skip / Stop, unanswered → paused, `autoApproveUnattended` with nobody watching).
+- **Human and loop nodes.** `human` nodes are ported, including unanswered → paused and asking again on resume. So is the `foreach` head: closing the finished item, failing on an empty plan, plan approval, auto-approval, the `maxPlanItems` cap that skips the rest with Node's reason, and claiming the next item. Retry budgets and the handoff chain reset per item, and prerequisite deferral works through `deferredItems`.
+- **Step visits.** Prompt composition is ported: `expandPromptTemplate`, the item block, QA feedback, contract feedback and the producesPlan refinement note. Contract failures retry on their own budget, and a planner that leaves no items is a contract failure. An empty reply or a worker failure fails the pipeline, with remaining items listed.
+- **QA routing.** Ported: verdict repairs (`VERDICT_REPAIR_LIMIT` 2, then `audit_gate_failed` stops the run), coverage re-audits, `qa_fail` feedback, and escalation when retries run out. Abort fails the run. Continue Anyway still ends as `failed`, as Node does: `unescalatedQaFailure` stays set.
+- **Edges, handoffs and outcome.** Edge traversal is counted in memory and on the row. Forward handoffs are built. The final summary is completed (with `completedAt`) or `STOPPED at … (outcome)` and `failed`, with sources appended.
+- **Run lifecycle.** `runGraphInner`'s lease (one walker per pipeline per process), cancellation → `stopped`, and failure bookkeeping (running items → failed, remaining items in the summary) are ported. So are `pause`, `stop` (running and awaiting nodes → pending, the walk is cancelled), `reconcileInterrupted` and `resume`. Resume covers the newest checkpoint or a rewind to `fromSeq` that deletes later checkpoints, `freshAttempt`, a refusal when the recipe has changed, and a skipped current item → loop head.
+
+Effects sit behind `PipelineEffects`: `run_stage`, `gate_verdict`, `ask`, `handoff` and `format_handoffs`. The QA verdict contract and correction prompts, and the interrupted-attempt note, belong to the effect as well.
+
+### Verification
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --workspace --no-fail-fast` (rust/) | 0 | 952 passed, 0 failed, 25 ignored (+4 unit tests, +2 Docker-gated tests) |
+| `cargo test -p octipus-agent --test pipeline_walk_parity -- --ignored` | 0 | 2 passed (Postgres container + Node peer) |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | 205 tests passed; coverage unchanged: HTTP 212/796, WS 4/26 + 6/24, MCP 88/88 |
+
+`tests/pipeline_walk_parity.rs::walker_matches_node` runs 17 scenarios through Node and through Rust. The Node side is `tests/pipeline-walk-peer.ts`: the real `PipelineManager` with `spawnWorker`, `requestApproval` and `actionRecovery.reviewPipeline` stubbed, as `pipeline-loop.test.ts` does. Both sides run on one migrated Postgres. For every scenario it compares:
+
+- the worker calls (stage, item, and feedback / contract / repair markers) and the questions asked;
+- pipeline status, `completedAt` and the summary head;
+- node visits and status, plan-item status and error, and edge traversals;
+- every checkpoint's node, steps, item, traversals, contract retries, verdict repairs, pending feedback, pending rejection, loop marks and attempt.
+
+The 17 scenarios cover:
+
+- a successful two-item loop;
+- a QA retry;
+- QA exhaustion with abort, and with continue twice;
+- audit (verdict-repair) exhaustion;
+- a contract retry;
+- the item cap;
+- the plan rejected, unanswered, approved, and auto-approved when unattended;
+- a human node answered, and a human node unanswered then resumed;
+- a step skipped, and a step unanswered;
+- a stop during QA, then resume;
+- a pause request, then resume.
+
+All 17 traces are equal. The test also asserts the expected outcomes, so a regression shared by both sides cannot pass as parity. After a stop or pause, resume repeats no completed stage: Plan and item one's Implement keep one visit each.
+
+`reconcile_then_resume_reruns_only_the_interrupted_node` is Rust only. It simulates a crash inside item two's QA. A running pipeline refuses to resume. `reconcile_interrupted` pauses the pipeline and resets the node to pending; a second pass is a no-op. Resume re-runs only `QA:item two`. A rewind with `fromSeq` and `freshAttempt` re-runs only Implement and QA.
+
+Mutation check (then restored): removing the per-item traversal reset makes the `success` scenario differ from Node.
+
+The test containers were removed on drop. The 19 pre-existing labelled containers are untouched, and no `octipus-arena-*` container was touched. Nothing was pushed and no GitHub action was taken.
+
+### Proxy table
+
+Unchanged. No route went native, and `native-routes.json` is unchanged.
+
+### Deviations (open)
+
+- **Test-only stand-ins.** The parity test uses a test gate in place of `gateQaVerdict` (a JSON block is judged; anything else is an unparseable verdict repair) and stub handoffs. The real gate, handoffs, QA prompts and attempt ledger are item `51998aea`. Until then `qaAttempts` is carried and reset per item but never appended to, and the escalation has no best-attempt note.
+- **Paths not ported here** (item `16953043`):
+  - evidence hooks and `verifyCommand`; a resume of the `finalEvidence` checkpoint just ends the walk;
+  - `assertStageEvidence` (contract failures come from the effect today);
+  - coordinator-owned criteria;
+  - structured-handoff stops (`deferredUntil`, `blockedOnDecision`, `stopped`, `environmentBlocked`) and uncertain actions;
+  - environment and policy rechecks;
+  - permission profiles and environment or profile auto-approval;
+  - overnight escalation;
+  - the budget warning and acknowledgement at item boundaries;
+  - companion budgets;
+  - stage partial-output persistence;
+  - the resume watchdog and replay review;
+  - run events, gateway events, chat messages and notifications.
+- **Queued plan edits.** The Rust walker refuses `pendingItemEdits` with an error rather than walking a plan the user changed (`applyItemEdits` is in `16953043`).
+- **Work-plan projection.** Plan-item and pipeline writes do not run the `syncWorkPlan` projection. The octipus-tools plan projection wraps them when the walker is wired (`74afb27c`).
+- **Metadata writes.** Metadata updates merge with jsonb `||` and remove keys with `-`, where Node writes a spread copy. The result is equal for the keys the walker writes. Node's handling of `pendingItemEdits` is not needed, because the walker refuses that case.
