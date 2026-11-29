@@ -761,7 +761,8 @@ impl Life<'_> {
 
     /// The child's durable start: its row, then its ledger `spawn`. Either
     /// failing means the child must not run (the row, if written, is
-    /// cancelled as `spawn_not_recorded`).
+    /// cancelled as `spawn_not_recorded`). The settlement is armed before
+    /// the first write, so a spawn dropped mid-start still settles.
     async fn start(
         &self,
         parent: &SwarmNode,
@@ -791,6 +792,20 @@ impl Life<'_> {
             spawn_mode: self.mode,
             planned: p.planned,
         };
+        // ponytail: a dropped in-flight INSERT may commit after the drop's
+        // cancel ran; the reaper's running-older-than sweep is the backstop.
+        let mut settle = Settle {
+            store: Arc::clone(p.store),
+            root: p.root_session_id.to_owned(),
+            node: child.id.clone(),
+            parent: parent.id.clone(),
+            topic_path: child.topic_path.clone(),
+            role: child.role.clone(),
+            depth: child.depth,
+            update: None,
+            row_owed: true,
+            ledger_owed: true,
+        };
         let ledger = SwarmLedger::new(p.store.as_ref(), std::time::Duration::ZERO);
         let recorded = match p.store.create_node(&node).await {
             Ok(()) => ledger
@@ -816,6 +831,7 @@ impl Life<'_> {
             {
                 tracing::error!(error = %e, child_id = %child.id, "Failed to cancel the unrecorded child node row");
             }
+            settle.disarm();
             return Err(msg);
         }
         self.emit(
@@ -838,21 +854,13 @@ impl Life<'_> {
                 "taskBriefPreview": node.task_brief_preview,
             }),
         );
-        Ok(Settle {
-            store: Arc::clone(p.store),
-            root: p.root_session_id.to_owned(),
-            node: child.id.clone(),
-            parent: parent.id.clone(),
-            topic_path: child.topic_path.clone(),
-            role: child.role.clone(),
-            depth: child.depth,
-            armed: true,
-        })
+        Ok(settle)
     }
 
-    /// The child's terminal: row, ledger, `swarm.node_completed`.
+    /// The child's terminal: row, ledger, `swarm.node_completed`. Each
+    /// write stays owed by `settle` until it completed, so a drop mid-finish
+    /// replays what is left with this terminal instead of losing it.
     async fn finish(&self, parent: &SwarmNode, mut settle: Settle, r: &ChildResult) {
-        settle.armed = false;
         let status = r.status.node_status();
         let error = (r.status != ChildStatus::Ok)
             .then(|| r.notes.clone())
@@ -863,12 +871,15 @@ impl Life<'_> {
             result: Some(child_result_json(r)),
             error: error.clone(),
         };
+        settle.update = Some(update.clone());
         if let Err(e) = settle.store.update_status(&settle.node, &update).await {
             tracing::error!(error = %e, child_id = %settle.node, "Failed to update swarm_node status");
         }
+        settle.row_owed = false;
         SwarmLedger::new(settle.store.as_ref(), std::time::Duration::ZERO)
             .record_terminal(&settle.root, &settle.node, Some(&settle.parent), status)
             .await;
+        settle.ledger_owed = false;
         let output: Option<String> = r.output.as_deref().map(|o| {
             let mut units = 0;
             o.chars()
@@ -898,9 +909,11 @@ impl Life<'_> {
     }
 }
 
-/// A recorded node not yet settled. Dropped armed (the spawn future was
-/// dropped mid-run), it settles the row and the ledger as `cancelled` on the
-/// runtime, once.
+/// A node not yet settled. Dropped while a write is still owed (the spawn
+/// future was dropped mid-start, mid-run or mid-finish), it performs the
+/// owed writes on the runtime, once: the row (the terminal `update` when
+/// finish had reached it, else `cancelled` if still running), then the
+/// ledger terminal.
 struct Settle {
     store: Arc<dyn SwarmStore>,
     root: String,
@@ -909,7 +922,16 @@ struct Settle {
     topic_path: String,
     role: String,
     depth: u8,
-    armed: bool,
+    update: Option<NodeUpdate>,
+    row_owed: bool,
+    ledger_owed: bool,
+}
+
+impl Settle {
+    const fn disarm(&mut self) {
+        self.row_owed = false;
+        self.ledger_owed = false;
+    }
 }
 
 /// `error` of a node whose spawn future was dropped before it settled.
@@ -917,7 +939,7 @@ pub const SPAWN_DROPPED: &str = "Spawn dropped before the child settled";
 
 impl Drop for Settle {
     fn drop(&mut self) {
-        if !self.armed {
+        if !self.row_owed && !self.ledger_owed {
             return;
         }
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
@@ -930,13 +952,23 @@ impl Drop for Settle {
             std::mem::take(&mut self.node),
             std::mem::take(&mut self.parent),
         );
+        let (update, row, ledger) = (self.update.take(), self.row_owed, self.ledger_owed);
         rt.spawn(async move {
-            if let Err(e) = store.cancel_if_running(&node, SPAWN_DROPPED).await {
-                tracing::error!(error = %e, child_id = %node, "Failed to settle a dropped swarm node");
+            if row {
+                let written = match &update {
+                    Some(u) => store.update_status(&node, u).await.map(|()| true),
+                    None => store.cancel_if_running(&node, SPAWN_DROPPED).await,
+                };
+                if let Err(e) = written {
+                    tracing::error!(error = %e, child_id = %node, "Failed to settle a dropped swarm node");
+                }
             }
-            SwarmLedger::new(store.as_ref(), std::time::Duration::ZERO)
-                .record_terminal(&root, &node, Some(&parent), "cancelled")
-                .await;
+            if ledger {
+                let status = update.as_ref().map_or("cancelled", |u| u.status);
+                SwarmLedger::new(store.as_ref(), std::time::Duration::ZERO)
+                    .record_terminal(&root, &node, Some(&parent), status)
+                    .await;
+            }
         });
     }
 }
@@ -1217,14 +1249,18 @@ where
             Arc::clone(&slot.child)
         };
         let run = &mut self.run;
-        let (mut result, counters) = run_child(
-            self.parent,
-            &node,
-            self.admitted.kind,
-            self.admitted.life.as_ref(),
-            |n| run(n, &attempt),
-        )
-        .await;
+        let (kind, life) = (self.admitted.kind, self.admitted.life.as_ref());
+        // The row (what the result cache reads) and the terminal events are
+        // written only after the receipt and the gate: a gate-rejected
+        // output must persist as `contract_failed`, never as `completed`.
+        let (mut result, counters, settle) = match begin(self.parent, &node, kind, life).await {
+            Ok(settle) => {
+                let (r, c) =
+                    Box::pin(run_node(self.parent, &node, kind, |n| run(n, &attempt))).await;
+                (r, c, settle)
+            }
+            Err(refusal) => (refusal, None, None),
+        };
         let cap = node.budget().tokens_cap;
         result.receipt = Some(SwarmReceipt::build(
             &result.node_id,
@@ -1237,6 +1273,7 @@ where
         if result.status == ChildStatus::Ok && !self.routing.scorers.is_empty() {
             self.gate(&mut result).await;
         }
+        end(self.parent, life, settle, &result).await;
         result
     }
 }
@@ -1289,13 +1326,31 @@ where
     F: FnMut(Arc<SwarmNode>) -> Fut,
     Fut: Future<Output = AttemptOutcome>,
 {
+    let settle = match begin(parent, child, kind, life).await {
+        Ok(s) => s,
+        Err(refusal) => return (refusal, None),
+    };
+    let (result, counters) = Box::pin(run_node(parent, child, kind, run)).await;
+    end(parent, life, settle, &result).await;
+    (result, counters)
+}
+
+/// The persisted start of one attempt: `Ok(None)` without persistence,
+/// `Err` the refusal returned instead of running it.
+async fn begin(
+    parent: &SwarmNode,
+    child: &SwarmNode,
+    kind: ChildKind,
+    life: Option<&Life<'_>>,
+) -> Result<Option<Settle>, ChildResult> {
     let Some(life) = life else {
-        return run_node(parent, child, kind, run).await;
+        return Ok(None);
     };
     let started = Instant::now();
-    let settle = match Box::pin(life.start(parent, child, kind)).await {
-        Ok(s) => s,
-        Err(msg) => {
+    Box::pin(life.start(parent, child, kind))
+        .await
+        .map(Some)
+        .map_err(|msg| {
             // Empty id like every pre-run failure; `denied`, not
             // `tool_error`, so no crash/backup attempt hits the same write.
             let mut r = ChildResult::refused(
@@ -1304,12 +1359,15 @@ where
                 format!("Spawn could not be recorded: {msg}"),
             );
             r.duration_ms = millis(started.elapsed());
-            return (r, None);
-        }
-    };
-    let (result, counters) = run_node(parent, child, kind, run).await;
-    Box::pin(life.finish(parent, settle, &result)).await;
-    (result, counters)
+            r
+        })
+}
+
+/// The persisted terminal of an attempt [`begin`] started.
+async fn end(parent: &SwarmNode, life: Option<&Life<'_>>, settle: Option<Settle>, r: &ChildResult) {
+    if let (Some(life), Some(settle)) = (life, settle) {
+        Box::pin(life.finish(parent, settle, r)).await;
+    }
 }
 
 /// [`run_child`] without persistence.

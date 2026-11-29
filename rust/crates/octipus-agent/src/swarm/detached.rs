@@ -275,30 +275,31 @@ impl DetachedChildren {
 
     /// `collectAll`: every pending child, concurrently. Pause the parent's
     /// clock during the wait, including when the collection future is dropped.
+    /// A dropped collection never delivered its results: the children it had
+    /// already settled go back to pending.
     pub async fn collect_all(&self, timeout: Duration) -> Vec<ChildResult> {
         let ids: Vec<(String, u64)> = {
             let mut inner = self.lock();
-            inner.last_collected.clear();
             let mut ids: Vec<_> = inner
                 .pending
                 .iter()
                 .map(|(k, p)| (k.clone(), p.generation))
                 .collect();
             ids.sort();
+            // `redeliver_last` restores only the ones settled and not since
+            // re-registered, so the whole batch is the restorable set.
+            inner.last_collected.clone_from(&ids);
             ids
         };
         if ids.is_empty() {
             return Vec::new();
         }
         let _pause = self.parent.clock().pause();
+        let mut undelivered = Undelivered(Some(self));
         let results =
             futures_util::future::join_all(ids.iter().map(|(id, _)| self.collect(id, timeout)))
                 .await;
-        let mut inner = self.lock();
-        inner.last_collected = ids
-            .into_iter()
-            .filter(|(id, g)| !inner.pending.contains_key(id) && inner.latest.get(id) == Some(g))
-            .collect();
+        undelivered.0 = None;
         results.into_iter().flatten().collect()
     }
 
@@ -432,6 +433,17 @@ impl DetachedChildren {
             );
         }
         "Guidance queued for the selected child. Delivery occurs at its next supported input boundary; this is not confirmation that it has applied the change.".to_owned()
+    }
+}
+
+/// Restores a dropped `collect_all`'s settled children (see there).
+struct Undelivered<'a>(Option<&'a DetachedChildren>);
+
+impl Drop for Undelivered<'_> {
+    fn drop(&mut self) {
+        if let Some(d) = self.0 {
+            d.redeliver_last();
+        }
     }
 }
 

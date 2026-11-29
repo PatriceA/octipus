@@ -12,10 +12,12 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use octipus_agent::swarm::{
-    Activity, CallGraph, ChildError, ChildStatus, DetachedChildren, LedgerEvent, LedgerRow,
-    NewNode, NodeUpdate, PendingInfo, Persist, SPAWN_DROPPED, SpawnBrief, SpawnMode, SpawnPolicy,
-    SpawnRequest, StoreError, SwarmConfig, SwarmEvent, SwarmEvents, SwarmLedger, SwarmNode,
-    SwarmStore, Workers, reap_orphaned_swarm_nodes, spawn_child, spawn_child_with,
+    Activity, AttemptOutcome, CallGraph, ChildError, ChildKind, ChildResult, ChildStatus,
+    DetachedChildren, LedgerEvent, LedgerRow, ModelChoice, NewNode, NodeUpdate, PendingInfo,
+    Persist, Route, Routing, SPAWN_DROPPED, Scorer, SpawnBrief, SpawnMode, SpawnPolicy,
+    SpawnReason, SpawnRequest, StoreError, SwarmConfig, SwarmEvent, SwarmEvents, SwarmLedger,
+    SwarmNode, SwarmStore, Workers, effective_scorers, reap_orphaned_swarm_nodes, spawn_child,
+    spawn_child_routed, spawn_child_with,
 };
 use serde_json::{Value, json};
 
@@ -37,9 +39,32 @@ struct Mem {
     events: Mutex<Vec<(String, LedgerRow)>>,
     fail_create: bool,
     fail_spawn_event: bool,
+    /// One write (`create_node`, `spawn_event`, `update_status`,
+    /// `terminal_event`) that never completes, once; `reached` fires on it.
+    hang_on: Mutex<Option<&'static str>>,
+    reached: tokio::sync::Notify,
+}
+
+fn never<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T, StoreError>> {
+    Box::pin(std::future::pending())
 }
 
 impl Mem {
+    fn hanging(op: &'static str) -> Self {
+        Self {
+            hang_on: Mutex::new(Some(op)),
+            ..Self::default()
+        }
+    }
+    fn hang(&self, op: &str) -> bool {
+        let mut h = self.hang_on.lock().unwrap();
+        if *h == Some(op) {
+            *h = None;
+            self.reached.notify_one();
+            return true;
+        }
+        false
+    }
     fn row(&self, id: &str) -> Row {
         self.rows.lock().unwrap()[id].clone()
     }
@@ -63,6 +88,9 @@ impl SwarmStore for Mem {
         if self.fail_create {
             return Box::pin(async { Err("db down".to_owned()) });
         }
+        if self.hang("create_node") {
+            return never();
+        }
         self.rows.lock().unwrap().insert(
             n.id.clone(),
             Row {
@@ -81,6 +109,9 @@ impl SwarmStore for Mem {
         id: &'a str,
         u: &'a NodeUpdate,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
+        if self.hang("update_status") {
+            return never();
+        }
         if let Some(r) = self.rows.lock().unwrap().get_mut(id) {
             u.status.clone_into(&mut r.status);
             r.error.clone_from(&u.error);
@@ -173,6 +204,14 @@ impl SwarmStore for Mem {
     ) -> BoxFuture<'a, Result<i64, StoreError>> {
         if self.fail_spawn_event && event == LedgerEvent::Spawn {
             return Box::pin(async { Err("ledger down".to_owned()) });
+        }
+        let op = if event == LedgerEvent::Spawn {
+            "spawn_event"
+        } else {
+            "terminal_event"
+        };
+        if self.hang(op) {
+            return never();
         }
         let mut ev = self.events.lock().unwrap();
         let seq = i64::try_from(ev.len()).unwrap() + 1;
@@ -824,4 +863,208 @@ async fn restart_reconcile_cancels_in_flight_nodes_once() {
     let state = ledger.replay(ROOT_SESSION).await.unwrap();
     assert!(state.incomplete.is_empty());
     assert_eq!(state.nodes["a"].status.as_deref(), Some("completed"));
+}
+
+// ── Review regressions: settlement windows and gate-aware persistence ──
+
+/// Waits (bounded) until `done` holds on the in-memory store.
+async fn settled(done: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if done() {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("drop-settlement never ran");
+}
+
+/// Drops a persisted spawn while the store write `op` is in flight; the
+/// worker answers `ok` at once.
+async fn drop_during(op: &'static str) -> (Arc<Mem>, Arc<SwarmNode>, Arc<AtomicUsize>) {
+    let mem = Arc::new(Mem::hanging(op));
+    let store: Arc<dyn SwarmStore> = mem.clone();
+    let events = Events::default();
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("root", "general", &d);
+    let policy = SpawnPolicy {
+        persist: Some(persist(&store, &events)),
+        ..SpawnPolicy::default()
+    };
+    let runs = Arc::new(AtomicUsize::new(0));
+    let r2 = Arc::clone(&runs);
+    let plain = SpawnBrief::default();
+    let fut = spawn_child_with(&root, req("n", "brief"), &plain, &d, policy, move |_| {
+        r2.fetch_add(1, Ordering::SeqCst);
+        async { Ok("done".to_owned()) }
+    });
+    tokio::select! {
+        _ = fut => panic!("the hung {op} write cannot complete"),
+        () = mem.reached.notified() => {}
+    }
+    (mem, root, runs)
+}
+
+#[tokio::test]
+async fn a_spawn_dropped_mid_start_settles_its_row_and_ledger() {
+    // Row written, ledger `spawn` in flight when the spawn is dropped.
+    let (mem, root, runs) = drop_during("spawn_event").await;
+    settled(|| !mem.terminal_events("n").is_empty()).await;
+    let row = mem.row("n");
+    assert_eq!(
+        (row.status.as_str(), row.error.as_deref()),
+        ("cancelled", Some(SPAWN_DROPPED))
+    );
+    assert_eq!(mem.terminal_events("n"), [LedgerEvent::Cancel]);
+    assert_eq!(runs.load(Ordering::SeqCst), 0, "never ran");
+    assert_eq!(root.budget().fan_out_used, 0);
+
+    // Dropped before the row exists: nothing left running, ledger closed.
+    let (mem, _, runs) = drop_during("create_node").await;
+    settled(|| !mem.terminal_events("n").is_empty()).await;
+    assert!(mem.rows.lock().unwrap().is_empty());
+    assert_eq!(mem.terminal_events("n"), [LedgerEvent::Cancel]);
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_spawn_dropped_mid_finish_settles_with_its_real_terminal() {
+    // Row update in flight: the drop writes the child's own terminal, not
+    // `cancelled`, and the ledger `result` once.
+    let (mem, _, runs) = drop_during("update_status").await;
+    settled(|| !mem.terminal_events("n").is_empty()).await;
+    let row = mem.row("n");
+    assert_eq!((row.status.as_str(), row.updates), ("completed", 1));
+    assert_eq!(mem.terminal_events("n"), [LedgerEvent::Result]);
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    // Row written, ledger terminal in flight: only the ledger is replayed.
+    let (mem, _, _) = drop_during("terminal_event").await;
+    settled(|| !mem.terminal_events("n").is_empty()).await;
+    let row = mem.row("n");
+    assert_eq!((row.status.as_str(), row.updates), ("completed", 1));
+    assert_eq!(mem.terminal_events("n"), [LedgerEvent::Result]);
+}
+
+#[tokio::test]
+async fn a_gate_rejected_attempt_persists_as_contract_failed() {
+    let mem = Arc::new(Mem::default());
+    let store: Arc<dyn SwarmStore> = mem.clone();
+    let events = Events::default();
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("root", "general", &d);
+    let policy = SpawnPolicy {
+        persist: Some(persist(&store, &events)),
+        ..SpawnPolicy::default()
+    };
+    let routing = Routing {
+        model: ModelChoice {
+            model_id: "fake/model".into(),
+            name: "fake".into(),
+        },
+        route: Route::Primary,
+        reason: SpawnReason::Normal,
+        requested_model: "fake/model".into(),
+        lane: "build".into(),
+        allow_backup: false,
+        backup: None,
+        message: "Implement one change".into(),
+        contract_retries: 1,
+        scorers: effective_scorers(
+            None,
+            None,
+            &[Scorer::Contains {
+                value: "PASS".into(),
+                on: None,
+            }],
+        ),
+        wants_file_evidence: false,
+        scorer_host: None,
+    };
+    let answers = Mutex::new(vec!["PASS", "nope"]);
+    let r = spawn_child_routed(
+        &root,
+        req("g", "gated"),
+        &SpawnBrief::default(),
+        &d,
+        policy,
+        routing,
+        |_, _| {
+            let text = answers.lock().unwrap().pop().unwrap().to_owned();
+            async move {
+                AttemptOutcome {
+                    result: Ok(text),
+                    counters: None,
+                }
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status, ChildStatus::Ok);
+    // The rejected first attempt is never `completed`, so the result cache
+    // (`status = 'completed'`) cannot serve its output; the retry is.
+    let first = mem.row("g");
+    assert_eq!(first.status, "contract_failed");
+    assert!(first.error.as_deref().unwrap_or("").contains("PASS"));
+    assert_eq!(mem.row("g-retry1").status, "completed");
+    let completed: Vec<(String, String)> = events
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "swarm.node_completed")
+        .map(|e| {
+            (
+                e.payload["nodeId"].as_str().unwrap().to_owned(),
+                e.payload["status"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        completed,
+        [
+            ("g".to_owned(), "contract_failed".to_owned()),
+            ("g-retry1".to_owned(), "completed".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_dropped_collect_all_keeps_already_settled_children() {
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("root", "general", &d);
+    let det = DetachedChildren::new(Arc::clone(&root));
+    let done = |id: &str| {
+        ChildResult::new(
+            id.to_owned(),
+            ChildKind::Subagent,
+            ChildStatus::Ok,
+            Some("answer".into()),
+            0,
+            None,
+        )
+    };
+    let a = done("a");
+    det.detach("a", PendingInfo::default(), 4, async move { a })
+        .unwrap();
+    det.detach("b", PendingInfo::default(), 4, std::future::pending())
+        .unwrap();
+    let a_taken = || async {
+        while det.list().iter().any(|p| p.child_id == "a") {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        _ = det.collect_all(Duration::from_mins(10)) => panic!("b never settles"),
+        () = a_taken() => {}
+    }
+    // The batch never reached the caller: `a` is pending again, with its result.
+    let ids: Vec<String> = det.list().into_iter().map(|p| p.child_id).collect();
+    assert_eq!(ids, ["a", "b"]);
+    let a = det.collect("a", Duration::ZERO).await.unwrap();
+    assert_eq!(
+        (a.status, a.output.as_deref()),
+        (ChildStatus::Ok, Some("answer"))
+    );
+    assert!(!root.clock().is_paused(), "pause released");
 }
