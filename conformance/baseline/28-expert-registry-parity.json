@@ -2376,7 +2376,7 @@
   },
   "agent_events": {
    "count": 96,
-   "sha": "f8ee72f208f6d705",
+   "sha": "bcee0bd9be52be5b",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -2464,7 +2464,7 @@
       "type": "iteration_update"
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2476,8 +2476,8 @@
       "iteration": 1,
       "type": "iteration_update"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2619,7 +2619,7 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:195>",
+     "run_id": "run_<uuid:193>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -2671,8 +2671,8 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2749,7 +2749,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:193>",
+     "run_id": "run_<uuid:195>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -2762,8 +2762,8 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:344>",
+     "session_id": "<uuid:343>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2873,7 +2873,7 @@
       "result": "Conformance fake reply."
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -2884,8 +2884,8 @@
      "data": {
       "result": "Conformance fake reply."
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -3065,7 +3065,7 @@
       "status": "completed"
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -3076,8 +3076,8 @@
      "data": {
       "status": "completed"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -3257,7 +3257,7 @@
       "status": "running"
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -3268,8 +3268,8 @@
      "data": {
       "status": "running"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -3456,7 +3456,7 @@
       "truncated": false
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -3468,8 +3468,8 @@
       "text": "Conformance fake reply.",
       "truncated": false
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -3582,7 +3582,7 @@
   },
   "agents": {
    "count": 11,
-   "sha": "bae4e50d464cbc5a"
+   "sha": "cc216ae397f7ec09"
   },
   "api_tokens": {
    "count": 0,
@@ -3626,7 +3626,7 @@
   },
   "audit_log": {
    "count": 208,
-   "sha": "2dfee598ef7f7a10",
+   "sha": "77774837a435b150",
    "rows": [
     {
      "action": "agent_completed",
@@ -3770,7 +3770,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:346>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -3812,7 +3812,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:348>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -3854,7 +3854,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:348>",
+     "session_id": "<uuid:343>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -4039,7 +4039,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:348>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -4055,7 +4055,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:341>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -4071,7 +4071,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:348>",
+     "session_id": "<uuid:343>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -4087,7 +4087,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -4103,7 +4103,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:346>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -7709,7 +7709,7 @@
   },
   "cost_log": {
    "count": 16,
-   "sha": "bc5ec502817e482f",
+   "sha": "1309ab59d0836dc5",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -7951,7 +7951,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:348>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7986,7 +7986,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:348>",
+     "session_id": "<uuid:341>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8021,7 +8021,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:346>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8056,7 +8056,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8091,7 +8091,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8391,7 +8391,7 @@
   },
   "messages": {
    "count": 18,
-   "sha": "35a55c5fa5b876c3"
+   "sha": "6f21ff9c50361f3d"
   },
   "model_config": {
    "count": 1,
@@ -8559,7 +8559,7 @@
   },
   "sessions": {
    "count": 8,
-   "sha": "af2a558e1616b0d8"
+   "sha": "2571858d502b486a"
   },
   "settings": {
    "count": 11,
@@ -8603,7 +8603,7 @@
   },
   "swarm_nodes": {
    "count": 14,
-   "sha": "8f7e8e10477485bd",
+   "sha": "c37c88c55c8f2db4",
    "rows": [
     {
      "brief_hash": "<redacted>",
@@ -8747,7 +8747,7 @@
      "spawn_mode": "await",
      "status": "completed",
      "subtopic": null,
-     "task_brief_preview": "What is 2+2? One word.",
+     "task_brief_preview": "hi",
      "token_cap": "<redacted>",
      "tokens_used": "<redacted>",
      "topic_path": "root",
@@ -8773,11 +8773,11 @@
      "planned": false,
      "result": null,
      "role": "general",
-     "root_session_id": "<uuid:341>",
+     "root_session_id": "<uuid:343>",
      "spawn_mode": "await",
      "status": "completed",
      "subtopic": null,
-     "task_brief_preview": "hi",
+     "task_brief_preview": "What is 2+2? One word.",
      "token_cap": "<redacted>",
      "tokens_used": "<redacted>",
      "topic_path": "root",
@@ -8833,7 +8833,7 @@
      "planned": false,
      "result": null,
      "role": "general",
-     "root_session_id": "<uuid:345>",
+     "root_session_id": "<uuid:346>",
      "spawn_mode": "await",
      "status": "completed",
      "subtopic": null,
@@ -9061,7 +9061,7 @@
   },
   "trajectory_runs": {
    "count": 14,
-   "sha": "75e517e8a384f2fd",
+   "sha": "3160513fd6d9235b",
    "rows": [
     {
      "created_at": "<time>",
@@ -9119,10 +9119,10 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:383>",
-     "jsonl_line": 7,
+     "jsonl_line": 8,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:341>",
+     "root_session_id": "<uuid:346>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -9132,7 +9132,7 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:384>",
-     "jsonl_line": 6,
+     "jsonl_line": 5,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:341>",
@@ -9145,10 +9145,10 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:385>",
-     "jsonl_line": 8,
+     "jsonl_line": 6,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:345>",
+     "root_session_id": "<uuid:343>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -9158,7 +9158,7 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:386>",
-     "jsonl_line": 5,
+     "jsonl_line": 7,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:343>",

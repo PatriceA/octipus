@@ -11321,3 +11321,134 @@ Final `docker ps -a --filter label=octipus-rust-test=1` inventory contains only
 the 29 pre-existing test containers seen during the initial inventory. All
 stage-created test containers were removed by the harness; pre-existing
 containers, including every `octipus-arena-*` container, were left untouched.
+
+## Item #76 (3j) handoff: WS gateway coverage — 2026-11-29
+
+### Completed scope
+
+Coverage first, as the item asks. The new conformance-owned scenario
+`gateway-native` (`conformance/src/gateway-scenario.ts`, last in
+`src/scenarios.ts`) sends, on `/gateway`, every message type the `gateway` and
+`gateway-ws` suites leave out:
+
+- the handshake refusal (`auth_error` and the 4001 close), `ping`/`pong`, a
+  refused resource `subscribe`, `unsubscribe` and the `subscribed`
+  acknowledgement;
+- the agent frames on an idle session: `agent.stop`, `approval.respond` and
+  `permission.respond` for unknown ids (with the `permission.pending`
+  re-snapshot), `session.stop` (two `session.stopped` events), `replay` (after
+  an event, without `afterEventId`, a missing session), another user's
+  `session.stop`/`replay`/`chat.steer` refusals, `chat.steer` with mode `steer`
+  refused, `chat.interject` (a side answer from the fake provider), `voice.set`;
+- a seeded space `conf-gateway` with one note and one pending edit proposal:
+  `space.subscribe` (refused and accepted), `file.leases` (lease taken and
+  released over REST), the live document from two tabs (`doc.join`, an invalid
+  and a not-joined `doc.update`, `doc.awareness`, a relayed `doc.update`, a
+  stale-epoch update and its resync, `doc.saved` after the debounce,
+  `doc.proposals` on the proposal's reject, `doc.status` on space archive and
+  unarchive, `doc.leave`, `doc.closed` when the note is archived);
+- a room created over REST: `room.subscribe` (refused and accepted),
+  `room.typing` before subscribe, `room.post` (a message and a `/help`
+  command), `room.read`, `room.typing`, `room.cancel_queued` (NOT_QUEUED),
+  `room.unsubscribe`, `room.subscribe` with `afterMessageId` (`room.catchup`);
+- `remote.frame` while visiting is off (`remote.event` with the refusal).
+
+Live-document frames carry Yjs bytes whose client ids are random per process
+and an `epoch` of 9 random bytes. A new normalisation rule
+(`canonicalDocFrames` in `conformance/src/normalize.ts`, unit-tested in
+`conformance/test/doc-frames.test.ts` with negative cases) decodes them per WS
+stream: epochs and Yjs client ids are numbered by first appearance; updates
+become their structs (clock, length, origins, inserted text) and delete set;
+state vectors become `[client, clock]` pairs; awareness updates become
+`[client, clock, state]` entries. Undecodable bytes are kept raw under
+`{ undecodable }`, because the key `update` otherwise matches
+`RULES.timeKeys` and would be masked as a clock value.
+
+Two ordering races were found and fixed in the suite, not normalised away.
+`ping` is answered by the hub directly, while `room.presence` and
+`space.presence` are published after an asynchronous name lookup, so the
+suite waits for those events explicitly before its ping/pong barrier.
+
+### Coverage
+
+`npm run coverage` (exit 0): WS client→server 26/26 (was 4/26), WS
+server→client 23/24 (was 6/24), HTTP 217/796 (was 212; side effect of the
+REST calls the scenario makes), MCP 88/88. `ping`, `pong` and `events_dropped`
+are counted through the scenario's `covers`. `ping`/`pong` are dropped from the
+comparison by `RULES.dropWsTypes`, but the suite asserts the pong's
+`serverTime`. `events_dropped` is declared by the contract and the client, but
+no Node code sends it (`grep` finds only `protocol.ts:765` and
+`client.ts:438`). The suite asserts that no received frame has that type.
+
+Not covered: `remote.link`. Node sends it only when an outbound federation link
+that was up closes (`visitor-client.ts` `linkClosed` → `visitor-ops.ts`
+`announce`). A self-link is refused (`host-server.ts:511`), so it needs a second
+install as host. That is new plan item 3j-2 (`e98d5184`), inserted before 3k.
+**The item's acceptance criterion "24/24" is not met: 23/24.**
+
+### Native flip: not done (deviation)
+
+`/gateway` is still proxied to Node. One gateway socket is stateful, so it can
+only go native all at once, and its handlers need parts that do not exist in
+Rust yet:
+
+- chat.send/steer/interject turns need the Rust agent runtime wired into a
+  gateway (`74afb27c`, `29b45833` 3i-5, the root turn runner);
+- `doc.*` needs the live-document hub (`e26b8cb8` 4e yrs);
+- rooms/spaces need presence and the room turn queue (4f-3);
+- voice mode needs 4d;
+- `remote.*` needs the federation visitor.
+
+The flip is the new plan item 3j-3 (`1bcb2442`), inserted before the Phase 4
+gate. The groups the consistency audit marked MOVE-WITH-3j (task writes,
+notification pushes, `doc.proposals`, space-note writes), and the hub-publishing
+parts of 3k (`efc1246d`), wait for it. The coordinator should reorder 3k after
+3j-3 or narrow it to routes that publish nothing on the hub.
+
+### Baseline re-record
+
+`npm run baseline` was re-recorded. Besides the new `40-gateway-native.json`,
+recordings 18–39 changed. Scenarios 00–17 are byte-identical. The cause is
+upstream #595 (`9c7e9823`, merged in `e3c282ce`): it changed the `codemode` tool
+description in `src/tools/codemode.ts`, after the last baseline commit
+(`20fd2bbd`). Prompt compositions show `codemode` chars/tokens and the totals
+derived from them. Because the token counts changed, DB rows sorted by canonical
+form moved, which renumbers `session_id`/`run_id` labels and permutes
+`iteration` values in sorted cost rows. The failing-assertion list is the
+pre-existing set (health, tools, experts, skills, messaging, channels, gateway,
+expert-routing-flow, expert-registry-parity).
+
+### Verification (exit codes)
+
+| Command (cwd) | Exit | Notes |
+|---|---|---|
+| `npm run baseline` (conformance) | 0 | 41 recordings; failing list = pre-existing set |
+| `npm run compare` (conformance), ×2 after the presence fix | 0, 0 | "No differences from the baseline" |
+| `CONFORMANCE_TARGET=rust npm run compare` ×3 | 1, 0, 0 | run 1: only `39-vault-native` `GET /api/vault` credential order (known flake, items `11fce4fe`/`0a133e1c`; neither backend has an ORDER BY); runs 2 and 3 clean |
+| `npm test` (conformance) | 0 | 208 passed (incl. 3 new doc-frame tests; `qa.test.ts` inventory gained `gateway-native`) |
+| `npm run lint` / `npm run typecheck` (conformance) | 0 / 0 | |
+| `npm run coverage` (conformance) | 0 | ratchet and native-group gates passed |
+| `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo deny check` (rust) | 0 / 0 / 0 | no Rust source changed |
+| `cargo test` (rust) | 0 | 992 passed, 0 failed, 29 ignored; log `conformance/runs/item76-cargo-test.log` (git-ignored) |
+
+The first Node compare after the initial baseline failed once on the
+`room.presence` race described above. The suite was fixed, three subset
+recordings were compared pairwise with zero differences, and the baseline was
+re-recorded before the two clean compares.
+
+### Proxy table
+
+Unchanged. `/gateway` and `/ws` are proxied to Node, and `native-routes.json`
+is unchanged.
+
+### Open deviations
+
+- WS server→client coverage is 23/24 (`remote.link`, item 3j-2).
+- `/gateway` is not native (item 3j-3).
+- `events_dropped` is covered as absent. A native gateway must not send it
+  either, unless Node starts to.
+
+No push, no GitHub action. Containers: each conformance run removed its own
+`octipus-conformance-*` database (`docker ps -a --filter label=octipus-conformance=1`
+is empty). Pre-existing `octipus-rust-db-test-*` containers from earlier stages
+and the `octipus-arena-*` containers were left untouched.

@@ -5662,7 +5662,7 @@
   },
   "agent_events": {
    "count": 246,
-   "sha": "c90482c1c7fa017d",
+   "sha": "42af7b5c4f7981a0",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -5870,14 +5870,14 @@
       "name": "collect_children",
       "result": {
        "kind": "text",
-       "text": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:451>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:451>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:465>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Audit summary without delegation.</output>\n</ChildResult>\n</CollectChildren>",
+       "text": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:451>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:451>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:467>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Audit summary without delegation.</output>\n</ChildResult>\n</CollectChildren>",
        "truncated": false
       },
       "resultPreview": "<CollectChildren count=\"1\"> <ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\"> <receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" too<…truncated>",
       "role": "security",
       "status": "ok",
       "title": "Used collect_children",
-      "toolCallId": "<id:466>",
+      "toolCallId": "<id:468>",
       "type": "tool_call_complete"
      },
      "run_id": "run_<uuid:453>",
@@ -5894,14 +5894,14 @@
       "name": "collect_children",
       "result": {
        "kind": "text",
-       "text": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:457>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:457>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:467>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>2 + 2 = 4.</output>\n</ChildResult>\n</CollectChildren>",
+       "text": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:457>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:457>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:465>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>2 + 2 = 4.</output>\n</ChildResult>\n</CollectChildren>",
        "truncated": false
       },
       "resultPreview": "<CollectChildren count=\"1\"> <ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\"> <receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" too<…truncated>",
       "role": "general",
       "status": "ok",
       "title": "Used collect_children",
-      "toolCallId": "<id:468>",
+      "toolCallId": "<id:466>",
       "type": "tool_call_complete"
      },
      "run_id": "run_<uuid:459>",
@@ -6068,7 +6068,7 @@
       "type": "iteration_update"
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6080,8 +6080,8 @@
       "iteration": 1,
       "type": "iteration_update"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6652,7 +6652,7 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:195>",
+     "run_id": "run_<uuid:193>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -6704,8 +6704,8 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -6860,7 +6860,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:193>",
+     "run_id": "run_<uuid:195>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -6873,8 +6873,8 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:344>",
+     "session_id": "<uuid:343>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7209,7 +7209,7 @@
       "result": "Conformance fake reply."
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7220,8 +7220,8 @@
      "data": {
       "result": "Conformance fake reply."
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "complete",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -7489,8 +7489,8 @@
      "data": {
       "results": [
        {
-        "result": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:451>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:451>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:465>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Audit summary without delegation.</output>\n</ChildResult>\n</CollectChildren>",
-        "toolCallId": "<id:466>"
+        "result": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:451>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:451>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:467>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Audit summary without delegation.</output>\n</ChildResult>\n</CollectChildren>",
+        "toolCallId": "<id:468>"
        }
       ]
      },
@@ -7506,8 +7506,8 @@
      "data": {
       "results": [
        {
-        "result": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:457>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:457>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:467>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>2 + 2 = 4.</output>\n</ChildResult>\n</CollectChildren>",
-        "toolCallId": "<id:468>"
+        "result": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:457>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:457>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:465>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>2 + 2 = 4.</output>\n</ChildResult>\n</CollectChildren>",
+        "toolCallId": "<id:466>"
        }
       ]
      },
@@ -7576,7 +7576,7 @@
       "toolCalls": [
        {
         "argsSummary": "",
-        "id": "<id:468>",
+        "id": "<id:466>",
         "name": "collect_children",
         "title": "Used collect_children"
        }
@@ -7835,7 +7835,7 @@
       "toolCalls": [
        {
         "argsSummary": "",
-        "id": "<id:466>",
+        "id": "<id:468>",
         "name": "collect_children",
         "title": "Used collect_children"
        }
@@ -8151,7 +8151,7 @@
       "status": "completed"
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8162,8 +8162,8 @@
      "data": {
       "status": "completed"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8511,7 +8511,7 @@
       "status": "running"
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8522,8 +8522,8 @@
      "data": {
       "status": "running"
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "status_change",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -8995,7 +8995,7 @@
       "truncated": false
      },
      "run_id": "run_<uuid:344>",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -9007,8 +9007,8 @@
       "text": "Conformance fake reply.",
       "truncated": false
      },
-     "run_id": "run_<uuid:346>",
-     "session_id": "<uuid:341>",
+     "run_id": "run_<uuid:345>",
+     "session_id": "<uuid:346>",
      "type": "thought",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -9199,7 +9199,7 @@
   },
   "agents": {
    "count": 25,
-   "sha": "dba7c65588e704a1",
+   "sha": "1ca88d47e4561e06",
    "rows": [
     {
      "billable_tokens": 125,
@@ -9286,10 +9286,10 @@
         },
         {
          "category": "tools",
-         "chars": 2690,
+         "chars": 3021,
          "label": "codemode",
          "tier": "tools",
-         "tokens": 673
+         "tokens": 756
         },
         {
          "category": "tools",
@@ -9367,7 +9367,7 @@
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 7481,
+        "prefixTokens": 7564,
         "tokens": "<num>",
         "turnTokens": "<num>"
        },
@@ -9412,7 +9412,7 @@
         },
         "dispatchId": "<uuid:451>",
         "endedAt": "<time>",
-        "executionId": "<uuid:465>",
+        "executionId": "<uuid:467>",
         "requestedModel": "fake-model",
         "route": "primary",
         "selectedModel": "fake-model",
@@ -9470,10 +9470,10 @@
         },
         {
          "category": "tools",
-         "chars": 2690,
+         "chars": 3021,
          "label": "codemode",
          "tier": "tools",
-         "tokens": 673
+         "tokens": 756
         },
         {
          "category": "tools",
@@ -9542,7 +9542,7 @@
        "toolCount": 9,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 4143,
+        "prefixTokens": 4226,
         "tokens": "<num>",
         "turnTokens": "<num>"
        },
@@ -9587,7 +9587,7 @@
         },
         "dispatchId": "<uuid:455>",
         "endedAt": "<time>",
-        "executionId": "<uuid:488>",
+        "executionId": "<uuid:487>",
         "requestedModel": "fake-model",
         "route": "primary",
         "selectedModel": "fake-model",
@@ -9652,10 +9652,10 @@
         },
         {
          "category": "tools",
-         "chars": 2690,
+         "chars": 3021,
          "label": "codemode",
          "tier": "tools",
-         "tokens": 673
+         "tokens": 756
         },
         {
          "category": "tools",
@@ -9733,7 +9733,7 @@
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 7488,
+        "prefixTokens": 7571,
         "tokens": "<num>",
         "turnTokens": "<num>"
        },
@@ -9778,7 +9778,7 @@
         },
         "dispatchId": "<uuid:457>",
         "endedAt": "<time>",
-        "executionId": "<uuid:467>",
+        "executionId": "<uuid:465>",
         "requestedModel": "fake-model",
         "route": "primary",
         "selectedModel": "fake-model",
@@ -9843,10 +9843,10 @@
         },
         {
          "category": "tools",
-         "chars": 2690,
+         "chars": 3021,
          "label": "codemode",
          "tier": "tools",
-         "tokens": 673
+         "tokens": 756
         },
         {
          "category": "tools",
@@ -9924,7 +9924,7 @@
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 7606,
+        "prefixTokens": 7689,
         "tokens": "<num>",
         "turnTokens": "<num>"
        },
@@ -10034,10 +10034,10 @@
         },
         {
          "category": "tools",
-         "chars": 2690,
+         "chars": 3021,
          "label": "codemode",
          "tier": "tools",
-         "tokens": 673
+         "tokens": 756
         },
         {
          "category": "tools",
@@ -10115,7 +10115,7 @@
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 7532,
+        "prefixTokens": 7615,
         "tokens": "<num>",
         "turnTokens": "<num>"
        },
@@ -10225,10 +10225,10 @@
         },
         {
          "category": "tools",
-         "chars": 2690,
+         "chars": 3021,
          "label": "codemode",
          "tier": "tools",
-         "tokens": 673
+         "tokens": 756
         },
         {
          "category": "tools",
@@ -10306,7 +10306,7 @@
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 7481,
+        "prefixTokens": 7564,
         "tokens": "<num>",
         "turnTokens": "<num>"
        },
@@ -10416,10 +10416,10 @@
         },
         {
          "category": "tools",
-         "chars": 2690,
+         "chars": 3021,
          "label": "codemode",
          "tier": "tools",
-         "tokens": 673
+         "tokens": 756
         },
         {
          "category": "tools",
@@ -10497,7 +10497,7 @@
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 7532,
+        "prefixTokens": 7615,
         "tokens": "<num>",
         "turnTokens": "<num>"
        },
@@ -10542,7 +10542,7 @@
         },
         "dispatchId": "<uuid:483>",
         "endedAt": "<time>",
-        "executionId": "<uuid:487>",
+        "executionId": "<uuid:488>",
         "requestedModel": "fake-model",
         "route": "primary",
         "selectedModel": "fake-model",
@@ -10607,10 +10607,10 @@
         },
         {
          "category": "tools",
-         "chars": 2690,
+         "chars": 3021,
          "label": "codemode",
          "tier": "tools",
-         "tokens": 673
+         "tokens": 756
         },
         {
          "category": "tools",
@@ -10688,7 +10688,7 @@
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 7488,
+        "prefixTokens": 7571,
         "tokens": "<num>",
         "turnTokens": "<num>"
        },
@@ -10971,7 +10971,7 @@
      },
      "parent_agent_id": null,
      "role": "general",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "source": "chat",
      "status": "completed",
      "swarm_node_id": null,
@@ -11031,7 +11031,7 @@
      },
      "parent_agent_id": null,
      "role": "general",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:346>",
      "source": "chat",
      "status": "completed",
      "swarm_node_id": null,
@@ -11156,10 +11156,10 @@
         },
         {
          "category": "tools",
-         "chars": 2690,
+         "chars": 3021,
          "label": "codemode",
          "tier": "tools",
-         "tokens": 673
+         "tokens": 756
         },
         {
          "category": "tools",
@@ -11237,7 +11237,7 @@
        "toolCount": 13,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 7532,
+        "prefixTokens": 7615,
         "tokens": "<num>",
         "turnTokens": "<num>"
        },
@@ -11426,7 +11426,7 @@
   },
   "audit_log": {
    "count": 281,
-   "sha": "7eba690d802e98ab",
+   "sha": "767bedb6cdd36f06",
    "rows": [
     {
      "action": "agent_completed",
@@ -11444,7 +11444,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11465,7 +11465,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11507,7 +11507,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:477>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11528,7 +11528,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11675,7 +11675,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:346>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11717,7 +11717,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:348>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -11759,7 +11759,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:348>",
+     "session_id": "<uuid:343>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12011,7 +12011,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:460>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12032,7 +12032,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:460>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12069,7 +12069,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12101,7 +12101,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12117,7 +12117,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12149,7 +12149,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12261,7 +12261,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:348>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12277,7 +12277,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:341>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12293,7 +12293,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:348>",
+     "session_id": "<uuid:343>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12309,7 +12309,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12325,7 +12325,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:346>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12501,7 +12501,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12517,7 +12517,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:450>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -12533,7 +12533,7 @@
      "ip_address": null,
      "resource_id": "<hex>",
      "resource_type": "agent",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "user_agent": null,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -16726,7 +16726,7 @@
   },
   "cost_log": {
    "count": 40,
-   "sha": "371371c87bf17b1f",
+   "sha": "51a551164731d0c3",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -16968,7 +16968,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:348>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17003,7 +17003,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:348>",
+     "session_id": "<uuid:341>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17038,7 +17038,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:346>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17073,7 +17073,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17108,7 +17108,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17302,7 +17302,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 2,
+      "iteration": 3,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17337,7 +17337,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 2,
+      "iteration": 3,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17372,7 +17372,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 2,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17423,7 +17423,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:450>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17458,7 +17458,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:450>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17493,7 +17493,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:450>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17512,7 +17512,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 3,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17547,7 +17547,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 2,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17563,7 +17563,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:460>",
+     "session_id": "<uuid:450>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17598,7 +17598,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:460>",
+     "session_id": "<uuid:479>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17617,7 +17617,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 2,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17652,7 +17652,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 2,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17668,7 +17668,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:460>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17687,7 +17687,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 2,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17703,7 +17703,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17738,7 +17738,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:479>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17757,7 +17757,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 3,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17773,7 +17773,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:477>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17808,7 +17808,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17843,7 +17843,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17878,7 +17878,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17897,7 +17897,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 3,
+      "iteration": 1,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17913,7 +17913,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:477>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17948,7 +17948,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:454>",
+     "session_id": "<uuid:450>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -17967,7 +17967,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 3,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -17983,7 +17983,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:460>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -18002,7 +18002,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 2,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -18018,7 +18018,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -18037,7 +18037,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 2,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -18053,7 +18053,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:454>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -18072,7 +18072,7 @@
       "estimatedCacheSavings": null,
       "estimatedCost": null,
       "incomplete": false,
-      "iteration": 1,
+      "iteration": 2,
       "pricingSnapshot": {
        "input": 0,
        "output": 0
@@ -18088,7 +18088,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:450>",
+     "session_id": "<uuid:460>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -18123,7 +18123,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:460>",
+     "session_id": "<uuid:477>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -18248,7 +18248,7 @@
   },
   "messages": {
    "count": 42,
-   "sha": "585e78f319efe1e6",
+   "sha": "fdabb38b6aeec792",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -18270,7 +18270,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:447>\" dispatchId=\"<uuid:447>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:590>",
+     "id": "<uuid:591>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:450>",
@@ -18283,7 +18283,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:451>\" dispatchId=\"<uuid:451>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:594>",
+     "id": "<uuid:590>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:454>",
@@ -18296,7 +18296,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:455>\" dispatchId=\"<uuid:455>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:592>",
+     "id": "<uuid:587>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:450>",
@@ -18309,7 +18309,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:457>\" dispatchId=\"<uuid:457>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:595>",
+     "id": "<uuid:589>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:460>",
@@ -18322,7 +18322,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:461>\" dispatchId=\"<uuid:461>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:589>",
+     "id": "<uuid:588>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:454>",
@@ -18335,7 +18335,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:463>\" dispatchId=\"<uuid:463>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:591>",
+     "id": "<uuid:595>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:450>",
@@ -18348,7 +18348,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:473>\" dispatchId=\"<uuid:473>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:593>",
+     "id": "<uuid:592>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:477>",
@@ -18361,7 +18361,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:481>\" dispatchId=\"<uuid:481>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:588>",
+     "id": "<uuid:594>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:477>",
@@ -18374,7 +18374,7 @@
      "author_user_id": null,
      "content": "<ChildResult nodeId=\"<uuid:483>\" dispatchId=\"<uuid:483>\" status=\"pending\" mode=\"detach\">\n<output>Subagent started in the background. Result is NOT yet available — call collect_children (or let the framework auto-collect before your final answer) to retrieve it.</output>\n</ChildResult>",
      "created_at": "<time>",
-     "id": "<uuid:587>",
+     "id": "<uuid:593>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:477>",
@@ -18385,26 +18385,26 @@
     {
      "agent_id": "<hex>",
      "author_user_id": null,
-     "content": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:451>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:451>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:465>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Audit summary without delegation.</output>\n</ChildResult>\n</CollectChildren>",
+     "content": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:451>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:451>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:467>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Audit summary without delegation.</output>\n</ChildResult>\n</CollectChildren>",
      "created_at": "<time>",
-     "id": "<uuid:596>",
+     "id": "<uuid:597>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:454>",
-     "tool_call_id": "<id:466>",
+     "tool_call_id": "<id:468>",
      "tool_calls": null,
      "tool_name": "collect_children"
     },
     {
      "agent_id": "<hex>",
      "author_user_id": null,
-     "content": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:457>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:457>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:467>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>2 + 2 = 4.</output>\n</ChildResult>\n</CollectChildren>",
+     "content": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:457>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:457>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:465>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>2 + 2 = 4.</output>\n</ChildResult>\n</CollectChildren>",
      "created_at": "<time>",
-     "id": "<uuid:597>",
+     "id": "<uuid:596>",
      "metadata": {},
      "role": "tool",
      "session_id": "<uuid:460>",
-     "tool_call_id": "<id:468>",
+     "tool_call_id": "<id:466>",
      "tool_calls": null,
      "tool_name": "collect_children"
     },
@@ -18424,7 +18424,7 @@
     {
      "agent_id": "<hex>",
      "author_user_id": null,
-     "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:447>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:447>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:471>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:463>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:463>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:485>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:455>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:455>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:488>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
+     "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:447>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:447>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:471>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:463>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:463>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:485>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:455>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:455>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:487>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
      "created_at": "<time>",
      "id": "<uuid:599>",
      "metadata": {},
@@ -18437,7 +18437,7 @@
     {
      "agent_id": "<hex>",
      "author_user_id": null,
-     "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:473>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:473>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:474>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:481>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:481>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:486>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:483>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:483>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:487>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
+     "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:473>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:473>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:474>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:481>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:481>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:486>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:483>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:483>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:488>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
      "created_at": "<time>",
      "id": "<uuid:600>",
      "metadata": {},
@@ -18535,17 +18535,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -18637,8 +18637,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7206,
+        "prefixTokens": 7051,
+        "tokens": 7289,
         "turnTokens": 238
        },
        "version": 1
@@ -18738,7 +18738,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:346>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -18768,7 +18768,7 @@
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -18877,17 +18877,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -18989,8 +18989,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 114,
-        "prefixTokens": 6968,
-        "tokens": 7188,
+        "prefixTokens": 7051,
+        "tokens": 7271,
         "turnTokens": 106
        },
        "version": 1
@@ -19079,17 +19079,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -19191,8 +19191,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 225,
-        "prefixTokens": 7129,
-        "tokens": 7462,
+        "prefixTokens": 7212,
+        "tokens": 7545,
         "turnTokens": 108
        },
        "version": 1
@@ -19280,17 +19280,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -19375,8 +19375,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7076,
+        "prefixTokens": 7051,
+        "tokens": 7159,
         "turnTokens": 108
        },
        "version": 1
@@ -19464,17 +19464,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -19566,8 +19566,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7162,
+        "prefixTokens": 7051,
+        "tokens": 7245,
         "turnTokens": 194
        },
        "version": 1
@@ -19655,17 +19655,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -19757,8 +19757,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7112,
+        "prefixTokens": 7051,
+        "tokens": 7195,
         "turnTokens": 144
        },
        "version": 1
@@ -19861,17 +19861,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -19956,8 +19956,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7076,
+        "prefixTokens": 7051,
+        "tokens": 7159,
         "turnTokens": 108
        },
        "version": 1
@@ -20061,17 +20061,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -20173,8 +20173,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 108,
-        "prefixTokens": 6968,
-        "tokens": 7183,
+        "prefixTokens": 7051,
+        "tokens": 7266,
         "turnTokens": 107
        },
        "version": 1
@@ -20184,7 +20184,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:343>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -20262,17 +20262,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -20364,8 +20364,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7214,
+        "prefixTokens": 7051,
+        "tokens": 7297,
         "turnTokens": 246
        },
        "version": 1
@@ -20453,17 +20453,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -20555,8 +20555,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7209,
+        "prefixTokens": 7051,
+        "tokens": 7292,
         "turnTokens": 241
        },
        "version": 1
@@ -20644,17 +20644,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -20739,8 +20739,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7070,
+        "prefixTokens": 7051,
+        "tokens": 7153,
         "turnTokens": 102
        },
        "version": 1
@@ -20750,7 +20750,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:343>",
+     "session_id": "<uuid:348>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -20828,17 +20828,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -20923,8 +20923,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7070,
+        "prefixTokens": 7051,
+        "tokens": 7153,
         "turnTokens": 102
        },
        "version": 1
@@ -20934,7 +20934,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:341>",
+     "session_id": "<uuid:346>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -21012,17 +21012,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -21107,8 +21107,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7070,
+        "prefixTokens": 7051,
+        "tokens": 7153,
         "turnTokens": 102
        },
        "version": 1
@@ -21118,7 +21118,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:348>",
+     "session_id": "<uuid:341>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -21196,17 +21196,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -21291,8 +21291,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7070,
+        "prefixTokens": 7051,
+        "tokens": 7153,
         "turnTokens": 102
        },
        "version": 1
@@ -21302,7 +21302,7 @@
       "trigger": "user"
      },
      "role": "user",
-     "session_id": "<uuid:345>",
+     "session_id": "<uuid:343>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -21693,7 +21693,7 @@
   },
   "sessions": {
    "count": 13,
-   "sha": "fe8bc9aaee160190",
+   "sha": "bf4598f2e04b5397",
    "rows": [
     {
      "channel_id": "<id:210>",
@@ -21901,7 +21901,7 @@
      "group_channel_id": null,
      "id": "<uuid:341>",
      "kind": "chat",
-     "message_count": 6,
+     "message_count": 3,
      "metadata": {},
      "native_conversation": {
       "acknowledged": {
@@ -21914,7 +21914,73 @@
        {
         "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nhi",
         "role": "user",
-        "sourceMessageId": "<uuid:380>",
+        "sourceMessageId": "<uuid:381>",
+        "timestamp": "<time>"
+       },
+       {
+        "content": "Conformance fake reply.",
+        "role": "assistant",
+        "timestamp": "<time>"
+       }
+      ],
+      "model": "fake-model",
+      "modelName": "custom-openai fake-model",
+      "ownerAgentId": "<hex>",
+      "prefixFingerprint": "<hex>"
+     },
+     "pinned": false,
+     "protection_level": null,
+     "room_visibility": null,
+     "status": "active",
+     "thread_id": null,
+     "title": "hi",
+     "token_count": 125,
+     "updated_at": "<time>",
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "channel_id": "e2e-expert-<epoch>",
+     "channel_type": "webchat",
+     "completed_at": null,
+     "context": {
+      "staticPrompt": {
+       "drift": {
+        "workspace-listing": "\nWORKSPACE: Root is <work>/workspace/users/<uuid:130>/workspaces/default/files\n\nIMPORTANT: When the user references \"this project\" or a project by name, resolve it to the FULL ABSOLUTE PATH and include that path explicitly in every worker task description. For example, if the user says \"audit this project (octipus)\", your task descriptions must say \"audit the project at <work>/workspace/users/<uuid:130>/workspaces/default/files/octipus\". Workers do NOT know which project the user means unless you tell them the exact path.\n\nWhen a repo is flagged \"(has AGENTS.md)\", tell the worker to read that repo's AGENTS.md first — it is the curated guide to the repo's structure and commands. For cross-repo work, name every repo involved and its path.\nThis listing is as of the start of this conversation; list the workspace directory for anything added since."
+       },
+       "generation": "",
+       "shape": "cd7c467d3020cdb5"
+      },
+      "toolGroups": {
+       "generation": "",
+       "ids": [
+        "filesystem",
+        "shell",
+        "skill-distill",
+        "vision",
+        "audio"
+       ]
+      }
+     },
+     "created_at": "<time>",
+     "flow_label": null,
+     "group_channel_id": null,
+     "id": "<uuid:343>",
+     "kind": "chat",
+     "message_count": 6,
+     "metadata": {},
+     "native_conversation": {
+      "acknowledged": {
+       "createdAt": "<time>",
+       "id": "<uuid:377>"
+      },
+      "generation": "",
+      "lane": "everyday",
+      "messages": [
+       {
+        "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nhi",
+        "role": "user",
+        "sourceMessageId": "<uuid:382>",
         "timestamp": "<time>"
        },
        {
@@ -21976,73 +22042,7 @@
      "created_at": "<time>",
      "flow_label": null,
      "group_channel_id": null,
-     "id": "<uuid:343>",
-     "kind": "chat",
-     "message_count": 3,
-     "metadata": {},
-     "native_conversation": {
-      "acknowledged": {
-       "createdAt": "<time>",
-       "id": "<uuid:376>"
-      },
-      "generation": "",
-      "lane": "everyday",
-      "messages": [
-       {
-        "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nhi",
-        "role": "user",
-        "sourceMessageId": "<uuid:379>",
-        "timestamp": "<time>"
-       },
-       {
-        "content": "Conformance fake reply.",
-        "role": "assistant",
-        "timestamp": "<time>"
-       }
-      ],
-      "model": "fake-model",
-      "modelName": "custom-openai fake-model",
-      "ownerAgentId": "<hex>",
-      "prefixFingerprint": "<hex>"
-     },
-     "pinned": false,
-     "protection_level": null,
-     "room_visibility": null,
-     "status": "active",
-     "thread_id": null,
-     "title": "hi",
-     "token_count": 125,
-     "updated_at": "<time>",
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "channel_id": "e2e-expert-<epoch>",
-     "channel_type": "webchat",
-     "completed_at": null,
-     "context": {
-      "staticPrompt": {
-       "drift": {
-        "workspace-listing": "\nWORKSPACE: Root is <work>/workspace/users/<uuid:130>/workspaces/default/files\n\nIMPORTANT: When the user references \"this project\" or a project by name, resolve it to the FULL ABSOLUTE PATH and include that path explicitly in every worker task description. For example, if the user says \"audit this project (octipus)\", your task descriptions must say \"audit the project at <work>/workspace/users/<uuid:130>/workspaces/default/files/octipus\". Workers do NOT know which project the user means unless you tell them the exact path.\n\nWhen a repo is flagged \"(has AGENTS.md)\", tell the worker to read that repo's AGENTS.md first — it is the curated guide to the repo's structure and commands. For cross-repo work, name every repo involved and its path.\nThis listing is as of the start of this conversation; list the workspace directory for anything added since."
-       },
-       "generation": "",
-       "shape": "cd7c467d3020cdb5"
-      },
-      "toolGroups": {
-       "generation": "",
-       "ids": [
-        "filesystem",
-        "shell",
-        "skill-distill",
-        "vision",
-        "audio"
-       ]
-      }
-     },
-     "created_at": "<time>",
-     "flow_label": null,
-     "group_channel_id": null,
-     "id": "<uuid:345>",
+     "id": "<uuid:346>",
      "kind": "chat",
      "message_count": 3,
      "metadata": {},
@@ -22057,7 +22057,7 @@
        {
         "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nhi",
         "role": "user",
-        "sourceMessageId": "<uuid:382>",
+        "sourceMessageId": "<uuid:380>",
         "timestamp": "<time>"
        },
        {
@@ -22123,7 +22123,7 @@
        {
         "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nhi",
         "role": "user",
-        "sourceMessageId": "<uuid:381>",
+        "sourceMessageId": "<uuid:379>",
         "timestamp": "<time>"
        },
        {
@@ -22254,7 +22254,7 @@
         ]
        },
        {
-        "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:447>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:447>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:471>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:463>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:463>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:485>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:455>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:455>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:488>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
+        "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:447>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:447>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:471>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:463>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:463>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:485>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:455>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:455>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:487>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
         "role": "tool",
         "timestamp": "<time>",
         "toolCallId": "<id:472>"
@@ -22456,7 +22456,7 @@
         ]
        },
        {
-        "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:473>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:473>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:474>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:481>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:481>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:486>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:483>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:483>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:487>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
+        "content": "<CollectChildren count=\"3\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:473>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:473>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:474>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>A B-tree index serves range queries.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:481>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:481>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:486>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Broken access control is an OWASP top-10 category.</output>\n</ChildResult>\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:483>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:483>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:488>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>Multi-stage builds keep build tools out of the final image.</output>\n</ChildResult>\n</CollectChildren>",
         "role": "tool",
         "timestamp": "<time>",
         "toolCallId": "<id:475>"
@@ -22555,16 +22555,16 @@
         "toolCalls": [
          {
           "arguments": {},
-          "id": "<id:468>",
+          "id": "<id:466>",
           "name": "collect_children"
          }
         ]
        },
        {
-        "content": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:457>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:457>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:467>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>2 + 2 = 4.</output>\n</ChildResult>\n</CollectChildren>",
+        "content": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"<hex>\" status=\"ok\" tokens=\"125\" durationMs=\"<num>\">\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\"/>\n<delegationHistory>{\"dispatchId\":\"<uuid:457>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"dispatchId\":\"<uuid:457>\",\"agentId\":\"<hex>\",\"uiAgentId\":\"<hex>\",\"appliedRoutePolicy\":{\"primaryModel\":\"fake-model\",\"backupAllowed\":true},\"requestedModel\":\"fake-model\",\"selectedModel\":\"fake-model\",\"selectedModelName\":\"custom-openai fake-model\",\"route\":\"primary\",\"selectedProvider\":\"custom-openai\",\"accountIdentity\":\"not_reported\",\"executionId\":\"<uuid:465>\",\"sequence\":1,\"startedAt\":\"<ts>\",\"status\":\"completed\",\"endedAt\":\"<ts>\"}]}</delegationHistory>\n  <output>2 + 2 = 4.</output>\n</ChildResult>\n</CollectChildren>",
         "role": "tool",
         "timestamp": "<time>",
-        "toolCallId": "<id:468>"
+        "toolCallId": "<id:466>"
        },
        {
         "content": "2 + 2 is 4.",
@@ -22921,7 +22921,7 @@
   },
   "swarm_nodes": {
    "count": 28,
-   "sha": "e190a588769ed042",
+   "sha": "d00b4fe872a97923",
    "rows": [
     {
      "brief_hash": "<redacted>",
@@ -23698,7 +23698,7 @@
      "spawn_mode": "await",
      "status": "completed",
      "subtopic": null,
-     "task_brief_preview": "What is 2+2? One word.",
+     "task_brief_preview": "hi",
      "token_cap": "<redacted>",
      "tokens_used": "<redacted>",
      "topic_path": "root",
@@ -23724,11 +23724,11 @@
      "planned": false,
      "result": null,
      "role": "general",
-     "root_session_id": "<uuid:341>",
+     "root_session_id": "<uuid:343>",
      "spawn_mode": "await",
      "status": "completed",
      "subtopic": null,
-     "task_brief_preview": "hi",
+     "task_brief_preview": "What is 2+2? One word.",
      "token_cap": "<redacted>",
      "tokens_used": "<redacted>",
      "topic_path": "root",
@@ -23784,7 +23784,7 @@
      "planned": false,
      "result": null,
      "role": "general",
-     "root_session_id": "<uuid:345>",
+     "root_session_id": "<uuid:346>",
      "spawn_mode": "await",
      "status": "completed",
      "subtopic": null,
@@ -24162,7 +24162,7 @@
   },
   "trajectory_runs": {
    "count": 19,
-   "sha": "db700490b0c231f3",
+   "sha": "9c11f7138b7de06a",
    "rows": [
     {
      "created_at": "<time>",
@@ -24220,10 +24220,10 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:383>",
-     "jsonl_line": 7,
+     "jsonl_line": 8,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:341>",
+     "root_session_id": "<uuid:346>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -24233,7 +24233,7 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:384>",
-     "jsonl_line": 6,
+     "jsonl_line": 5,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:341>",
@@ -24246,10 +24246,10 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:385>",
-     "jsonl_line": 8,
+     "jsonl_line": 6,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
-     "root_session_id": "<uuid:345>",
+     "root_session_id": "<uuid:343>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -24259,7 +24259,7 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:386>",
-     "jsonl_line": 5,
+     "jsonl_line": 7,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:343>",
@@ -24363,6 +24363,19 @@
      "created_at": "<time>",
      "ended_at": "<time>",
      "id": "<uuid:612>",
+     "jsonl_line": 17,
+     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
+     "outcome": "success",
+     "root_session_id": "<uuid:454>",
+     "started_at": "<time>",
+     "total_tokens": 0,
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "created_at": "<time>",
+     "ended_at": "<time>",
+     "id": "<uuid:613>",
      "jsonl_line": 16,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
@@ -24375,7 +24388,7 @@
     {
      "created_at": "<time>",
      "ended_at": "<time>",
-     "id": "<uuid:613>",
+     "id": "<uuid:614>",
      "jsonl_line": 15,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
@@ -24388,24 +24401,11 @@
     {
      "created_at": "<time>",
      "ended_at": "<time>",
-     "id": "<uuid:614>",
+     "id": "<uuid:615>",
      "jsonl_line": 18,
      "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
      "outcome": "success",
      "root_session_id": "<uuid:477>",
-     "started_at": "<time>",
-     "total_tokens": 0,
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "created_at": "<time>",
-     "ended_at": "<time>",
-     "id": "<uuid:615>",
-     "jsonl_line": 17,
-     "jsonl_path": "<work>/workspace/trajectories/<date>.jsonl",
-     "outcome": "success",
-     "root_session_id": "<uuid:454>",
      "started_at": "<time>",
      "total_tokens": 0,
      "user_id": "<uuid:130>",
@@ -24480,7 +24480,7 @@
   },
   "verification_evidence": {
    "count": 9,
-   "sha": "216354063aff45f0",
+   "sha": "e070491c0fc8f9a1",
    "rows": [
     {
      "confidence": null,
@@ -24490,21 +24490,6 @@
       "scorers": 1
      },
      "id": "<uuid:616>",
-     "kind": "side_effect",
-     "node_id": "<hex>",
-     "passed": true,
-     "pipeline_id": null,
-     "session_id": "<uuid:454>",
-     "stage": "security"
-    },
-    {
-     "confidence": null,
-     "created_at": "<time>",
-     "detail": {
-      "failures": [],
-      "scorers": 1
-     },
-     "id": "<uuid:617>",
      "kind": "side_effect",
      "node_id": "<hex>",
      "passed": true,
@@ -24519,13 +24504,28 @@
       "failures": [],
       "scorers": 1
      },
+     "id": "<uuid:617>",
+     "kind": "side_effect",
+     "node_id": "<hex>",
+     "passed": true,
+     "pipeline_id": null,
+     "session_id": "<uuid:477>",
+     "stage": "security"
+    },
+    {
+     "confidence": null,
+     "created_at": "<time>",
+     "detail": {
+      "failures": [],
+      "scorers": 1
+     },
      "id": "<uuid:618>",
      "kind": "side_effect",
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:460>",
-     "stage": "research"
+     "session_id": "<uuid:477>",
+     "stage": "devops"
     },
     {
      "confidence": null,
@@ -24540,7 +24540,7 @@
      "passed": true,
      "pipeline_id": null,
      "session_id": "<uuid:454>",
-     "stage": "data"
+     "stage": "security"
     },
     {
      "confidence": null,
@@ -24569,8 +24569,8 @@
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:450>",
-     "stage": "devops"
+     "session_id": "<uuid:460>",
+     "stage": "research"
     },
     {
      "confidence": null,
@@ -24584,8 +24584,8 @@
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:477>",
-     "stage": "security"
+     "session_id": "<uuid:450>",
+     "stage": "devops"
     },
     {
      "confidence": null,
@@ -24599,8 +24599,8 @@
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:450>",
-     "stage": "security"
+     "session_id": "<uuid:454>",
+     "stage": "data"
     },
     {
      "confidence": null,
@@ -24614,8 +24614,8 @@
      "node_id": "<hex>",
      "passed": true,
      "pipeline_id": null,
-     "session_id": "<uuid:477>",
-     "stage": "devops"
+     "session_id": "<uuid:450>",
+     "stage": "security"
     }
    ]
   },

@@ -234,6 +234,12 @@
    "tests": 113,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "gateway-native",
+   "tests": 15,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

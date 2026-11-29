@@ -8,6 +8,8 @@
  * never to hide a real behaviour difference. Each rule says why it exists.
  */
 import { createHash } from 'node:crypto';
+import * as decoding from 'lib0/decoding';
+import * as Y from 'yjs';
 
 export const RULES = {
   /** Object keys whose value is a secret or derived from one: always replaced. */
@@ -334,7 +336,8 @@ const frameType = (f: { dir: string; data: unknown }) => `${f.dir}:${f.data && t
  * arrival order kept within a group. Command replies, bus events and the close frame come from independent
  * emitters whose interleaving is not part of the contract; the order of frames of one type is.
  */
-export function canonicalWsFrames<T extends { dir: string; data: unknown }>(frames: T[]): T[] {
+export function canonicalWsFrames<T extends { dir: string; data: unknown }>(raw: T[]): T[] {
+  const frames = canonicalDocFrames(raw);
   const dropped = (data: unknown) => {
     if (!data || typeof data !== 'object') return false;
     const d = data as { type?: unknown; event?: { type?: unknown } };
@@ -344,4 +347,74 @@ export function canonicalWsFrames<T extends { dir: string; data: unknown }>(fram
   const groups = new Map<string, T[]>();
   for (const f of kept) groups.set(frameType(f), [...(groups.get(frameType(f)) ?? []), f]);
   return [...groups.keys()].sort().flatMap((k) => groups.get(k) as T[]);
+}
+
+/**
+ * Live-document frames (`doc.*`, src/core/docs/hub.ts) carry Yjs bytes whose client ids are random per process
+ * (`new Y.Doc()`) and an `epoch` of 9 random bytes per opened document. Within one WS stream, in arrival order:
+ * - `epoch` → `<epoch:n>` by first appearance, so a frame naming a stale epoch still differs from the current one;
+ * - `state` / `update` (Yjs updates) → their decoded structs and delete set, client ids → `c<n>` by first appearance;
+ * - `stateVector` → `[client label, clock]` pairs;
+ * - `doc.awareness` `update` → `[client label, clock, state]` entries.
+ * Clocks, lengths, inserted text, deletes and awareness states stay, so any content difference still diffs.
+ * Bytes that do not decode are kept as `{ undecodable: <raw> }`, so they diff and no key rule masks them.
+ */
+export function canonicalDocFrames<T extends { dir: string; data: unknown }>(frames: T[]): T[] {
+  const epochs = new Map<string, string>();
+  const clients = new Map<number, string>();
+  const client = (id: number) => {
+    if (!clients.has(id)) clients.set(id, `c${clients.size + 1}`);
+    return clients.get(id) as string;
+  };
+  const bytes = (b64: string) => new Uint8Array(Buffer.from(b64, 'base64'));
+  const ref = (id: { client: number; clock: number } | null) => (id ? `${client(id.client)}:${id.clock}` : null);
+  const update = (b64: string): unknown => {
+    const { structs, ds } = Y.decodeUpdate(bytes(b64));
+    return {
+      structs: structs.map((s) => {
+        const item = s instanceof Y.Item ? s : null;
+        const content = item?.content;
+        return {
+          kind: s.constructor.name,
+          id: ref(s.id),
+          length: s.length,
+          ...(item ? { origin: ref(item.origin), rightOrigin: ref(item.rightOrigin), parentSub: item.parentSub } : {}),
+          ...(content ? { content: content.constructor.name, ...(content instanceof Y.ContentString ? { str: content.str } : {}) } : {}),
+        };
+      }),
+      deletes: [...ds.clients].map(([id, items]) => [client(id), items.map((d) => [d.clock, d.len])]),
+    };
+  };
+  const stateVector = (b64: string): unknown => [...Y.decodeStateVector(bytes(b64))].map(([id, clock]) => [client(id), clock]);
+  const awareness = (b64: string): unknown => {
+    const dec = decoding.createDecoder(bytes(b64));
+    const n = decoding.readVarUint(dec);
+    return Array.from({ length: n }, () => {
+      const id = decoding.readVarUint(dec);
+      const clock = decoding.readVarUint(dec);
+      return [client(id), clock, JSON.parse(decoding.readVarString(dec)) as unknown];
+    });
+  };
+  const decoded = (fn: (b64: string) => unknown, v: unknown) => {
+    if (typeof v !== 'string') return v;
+    try {
+      return fn(v);
+    } catch {
+      // Undecodable bytes stay raw (and so diff), under a key no other rule masks (`update` ends in `date`).
+      return { undecodable: v };
+    }
+  };
+  return frames.map((f) => {
+    const d = f.data as Record<string, unknown> | null;
+    if (!d || typeof d !== 'object' || typeof d.type !== 'string' || !d.type.startsWith('doc.')) return f;
+    const out: Record<string, unknown> = { ...d };
+    if (typeof d.epoch === 'string') {
+      if (!epochs.has(d.epoch)) epochs.set(d.epoch, `<epoch:${epochs.size + 1}>`);
+      out.epoch = epochs.get(d.epoch);
+    }
+    if ('state' in d) out.state = decoded(update, d.state);
+    if ('stateVector' in d) out.stateVector = decoded(stateVector, d.stateVector);
+    if ('update' in d) out.update = decoded(d.type === 'doc.awareness' ? awareness : update, d.update);
+    return { ...f, data: out };
+  });
 }

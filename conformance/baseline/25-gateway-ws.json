@@ -708,7 +708,7 @@
   },
   "agent_events": {
    "count": 24,
-   "sha": "16dcbc23d05983ff",
+   "sha": "ad1689a795e53622",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -782,7 +782,7 @@
       "messageCount": 3,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:195>",
+     "run_id": "run_<uuid:193>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -808,7 +808,7 @@
       "messageCount": 5,
       "model": "fake-model"
      },
-     "run_id": "run_<uuid:193>",
+     "run_id": "run_<uuid:195>",
      "session_id": "<uuid:194>",
      "type": "thought",
      "user_id": "<uuid:130>",
@@ -2908,7 +2908,7 @@
   },
   "messages": {
    "count": 6,
-   "sha": "53db33fa2927cda0",
+   "sha": "e07288d90a8983e1",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -3029,17 +3029,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -3141,8 +3141,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 114,
-        "prefixTokens": 6968,
-        "tokens": 7188,
+        "prefixTokens": 7051,
+        "tokens": 7271,
         "turnTokens": 106
        },
        "version": 1
@@ -3230,17 +3230,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -3325,8 +3325,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7076,
+        "prefixTokens": 7051,
+        "tokens": 7159,
         "turnTokens": 108
        },
        "version": 1
@@ -3414,17 +3414,17 @@
         },
         {
          "category": "tools",
+         "chars": 3021,
+         "label": "codemode",
+         "tier": "tools",
+         "tokens": 756
+        },
+        {
+         "category": "tools",
          "chars": 2909,
          "label": "update_work_plan",
          "tier": "tools",
          "tokens": 728
-        },
-        {
-         "category": "tools",
-         "chars": 2690,
-         "label": "codemode",
-         "tier": "tools",
-         "tokens": 673
         },
         {
          "category": "tools",
@@ -3516,8 +3516,8 @@
        "toolCount": 15,
        "totals": {
         "historyTokens": 0,
-        "prefixTokens": 6968,
-        "tokens": 7112,
+        "prefixTokens": 7051,
+        "tokens": 7195,
         "turnTokens": 144
        },
        "version": 1

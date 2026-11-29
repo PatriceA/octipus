@@ -101,6 +101,15 @@ recordings at the same time.
   another user's row answers `{"success": false}` and leaves it unread, and
   every route under the denied space header answers 404 `workspace_denied`
   without touching a row.
+- `gateway-native` (conformance-owned, `src/gateway-scenario.ts`) runs last and
+  sends every `/gateway` message type the e2e suites leave out: agent frames on
+  an idle session, `replay`, a seeded space's live document from two tabs, file
+  leases, a room and the federation refusal. Live-document frames carry Yjs
+  bytes with random client ids and a random `epoch`; `canonicalDocFrames` in
+  `src/normalize.ts` decodes them, so content still diffs. Each socket ends with
+  a ping/pong barrier. `remote.link` is not reachable without a linked
+  federation host, and Node never sends `events_dropped` (the suite asserts its
+  absence).
 
 Provider scripts live in `scenarios/<name>.json` (`default.json` unless the
 scenario names another).

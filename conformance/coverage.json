@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 796,
-  "covered": 212,
+  "covered": 217,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -53,7 +53,6 @@
    "DELETE /api/scan-folders/{id}",
    "DELETE /api/scim/v2/Users/{id}",
    "DELETE /api/spaces/{id}",
-   "DELETE /api/spaces/{id}/file-leases",
    "DELETE /api/spaces/{id}/github",
    "DELETE /api/spaces/{id}/invites/{inviteId}",
    "DELETE /api/spaces/{id}/members/{userId}",
@@ -518,14 +517,10 @@
    "POST /api/sessions/{id}/monitors/{monitorId}/control",
    "POST /api/sessions/{id}/plan/feedback",
    "POST /api/spaces",
-   "POST /api/spaces/{id}/archive",
-   "POST /api/spaces/{id}/file-leases",
    "POST /api/spaces/{id}/invites",
    "POST /api/spaces/{id}/memory",
-   "POST /api/spaces/{id}/rooms",
    "POST /api/spaces/{id}/rooms/{roomId}/members/{userId}",
    "POST /api/spaces/{id}/rooms/{roomId}/messages",
-   "POST /api/spaces/{id}/unarchive",
    "POST /api/swarm/nodes/{id}/cancel",
    "POST /api/tools/reload",
    "POST /api/topics/assign-all",
@@ -604,6 +599,7 @@
    "DELETE /api/settings/execution-environments/{id}",
    "DELETE /api/skills/topics/{id}",
    "DELETE /api/skills/{id}",
+   "DELETE /api/spaces/{id}/file-leases",
    "DELETE /api/tasks/lists",
    "DELETE /api/tasks/{id}",
    "DELETE /api/tasks/{id}/notes/{noteId}",
@@ -775,6 +771,10 @@
    "POST /api/skills/proposals/{id}/surface",
    "POST /api/skills/reload-mounted",
    "POST /api/skills/topics",
+   "POST /api/spaces/{id}/archive",
+   "POST /api/spaces/{id}/file-leases",
+   "POST /api/spaces/{id}/rooms",
+   "POST /api/spaces/{id}/unarchive",
    "POST /api/tasks",
    "POST /api/tasks/lists",
    "POST /api/tasks/lists/move",
@@ -805,12 +805,16 @@
  },
  "wsClientToServer": {
   "total": 26,
-  "covered": 4,
-  "uncovered": [
+  "covered": 26,
+  "uncovered": [],
+  "coveredItems": [
    "agent.stop",
    "approval.respond",
+   "auth",
    "chat.interject",
+   "chat.send",
    "chat.steer",
+   "command",
    "doc.awareness",
    "doc.join",
    "doc.leave",
@@ -827,21 +831,22 @@
    "room.unsubscribe",
    "session.stop",
    "space.subscribe",
+   "subscribe",
    "unsubscribe",
    "voice.set"
-  ],
-  "coveredItems": [
-   "auth",
-   "chat.send",
-   "command",
-   "subscribe"
   ]
  },
  "wsServerToClient": {
   "total": 24,
-  "covered": 6,
+  "covered": 23,
   "uncovered": [
+   "remote.link"
+  ],
+  "coveredItems": [
    "auth_error",
+   "auth_ok",
+   "chat.delivery",
+   "command.result",
    "doc.awareness",
    "doc.closed",
    "doc.error",
@@ -850,23 +855,17 @@
    "doc.status",
    "doc.sync",
    "doc.update",
+   "error",
+   "event",
    "events_dropped",
    "file.leases",
+   "permission.pending",
    "pong",
    "remote.event",
-   "remote.link",
    "replay",
    "room.catchup",
    "room.posted",
    "subscribed"
-  ],
-  "coveredItems": [
-   "auth_ok",
-   "chat.delivery",
-   "command.result",
-   "error",
-   "event",
-   "permission.pending"
   ]
  },
  "mcp": {
@@ -1179,7 +1178,7 @@
   },
   "rooms": {
    "total": 15,
-   "covered": 0
+   "covered": 1
   },
   "runs": {
    "total": 2,
@@ -1215,7 +1214,7 @@
   },
   "spaces": {
    "total": 47,
-   "covered": 0
+   "covered": 4
   },
   "spend-budgets": {
    "total": 1,

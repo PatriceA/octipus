@@ -112,4 +112,14 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: every vault operation, with Node's own hand-overs (logins, API connections, telephony names)
   // and a rotated system secret read back through Node (src/vault-scenario.ts). After audit-native; last.
   { name: 'vault-native', load: async () => [(await import('./vault-scenario.ts')).testVaultNative] },
+  // Conformance-owned: every WS message type the e2e suites leave out — agent frames on an idle session, replay, a seeded
+  // space's live document, file leases and a room, the federation refusal (src/gateway-scenario.ts). After vault-native;
+  // last, so no earlier recording changes.
+  {
+    name: 'gateway-native',
+    load: async () => [(await import('./gateway-scenario.ts')).testGatewayNative],
+    // ping/pong are dropped from the comparison (RULES.dropWsTypes) but asserted by the suite; events_dropped is
+    // declared by the contract and never sent by Node: the suite asserts its absence over every frame it received.
+    covers: ['ws:ping', 'ws:pong', 'ws:events_dropped'],
+  },
 ];
