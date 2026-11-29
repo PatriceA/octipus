@@ -1,0 +1,1577 @@
+[
+  "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 3.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: file \"notes.md\" does not exist\n- json: missing required keys: body\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.",
+  null,
+  "PREVIOUS ATTEMPT REJECTED. This is attempt 3 of 4.\nYour last answer was produced but FAILED these deterministic checks:\n- regex(/Ü😀/): output does not match /Ü😀/\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.",
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "non_empty",
+        "reason": "output is empty"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "non_empty",
+        "reason": "output is empty"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "non_empty",
+        "reason": "output is empty"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "contains(output)",
+        "reason": "output does not contain \"PASS\""
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "contains(notes)",
+        "reason": "notes does not contain \"ok\""
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "contains(output)",
+        "reason": "output does not contain \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\""
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "regex(^pass)",
+        "reason": "output does not match /^pass/"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "regex(a)",
+        "reason": "invalid regex: Invalid flags supplied to RegExp constructor 'gg'"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "regex(a)",
+        "reason": "invalid regex: Invalid flags supplied to RegExp constructor 'uv'"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "regex(a)",
+        "reason": "invalid regex: Invalid flags supplied to RegExp constructor 'x'"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "regex(b)",
+        "reason": "output does not match /b/y"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "regex(^.$)",
+        "reason": "output does not match /^.$/"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "regex(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…)",
+        "reason": "output does not match /xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…/"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "regex(fine)",
+        "reason": "notes does not match /fine/"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "regex(()",
+        "reason": "invalid regex: Invalid regular expression: /(/i: Unterminated group"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not a JSON object"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not a JSON object"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "missing required keys: b, c"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not a JSON object, so required keys cannot be present"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "file_exists",
+        "reason": "the child has no workspace to look in",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(npm test --workspace=a-very-long-packag…)",
+        "reason": "this child does not hold the shell tool, so the command was not run — attach this scorer only to a role that runs commands",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "side_effect",
+        "reason": "the child's own execution record contradicts a completed deliverable: filesChanged=0 (expected >= 2)"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "side_effect",
+        "reason": "the child's own execution record contradicts a completed deliverable: filesChanged=0 (expected >= 2), and only 1 file(s) differ in the workspace"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "side_effect",
+        "reason": "the child's own execution record contradicts a completed deliverable: commandsRun=0 (expected >= 1); toolErrors=2 (expected <= 0)"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "side_effect",
+        "reason": "the child's own execution record contradicts a completed deliverable: every tool call failed (2 error(s), 0 succeeded) — the deliverable cannot be based on anything the tools returned"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "any_of(contains, file_exists)",
+        "reason": "none of the 2 alternatives passed — contains(output): output does not contain \"A\"; file_exists: the child has no workspace to look in",
+        "retryable": true
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "any_of(file_exists, command_exit_zero)",
+        "reason": "none of the 2 alternatives passed — file_exists: the child has no workspace to look in; command_exit_zero(pytest -q): this child does not hold the shell tool, so the command was not run — attach this scorer only to a role that runs commands",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 4,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      },
+      {
+        "scorer": "contains(output)",
+        "reason": "output does not contain \"z\""
+      }
+    ]
+  },
+  {
+    "receipt": {
+      "schemaVersion": 1,
+      "nodeId": "n1",
+      "kind": "subagent",
+      "status": "contract_failed",
+      "sideEffects": {
+        "toolCalls": 3,
+        "filesChanged": 1,
+        "commandsRun": 2,
+        "approvalsRequired": 0,
+        "approvalsDenied": 0,
+        "autoApproved": 1,
+        "permissionDenials": 1,
+        "toolErrors": 1,
+        "byName": {
+          "shell__run": 2,
+          "filesystem__write": 1
+        }
+      },
+      "tokens": {
+        "used": 1234,
+        "cap": 40000
+      },
+      "durationMs": 77,
+      "unavailable": [],
+      "notCertified": [
+        "correctness",
+        "security"
+      ]
+    },
+    "block": "\n<receipt toolCalls=\"3\" filesChanged=\"1\" commandsRun=\"2\" toolErrors=\"1\" denials=\"1\"/>"
+  },
+  {
+    "receipt": {
+      "schemaVersion": 1,
+      "nodeId": "n1",
+      "kind": "subagent",
+      "status": "contract_failed",
+      "sideEffects": {
+        "toolCalls": 0,
+        "filesChanged": 0,
+        "commandsRun": 0,
+        "approvalsRequired": 0,
+        "approvalsDenied": 0,
+        "autoApproved": 0,
+        "permissionDenials": 0,
+        "toolErrors": 0,
+        "byName": {}
+      },
+      "tokens": {
+        "used": 1234,
+        "cap": 40000
+      },
+      "durationMs": 77,
+      "unavailable": [
+        "sideEffects: worker did not expose tool-execution counters"
+      ],
+      "notCertified": [
+        "correctness",
+        "security"
+      ]
+    },
+    "block": "\n<receipt toolCalls=\"0\" filesChanged=\"0\" commandsRun=\"0\" toolErrors=\"0\" denials=\"0\" unavailable=\"sideEffects: worker did not expose tool-execution counters\"/>"
+  },
+  {
+    "toolCalls": 6,
+    "filesChanged": 2,
+    "commandsRun": 4,
+    "approvalsRequired": 0,
+    "approvalsDenied": 0,
+    "autoApproved": 2,
+    "permissionDenials": 2,
+    "toolErrors": 2,
+    "byName": {
+      "shell__run": 3,
+      "filesystem__write": 1,
+      "web": 4
+    },
+    "policyRefusals": [
+      "dd",
+      "sudo",
+      "rm"
+    ]
+  },
+  {
+    "contractFailed": false,
+    "notes": "prior\nScorer gate not evaluated: run cancelled"
+  },
+  {
+    "contractFailed": true,
+    "notes": "prior\nScorer gate failed: json: bad; non_empty: output is empty"
+  },
+  {
+    "contractFailed": true,
+    "notes": "Scorer gate not evaluated: cancelled\nScorer gate failed: json: bad"
+  },
+  {
+    "contractFailed": false
+  },
+  {
+    "contractFailed": false,
+    "notes": ""
+  },
+  true,
+  false,
+  false,
+  false,
+  false,
+  false,
+  false,
+  " with no output",
+  ":\nerr\nout",
+  ":\n…(1000 earlier chars omitted)\neeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\noooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo",
+  ":\n…(500 earlier chars omitted)\noooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo",
+  ":\neeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\noooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo",
+  ":\n…(106 earlier chars omitted)\nüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü😀tail",
+  true,
+  false,
+  false,
+  false,
+  true,
+  true,
+  false,
+  {
+    "schema": {
+      "kind": "json",
+      "requiredKeys": [
+        "a",
+        "b"
+      ],
+      "object": true
+    },
+    "codeDiff": null
+  },
+  {
+    "schema": {
+      "kind": "json",
+      "requiredKeys": [],
+      "object": true
+    },
+    "codeDiff": {
+      "kind": "side_effect",
+      "minFilesChanged": 1
+    }
+  },
+  {
+    "schema": null,
+    "codeDiff": null
+  },
+  {
+    "schema": null,
+    "codeDiff": null
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "ok",
+      "usedTokens": 100,
+      "discardedTokens": 0,
+      "notes": null,
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "b1",
+        "name": "b1-row",
+        "route": "backup",
+        "reason": "retry",
+        "newNode": true,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n2",
+      "status": "ok",
+      "usedTokens": 20,
+      "discardedTokens": 10,
+      "notes": "Recovered after 1 failed attempt(s): provider_error",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n1",
+      "status": "provider_error",
+      "usedTokens": 10,
+      "discardedTokens": 0,
+      "notes": null,
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n1",
+      "status": "provider_error",
+      "usedTokens": 10,
+      "discardedTokens": 0,
+      "notes": null,
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "other-row",
+        "route": "backup",
+        "reason": "retry",
+        "newNode": true,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n2",
+      "status": "ok",
+      "usedTokens": 20,
+      "discardedTokens": 10,
+      "notes": "Recovered after 1 failed attempt(s): provider_error",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n1",
+      "status": "provider_error",
+      "usedTokens": 10,
+      "discardedTokens": 0,
+      "notes": null,
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": true,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "b1",
+        "name": "b1-row",
+        "route": "backup",
+        "reason": "retry",
+        "newNode": true,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n3",
+      "status": "ok",
+      "usedTokens": 7,
+      "discardedTokens": 11,
+      "notes": "Recovered after 2 failed attempt(s): tool_error | tool_error",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": true,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n2",
+      "status": "ok",
+      "usedTokens": 6,
+      "discardedTokens": 5,
+      "notes": "Recovered after 1 failed attempt(s): tool_error",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": true,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n2",
+      "status": "tool_error",
+      "usedTokens": 6,
+      "discardedTokens": 5,
+      "notes": "Still failing after 2 attempt(s): tool_error",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "provider_error",
+      "usedTokens": 10,
+      "discardedTokens": 0,
+      "notes": null,
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "disabled",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n1",
+      "status": "provider_error",
+      "usedTokens": 10,
+      "discardedTokens": 0,
+      "notes": null,
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "budget",
+      "usedTokens": 10,
+      "discardedTokens": 0,
+      "notes": null,
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "timeout",
+      "usedTokens": 10,
+      "discardedTokens": 0,
+      "notes": null,
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 2.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79900,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n2",
+      "status": "ok",
+      "usedTokens": 50,
+      "discardedTokens": 100,
+      "notes": "Recovered after 1 failed attempt(s): contract_failed: Scorer gate failed: file_exists: missing",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 3.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79900,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 3 of 3.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: still missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79840,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n3",
+      "status": "contract_failed",
+      "usedTokens": 70,
+      "discardedTokens": 160,
+      "notes": "Scorer gate failed: file_exists: again\nStill failing after 3 attempt(s): contract_failed: Scorer gate failed: file_exists: missing | contract_failed: Scorer gate failed: file_exists: still missing",
+      "failures": 1,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "contract_failed",
+      "usedTokens": 100,
+      "discardedTokens": 0,
+      "notes": "Scorer gate failed: file_exists: missing",
+      "failures": 1,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "contract_failed",
+      "usedTokens": 9,
+      "discardedTokens": 0,
+      "notes": "Task drift detected",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "contract_failed",
+      "usedTokens": 78000,
+      "discardedTokens": 0,
+      "notes": "Scorer gate failed: file_exists: missing",
+      "failures": 1,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "contract_failed",
+      "usedTokens": 100,
+      "discardedTokens": 0,
+      "notes": "Scorer gate failed: file_exists: missing",
+      "failures": 1,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 2.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79900,
+        "wallS": 500
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n2",
+      "status": "ok",
+      "usedTokens": 1,
+      "discardedTokens": 100,
+      "notes": "Recovered after 1 failed attempt(s): contract_failed: Scorer gate failed: file_exists: missing",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "contract_failed",
+      "usedTokens": 3,
+      "discardedTokens": 0,
+      "notes": null,
+      "failures": 2,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "contract_failed",
+      "usedTokens": 100,
+      "discardedTokens": 0,
+      "notes": "Scorer gate failed: file_exists: missing",
+      "failures": 1,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 2.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79900,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "contract_failed",
+      "usedTokens": 100,
+      "discardedTokens": 40,
+      "notes": "Scorer gate failed: file_exists: missing",
+      "failures": 1,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 3.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79900,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n1",
+      "status": "contract_failed",
+      "usedTokens": 100,
+      "discardedTokens": 30,
+      "notes": "Scorer gate failed: file_exists: missing\nStill failing after 2 attempt(s): contract_failed",
+      "failures": 1,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 3.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79900,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 3 of 3.\nYour last answer was produced but FAILED these deterministic checks:\n- a: 1\n- b: 2\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79870,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n3",
+      "status": "ok",
+      "usedTokens": 5,
+      "discardedTokens": 130,
+      "notes": "Recovered after 2 failed attempt(s): contract_failed: Scorer gate failed: file_exists: missing | contract_failed",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "b1",
+        "name": "b1-row",
+        "route": "backup",
+        "reason": "retry",
+        "newNode": true,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "b1",
+        "name": "b1-row",
+        "route": "backup",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 2.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79970,
+        "wallS": 500
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n3",
+      "status": "ok",
+      "usedTokens": 5,
+      "discardedTokens": 30,
+      "notes": "Recovered after 2 failed attempt(s): provider_error | contract_failed: Scorer gate failed: file_exists: missing",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": true,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n2",
+      "status": "ok",
+      "usedTokens": 6,
+      "discardedTokens": 5,
+      "notes": "Recovered after 1 failed attempt(s): tool_error after 3 failed tool call(s): ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé😀zzz",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 10000,
+        "wallS": 600
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 4.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 5000,
+        "wallS": 600
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n2",
+      "status": "contract_failed",
+      "usedTokens": 2000,
+      "discardedTokens": 5000,
+      "notes": "Scorer gate failed: file_exists: missing\nStill failing after 2 attempt(s): contract_failed: Scorer gate failed: file_exists: missing",
+      "failures": 1,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 30
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 2.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79999,
+        "wallS": 30
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n2",
+      "status": "contract_failed",
+      "usedTokens": 1,
+      "discardedTokens": 1,
+      "notes": "Scorer gate failed: file_exists: x\nStill failing after 2 attempt(s): contract_failed: Scorer gate failed: file_exists: missing",
+      "failures": 1,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  }
+]

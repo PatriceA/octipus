@@ -4,13 +4,18 @@
 //!
 //! Library only. The caller supplies the child's run (an [`crate::Agent`] on
 //! the child node's budget) and, through [`SpawnPolicy`], the call graph, the
-//! role registry, the result cache and the global/per-user caps; persistence,
-//! events, routing and scorers stay with the items that own them.
+//! role registry, the result cache and the global/per-user caps.
+//! [`spawn_child_routed`] adds the attempt ladder (crash retry, lane backup,
+//! contract retries), receipts and scorer gates. Persistence and events stay
+//! with the items that own them.
 
+mod attempts;
 mod budget;
 mod call_graph;
 mod errors;
 mod policy;
+mod receipt;
+mod scorers;
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +24,10 @@ use std::time::Instant;
 
 use tokio_util::sync::CancellationToken;
 
+pub use attempts::{
+    AppliedRoutePolicy, Attempt, AttemptPlan, AttemptRunner, BackupResolver, ModelChoice, Route,
+    SpawnReason, prefer_earlier_attempt, run_attempts,
+};
 pub use budget::{
     AGENT_TOKENS, BUDGET_RESERVE_FRACTION, BUDGET_WARN_FRACTION, InsufficientBudget, LevelDefault,
     LevelDefaults, MIN_CHILD_TOKENS, MIN_RETRY_WALL, NodeBudget, ROOT_TOKENS, SUBAGENT_TOKENS,
@@ -36,6 +45,14 @@ pub use policy::{
     check_user_fan_out, child_tools, clamp_to_role_limits, commenter_may_run, concurrency_refusal,
     is_read_call, personal_only_reason, resolve_child_tools, spawn_refusal, strip_mutating_tools,
     unknown_role_message, without_personal_only_tools, writes_withheld,
+};
+pub use receipt::{RECEIPT_NOT_CERTIFIED, SideEffectCounters, SwarmReceipt};
+pub use scorers::{
+    MAX_REGEX_PATTERN_LEN, MAX_SCORER_GATE, NotEvaluated, Scorable, Scorer, ScorerContext,
+    ScorerFailure, ScorerHost, ScorerOutcome, ScorerTarget, apply_scorer_verdict,
+    derive_code_diff_scorer, derive_schema_scorer, derive_tool_outage_scorer, effective_scorers,
+    format_command_output, looks_catastrophic, render_contract_feedback, run_scorers,
+    wants_file_evidence,
 };
 
 use crate::{GuardAction, guard_input};
@@ -113,19 +130,44 @@ pub struct ChildResult {
     pub used_tokens: u64,
     pub duration_ms: u64,
     pub notes: Option<String>,
+    /// Spend of attempts that ran and were thrown away (crash retry, backup,
+    /// superseded contract retry); charged to the parent with `used_tokens`.
+    pub discarded_tokens: u64,
+    /// Built by [`spawn_child_routed`] from the executor's counters.
+    pub receipt: Option<SwarmReceipt>,
+    /// The scorer gate's verdict, when it ran.
+    pub scorer_outcome: Option<ScorerOutcome>,
+    pub applied_route_policy: Option<AppliedRoutePolicy>,
 }
 
 impl ChildResult {
-    fn refused(kind: ChildKind, status: ChildStatus, notes: String) -> Self {
+    /// A result with no receipt, gate or discarded attempts.
+    #[must_use]
+    pub const fn new(
+        node_id: String,
+        kind: ChildKind,
+        status: ChildStatus,
+        output: Option<String>,
+        used_tokens: u64,
+        notes: Option<String>,
+    ) -> Self {
         Self {
-            node_id: String::new(),
+            node_id,
             kind,
             status,
-            output: None,
-            used_tokens: 0,
+            output,
+            used_tokens,
             duration_ms: 0,
-            notes: Some(notes),
+            notes,
+            discarded_tokens: 0,
+            receipt: None,
+            scorer_outcome: None,
+            applied_route_policy: None,
         }
+    }
+
+    fn refused(kind: ChildKind, status: ChildStatus, notes: String) -> Self {
+        Self::new(String::new(), kind, status, None, 0, Some(notes))
     }
 }
 
@@ -293,14 +335,60 @@ pub struct SpawnFailure(pub String);
 /// settles the child's spend into the parent's pool when the child ends,
 /// however it ends (including the spawn future being dropped).
 struct Slot<'a> {
-    parent: &'a SwarmNode,
+    parent: &'a Arc<SwarmNode>,
     child: Arc<SwarmNode>,
+    /// Nodes of later attempts (crash retry, backup, contract retries).
+    retries: Mutex<Vec<Arc<SwarmNode>>>,
+    /// The derived child budget every attempt node starts from.
+    template: NodeBudget,
     _permit: Option<AgentPermit<'a>>,
+}
+
+impl Slot<'_> {
+    /// A fresh node for a later attempt: same derived budget with the
+    /// attempt's caps, a fresh fan-out allowance and clock, under the parent's
+    /// cancellation.
+    fn retry_node(
+        &self,
+        id: String,
+        tokens_cap: u64,
+        wall_cap: std::time::Duration,
+    ) -> Arc<SwarmNode> {
+        let node = Arc::new(SwarmNode {
+            id,
+            role: self.child.role.clone(),
+            depth: self.child.depth,
+            topic_path: self.child.topic_path.clone(),
+            parent: Some(Arc::clone(self.parent)),
+            budget: Mutex::new(NodeBudget {
+                tokens_cap,
+                wall_cap,
+                started_at: Instant::now(),
+                ..self.template.clone()
+            }),
+            own_spend: AtomicU64::new(0),
+            cancel: self.parent.cancel.child_token(),
+            cancel_reason: OnceLock::new(),
+        });
+        self.retries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::clone(&node));
+        node
+    }
 }
 
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
-        let spent = self.child.own_spend();
+        // Every attempt that ran is charged, surviving or discarded.
+        let spent = self
+            .retries
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .fold(self.child.own_spend(), |sum, n| {
+                sum.saturating_add(n.own_spend())
+            });
         let mut b = self.parent.lock();
         b.fan_out_used = b.fan_out_used.saturating_sub(1);
         b.child_tokens_used = b.child_tokens_used.saturating_add(spent);
@@ -385,6 +473,7 @@ fn fan_out_refusal(parent: &SwarmNode, b: &NodeBudget, kind: ChildKind) -> Child
 
 /// The gates before the call graph, in Node's order: depth, same role,
 /// runtime role rules, input guards on the brief and inherited context.
+#[allow(clippy::result_large_err)] // the refusal is the result handed back
 fn pre_gates(
     parent: &SwarmNode,
     req: &SpawnRequest,
@@ -450,6 +539,7 @@ fn pre_gates(
 /// The gates that reserve, under the parent's lock so concurrent siblings can
 /// never overrun a cap: fan-out (re-checked), global concurrency, budget
 /// cascade + role clamp, then the slot. A refusal leaves no reservation.
+#[allow(clippy::result_large_err)] // the refusal is the result handed back
 fn reserve<'a>(
     parent: &'a Arc<SwarmNode>,
     req: &SpawnRequest,
@@ -493,7 +583,7 @@ fn reserve<'a>(
         depth: child_depth,
         topic_path,
         parent: Some(Arc::clone(parent)),
-        budget: Mutex::new(budget),
+        budget: Mutex::new(budget.clone()),
         own_spend: AtomicU64::new(0),
         cancel: parent.cancel.child_token(),
         cancel_reason: OnceLock::new(),
@@ -501,6 +591,8 @@ fn reserve<'a>(
     Ok(Slot {
         parent,
         child,
+        retries: Mutex::new(Vec::new()),
+        template: budget,
         _permit: permit,
     })
 }
@@ -539,30 +631,37 @@ where
     .unwrap_or_else(|e| ChildResult::refused(ChildKind::Agent, ChildStatus::ToolError, e.0))
 }
 
-/// [`spawn_child`] under the full spawn policy, gates in Node's order:
-/// depth, same role, role rules, input guards, call graph (duplicate →
-/// `cancelled` with the existing node), fan-out, result cache
-/// (`cache_hit`), per-user window (when on), global concurrency, budget
-/// cascade with the role's limits. A refusal reserves nothing: no slot, no
-/// permit, no fingerprint, and `run` is never called.
-///
-/// # Errors
-///
-/// The cache read failed (Node throws out of `spawnChild`).
-pub async fn spawn_child_with<F, Fut>(
-    parent: &Arc<SwarmNode>,
-    req: SpawnRequest,
+/// A spawn every gate admitted: its slot (fan-out, permit, budget) and its
+/// call-graph registration.
+struct Admitted<'a> {
+    slot: Slot<'a>,
+    registered: Option<Registered<'a>>,
+    kind: ChildKind,
+}
+
+impl Admitted<'_> {
+    /// A successful child keeps its fingerprint; anything else frees it.
+    fn settle(mut self, result: &ChildResult) {
+        if let Some(r) = self.registered.as_mut() {
+            r.keep = matches!(result.status, ChildStatus::Ok | ChildStatus::CacheHit);
+        }
+    }
+}
+
+/// The gates of a spawn in Node's order: depth, same role, role rules, input
+/// guards, call graph (duplicate → `cancelled` with the existing node),
+/// fan-out, result cache (`cache_hit`), per-user window (when on), global
+/// concurrency, budget cascade with the role's limits. `Ok(Err(result))` is
+/// a refusal, which reserves nothing.
+async fn admit<'a>(
+    parent: &'a Arc<SwarmNode>,
+    req: &SpawnRequest,
     brief: &SpawnBrief,
     defaults: &LevelDefaults,
-    policy: SpawnPolicy<'_>,
-    run: F,
-) -> Result<ChildResult, SpawnFailure>
-where
-    F: FnMut(Arc<SwarmNode>) -> Fut,
-    Fut: Future<Output = Result<String, ChildError>>,
-{
-    if let Err(refusal) = pre_gates(parent, &req, brief, policy.roles) {
-        return Ok(refusal);
+    policy: SpawnPolicy<'a>,
+) -> Result<Result<Admitted<'a>, ChildResult>, SpawnFailure> {
+    if let Err(refusal) = pre_gates(parent, req, brief, policy.roles) {
+        return Ok(Err(refusal));
     }
     let kind = kind_at(parent.depth + 1);
     let topic_path = build_topic_path(&parent.topic_path, &brief.topic, &brief.subtopic);
@@ -581,15 +680,14 @@ where
                 Ok(fingerprint) => Some(Reserved { graph, fingerprint }),
                 Err(d) => {
                     tracing::info!(parent_node_id = %parent.id, topic_path = %d.topic_path, existing = ?d.existing_node_id, "Swarm duplicate spawn rejected");
-                    return Ok(ChildResult {
-                        node_id: d.existing_node_id.unwrap_or_default(),
+                    return Ok(Err(ChildResult::new(
+                        d.existing_node_id.unwrap_or_default(),
                         kind,
-                        status: ChildStatus::Cancelled,
-                        output: None,
-                        used_tokens: 0,
-                        duration_ms: 0,
-                        notes: Some(d.parent_notice),
-                    });
+                        ChildStatus::Cancelled,
+                        None,
+                        0,
+                        Some(d.parent_notice),
+                    )));
                 }
             }
         }
@@ -598,7 +696,7 @@ where
     {
         let b = parent.lock();
         if b.fan_out_used >= b.fan_out_cap {
-            return Ok(fan_out_refusal(parent, &b, kind));
+            return Ok(Err(fan_out_refusal(parent, &b, kind)));
         }
     }
     if let (Some(cache), Some(r)) = (policy.cache, &reserved)
@@ -609,20 +707,20 @@ where
     {
         tracing::info!(parent_node_id = %parent.id, cached_node_id = %hit.node_id, brief_hash = %r.fingerprint, %topic_path, "Swarm cache hit — skipping spawn");
         hit.status = ChildStatus::CacheHit;
-        return Ok(hit);
+        return Ok(Err(hit));
     }
     if let Some(u) = policy.user_fan_out
         && let Some(refusal) =
             check_user_fan_out(u.limiter, u.user_id, u.per_minute, &parent.id, &topic_path).await
     {
-        return Ok(refusal);
+        return Ok(Err(refusal));
     }
 
-    let slot = match reserve(parent, &req, topic_path.clone(), defaults, policy) {
+    let slot = match reserve(parent, req, topic_path.clone(), defaults, policy) {
         Ok(slot) => slot,
-        Err(refusal) => return Ok(refusal),
+        Err(refusal) => return Ok(Err(refusal)),
     };
-    let mut registered = reserved.map(|r| {
+    let registered = reserved.map(|r| {
         r.register(GraphNode {
             id: req.id.clone(),
             parent_node_id: Some(parent.id.clone()),
@@ -633,27 +731,230 @@ where
             escalation_used: false,
         })
     });
-    let result = run_child(parent, &slot, kind, run).await;
-    if let Some(r) = registered.as_mut() {
-        r.keep = matches!(result.status, ChildStatus::Ok | ChildStatus::CacheHit);
-    }
-    Ok(result)
+    Ok(Ok(Admitted {
+        slot,
+        registered,
+        kind,
+    }))
 }
 
-async fn run_child<F, Fut>(
-    parent: &SwarmNode,
-    slot: &Slot<'_>,
-    kind: ChildKind,
+/// [`spawn_child`] under the full spawn policy (see [`admit`] for the gates
+/// and their order). A refusal reserves nothing: no slot, no permit, no
+/// fingerprint, and `run` is never called.
+///
+/// # Errors
+///
+/// The cache read failed (Node throws out of `spawnChild`).
+pub async fn spawn_child_with<F, Fut>(
+    parent: &Arc<SwarmNode>,
+    req: SpawnRequest,
+    brief: &SpawnBrief,
+    defaults: &LevelDefaults,
+    policy: SpawnPolicy<'_>,
     mut run: F,
-) -> ChildResult
+) -> Result<ChildResult, SpawnFailure>
 where
     F: FnMut(Arc<SwarmNode>) -> Fut,
     Fut: Future<Output = Result<String, ChildError>>,
 {
-    let child = &slot.child;
+    let admitted = match admit(parent, &req, brief, defaults, policy).await? {
+        Ok(a) => a,
+        Err(refusal) => return Ok(refusal),
+    };
+    let (result, _) = run_child(parent, &admitted.slot.child, admitted.kind, |n| {
+        let run = run(n);
+        async move {
+            AttemptOutcome {
+                result: run.await,
+                counters: None,
+            }
+        }
+    })
+    .await;
+    admitted.settle(&result);
+    Ok(result)
+}
+
+/// What one run of a child's worker produced.
+#[derive(Debug)]
+pub struct AttemptOutcome {
+    /// The answer, or why the run failed.
+    pub result: Result<String, ChildError>,
+    /// The executor's side-effect counters; `None` when the worker exposes
+    /// none (a CLI worker), which the receipt reports as unavailable.
+    pub counters: Option<SideEffectCounters>,
+}
+
+/// The routing, retry and gate inputs of [`spawn_child_routed`]. The token
+/// and wall caps come from the budget the gates derive.
+pub struct Routing<'a> {
+    pub model: ModelChoice,
+    pub route: Route,
+    pub reason: SpawnReason,
+    pub requested_model: String,
+    pub lane: String,
+    pub allow_backup: bool,
+    pub backup: Option<&'a dyn BackupResolver>,
+    pub message: String,
+    pub contract_retries: u32,
+    /// The gate, usually [`effective_scorers`].
+    pub scorers: Vec<Scorer>,
+    /// Measure the workspace diff for the gate ([`wants_file_evidence`]).
+    pub wants_file_evidence: bool,
+    pub scorer_host: Option<&'a dyn ScorerHost>,
+}
+
+/// [`spawn_child_with`] plus the attempt ladder: each attempt runs on its
+/// own node (the first on the admitted child) with the provider retry, gets
+/// a receipt from its counters and, when `ok`, the scorer gate; a failed gate
+/// is `contract_failed`. See [`run_attempts`] for the crash retry, the lane
+/// backup and the contract retries. The fan-out slot is held across every
+/// attempt and every attempt's spend is charged to the parent, including
+/// when the spawn future is dropped mid-ladder.
+///
+/// `run` receives the attempt's node and the attempt (model, route,
+/// message, caps).
+///
+/// # Errors
+///
+/// The cache read failed (Node throws out of `spawnChild`).
+pub async fn spawn_child_routed<F, Fut>(
+    parent: &Arc<SwarmNode>,
+    req: SpawnRequest,
+    brief: &SpawnBrief,
+    defaults: &LevelDefaults,
+    policy: SpawnPolicy<'_>,
+    routing: Routing<'_>,
+    run: F,
+) -> Result<ChildResult, SpawnFailure>
+where
+    F: FnMut(Arc<SwarmNode>, &Attempt) -> Fut,
+    Fut: Future<Output = AttemptOutcome>,
+{
+    let admitted = match admit(parent, &req, brief, defaults, policy).await? {
+        Ok(a) => a,
+        Err(refusal) => return Ok(refusal),
+    };
+    let budget = admitted.slot.child.budget();
+    let plan = AttemptPlan {
+        model: routing.model.clone(),
+        route: routing.route,
+        reason: routing.reason,
+        requested_model: routing.requested_model.clone(),
+        lane: routing.lane.clone(),
+        allow_backup: routing.allow_backup,
+        backup: routing.backup,
+        message: routing.message.clone(),
+        tokens_cap: budget.tokens_cap,
+        wall_cap: budget.wall_cap,
+        started: budget.started_at,
+        contract_retries: routing.contract_retries,
+    };
+    let mut runner = Routed {
+        parent,
+        admitted: &admitted,
+        routing: &routing,
+        run,
+        attempts: 0,
+    };
+    let result = run_attempts(parent, &plan, &mut runner).await;
+    admitted.settle(&result);
+    Ok(result)
+}
+
+struct Routed<'a, 'r, F> {
+    parent: &'a Arc<SwarmNode>,
+    admitted: &'r Admitted<'a>,
+    routing: &'r Routing<'r>,
+    run: F,
+    attempts: u32,
+}
+
+impl<F, Fut> AttemptRunner for Routed<'_, '_, F>
+where
+    F: FnMut(Arc<SwarmNode>, &Attempt) -> Fut,
+    Fut: Future<Output = AttemptOutcome>,
+{
+    async fn attempt(&mut self, attempt: Attempt) -> ChildResult {
+        let slot = &self.admitted.slot;
+        let node = if attempt.new_node {
+            self.attempts += 1;
+            // ponytail: derived ids; the gateway item mints Node's UUIDs.
+            let id = format!("{}-retry{}", slot.child.id, self.attempts);
+            slot.retry_node(id, attempt.tokens_cap, attempt.wall_cap)
+        } else {
+            Arc::clone(&slot.child)
+        };
+        let run = &mut self.run;
+        let (mut result, counters) =
+            run_child(self.parent, &node, self.admitted.kind, |n| run(n, &attempt)).await;
+        let cap = node.budget().tokens_cap;
+        result.receipt = Some(SwarmReceipt::build(
+            &result.node_id,
+            result.kind,
+            result.status,
+            counters,
+            (result.used_tokens, cap),
+            result.duration_ms,
+        ));
+        if result.status == ChildStatus::Ok && !self.routing.scorers.is_empty() {
+            self.gate(&mut result).await;
+        }
+        result
+    }
+}
+
+impl<F> Routed<'_, '_, F> {
+    /// The scorer gate on an `ok` attempt.
+    async fn gate(&self, result: &mut ChildResult) {
+        let host = self.routing.scorer_host;
+        let files_touched = match host {
+            Some(h) if self.routing.wants_file_evidence => h.files_touched().await,
+            _ => None,
+        };
+        let outcome = run_scorers(
+            &self.routing.scorers,
+            Scorable {
+                output: result.output.as_deref(),
+                notes: result.notes.as_deref(),
+                receipt: result.receipt.as_ref(),
+            },
+            ScorerContext {
+                files_touched,
+                deadline: None,
+                host,
+            },
+        )
+        .await;
+        let (failed, notes) = apply_scorer_verdict(&outcome, result.notes.as_deref());
+        result.notes = notes;
+        if failed {
+            tracing::info!(parent_node_id = %self.parent.id, child_id = %result.node_id, failures = outcome.failures.len(), "Swarm child failed scorer gate — marking contract_failed");
+            result.status = ChildStatus::ContractFailed;
+            if let Some(r) = result.receipt.as_mut() {
+                r.status = ChildStatus::ContractFailed;
+            }
+        }
+        result.scorer_outcome = Some(outcome);
+    }
+}
+
+/// One attempt on `child`: the run under its wall-clock cap and its
+/// cancellation, with one same-node retry of a non-quota provider error.
+async fn run_child<F, Fut>(
+    parent: &SwarmNode,
+    child: &Arc<SwarmNode>,
+    kind: ChildKind,
+    mut run: F,
+) -> (ChildResult, Option<SideEffectCounters>)
+where
+    F: FnMut(Arc<SwarmNode>) -> Fut,
+    Fut: Future<Output = AttemptOutcome>,
+{
     let started = Instant::now();
     let wall_cap = child.lock().wall_cap;
     let mut provider_retry_used = false;
+    let mut counters = None;
 
     let cascaded = || {
         Err(ChildError::Cascaded {
@@ -670,7 +971,10 @@ where
         let attempt = tokio::select! {
             biased;
             () = child.cancelled() => cascaded(),
-            r = tokio::time::timeout(wall_cap, run(Arc::clone(child))) => r.unwrap_or_else(|_| {
+            r = tokio::time::timeout(wall_cap, run(Arc::clone(child))) => if let Ok(out) = r {
+                counters = out.counters;
+                out.result
+            } else {
                 let elapsed_ms = millis(started.elapsed());
                 // The timeout aborts the child's own subtree too.
                 child.cancel(&format!("timeout:{elapsed_ms}ms"));
@@ -679,7 +983,7 @@ where
                     elapsed_ms,
                     cap_ms: millis(wall_cap),
                 })
-            }),
+            },
         };
         match attempt {
             Err(e)
@@ -707,15 +1011,9 @@ where
             (status, None, Some(e.to_string()))
         }
     };
-    ChildResult {
-        node_id: child.id.clone(),
-        kind,
-        status,
-        output,
-        used_tokens,
-        duration_ms: millis(started.elapsed()),
-        notes,
-    }
+    let mut result = ChildResult::new(child.id.clone(), kind, status, output, used_tokens, notes);
+    result.duration_ms = millis(started.elapsed());
+    (result, counters)
 }
 
 #[cfg(test)]

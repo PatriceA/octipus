@@ -10099,3 +10099,128 @@ subprocess passed 14), `npm run lint`, `npm run typecheck` and
 
 The proxy table is unchanged. No containers were created. Nothing was pushed
 and no GitHub action was taken. D1–D5 are unchanged.
+
+## Item #70 (3c-3) handoff: swarm routing, scorers and contract retries — 2026-11-29
+
+### Completed scope
+
+Library only, in `rust/crates/octipus-agent/src/swarm/` (no route uses it yet;
+the gateway item wires it):
+
+- `receipt.rs` — `SideEffectCounters` (Node's JSON shape), `mergeCounters`,
+  `buildReceipt` (counters `None` → listed in `unavailable`, never zeros),
+  `formatReceiptBlock` and the persisted receipt JSON.
+- `scorers.rs` — the `Scorer` union (serde, Node's wire shape), `runScorers`
+  with the 15 min gate deadline and `notEvaluated`, `non_empty`, `contains`,
+  `regex` (ECMAScript semantics via `regress`: UTF-16 code units, `u`/`v`
+  code points, `i m s` flags, `y` anchored, V8's flag validation and its
+  "Invalid flags" message), `json` (fence tolerant), `side_effect` (receipt
+  counters, `filesTouched` rescue, total tool outage ignoring meta tools),
+  `any_of`, `renderContractFeedback`, `formatCommandOutput`,
+  `looksCatastrophic`, `deriveSchemaScorer` / `deriveCodeDiffScorer` /
+  `deriveToolOutageScorer`, `effective_scorers` (Node's gate order) and
+  `applyScorerVerdict`. `file_exists` and `command_exit_zero` go through a
+  `ScorerHost`; without one they refuse non-retryably exactly as Node does
+  for a child with no workspace / no shell tool.
+- `attempts.rs` — `runChildAttempts` + `retryOnContractFailure` as
+  `run_attempts` over an `AttemptRunner`: one `tool_error` crash retry on a
+  new node, one lane-backup attempt for `provider_error`/`tool_error` when
+  allowed and the backup differs (model id, or a non-empty different row
+  name; a lookup failure keeps the original), contract retries bounded by
+  `swarm.contractRetries` on the surviving model/route with the feedback
+  leading the original message, guards in Node's order (scorer failures
+  present, cancelled parent, non-retryable failure, renderable feedback,
+  remaining tokens ≥ `MIN_CHILD_TOKENS` counted from what attempts reported,
+  remaining wall ≥ `MIN_RETRY_WALL`), the retry's caps are the remainders,
+  unrelated retry failures and worse-and-unchanged retries are discarded,
+  the attempt trail (`Recovered after …` / `Still failing after …`),
+  `discarded_tokens` and `appliedRoutePolicy`; `preferEarlierAttempt`.
+- `mod.rs` — `spawn_child_routed`: the shared gates (`admit`, same order as
+  item #69), then the ladder where each attempt runs on its own node (the
+  first on the admitted child; later ones fresh budget with the attempt's
+  caps and a fresh fan-out allowance, under the parent's cancellation), the
+  same-node provider retry, a receipt from the worker's counters and, when
+  `ok`, the gate (`contract_failed` on failure, receipt status kept in step).
+  The fan-out slot is held across all attempts and its drop charges the sum
+  of every attempt node's spend to the parent, also when the spawn future is
+  dropped mid-ladder. `ChildResult` gained `discarded_tokens`, `receipt`,
+  `scorer_outcome`, `applied_route_policy` and `ChildResult::new`.
+  `spawn_child` / `spawn_child_with` behave as before (no receipt/gate).
+
+### Verification
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-agent --test swarm_routing_parity` | 0 | 3 passed: 113 ops equal Node (`tests/swarm-routing-peer.ts`, real `src/` modules; the ladder is `SwarmSpawner.runChildWithRetry` with `singleSpawnAndRun` scripted as Node's own contract-retry test does, backup via the real `resolveModel` over the registry instance) and the recorded fixture `tests/fixtures/swarm-routing.json` |
+| `cargo test -p octipus-agent --test swarm_routing` | 0 | 7 passed (fake provider through `spawn_child_routed`) |
+| `npx vitest run --project unit src/core/swarm/{quota-fallback,spawner-backup,contract-retry,scorers,receipt}.test.ts` | 0 | Node reference: 4 files, 165 tests (the behaviour the Rust tests mirror) |
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo test --workspace --no-fail-fast` (rust/) | 0 | 917 passed, 0 failed, 22 ignored |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | 205 pass (security subprocess 14); coverage unchanged HTTP 212/796, WS 4/26 + 6/24, MCP 88/88 |
+
+Parity ops: 3 feedback renders, 49 scorer gates (every text/receipt kind,
+JS regex flag/Unicode/sticky edges, fenced/invalid JSON, `filesTouched`
+rescue, outage with only `spawn_child`, `any_of` retryability, hostless
+refusals), 2 receipts + block, 1 counter merge, 5 verdicts, 7
+`preferEarlierAttempt`, 6 command-output tails (UTF-16 budgets), 7
+catastrophic-pattern checks, 4 derivations, 29 ladder scenarios (primary ok;
+backup on provider error; no backup / same model / same id other row /
+empty row name; crash retry then backup; crash retry recovery; backup
+disabled; lookup throws; budget and timeout are final; contract retry pass,
+exhaustion at 2, `contractRetries=0`, drift abort, drained pool, spent wall,
+non-retryable failure, aborted parent, unrelated retry failure, worse and
+unchanged vs worse with file changes, retry on the backup model after a
+backup `contract_failed`, trail truncation at 200 UTF-16 units, shrinking
+token remainders).
+
+Behaviour tests (`tests/swarm_routing.rs`): provider error ×2 on the primary
+(same node) then the backup on a new node, `used`/`discarded` 30/20 and the
+parent charged 50 with the slot freed; scorer fail → retry led by
+`PREVIOUS ATTEMPT REJECTED.` → pass, backup never consulted, 140 charged;
+retry exhaustion (3 runs, `Still failing after 3`, 300 charged); total tool
+outage fails the always-on gate; user quota is final (one run, no backup
+lookup); provider quota skips the same-node retry and goes to the backup
+once; cancellation during an attempt stops every further attempt (one run,
+no backup lookup, spend still charged) and cancellation after a gate failure
+starts no contract retry; a spawn dropped during the contract retry charges
+both attempts (150) and frees the slot. Mutation checks (restored): summing
+only the first node's spend fails 5 of the 7; removing the contract-retry
+cancellation guard or the discarded charge of an unrelated retry failure
+fails the parity tests.
+
+No container was created (`label=octipus-conformance=1` empty). No push, no
+GitHub action.
+
+### Proxy table
+
+Unchanged (no route went native).
+
+### Deviations (open)
+
+- Stricter: a cancelled parent gets no crash-retry or backup attempt (Node
+  would register a node that stops at once). Not in the parity vectors for
+  that reason; the contract-retry cancel guard is Node's and is.
+- An attempt is infallible in Rust (`singleSpawnAndRun` throwing does not
+  exist; failures are results), so Node's "contract retry threw → keep the
+  original" path has no counterpart.
+- Retry attempt nodes get derived ids `<child>-retry<n>` and are not
+  registered in the call graph (the first node owns the fingerprint as in
+  item #69); Node mints UUIDs and registers each. The gateway/persistence
+  item (`c98c595d`) replaces both.
+- An invalid regex pattern's reason after `/pattern/flags:` is regress's
+  wording, not V8's (`Unterminated group` matched here; others may differ).
+  Flag errors use V8's text exactly.
+- `formatCommandOutput` / trail truncation cannot keep half a surrogate
+  pair; such a cut drops the pair (counts stay JavaScript's).
+- `JSON.parse` vs `serde_json`: a lone `\uD800` escape or an out-of-range
+  number is invalid JSON here, valid in Node.
+- Provider retry on the same node: the receipt uses the last run's counters
+  (the real worker accumulates them itself).
+- Not in this item, with owners: the `ScorerHost` (file/command checks,
+  workspace snapshots, `scorerEnvironmentError`) and `parseScorers`
+  → new item `d7342288`; primary lane resolution, executor model, pre-spawn
+  availability, the registry-backed `BackupResolver` and fork/ordinary
+  messages → new item `887b9ff4`; worktrees, attempt history, verification
+  evidence rows, events and persistence → `c98c595d` / gateway item.

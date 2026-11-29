@@ -125,15 +125,16 @@ impl SpawnCache for MemCache {
 }
 
 fn ok_result(node: &str, text: &str) -> ChildResult {
-    ChildResult {
-        node_id: node.to_owned(),
-        kind: ChildKind::Agent,
-        status: ChildStatus::Ok,
-        output: Some(text.to_owned()),
-        used_tokens: 1_234,
-        duration_ms: 9,
-        notes: None,
-    }
+    let mut r = ChildResult::new(
+        node.to_owned(),
+        ChildKind::Agent,
+        ChildStatus::Ok,
+        Some(text.to_owned()),
+        1_234,
+        None,
+    );
+    r.duration_ms = 9;
+    r
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]

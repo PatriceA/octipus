@@ -405,15 +405,18 @@ impl SpawnCache for CacheProbe {
             match self.mode.as_str() {
                 "error" => Err("cache unavailable".to_owned()),
                 "miss" => Ok(None),
-                "hit" => Ok(Some(ChildResult {
-                    node_id: "cached-node".to_owned(),
-                    kind: ChildKind::Subagent,
-                    status: ChildStatus::Ok,
-                    output: Some("stored answer".to_owned()),
-                    used_tokens: 1234,
-                    duration_ms: 9,
-                    notes: Some("original note".to_owned()),
-                })),
+                "hit" => {
+                    let mut r = ChildResult::new(
+                        "cached-node".to_owned(),
+                        ChildKind::Subagent,
+                        ChildStatus::Ok,
+                        Some("stored answer".to_owned()),
+                        1234,
+                        Some("original note".to_owned()),
+                    );
+                    r.duration_ms = 9;
+                    Ok(Some(r))
+                }
                 other => panic!("cache mode {other}"),
             }
         })
