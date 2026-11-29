@@ -25,6 +25,9 @@ tokio-util.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# The run-scoped bridge mode is checked against the Rust CLI tool bridge.
+octipus-tools = { path = "../octipus-tools" }
+serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

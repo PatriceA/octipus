@@ -61,7 +61,7 @@ fn conflict(previous: &str, next: &str) -> bool {
 }
 
 /// `canonical`: `JSON.stringify` with object keys sorted (UTF-16 order).
-fn canonical(v: &Value) -> String {
+pub(crate) fn canonical(v: &Value) -> String {
     match v {
         Value::Array(a) => format!(
             "[{}]",

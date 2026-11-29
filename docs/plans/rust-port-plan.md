@@ -10602,3 +10602,134 @@ The read-only review of HEAD `91978dd4` reproduced three remaining correctness d
 Known limit (unchanged, marked `ponytail:`): an abandoned `INSERT` may still commit after the settlement runs. The reaper's running-older-than sweep is the backstop. The ledger already tolerates a terminal that arrives before its `spawn`.
 
 Verification (exit codes): `cargo fmt --check` 0, `cargo clippy --all-targets --all-features -- -D warnings` 0, `cargo deny check` 0, `cargo test` (workspace) 0 with 960 passed, 0 failed and 26 ignored (log: `conformance/runs/fix71-r2-cargo-test.log`). Conformance `npm run test` (205 passed), `lint`, `typecheck` and `coverage` each exited 0. The native-route registry and the proxy table are unchanged. No route was switched to native, nothing was pushed and no GitHub action was taken. No containers were created. Open deferrals are unchanged: `09a2e3ac` (worktree isolation) and `74afb27c` (gateway, worker and boot/reaper integration).
+
+## Item #73 (3i-2) handoff: CLI tool bridge server — 2026-11-29
+
+### Completed scope
+
+`rust/crates/octipus-tools/src/cli_agent/bridge.rs` ports `startCliToolBridge`
+(src/core/cli-tool-bridge.ts). This is the loopback HTTP capability server
+that the `octipus-mcp` agent bridge and the `agent-bridge-client` shell
+fallback call. It is a library: wiring it into the CLI worker belongs to
+3i-3. The port covers:
+
+- **Auth and routing.** A 256-bit key per bridge, compared in constant time
+  (`subtle`). Any non-empty `Origin` is refused, and so is a wrong or missing
+  `Authorization` (401). A closed or inactive run answers 410. `GET /tools` and
+  `POST /call` match exactly; anything else is 404.
+- **Listing.** The retry-key schema is added to tools that change something
+  (`replaySafety`, `permissionAction`; not to tools whose schema already takes
+  the key, nor to unqueued tools). `call_discovered_tool` is listed when only
+  core tools are advertised, and a dispatched call keeps the exact membership
+  check.
+- **`POST /call`.** The 1 MiB limit (413). `Invalid JSON tool call`. The
+  `callSchema` check with zod 4's issue messages and order: name, then
+  arguments, then unrecognised keys. The refusals `TOOL_BLOCKED`,
+  `TOOL_PERMISSION_DENIED` and `TOOL_NOT_REGISTERED_FOR_AGENT`, each with
+  `executed: false`. An unexpected executor fault gets a flat 500 and the
+  detail is logged only.
+- **Queue.** One FIFO chain per worker. Read-only context tools
+  (`get_pipeline_status`, `monitor__*`, `answer_pipeline_approval` and the
+  `unqueued` option) skip it. A queued call whose caller left is never
+  executed.
+- **Deadlines.** The queue-wait clock starts when the call ahead settles or
+  expires. The execution clock is `timeoutMs` plus the tool's own timeout,
+  which is the largest of the requested `timeout` (or the schema default),
+  `executionTimeoutMs` and the floor. Delegation waits (`longWait`) have no
+  bridge clock. Approval waits pause the clock and re-arm it in full
+  afterwards. `endApprovalWait` returns 400 `approval_timeout`. Timeout
+  messages say whether execution may have started. Node's `setTimeout`
+  clamping is ported.
+- **Retry key.** `clientRequestId` replays a settled result with the replay
+  note, or joins a call that is still running. A conflicting fingerprint
+  returns `CLIENT_REQUEST_ID_REUSED`. A failed or `isError` call is forgotten.
+  A retry that joins a queued call dropped before it ran runs the call itself.
+  The key is stripped from the arguments unless the tool's schema takes it.
+  The retry-key set is bounded at 500 entries, in insertion order.
+- **Hooks.** `abandoned` fires when a started call loses its caller or its
+  deadline. `undelivered` and `delivered` fire when a result is ready after
+  the caller has gone. `delivered` does not fire for a reply to a destroyed
+  response; this is Node's behaviour, found by the parity run.
+- **`close()`.** Idempotent. It cuts every connection, which settles their
+  calls as caller-gone, and stops listening.
+
+### Parity
+
+`tests/cli_tool_bridge_parity.rs` runs 25 scenarios against Node's own
+`startCliToolBridge`, through the peer `tests/cli-tool-bridge-peer.ts`, and
+against the Rust bridge. Both sides get the same HTTP request sequence and the
+same commands: gate release, deactivate, disable tools, approval end,
+`toolNames` and close. The test compares:
+
+- every status and body;
+- transport errors;
+- command replies;
+- the executor calls in order, with their arguments;
+- the `abandoned`, `undelivered` and `delivered` hooks.
+
+The scenarios cover:
+
+- auth, origin and routes;
+- listing schemas;
+- discovered tools;
+- refusals, malformed calls and faults, including the exact 1 MiB boundary;
+- an inactive run, including one that goes inactive while a call is queued;
+- retry-key replay, conflict, empty keys, key order, failure, a queued join
+  and key ownership;
+- the queue bound with unqueued reads;
+- the execution timeout, the tool's own timeout and its default, the floor,
+  `longWait` and `executionTimeoutMs`;
+- approval approved, denied and timed out;
+- an undelivered result;
+- a dropped queued write;
+- close with calls in flight.
+
+Results:
+
+- Zero diff in 4 of 4 consecutive runs.
+- The Rust trace also equals the recorded Node fixture
+  (`tests/fixtures/cli-tool-bridge.json`, recorded with
+  `RECORD_CLI_TOOL_BRIDGE_FIXTURE=1`).
+- Mutation check, then restored: not stripping the retry key makes 5
+  scenarios differ.
+
+`rust/crates/octipus-mcp/tests/agent_bridge_rust.rs` runs the real
+`octipus-mcp` binary against the Rust bridge:
+
+- `agent-bridge-client tools` and `call`: retry-key replay, `isError` exits 1,
+  a refusal exits 1 with `Agent bridge rejected request (400)`, and a wrong key
+  gets 401.
+- The stdio MCP server in bridge mode: `initialize`, `tools/list`, a
+  successful `tools/call`, and a refused call returned as an `isError` result.
+
+### Deviations
+
+- **`requestTimeout`.** Node's `server.requestTimeout` (30 s for the whole
+  request, checked lazily) is approximated by a 30 s cap on reading the body,
+  answered with 408 and a JSON body. The 10 s header timeout is hyper's
+  `header_read_timeout`.
+- **Response headers.** Rust sends `Content-Length`; Node uses chunked
+  encoding. Status, body, `Content-Type` and `Cache-Control` are the same.
+- **`delivered` timing.** It fires when hyper drops the response body, that
+  is, after the write. Node fires it on the end callback.
+- **JSON parsing.** `serde_json` refuses lone-surrogate escapes and numbers
+  outside the f64 range, which `JSON.parse` accepts. Those bodies get
+  `Invalid JSON tool call`.
+- **Key source.** The key is read from `/dev/urandom`; the crate's
+  `cli_agent` module is unix only.
+
+### Verification
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --workspace --no-fail-fast` (rust/) | 0 | 965 passed, 0 failed, 26 ignored (includes both new targets) |
+| `cargo test -p octipus-tools --test cli_tool_bridge_parity` | 0 | 4 consecutive runs, zero diff vs Node and vs the fixture |
+| `cargo test -p octipus-mcp --test agent_bridge_rust` | 0 | 2 passed |
+| `npm test` / `lint` / `typecheck` / `coverage` (conformance/) | 0 / 0 / 0 / 0 | 205 passed; coverage unchanged: HTTP 212/796, WS 4/26 + 6/24, MCP 88/88 |
+
+Proxy table and native-route registry are unchanged. Node reference
+directories and D1–D5 are unchanged. No containers were created. Nothing was
+pushed and no GitHub action was taken.

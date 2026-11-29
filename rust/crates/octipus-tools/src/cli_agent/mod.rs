@@ -9,6 +9,7 @@
 //! events. Wiring into the agent worker belongs to the worker/gateway items.
 
 pub mod args;
+pub mod bridge;
 pub mod command;
 pub mod parser;
 pub mod run;
@@ -17,5 +18,6 @@ pub use args::{
     BuildEnv, BuildRequest, BuiltCommand, CliConnection, CliImage, CliSettings, McpLaunch,
     NamedServer, Resume, build,
 };
+pub use bridge::{BridgeOptions, BridgeTool, CliToolBridge};
 pub use parser::{CliOutputParser, CliSignal, ParsedText};
 pub use run::{PermissionFn, RunOutcome, RunResult, RunSpec, run_cli};
