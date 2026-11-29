@@ -1000,7 +1000,7 @@ fn fixture_is_not_degenerate() {
 fn shell_guard_without_a_hook_is_refused_not_ignored() {
     let no_var = |_: &str| None;
     let tmp = tempfile::tempdir().unwrap();
-    let env = BuildEnv {
+    let mut env = BuildEnv {
         tmp_dir: tmp.path().into(),
         home: tmp.path().into(),
         mcp: McpLaunch {
@@ -1012,22 +1012,56 @@ fn shell_guard_without_a_hook_is_refused_not_ignored() {
     };
     let connection = CliConnection {
         shell_guard: true,
+        // Codex validates discovery before it installs the guard hook.
+        codex_mcp_servers: Some(vec![]),
         ..CliConnection::default()
     };
-    let err = build(
-        &env,
-        BuildRequest {
-            tool_name: "Claude Code",
-            prompt: "x".into(),
-            settings: &CliSettings::default(),
-            system_messages: &[],
-            system_prompt: None,
-            agent_id: None,
-            connection: Some(&connection),
-            resume: None,
-            max_token_budget: None,
-        },
-    )
-    .unwrap_err();
-    assert!(err.contains("shell guard"), "{err}");
+    for hook in [None, Some(""), Some(" \t\n")] {
+        env.shell_guard_hook = hook.map(str::to_owned);
+        for tool_name in ["Claude Code", "Codex CLI"] {
+            let err = build(
+                &env,
+                BuildRequest {
+                    tool_name,
+                    prompt: "x".into(),
+                    settings: &CliSettings::default(),
+                    system_messages: &[],
+                    system_prompt: None,
+                    agent_id: None,
+                    connection: Some(&connection),
+                    resume: None,
+                    max_token_budget: None,
+                },
+            )
+            .unwrap_err();
+            assert!(err.contains("shell guard"), "{tool_name}: {err}");
+        }
+    }
+}
+
+/// Observational benchmark: no machine-dependent timing assertion in CI.
+#[test]
+#[ignore = "run explicitly to measure shell-guard decision cost"]
+fn shell_guard_decision_benchmark() {
+    let commands = [
+        ("curl -I https://example.com", false),
+        ("curl -X POST https://example.com", true),
+        ("python3 -c \"import requests; requests.get('x')\"", true),
+        ("printf 'requests.get(x)'", false),
+    ];
+    // Initialise regexes outside the measured loop.
+    for (command, blocked) in commands {
+        assert_eq!(shell_guard::block_reason(command).is_some(), blocked);
+    }
+    let start = std::time::Instant::now();
+    let mut blocked = 0;
+    for _ in 0..10_000 {
+        for (command, _) in commands {
+            blocked +=
+                usize::from(shell_guard::block_reason(std::hint::black_box(command)).is_some());
+        }
+    }
+    let elapsed = start.elapsed();
+    assert_eq!(blocked, 20_000);
+    eprintln!("shell guard: 40000 decisions in {elapsed:?} (observational)");
 }

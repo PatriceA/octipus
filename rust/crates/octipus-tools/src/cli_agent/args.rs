@@ -497,7 +497,7 @@ impl BuildEnv<'_> {
 
     /// The guard's hook command, or the refusal of a guarded launch without one.
     fn hook(&self) -> Result<&str, String> {
-        self.shell_guard_hook.as_deref().ok_or_else(|| {
+        self.shell_guard_hook.as_deref().filter(|hook| !hook.trim().is_empty()).ok_or_else(|| {
             "The CLI shell guard hook is not configured; turn agent.cliShellGuard off or start the run from the octipus binary.".into()
         })
     }

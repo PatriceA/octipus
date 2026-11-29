@@ -359,3 +359,101 @@ fn cli_shell_guard_denies_without_configuration() {
         "{stdout}"
     );
 }
+
+fn run_shell_guard(raw: &[u8]) -> std::process::Output {
+    let work = tempfile::tempdir().unwrap();
+    let mut child = command()
+        .arg("cli-shell-guard")
+        .current_dir(work.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(raw).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn cli_shell_guard_preserves_both_vendor_wire_formats() {
+    // Node-recorded outputs pin bytes, field names and absence of log noise.
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../crates/octipus-tools/tests/fixtures/cli-shell-guard.json"
+    ))
+    .unwrap();
+    for (raw, index) in [
+        (
+            r#"{"tool_input":{"command":"wget https://example.com"}}"#,
+            0,
+        ),
+        (
+            r#"{"toolCall":{"args":{"CommandLine":"wget https://example.com"}}}"#,
+            2,
+        ),
+    ] {
+        let out = run_shell_guard(raw.as_bytes());
+        assert_eq!(out.status.code(), Some(0));
+        assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+        assert_eq!(
+            out.stdout,
+            fixture["hook"][index].as_str().unwrap().as_bytes()
+        );
+    }
+}
+
+#[test]
+fn cli_shell_guard_allows_public_reads_and_fails_open_on_invalid_input() {
+    for raw in [
+        "",
+        "{",
+        "null",
+        "[]",
+        "{}",
+        r#"{"tool_input":null}"#,
+        r#"{"tool_input":{"command":42}}"#,
+        r#"{"toolCall":{"args":{"CommandLine":false}}}"#,
+        r#"{"tool_input":{"command":"curl -I https://example.com"}}"#,
+        r#"{"tool_input":{"command":"curl -s https://example.com"}}"#,
+        r#"{"tool_input":{"command":"wget x # octipus-fallback: no registered tool"}}"#,
+        r#"{"tool_input":{"command":"printf 'Grüße 🦀'"}}"#,
+    ] {
+        let out = run_shell_guard(raw.as_bytes());
+        assert_eq!(out.status.code(), Some(0), "{raw}");
+        assert!(out.stdout.is_empty(), "{raw}: {:?}", out.stdout);
+        assert!(out.stderr.is_empty(), "{raw}: {:?}", out.stderr);
+    }
+    // read_to_string rejects invalid UTF-8 before parsing; match Node's
+    // fail-open contract without printing partial JSON or diagnostics.
+    let out = run_shell_guard(&[0xff]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.is_empty());
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn cli_shell_guard_hook_command_runs_from_a_path_with_spaces() {
+    let work = tempfile::tempdir().unwrap();
+    let exe = work.path().join("octipus hook binary");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_octipus"), &exe).unwrap();
+    let hook = octipus_tools::cli_agent::shell_guard::hook_command(&exe);
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", &hook])
+        .env_clear()
+        .current_dir(work.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"tool_input":{"command":"wget x"}}"#)
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+    let response: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(response["hookSpecificOutput"]["permissionDecision"], "deny");
+}

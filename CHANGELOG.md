@@ -7,6 +7,8 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+- **Rust CLI shell guard:** Reject empty or whitespace-only hook commands
+  before launching guarded Claude Code or Codex CLI runs.
 - **Rust CLI session compatibility:** Use the legacy clear marker when the
   conversation generation is null, matching Node's session-reuse checks.
 - **Rust GitHub tools:** Create each space's temporary tool home with private

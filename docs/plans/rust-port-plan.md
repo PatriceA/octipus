@@ -11243,3 +11243,81 @@ Results:
 The proxy table and the native-route registry are unchanged. The Node
 reference directories and D1–D5 are unchanged. No containers were created.
 Nothing was pushed and no GitHub action was taken.
+
+## Item #75 (3i-4) independent QA — 2026-11-29
+
+Verified the existing fake-CLI differential before adding tests: `cargo test
+-p octipus-tools --test cli_agent_parity` exited 0 (5 passed). Added three
+executable integration tests in `rust/bin/octipus/tests/process.rs`: byte-exact
+Node-recorded hook responses for both vendor dialects, public-read and malformed
+input behavior (including non-string commands and invalid UTF-8), and executing
+the generated hook command from a binary path containing spaces. Each process
+runs with a cleared environment and isolated temporary working directory.
+
+Extended the missing-hook builder regression to Claude Code and Codex CLI,
+covering `None`, empty strings and whitespace-only strings. Added an opt-in,
+threshold-free decision benchmark in `cli_agent_parity.rs`.
+
+### Finding and regression evidence
+
+**Medium: blank shell-guard commands were accepted.** With `shell_guard=true`
+and `shell_guard_hook=Some("")`, Claude returned a successful `BuiltCommand`
+whose hook had no executable command. The filtered regression command below
+exited 101 before the fix (0 passed, 1 failed), panicking on
+`Result::unwrap_err()` because the builder returned a successful command.
+`BuildEnv::hook()` now rejects empty and whitespace-only commands, using the
+same error as a missing hook. The regression passes for both adapters. This
+is a Rust builder-configuration boundary; valid launch traces retain zero diff
+against Node. `CHANGELOG.md` records the operator-visible refusal.
+
+The first expanded-test attempt also exited 101 (4 passed, 1 failed, 1 ignored):
+`Codex CLI: Scoped Codex launch requires discovered MCP configuration; refusing to launch an unscoped CLI run`.
+That was a test setup error: Codex validates discovery before checking its hook.
+The test now supplies `codex_mcp_servers=Some(vec![])` to reach the intended boundary.
+
+Correction to the implementation handoff: the unchanged recorded fixture has
+**39 adapter scenarios, 55 guard-command decisions and 11 hook outputs**, rather
+than 57 guard-command decisions. No fixtures were re-recorded in this QA stage.
+
+### Verification
+
+Rust commands use `rust/`; npm commands use `conformance/`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-tools --test cli_agent_parity` | 0 | baseline: 5 passed; five consecutive runs before the blank-hook regression and five after its fix: 5 passed, 1 opt-in benchmark ignored each |
+| same command, initial expanded-test setup | 101 | 4 passed, 1 failed, 1 ignored; corrected Codex discovery prerequisite |
+| `cargo test -p octipus-tools --test cli_agent_parity shell_guard_without_a_hook_is_refused_not_ignored` (before fix) | 101 | 0 passed, 1 failed; empty-hook acceptance reproduced |
+| `cargo test -p octipus --test process cli_shell_guard -- --nocapture` | 0 | twice: 4 passed, 0 failed |
+| `cargo test -p octipus-tools --test cli_agent_parity shell_guard_decision_benchmark -- --ignored --nocapture` | 0 | 1 passed; 40,000 decisions in 34.768611664 s (debug build, concurrent test load; observational only) |
+| `cargo fmt --check` / `cargo fmt --all --check` | 0 | baseline and final formatting gates |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | baseline and after the fix |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --workspace --no-fail-fast` (intermediate native run) | 0 | 992 passed, 0 failed, 29 ignored; log: `rust/target/qa75-workspace.log` |
+| `cargo test --workspace --no-fail-fast` (final native run, started after the fix) | 0 | 992 passed, 0 failed, 29 ignored; log: `rust/target/qa75-workspace-final.log` |
+| `npm test` | 0 | twice: 205 passed, 0 failed |
+| `npm run lint` | 0 | 53 files checked, no fixes |
+| `npm run typecheck` | 0 | no diagnostics |
+| `npm run coverage` | 0 | ratchet and native-group gates passed |
+
+The first workspace attempt through Octipus codemode reported
+`Execution timed out after 300000 ms`; it supplied no process exit code.
+Its cargo process continued and later ended. That attempt is not counted as a
+passing gate. Native runs capture actual process exits and separate logs.
+Npm emitted the non-fatal warning
+`Unknown env config "store-dir". This will stop working in the next major version of npm.`
+
+Contract coverage is unchanged: HTTP 212/796 (26.6%), WS client-to-server 4/26
+(15.4%), WS server-to-client 6/24 (25.0%), MCP 88/88 (100%). No instrumented Rust
+line/branch coverage was collected. This stage ran live adapter/guard Node-vs-Rust
+differentials, not a fresh whole-HTTP comparison or full-stack web E2E run.
+
+Worker-level Muse allowance/session-log and Vibe cleanup/accounting parity stays
+with existing item 3i-4b; run-layer wiring stays with 3i-5 and Space runs with
+3i-6. The preceding handoff's Windows, TOML, Grok finite-limit and Muse skill-error
+text deviations remain open. The proxy table/native-route registry, frozen
+reference directories, web/TUIs and D1–D5 are unchanged. No push or GitHub action.
+Final `docker ps -a --filter label=octipus-rust-test=1` inventory contains only
+the 29 pre-existing test containers seen during the initial inventory. All
+stage-created test containers were removed by the harness; pre-existing
+containers, including every `octipus-arena-*` container, were left untouched.
