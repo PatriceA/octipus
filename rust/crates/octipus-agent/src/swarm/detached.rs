@@ -54,8 +54,8 @@ struct Inner {
     pending: HashMap<String, Pending>,
     /// Generation of each id's newest registration.
     latest: HashMap<String, u64>,
-    /// Children the last `collect_all` settled — restorable.
-    last_collected: Vec<(String, u64)>,
+    /// Children of the last `collect_all` — restorable when it settled them.
+    last_collected: Vec<String>,
     /// Settled results of removed entries, kept for `redeliver_last`.
     collected: HashMap<String, (u64, Pending)>,
 }
@@ -288,7 +288,7 @@ impl DetachedChildren {
             ids.sort();
             // `redeliver_last` restores only the ones settled and not since
             // re-registered, so the whole batch is the restorable set.
-            inner.last_collected.clone_from(&ids);
+            inner.last_collected = ids.iter().map(|(id, _)| id.clone()).collect();
             ids
         };
         if ids.is_empty() {
@@ -309,8 +309,12 @@ impl DetachedChildren {
         let mut inner = self.lock();
         let restore = std::mem::take(&mut inner.last_collected);
         let mut n = 0;
-        for (id, g) in restore {
-            if inner.pending.contains_key(&id) || inner.latest.get(&id) != Some(&g) {
+        for id in restore {
+            // The generation the batch actually collected (a replacement
+            // registered mid-wait included), unless re-registered since.
+            let newest =
+                inner.collected.get(&id).map(|(g, _)| *g) == inner.latest.get(&id).copied();
+            if inner.pending.contains_key(&id) || !newest {
                 continue;
             }
             if let Some((_, p)) = inner.collected.remove(&id) {
@@ -382,6 +386,9 @@ impl DetachedChildren {
             })
             .max(floor),
         };
+        // Until the formatted answer is returned, a drop (here: mid
+        // `mark_collected`) puts the settled children back.
+        let mut undelivered = Undelivered(Some(self));
         let results = self.collect_all(timeout).await;
         if let Some(store) = store {
             for r in results.iter().filter(|r| r.status != ChildStatus::Timeout) {
@@ -391,6 +398,7 @@ impl DetachedChildren {
                 }
             }
         }
+        undelivered.0 = None;
         format_collected_results(&results)
     }
 

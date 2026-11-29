@@ -40,7 +40,7 @@ struct Mem {
     fail_create: bool,
     fail_spawn_event: bool,
     /// One write (`create_node`, `spawn_event`, `update_status`,
-    /// `terminal_event`) that never completes, once; `reached` fires on it.
+    /// `terminal_event`, `mark_collected`) that never completes, once; `reached` fires on it.
     hang_on: Mutex<Option<&'static str>>,
     reached: tokio::sync::Notify,
 }
@@ -150,6 +150,9 @@ impl SwarmStore for Mem {
         ok(())
     }
     fn mark_collected<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        if self.hang("mark_collected") {
+            return never();
+        }
         if let Some(r) = self.rows.lock().unwrap().get_mut(id) {
             r.collected = true;
         }
@@ -1067,4 +1070,108 @@ async fn a_dropped_collect_all_keeps_already_settled_children() {
         (ChildStatus::Ok, Some("answer"))
     );
     assert!(!root.clock().is_paused(), "pause released");
+}
+
+// ── Review regressions (#71 round 2): cancellation windows ────────────
+
+fn answer(id: &str, text: &str) -> ChildResult {
+    ChildResult::new(
+        id.to_owned(),
+        ChildKind::Subagent,
+        ChildStatus::Ok,
+        Some(text.into()),
+        0,
+        None,
+    )
+}
+
+#[tokio::test]
+async fn a_collect_dropped_mid_mark_collected_keeps_the_results() {
+    let mem = Arc::new(Mem::hanging("mark_collected"));
+    let store: Arc<dyn SwarmStore> = mem.clone();
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("root", "general", &d);
+    let det = DetachedChildren::new(Arc::clone(&root));
+    let a = answer("a", "answer");
+    det.detach("a", PendingInfo::default(), 4, async move { a })
+        .unwrap();
+    tokio::select! {
+        _ = det.collect_children(Some(store.as_ref()), &d, None) => {
+            panic!("the hung mark_collected cannot complete")
+        }
+        () = mem.reached.notified() => {}
+    }
+    // The answer never reached the parent: `a` is pending again.
+    let a = det.collect("a", Duration::ZERO).await.unwrap();
+    assert_eq!(a.output.as_deref(), Some("answer"));
+    assert!(!root.clock().is_paused(), "pause released");
+}
+
+#[tokio::test]
+async fn a_dropped_batch_restores_a_replacement_generation() {
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("root", "general", &d);
+    let det = DetachedChildren::new(Arc::clone(&root));
+    det.detach("a", PendingInfo::default(), 4, std::future::pending())
+        .unwrap();
+    det.detach("b", PendingInfo::default(), 4, std::future::pending())
+        .unwrap();
+    let replace_then_wait = || async {
+        tokio::task::yield_now().await; // the batch is waiting on gen 1
+        let a2 = answer("a", "second run");
+        det.detach("a", PendingInfo::default(), 4, async move { a2 })
+            .unwrap();
+        while det.list().iter().any(|p| p.child_id == "a") {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        _ = det.collect_all(Duration::from_mins(10)) => panic!("b never settles"),
+        () = replace_then_wait() => {}
+    }
+    let a = det.collect("a", Duration::ZERO).await.unwrap();
+    assert_eq!(
+        (a.status, a.output.as_deref()),
+        (ChildStatus::Ok, Some("second run"))
+    );
+}
+
+#[tokio::test]
+async fn parent_cancel_interrupts_a_pending_durable_start() {
+    let mem = Arc::new(Mem::hanging("spawn_event"));
+    let store: Arc<dyn SwarmStore> = mem.clone();
+    let events = Events::default();
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("root", "general", &d);
+    let policy = SpawnPolicy {
+        persist: Some(persist(&store, &events)),
+        ..SpawnPolicy::default()
+    };
+    let runs = AtomicUsize::new(0);
+    let plain = SpawnBrief::default();
+    let fut = spawn_child_with(&root, req("n", "brief"), &plain, &d, policy, |_| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        async { Ok("done".to_owned()) }
+    });
+    tokio::pin!(fut);
+    tokio::select! {
+        _ = &mut fut => panic!("the hung spawn_event cannot complete"),
+        () = mem.reached.notified() => {}
+    }
+    root.cancel("user stop");
+    let r = tokio::time::timeout(Duration::from_secs(5), fut)
+        .await
+        .expect("cancellation interrupts the start writes")
+        .unwrap();
+    assert_eq!(r.status, ChildStatus::Cancelled);
+    assert_eq!(r.node_id, "n");
+    assert!(r.notes.as_deref().unwrap().contains("user stop"));
+    settled(|| !mem.terminal_events("n").is_empty()).await;
+    let row = mem.row("n");
+    assert_eq!(row.status, "cancelled");
+    assert!(row.error.as_deref().unwrap().contains("user stop"));
+    assert_eq!(row.updates, 1);
+    assert_eq!(mem.terminal_events("n"), [LedgerEvent::Cancel]);
+    assert_eq!(runs.load(Ordering::SeqCst), 0, "never ran");
+    assert_eq!(root.budget().fan_out_used, 0);
 }

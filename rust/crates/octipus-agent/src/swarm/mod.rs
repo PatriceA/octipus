@@ -762,13 +762,15 @@ impl Life<'_> {
     /// The child's durable start: its row, then its ledger `spawn`. Either
     /// failing means the child must not run (the row, if written, is
     /// cancelled as `spawn_not_recorded`). The settlement is armed before
-    /// the first write, so a spawn dropped mid-start still settles.
+    /// the first write, so a spawn dropped mid-start still settles. A
+    /// cancellation reaching the child mid-write abandons the writes and
+    /// settles the node `cancelled` with its cascade reason.
     async fn start(
         &self,
         parent: &SwarmNode,
         child: &SwarmNode,
         kind: ChildKind,
-    ) -> Result<Settle, String> {
+    ) -> Result<Settle, StartError> {
         let p = self.persist;
         let b = child.budget();
         let node = NewNode {
@@ -807,19 +809,33 @@ impl Life<'_> {
             ledger_owed: true,
         };
         let ledger = SwarmLedger::new(p.store.as_ref(), std::time::Duration::ZERO);
-        let recorded = match p.store.create_node(&node).await {
-            Ok(()) => ledger
-                .record_spawn(
-                    p.root_session_id,
-                    &child.id,
-                    Some(&parent.id),
-                    &child.topic_path,
-                    &child.role,
-                    child.depth,
-                )
-                .await
-                .map_err(|e| (e, true)),
-            Err(e) => Err((e, false)),
+        let writes = async {
+            match p.store.create_node(&node).await {
+                Ok(()) => ledger
+                    .record_spawn(
+                        p.root_session_id,
+                        &child.id,
+                        Some(&parent.id),
+                        &child.topic_path,
+                        &child.role,
+                        child.depth,
+                    )
+                    .await
+                    .map_err(|e| (e, true)),
+                Err(e) => Err((e, false)),
+            }
+        };
+        let recorded = tokio::select! {
+            biased;
+            () = child.cancelled() => {
+                // ponytail: an abandoned INSERT may still commit after this
+                // settlement; the reaper's running-older-than sweep is the backstop.
+                let r = cancelled_result(child, kind);
+                // `settle` drops here and writes this terminal, once.
+                settle.update = Some(terminal_update(&r));
+                return Err(StartError::Cancelled(Box::new(r)));
+            }
+            r = writes => r,
         };
         if let Err((msg, row_written)) = recorded {
             tracing::error!(error = %msg, child_id = %child.id, parent_node_id = %parent.id, "Could not record the child spawn — aborting it rather than running it unrecorded");
@@ -832,7 +848,7 @@ impl Life<'_> {
                 tracing::error!(error = %e, child_id = %child.id, "Failed to cancel the unrecorded child node row");
             }
             settle.disarm();
-            return Err(msg);
+            return Err(StartError::NotRecorded(msg));
         }
         self.emit(
             parent,
@@ -861,16 +877,8 @@ impl Life<'_> {
     /// write stays owed by `settle` until it completed, so a drop mid-finish
     /// replays what is left with this terminal instead of losing it.
     async fn finish(&self, parent: &SwarmNode, mut settle: Settle, r: &ChildResult) {
-        let status = r.status.node_status();
-        let error = (r.status != ChildStatus::Ok)
-            .then(|| r.notes.clone())
-            .flatten();
-        let update = NodeUpdate {
-            status,
-            tokens_used: r.used_tokens,
-            result: Some(child_result_json(r)),
-            error: error.clone(),
-        };
+        let update = terminal_update(r);
+        let (status, error) = (update.status, update.error.clone());
         settle.update = Some(update.clone());
         if let Err(e) = settle.store.update_status(&settle.node, &update).await {
             tracing::error!(error = %e, child_id = %settle.node, "Failed to update swarm_node status");
@@ -907,6 +915,42 @@ impl Life<'_> {
             }),
         );
     }
+}
+
+/// The row terminal of a settled attempt.
+fn terminal_update(r: &ChildResult) -> NodeUpdate {
+    NodeUpdate {
+        status: r.status.node_status(),
+        tokens_used: r.used_tokens,
+        result: Some(child_result_json(r)),
+        error: (r.status != ChildStatus::Ok)
+            .then(|| r.notes.clone())
+            .flatten(),
+    }
+}
+
+/// Why [`Life::start`] did not hand back a running settlement.
+enum StartError {
+    /// A durable-start write failed: the child is refused.
+    NotRecorded(String),
+    /// The child was cancelled mid-start; this is its result.
+    Cancelled(Box<ChildResult>),
+}
+
+/// The result of a child a cancellation reached before it ran.
+fn cancelled_result(child: &SwarmNode, kind: ChildKind) -> ChildResult {
+    let e = ChildError::Cascaded {
+        agent_id: child.id.clone(),
+        reason: Some(child.cancel_reason()),
+    };
+    ChildResult::new(
+        child.id.clone(),
+        kind,
+        classify_child_error(&e),
+        None,
+        0,
+        Some(e.to_string()),
+    )
 }
 
 /// A node not yet settled. Dropped while a write is still owed (the spawn
@@ -1350,14 +1394,17 @@ async fn begin(
     Box::pin(life.start(parent, child, kind))
         .await
         .map(Some)
-        .map_err(|msg| {
-            // Empty id like every pre-run failure; `denied`, not
-            // `tool_error`, so no crash/backup attempt hits the same write.
-            let mut r = ChildResult::refused(
-                kind,
-                ChildStatus::Denied,
-                format!("Spawn could not be recorded: {msg}"),
-            );
+        .map_err(|e| {
+            let mut r = match e {
+                StartError::Cancelled(r) => *r,
+                // Empty id like every pre-run failure; `denied`, not
+                // `tool_error`, so no crash/backup attempt hits the same write.
+                StartError::NotRecorded(msg) => ChildResult::refused(
+                    kind,
+                    ChildStatus::Denied,
+                    format!("Spawn could not be recorded: {msg}"),
+                ),
+            };
             r.duration_ms = millis(started.elapsed());
             r
         })
