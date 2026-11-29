@@ -10058,3 +10058,44 @@ backend comparisons were not rerun for this library-only item. The implementatio
 handoff's deviations and the existing gateway/persistence/routing owners remain
 unchanged. No stage-owned container remains; the 19 older test containers remain.
 No pushes or GitHub actions. D1–D5 unchanged.
+
+## Item #69 (3c-2) review fix: fingerprint cleanup ownership — 2026-11-29
+
+The review of `7a7ad13e` found a race in `spawn_child_with`. When a registered
+child failed or was cancelled, it cleaned up twice: `Registered` dropped first
+and unregistered the brief, then the old `Reserved` guard dropped and released
+the same fingerprint. Each step took the call-graph lock separately. A retry of
+the identical brief on another worker thread could reserve the fingerprint
+between the two steps. The stale release then removed the retry's reservation,
+because no registered node owned it yet, and a third identical spawn was
+admitted.
+
+Fix (`rust/crates/octipus-agent/src/swarm/mod.rs`): `Reserved::register`
+consumes the reservation and moves the fingerprint into the registered node.
+After that, `Registered` is the only guard that can free the brief. `Reserved`
+releases only a fingerprint it still holds, which covers refusals before
+registration and dropped futures. The unit test
+`swarm::tests::failed_child_cleanup_cannot_free_a_pending_retrys_reservation`
+replays the sequence: A fails and unregisters, B reserves and stays pending, a
+third spawn is refused, and B's own release frees the brief.
+
+### Deviations (open)
+
+- Added to the item #69 list: Node releases the reservation again after the
+  run. That second release is harmless in single-threaded Node, so Rust drops
+  it. Observable decisions are unchanged and the 73 parity operations still
+  match Node.
+
+### Verification
+
+Run from `rust/`, each exit 0: `cargo fmt --check`;
+`cargo clippy --all-targets --all-features -- -D warnings`; `cargo test` with
+907 passed, 0 failed and 22 ignored; `cargo deny check`.
+
+Run from `conformance/`, each exit 0: `npm test` with 205 passed (the security
+subprocess passed 14), `npm run lint`, `npm run typecheck` and
+`npm run coverage`. Coverage is unchanged: HTTP 212/796, WS 4/26 + 6/24, MCP
+88/88.
+
+The proxy table is unchanged. No containers were created. Nothing was pushed
+and no GitHub action was taken. D1–D5 are unchanged.

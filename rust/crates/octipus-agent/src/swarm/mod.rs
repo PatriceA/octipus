@@ -307,17 +307,38 @@ impl Drop for Slot<'_> {
     }
 }
 
-/// A fingerprint `check_spawn` reserved; released on every exit
-/// (`denyAndRelease` / `releaseOnThrow` / the final release). A no-op once a
-/// registered node owns it.
+/// A fingerprint `check_spawn` reserved; released on every exit before
+/// registration (`denyAndRelease` / `releaseOnThrow`). [`Self::register`]
+/// hands it to [`Registered`], the only owner from then on.
 struct Reserved<'a> {
     graph: &'a CallGraph,
     fingerprint: String,
 }
 
+impl<'a> Reserved<'a> {
+    /// Deviation (fix): Node releases the reservation again after the run,
+    /// harmless single-threaded. Here a failed child's `Registered` cleanup
+    /// and that second release are two lock acquisitions; a retry reserving
+    /// the brief in between would lose its reservation to the stale release
+    /// and let a third identical spawn through. Consuming the reservation
+    /// leaves exactly one cleanup.
+    fn register(mut self, mut node: GraphNode) -> Registered<'a> {
+        node.brief_hash = std::mem::take(&mut self.fingerprint);
+        let node_id = node.id.clone();
+        self.graph.register(node);
+        Registered {
+            graph: self.graph,
+            node_id,
+            keep: false,
+        }
+    }
+}
+
 impl Drop for Reserved<'_> {
     fn drop(&mut self) {
-        self.graph.release_fingerprint(&self.fingerprint);
+        if !self.fingerprint.is_empty() {
+            self.graph.release_fingerprint(&self.fingerprint);
+        }
     }
 }
 
@@ -601,21 +622,16 @@ where
         Ok(slot) => slot,
         Err(refusal) => return Ok(refusal),
     };
-    let mut registered = reserved.as_ref().map(|r| {
-        r.graph.register(GraphNode {
+    let mut registered = reserved.map(|r| {
+        r.register(GraphNode {
             id: req.id.clone(),
             parent_node_id: Some(parent.id.clone()),
             topic_path,
             role: req.role.clone(),
-            brief_hash: r.fingerprint.clone(),
+            brief_hash: String::new(),
             expert_id: brief.expert_id.clone(),
             escalation_used: false,
-        });
-        Registered {
-            graph: r.graph,
-            node_id: req.id.clone(),
-            keep: false,
-        }
+        })
     });
     let result = run_child(parent, &slot, kind, run).await;
     if let Some(r) = registered.as_mut() {
@@ -699,5 +715,53 @@ where
         used_tokens,
         duration_ms: millis(started.elapsed()),
         notes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: &str) -> GraphNode {
+        GraphNode {
+            id: id.to_owned(),
+            parent_node_id: Some("p".to_owned()),
+            topic_path: "root/x".to_owned(),
+            role: "research".to_owned(),
+            brief_hash: String::new(),
+            expert_id: None,
+            escalation_used: false,
+        }
+    }
+
+    /// Review #69: A fails and frees its brief, B reserves the same brief and
+    /// stays pending, then A's remaining cleanup runs. B must stay protected.
+    #[test]
+    fn failed_child_cleanup_cannot_free_a_pending_retrys_reservation() {
+        let graph = CallGraph::new("s");
+        graph.register_root("p", "root", "general");
+        let key = BriefKey {
+            topic_path: "root/x",
+            task_brief: "same work",
+            input_artifacts: &[],
+            fork: false,
+        };
+        let reserve = || {
+            graph.check_spawn("p", &key).map(|fingerprint| Reserved {
+                graph: &graph,
+                fingerprint,
+            })
+        };
+
+        let a = reserve().unwrap().register(node("a"));
+        assert_eq!(graph.counts(), (2, 1));
+        drop(a); // failed/cancelled: the only cleanup A has
+        let b = reserve().unwrap();
+        assert!(
+            reserve().is_err(),
+            "third spawn must be refused while B is pending"
+        );
+        drop(b);
+        assert!(reserve().is_ok(), "B's own release still frees the brief");
     }
 }
