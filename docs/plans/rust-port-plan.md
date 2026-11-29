@@ -9747,3 +9747,96 @@ browser_parity tests passed. One passing serial run does not prove the
 intermittent failure gone; the deterministic unit test covers the race itself.
 Proxy table, native-route registry, Node reference directories and D1–D5 are
 unchanged. No containers created; no push or GitHub action.
+
+## Item #67 (3i): CLI agent workers — launch, stream parser, process runner — 2026-11-29
+
+### Completed scope
+
+`rust/crates/octipus-tools/src/cli_agent/` (unix only) ports the process side
+of Octipus's CLI sub-agents for Claude Code (and the Claude-binary vendors),
+Codex CLI and Antigravity:
+
+- `args.rs`: `CLIArgumentBuilder` for the three adapters, with the files a
+  launch writes. These are the per-agent MCP config that registers the Octipus
+  bridge server (0600), the empty config of a run without a bridge, the locked
+  `claude-space.json` of space and personal runs, and Antigravity's isolated
+  runtime (`prepareAgyRuntime`: state dir, linked app dir, 0700 temp home,
+  managed agent file, settings). It also ports `validateScopedExtraArgs`,
+  `assertCliSpaceMode`/`assertCliPersonalMode`, the permission-mode mappings,
+  `splitClaudeDisallowedTools`, `stableFirst` and `agyIsolationError`. The
+  bridge server's launch is a parameter (`McpLaunch`). Node started
+  `node mcp-server/dist/index.js`. The Rust install starts `octipus-mcp`, which
+  serves the agent bridge when `OCTIPUS_AGENT_URL`/`_KEY` are set (item 2d).
+- `parser.rs`: `CLIOutputParser` for the Claude/Grok stream-json, Codex
+  `exec --json` and Antigravity streams. It covers tool use and result
+  pairing, file changes with line diffs, commentary, per-message and final
+  token reconciliation, background-task tracking and side-effect counters.
+  Every emission and callback becomes an ordered `CliSignal`.
+- `command.rs`: the shell-command helpers and `redactedCommand`
+  (src/utils/command-log.ts), using JavaScript regex semantics via `regress`.
+- `run.rs`: the process side of `CLIAgentWorker.executeCLI`. It spawns the
+  CLI in its own process group, writes the prompt and keeps stdin open for
+  stream-json input. It parses JSONL, including the trailing line without a
+  newline and the non-JSON warning with Node's `null` quirk. It answers
+  `control_request` through a `PermissionFn` and verifies Antigravity's
+  isolation. It stops with SIGTERM, then SIGKILL after 5 s. It keeps an 8 KiB
+  stderr tail, handles the timeout, writes the lost-background note, and
+  classifies the run as `Completed`, `Failed` or `Stopped`.
+
+### Parity
+
+`tests/cli_agent_parity.rs` runs 22 scenarios against a fake vendor CLI
+(`tests/fake-cli.sh`, installed as `claude`, `codex` and `agy`). The Node side
+is `tests/cli-agent-peer.ts`, which uses Node's own `CLIArgumentBuilder` and
+`CLIOutputParser` with a transcription of executeCLI's process handlers. Each
+scenario compares:
+
+- the built argv, stdin, env, cwd and cleanup paths;
+- every file the launch wrote, with mode and content;
+- the fake's view: argv, cwd, chosen env, and stdin including permission answers;
+- every signal, in order;
+- the counters, exit code and signal, stderr and the outcome.
+
+The scenarios cover success, resume, the space, personal and plan modes,
+permission relay and its failure, non-JSON output, exit codes, Codex
+resume/MCP scoping and refusals, timeout, Antigravity success, the four
+isolation breaches, the missing terminal result, and build refusals. The
+result is zero diff in 10 of 10 consecutive runs of the target. The fixture
+`tests/fixtures/cli-agent.json` is recorded with `RECORD_CLI_AGENT_FIXTURE=1`.
+
+### Deviations
+
+- The peer's process loop transcribes executeCLI's spawn, stdout and close
+  handlers. The parity is therefore Node builder + parser + transcription vs
+  Rust, not the full `CLIAgentWorker`. The worker layer is item 3i-3.
+- Rust `build()` refuses `connection.shellGuard`, Grok Build, Mistral Vibe
+  and Muse Code. Node runs them. These belong to item 3i-4.
+- The run timeout is wall-clock time. Node's `elapsed()` excludes approval waits.
+- Node caches the empty MCP config path for the life of the process. Rust
+  rewrites the same file on every launch. This is identical when `TMPDIR` is fixed.
+- A non-string `message.id` or non-array `content` in a Claude event, and a
+  Codex event with an `item` but no `type` (Node throws, so it counts as
+  non-JSON), are handled leniently. Lone surrogates from UTF-16 slicing become
+  U+FFFD.
+
+### Bugs found and fixed while porting (Rust only)
+
+- A `continue` inside the `select!` arm skipped the stop/kill block, so an
+  isolation breach left the CLI running. Stop and kill now run at the top of
+  the loop.
+- A `read_until` cancelled by another `select!` branch keeps its partial bytes.
+  EOF then returned 0 and dropped the trailing line, which was intermittent.
+  The buffered partial line is now kept.
+- `tempfile` created the Antigravity home with 0755. It now uses 0700, as
+  Node's `mkdtemp` does, because the home holds the bridge capability.
+
+### Follow-ups added to the plan
+
+- 3i-2: the CLI tool bridge HTTP server (`cli-tool-bridge.ts`).
+- 3i-3: worker wiring (session store and resume retries, steering,
+  permission relay, budgets, accounting, credential masking, Codex MCP
+  discovery).
+- 3i-4: the remaining adapters and the shell guard.
+
+Proxy table and native-route registry are unchanged. Node reference
+directories and D1–D5 are unchanged. The stage created no containers.

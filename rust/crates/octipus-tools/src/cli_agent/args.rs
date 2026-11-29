@@ -1,0 +1,1102 @@
+//! `CLIArgumentBuilder` (src/core/cli-adapters.ts) for Claude Code, Codex CLI
+//! and Antigravity, with the files a launch needs: the per-agent MCP config
+//! that registers the Octipus bridge server, the empty config of a run
+//! without a bridge, the locked Claude settings of a space/personal run, and
+//! Antigravity's isolated runtime (src/core/agy-cli-runtime.ts).
+//!
+//! The bridge server's launch is a parameter ([`McpLaunch`]): Node started
+//! `node mcp-server/dist/index.js`; the Rust install starts the `octipus-mcp`
+//! binary, which serves the bridge when `OCTIPUS_AGENT_URL`/`_KEY` are set.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::Write as _;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+use octipus_models::js::{number_to_string, stringify, utf16_len};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::parser::{resolve_path, truthy};
+
+/// Seconds a bridged tool call may run before the CLI gives up on it.
+const CLI_BRIDGE_TOOL_TIMEOUT_SECONDS: u64 = 7200;
+/// Name of Antigravity's managed custom agent.
+pub const AGY_MANAGED_AGENT: &str = "octipus-managed";
+/// Claude's native subagent tools; delegation goes through `spawn_child` only.
+const CLAUDE_NATIVE_SUBAGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
+const CODEX_NATIVE_SUBAGENT_FEATURES: [&str; 2] = ["multi_agent", "multi_agent_v2"];
+
+/// The model row's CLI settings (`CLIAgentConfig`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CliSettings {
+    pub model: Option<String>,
+    pub session_model_override: bool,
+    pub effort: Option<String>,
+    pub permission_mode: Option<String>,
+    pub allowed_tools: Option<Vec<String>>,
+    pub mcp_config_path: Option<String>,
+    pub max_budget_usd: Option<f64>,
+    pub extra_args: Option<Vec<String>>,
+    pub inherit_api_keys: Option<bool>,
+}
+
+/// An original image read from the session workspace for this invocation.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliImage {
+    pub path: String,
+    pub mime_type: String,
+    pub data: String,
+}
+
+/// A host MCP server Codex would load (`discoverCodexMcpServers`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct NamedServer {
+    pub name: String,
+}
+
+/// Run-scoped bridge configuration (`CliRunConnection`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+#[allow(clippy::struct_excessive_bools)] // the JSON shape of `CliRunConnection`
+pub struct CliConnection {
+    pub images: Vec<CliImage>,
+    pub conversation_id: Option<String>,
+    pub url: String,
+    pub key: String,
+    pub plan_mode: bool,
+    /// `None` is a non-finite limit (no `--max-turns`).
+    pub max_iterations: Option<f64>,
+    pub working_directory: Option<String>,
+    pub writable_runtime_paths: Vec<String>,
+    pub codex_mcp_servers: Option<Vec<NamedServer>>,
+    pub shell_guard: bool,
+    pub space: bool,
+    pub personal: bool,
+}
+
+/// A vendor session to start (`is_first_run`) or resume.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resume {
+    pub id: String,
+    pub is_first_run: bool,
+}
+
+/// How a CLI starts the Octipus MCP bridge server as its stdio child.
+#[derive(Debug, Clone)]
+pub struct McpLaunch {
+    pub command: String,
+    pub args: Vec<String>,
+}
+
+/// Where the builder writes and what it reads from the environment.
+pub struct BuildEnv<'a> {
+    /// `os.tmpdir()`.
+    pub tmp_dir: PathBuf,
+    /// `os.homedir()`.
+    pub home: PathBuf,
+    pub mcp: McpLaunch,
+    /// `process.env` lookup (model overrides, `ANTIGRAVITY_GEMINI_DIR`).
+    pub var: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// One launch request (`build(toolName, prompt, …)`).
+pub struct BuildRequest<'a> {
+    /// The adapter key (`CLIToolConfig.adapter`).
+    pub tool_name: &'a str,
+    pub prompt: String,
+    pub settings: &'a CliSettings,
+    pub system_messages: &'a [String],
+    pub system_prompt: Option<&'a str>,
+    pub agent_id: Option<&'a str>,
+    pub connection: Option<&'a CliConnection>,
+    pub resume: Option<&'a Resume>,
+}
+
+/// A built launch.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BuiltCommand {
+    pub binary: String,
+    pub args: Vec<String>,
+    pub stdin_prompt: Option<String>,
+    /// Stdin stays open for permission responses (Claude stream-json input).
+    pub keep_stdin_open: bool,
+    /// Added to the run's environment, in order.
+    pub env: Vec<(String, String)>,
+    pub cwd: Option<PathBuf>,
+    /// Removed when the run ends.
+    pub cleanup_paths: Vec<PathBuf>,
+}
+
+/// `CLI_SPACE_MODES`: the locked mode of an adapter, if it has one.
+fn space_mode(adapter: &str) -> Option<&'static str> {
+    match adapter {
+        "Claude Code" => Some("permission mode default with the stdio permission tool"),
+        "Codex CLI" => Some("read-only sandbox"),
+        _ => None,
+    }
+}
+
+fn space_refusal(adapter: &str) -> &'static str {
+    match adapter {
+        "Muse Code" => {
+            "it keeps one login and its session logs in the server account's ~/.config/muse and ~/.local/share/muse, which Octipus cannot yet separate per member or per credential"
+        }
+        _ => "it has no mode in which its own tools stay behind Octipus's permission checks",
+    }
+}
+
+/// `assertCliSpaceMode`.
+///
+/// # Errors
+/// The adapter has no shared-space mode.
+pub fn assert_cli_space_mode(adapter: &str) -> Result<&'static str, String> {
+    space_mode(adapter).ok_or_else(|| {
+        format!(
+            "{adapter} cannot run in a shared space: {}. Pick an API model or another CLI model.",
+            space_refusal(adapter)
+        )
+    })
+}
+
+/// `assertCliPersonalMode`.
+///
+/// # Errors
+/// The adapter cannot run on a personal model.
+pub fn assert_cli_personal_mode(adapter: &str) -> Result<&'static str, String> {
+    space_mode(adapter).ok_or_else(|| {
+        format!(
+            "{adapter} cannot run on a personal model: {}.",
+            space_refusal(adapter)
+        )
+    })
+}
+
+/// `SCOPED_EXTRA_ARGS`: `(flags, valued options)` a managed run accepts.
+/// `(flags, valued options)`.
+type ScopedPolicy = (
+    &'static [&'static str],
+    &'static [(&'static str, &'static [&'static str])],
+);
+
+fn scoped_policy(adapter: &str) -> Option<ScopedPolicy> {
+    const EFFORT: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+    Some(match adapter {
+        "Claude Code" => (
+            &[
+                "--no-session-persistence",
+                "--disable-slash-commands",
+                "--no-chrome",
+            ],
+            &[("--effort", EFFORT)],
+        ),
+        "Codex CLI" => (
+            &["--strict-config"],
+            &[("--color", &["auto", "always", "never"])],
+        ),
+        "Mistral Vibe" | "Grok Build" => (&[], &[]),
+        "Muse Code" => (
+            &[],
+            &[(
+                "--reasoning-effort",
+                &[
+                    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+                ],
+            )],
+        ),
+        "Antigravity" => (&["--disable-slash-commands"], &[("--effort", EFFORT)]),
+        _ => return None,
+    })
+}
+
+/// `validateScopedExtraArgs`: only additive options may accompany a managed run.
+///
+/// # Errors
+/// An option outside the adapter's policy (its value is never echoed).
+pub fn validate_scoped_extra_args(adapter: &str, args: &[String]) -> Result<(), String> {
+    let policy = scoped_policy(adapter);
+    let reject = || {
+        let allowed = policy.map_or_else(String::new, |(flags, values)| {
+            flags
+                .iter()
+                .copied()
+                .chain(values.iter().map(|(k, _)| *k))
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        let allowed = if allowed.is_empty() {
+            "none".into()
+        } else {
+            allowed
+        };
+        Err(format!(
+            "Unsupported extraArgs for managed {adapter}. Allowed options: {allowed}. Configure model, permissions and budgets through their dedicated settings."
+        ))
+    };
+    let Some((flags, values)) = policy else {
+        return if args.is_empty() { Ok(()) } else { reject() };
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let argument = &args[i];
+        if flags.contains(&argument.as_str()) {
+            i += 1;
+            continue;
+        }
+        let (flag, inline) = match argument.split_once('=') {
+            Some((f, v)) => (f, Some(v)),
+            None => (argument.as_str(), None),
+        };
+        let Some((_, allowed)) = values.iter().find(|(k, _)| *k == flag) else {
+            return reject();
+        };
+        let value = if inline.is_some() {
+            inline
+        } else {
+            i += 1;
+            args.get(i).map(String::as_str)
+        };
+        if !value.is_some_and(|v| allowed.contains(&v)) {
+            return reject();
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// `resolveClaudePermissionMode`: shared levels or native Claude modes.
+///
+/// # Errors
+/// A value of neither kind.
+pub fn resolve_claude_permission_mode(mode: Option<&str>) -> Result<String, String> {
+    const NATIVE: [&str; 7] = [
+        "default",
+        "manual",
+        "dontAsk",
+        "auto",
+        "plan",
+        "acceptEdits",
+        "bypassPermissions",
+    ];
+    Ok(match mode {
+        None | Some("" | "workspace") => "acceptEdits".into(),
+        Some("safe") => "default".into(),
+        Some("full") => "bypassPermissions".into(),
+        Some(m) if NATIVE.contains(&m) => m.into(),
+        Some(m) => {
+            return Err(format!(
+                "Invalid permissionMode \"{m}\" for Claude Code — use 'safe'|'workspace'|'full' or a native Claude mode ({})",
+                NATIVE.join(", ")
+            ));
+        }
+    })
+}
+
+/// `resolveCodexSandboxMode`: shared levels or native codex sandboxes.
+///
+/// # Errors
+/// A value of neither kind.
+pub fn resolve_codex_sandbox_mode(mode: Option<&str>) -> Result<String, String> {
+    const NATIVE: [&str; 3] = ["read-only", "workspace-write", "danger-full-access"];
+    Ok(match mode {
+        None | Some("" | "auto" | "workspace") => "workspace-write".into(),
+        Some("safe") => "read-only".into(),
+        Some("full") => "danger-full-access".into(),
+        Some(m) if NATIVE.contains(&m) => m.into(),
+        Some(m) => {
+            return Err(format!(
+                "Invalid permissionMode \"{m}\" for Codex CLI — use 'safe'|'workspace'|'full' or a native codex sandbox ({})",
+                NATIVE.join(", ")
+            ));
+        }
+    })
+}
+
+/// `splitClaudeDisallowedTools`: `--disallowedTools` values out of extraArgs.
+#[must_use]
+pub fn split_claude_disallowed_tools(extra_args: &[String]) -> (Vec<String>, Vec<String>) {
+    let (mut disallowed, mut rest) = (Vec::new(), Vec::new());
+    let add = |d: &mut Vec<String>, v: &str| {
+        d.extend(
+            v.split(',')
+                .map(|t| octipus_models::js::trim(t).to_owned())
+                .filter(|t| !t.is_empty()),
+        );
+    };
+    let mut i = 0;
+    while i < extra_args.len() {
+        let (flag, inline) = match extra_args[i].split_once('=') {
+            Some((f, v)) => (f, Some(v)),
+            None => (extra_args[i].as_str(), None),
+        };
+        if flag != "--disallowedTools" && flag != "--disallowed-tools" {
+            rest.push(extra_args[i].clone());
+        } else if let Some(v) = inline {
+            add(&mut disallowed, v);
+        } else {
+            while i + 1 < extra_args.len() && !extra_args[i + 1].starts_with('-') {
+                i += 1;
+                add(&mut disallowed, &extra_args[i]);
+            }
+        }
+        i += 1;
+    }
+    (disallowed, rest)
+}
+
+/// The UTF-16 offset of `VOLATILE_MARKER` (the per-turn tail of a system prompt).
+fn volatile_marker(text: &str) -> Option<usize> {
+    static MARKER: LazyLock<regress::Regex> = LazyLock::new(|| {
+        regress::Regex::new(r"\n\nCURRENT DATE ?&? ?\/?\s?TIME")
+            .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+    });
+    MARKER.find(text).map(|m| m.start())
+}
+
+/// `stableFirst`: every stable system part ahead of every volatile tail.
+#[must_use]
+pub fn stable_first(parts: &[String]) -> Vec<String> {
+    let (mut stable, mut tails) = (Vec::new(), Vec::new());
+    for part in parts {
+        match volatile_marker(part) {
+            None => stable.push(part.clone()),
+            Some(at) => {
+                if at > 0 {
+                    stable.push(part[..at].to_owned());
+                }
+                tails.push(part[at..].to_owned());
+            }
+        }
+    }
+    stable.extend(tails);
+    stable
+}
+
+fn io_error(context: &str) -> impl Fn(std::io::Error) -> String + '_ {
+    move |e| format!("{context}: {e}")
+}
+
+/// Writes `content` to `path`, created with mode 0600 (`writeFileSync(…, { mode })`).
+fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?
+        .write_all(content.as_bytes())
+}
+
+fn mkdir_private(path: &Path) -> std::io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
+
+/// `sweepStaleFiles`: removes `prefix*` entries of `dir` older than `max_age`,
+/// at most once an hour per directory and prefix (best effort).
+pub fn sweep_stale_files(dir: &Path, prefix: &str, max_age: Duration) {
+    static LAST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
+    let key = format!("{}\0{prefix}", dir.display());
+    {
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if last
+            .get(&key)
+            .is_some_and(|t| t.elapsed() < Duration::from_hours(1))
+        {
+            return;
+        }
+        last.insert(key, Instant::now());
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let cutoff = SystemTime::now().checked_sub(max_age);
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(prefix) {
+            continue;
+        }
+        let path = entry.path();
+        let old = fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .is_ok_and(|m| cutoff.is_some_and(|c| m < c));
+        if old {
+            // ponytail: raced with another sweep or already gone; nothing to report.
+            let _ = fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path));
+        }
+    }
+}
+
+impl BuildEnv<'_> {
+    fn cli_dir(&self) -> PathBuf {
+        self.tmp_dir.join("octipus-cli")
+    }
+
+    fn var(&self, name: &str) -> Option<String> {
+        (self.var)(name).filter(|v| !v.is_empty())
+    }
+
+    /// `(override ? model : undefined) || process.env[…] || model`.
+    fn model(&self, settings: &CliSettings, vars: &[&str]) -> Option<String> {
+        let model = settings.model.clone().filter(|m| !m.is_empty());
+        settings
+            .session_model_override
+            .then(|| model.clone())
+            .flatten()
+            .or_else(|| vars.iter().find_map(|v| self.var(v)))
+            .or(model)
+    }
+
+    /// `getOrCreateMcpConfig`: the per-agent config registering the bridge, 0600.
+    fn mcp_config(
+        &self,
+        agent_id: Option<&str>,
+        connection: &CliConnection,
+    ) -> Result<String, String> {
+        let dir = self.cli_dir();
+        let suffix = match agent_id.filter(|a| !a.is_empty()) {
+            Some(id) => id.to_owned(),
+            None => hex_random(6),
+        };
+        let path = dir.join(format!("mcp-config-{suffix}.json"));
+        let config = json!({ "mcpServers": { "octipus": {
+            "command": self.mcp.command, "args": self.mcp.args,
+            "env": { "OCTIPUS_AGENT_URL": connection.url, "OCTIPUS_AGENT_KEY": connection.key },
+        } } });
+        fs::create_dir_all(&dir).map_err(io_error("Cannot create the CLI config directory"))?;
+        sweep_stale_files(&dir, "mcp-config-", Duration::from_hours(7 * 24));
+        let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+        write_private(&path, &text).map_err(io_error("Cannot write the CLI MCP config"))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// `getEmptyMcpConfigPath`: `{"mcpServers":{}}` for a run without a bridge.
+    fn empty_mcp_config(&self) -> Result<String, String> {
+        let dir = self.cli_dir();
+        fs::create_dir_all(&dir).map_err(io_error("Cannot create the CLI config directory"))?;
+        let path = dir.join("mcp-config-empty.json");
+        write_private(&path, r#"{"mcpServers":{}}"#)
+            .map_err(io_error("Cannot write the CLI MCP config"))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// `getClaudeSpaceSettingsPath(false)`: the locked settings of a space run.
+    fn claude_space_settings(&self) -> Result<String, String> {
+        let dir = self.cli_dir();
+        fs::create_dir_all(&dir).map_err(io_error("Cannot create the CLI config directory"))?;
+        let path = dir.join("claude-space.json");
+        let settings = json!({
+            "permissions": { "allow": [], "defaultMode": "default", "disableBypassPermissionsMode": "disable" },
+            "enableAllProjectMcpServers": false,
+            "hooks": {},
+        });
+        write_private(&path, &stringify(&settings))
+            .map_err(io_error("Cannot write the Claude space settings"))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+fn hex_random(bytes: usize) -> String {
+    hex(&uuid::Uuid::new_v4().as_bytes()[..bytes])
+}
+
+fn locked(connection: Option<&CliConnection>) -> bool {
+    connection.is_some_and(|c| c.space || c.personal)
+}
+
+/// `CLIArgumentBuilder.build` for the ported adapters.
+///
+/// # Errors
+/// Node's refusals (scoped extra args, space/personal modes, invalid
+/// permission modes, a missing bridge) and file errors writing the configs.
+pub fn build(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, String> {
+    let BuildRequest {
+        tool_name,
+        mut prompt,
+        settings,
+        connection,
+        ..
+    } = req;
+    if let Some(c) = connection
+        && !c.images.is_empty()
+        && !matches!(tool_name, "Claude Code" | "Codex CLI" | "Muse Code")
+    {
+        prompt.push_str(
+            "\n\nOriginal image attachments (inspect with your native image-reading tool):\n",
+        );
+        let paths: Vec<String> = c.images.iter().map(|i| stringify(&json!(i.path))).collect();
+        prompt.push_str(&paths.join("\n"));
+    }
+    if let Some(c) = connection {
+        validate_scoped_extra_args(
+            tool_name,
+            settings.extra_args.as_deref().unwrap_or_default(),
+        )?;
+        if c.space {
+            assert_cli_space_mode(tool_name)?;
+        }
+        if c.personal {
+            assert_cli_personal_mode(tool_name)?;
+        }
+        if c.shell_guard {
+            // ponytail: the network-shell guard hook (src/core/cli-shell-guard.ts) is not ported; refuse rather than run unguarded.
+            return Err("The CLI shell guard is not available in this build; turn agent.cliShellGuard off or use the Node backend.".into());
+        }
+    }
+    let req = BuildRequest { prompt, ..req };
+    match tool_name {
+        "Claude Code" => build_claude(env, req),
+        "Codex CLI" => build_codex(env, req),
+        "Antigravity" => build_antigravity(env, req),
+        "Grok Build" | "Mistral Vibe" | "Muse Code" => Err(format!(
+            "CLI adapter {tool_name} is not available in this build"
+        )),
+        other => Err(format!("Unknown CLI tool: {other}")),
+    }
+}
+
+#[allow(clippy::too_many_lines)] // one adapter, flag by flag as Node
+fn build_claude(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, String> {
+    let BuildRequest {
+        mut prompt,
+        settings,
+        system_messages,
+        agent_id,
+        connection,
+        resume,
+        ..
+    } = req;
+    let resumed = resume.filter(|r| !r.is_first_run);
+    if resumed.is_some() && !system_messages.is_empty() {
+        // A resumed turn replays the first turn's system prompt; the volatile
+        // tail (date, memory, security reminder) rides on the user message.
+        let joined = system_messages.join("\n");
+        let volatile = match volatile_marker(&joined) {
+            Some(at) => &joined[at..],
+            None => &joined,
+        };
+        let volatile = octipus_models::js::trim(volatile);
+        if !volatile.is_empty() {
+            prompt = format!("{volatile}\n\n---\n\n{prompt}");
+        }
+    }
+    let mut args: Vec<String> = vec!["-p".into()];
+    if connection.is_none() {
+        args.push(prompt.clone());
+    }
+    args.extend(["--verbose", "--output-format", "stream-json"].map(String::from));
+    if let Some(r) = resume {
+        args.push(
+            if r.is_first_run {
+                "--session-id"
+            } else {
+                "--resume"
+            }
+            .into(),
+        );
+        args.push(r.id.clone());
+    }
+    let mode = if connection.is_some_and(|c| c.plan_mode) {
+        "plan".to_owned()
+    } else if locked(connection) {
+        "default".to_owned()
+    } else {
+        resolve_claude_permission_mode(settings.permission_mode.as_deref())?
+    };
+    args.extend(["--permission-mode".into(), mode]);
+    if let Some(effort) = settings.effort.as_ref().filter(|e| !e.is_empty()) {
+        args.extend(["--effort".into(), effort.clone()]);
+    }
+    if let Some(model) = env.model(settings, &["CLAUDE_MODEL"]) {
+        args.extend(["--model".into(), model]);
+    }
+    if !system_messages.is_empty() && resumed.is_none() {
+        args.extend(["--append-system-prompt".into(), system_messages.join("\n")]);
+    }
+    let mcp_config = match connection {
+        Some(c) => Some(env.mcp_config(agent_id, c)?),
+        None => match settings.mcp_config_path.as_ref().filter(|p| !p.is_empty()) {
+            Some(p) => Some(p.clone()),
+            None => Some(env.empty_mcp_config()?),
+        },
+    };
+    args.push("--strict-mcp-config".into());
+    if let Some(c) = connection {
+        if let Some(n) = c.max_iterations.filter(|n| n.is_finite()) {
+            args.extend(["--max-turns".into(), number_to_string(n)]);
+        }
+        args.extend(
+            [
+                "--input-format",
+                "stream-json",
+                "--replay-user-messages",
+                "--permission-prompt-tool",
+                "stdio",
+            ]
+            .map(String::from),
+        );
+    }
+    if let Some(path) = mcp_config {
+        args.extend(["--mcp-config".into(), path]);
+    }
+    if let Some(tools) = settings.allowed_tools.as_ref().filter(|t| !t.is_empty())
+        && !locked(connection)
+    {
+        args.push("--allowedTools".into());
+        args.extend(tools.iter().cloned());
+    }
+    if let Some(usd) = settings.max_budget_usd {
+        args.extend(["--max-budget-usd".into(), number_to_string(usd)]);
+    }
+    let (disallowed, rest) =
+        split_claude_disallowed_tools(settings.extra_args.as_deref().unwrap_or_default());
+    let mut merged: Vec<String> = Vec::new();
+    for t in disallowed
+        .into_iter()
+        .chain(CLAUDE_NATIVE_SUBAGENT_TOOLS.map(String::from))
+    {
+        if !merged.contains(&t) {
+            merged.push(t);
+        }
+    }
+    args.extend(["--disallowedTools".into(), merged.join(",")]);
+    if locked(connection) {
+        args.extend([
+            "--setting-sources=".into(),
+            "--settings".into(),
+            env.claude_space_settings()?,
+        ]);
+    }
+    args.extend(rest);
+    let stdin_prompt = connection.map(|c| {
+        let content = if c.images.is_empty() {
+            json!(prompt)
+        } else {
+            let mut blocks = vec![json!({ "type": "text", "text": prompt })];
+            blocks.extend(c.images.iter().map(|i| {
+                json!({ "type": "image", "source": { "type": "base64", "media_type": i.mime_type, "data": i.data } })
+            }));
+            Value::Array(blocks)
+        };
+        stringify(&json!({ "type": "user", "message": { "role": "user", "content": content } })) + "\n"
+    });
+    Ok(BuiltCommand {
+        binary: "claude".into(),
+        args,
+        keep_stdin_open: connection.is_some(),
+        env: if connection.is_some() {
+            vec![(
+                "MCP_TOOL_TIMEOUT".into(),
+                (CLI_BRIDGE_TOOL_TIMEOUT_SECONDS * 1000).to_string(),
+            )]
+        } else {
+            Vec::new()
+        },
+        stdin_prompt,
+        ..BuiltCommand::default()
+    })
+}
+
+fn json_str(s: &str) -> String {
+    stringify(&json!(s))
+}
+
+#[allow(clippy::too_many_lines)] // one adapter, flag by flag as Node
+fn build_codex(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, String> {
+    let BuildRequest {
+        prompt,
+        settings,
+        system_prompt,
+        connection,
+        resume,
+        ..
+    } = req;
+    let model = env.model(settings, &["CODEX_MODEL"]);
+    let sandbox = if connection.is_some_and(|c| c.plan_mode) || locked(connection) {
+        "read-only".to_owned()
+    } else {
+        resolve_codex_sandbox_mode(settings.permission_mode.as_deref())?
+    };
+    let resumed = resume.filter(|r| !r.is_first_run);
+    let mut args: Vec<String> = match resumed {
+        Some(r) => vec!["exec".into(), "resume".into(), r.id.clone()],
+        None => vec!["exec".into()],
+    };
+    args.extend(["--skip-git-repo-check".into(), "--json".into()]);
+    if resume.is_none() {
+        args.push("--ephemeral".into());
+    }
+    // `codex exec resume` takes no --sandbox; the config override works on both.
+    if resumed.is_some() {
+        args.extend(["-c".into(), format!("sandbox_mode=\"{sandbox}\"")]);
+    } else {
+        args.extend(["--sandbox".into(), sandbox.clone()]);
+    }
+    if let Some(c) = connection.filter(|c| {
+        sandbox == "workspace-write" && !locked(Some(c)) && !c.writable_runtime_paths.is_empty()
+    }) {
+        args.extend([
+            "-c".into(),
+            format!(
+                "sandbox_workspace_write.writable_roots={}",
+                stringify(&json!(c.writable_runtime_paths))
+            ),
+        ]);
+    }
+    for feature in CODEX_NATIVE_SUBAGENT_FEATURES {
+        args.extend(["--disable".into(), feature.into()]);
+    }
+    if let Some(c) = connection {
+        let Some(configured) = c.codex_mcp_servers.as_ref() else {
+            return Err("Scoped Codex launch requires discovered MCP configuration; refusing to launch an unscoped CLI run".into());
+        };
+        let mut servers: Vec<String> = configured
+            .iter()
+            .map(|s| format!("{}={{enabled=false}}", json_str(&s.name)))
+            .collect();
+        let launch_args: Vec<String> = env.mcp.args.iter().map(|a| json_str(a)).collect();
+        let server = format!(
+            "{{ command = {}, args = [{}], env_vars = [\"OCTIPUS_AGENT_URL\", \"OCTIPUS_AGENT_KEY\"], default_tools_approval_mode = \"approve\", tool_timeout_sec = {CLI_BRIDGE_TOOL_TIMEOUT_SECONDS} }}",
+            json_str(&env.mcp.command),
+            launch_args.join(", ")
+        );
+        let seed = c.conversation_id.as_deref().unwrap_or(&c.url);
+        let digest = Sha256::digest(seed.as_bytes());
+        let hex = hex(&digest);
+        let namespace = format!("octipus_run_{}", &hex[..16]);
+        if configured.iter().any(|s| s.name == namespace) {
+            return Err("Octipus MCP namespace conflicts with host configuration".into());
+        }
+        servers.push(format!("{namespace}={server}"));
+        args.extend([
+            "-c".into(),
+            format!("mcp_servers={{{}}}", servers.join(",")),
+        ]);
+    } else {
+        // `-c mcp_servers={}` merges; only skipping config.toml reaches zero servers.
+        args.push("--ignore-user-config".into());
+    }
+    for image in connection.map_or(&[][..], |c| c.images.as_slice()) {
+        args.extend(["--image".into(), image.path.clone()]);
+    }
+    if let Some(model) = model {
+        args.extend(["-c".into(), format!("model={}", json_str(&model))]);
+    }
+    if let Some(effort) = settings.effort.as_ref().filter(|e| !e.is_empty()) {
+        args.extend([
+            "-c".into(),
+            format!("model_reasoning_effort={}", json_str(effort)),
+        ]);
+    }
+    args.extend(settings.extra_args.iter().flatten().cloned());
+    let codex = |args: Vec<String>, stdin_prompt: Option<String>| BuiltCommand {
+        binary: "codex".into(),
+        args,
+        stdin_prompt,
+        ..BuiltCommand::default()
+    };
+    if let Some(system) = system_prompt.filter(|s| !s.is_empty()) {
+        let instructions = match (resumed, volatile_marker(system)) {
+            (Some(_), Some(at)) => &system[at..],
+            (Some(_), None) => "",
+            (None, _) => system,
+        };
+        let combined = [instructions, prompt.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n---\n\n");
+        args.push("-".into());
+        return Ok(codex(args, Some(combined)));
+    }
+    if prompt.contains('\n') || utf16_len(&prompt) > 1024 {
+        args.push("-".into());
+        return Ok(codex(args, Some(prompt)));
+    }
+    args.push(prompt);
+    Ok(codex(args, None))
+}
+
+#[allow(clippy::too_many_lines)] // prepareAgyRuntime inlined
+fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, String> {
+    let BuildRequest {
+        prompt,
+        settings,
+        system_messages,
+        system_prompt,
+        connection,
+        resume,
+        ..
+    } = req;
+    let Some(c) = connection else {
+        return Err("Antigravity requires the scoped Octipus tool bridge".into());
+    };
+    if settings
+        .mcp_config_path
+        .as_ref()
+        .is_some_and(|p| !p.is_empty())
+        || settings
+            .allowed_tools
+            .as_ref()
+            .is_some_and(|t| !t.is_empty())
+    {
+        return Err(
+            "Antigravity uses only this session’s Octipus tools; configure tools on the topic."
+                .into(),
+        );
+    }
+    let instructions = if system_messages.is_empty() {
+        system_prompt
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_default()
+    } else {
+        system_messages.join("\n\n")
+    };
+    let mut extra = settings.extra_args.clone().unwrap_or_default();
+    if let Some(effort) = settings.effort.as_ref().filter(|e| !e.is_empty()) {
+        extra.extend(["--effort".into(), effort.clone()]);
+    }
+    validate_scoped_extra_args("Antigravity", &extra)?;
+    let workspace = c.working_directory.clone().unwrap_or_else(|| {
+        std::env::current_dir().map_or_else(|_| "/".into(), |d| d.to_string_lossy().into_owned())
+    });
+    let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let source = resolve_path(
+        &here,
+        &(env.var)("ANTIGRAVITY_GEMINI_DIR")
+            .unwrap_or_else(|| env.home.join(".gemini").to_string_lossy().into_owned()),
+    );
+    let identity = Sha256::new()
+        .chain_update(source.as_bytes())
+        .chain_update(b"\0")
+        .chain_update(resolve_path(&here, &workspace).as_bytes())
+        .finalize();
+    let identity = hex(&identity);
+    let state = env.home.join(".octipus").join("antigravity").join(identity);
+    let cwd = state.join("work");
+    let prepare_error = |_| {
+        "Cannot prepare isolated Antigravity runtime; check runtime paths and credential-link permissions.".to_owned()
+    };
+    mkdir_private(&cwd.join(".git")).map_err(prepare_error)?;
+    // Link the directory, not the credential files: refresh locks and atomic
+    // token replacement keep using the original account store.
+    let original_app = Path::new(&source).join("antigravity-cli");
+    let app = if original_app.exists() {
+        original_app
+    } else {
+        state.join("unsigned-application")
+    };
+    if !app.exists() {
+        mkdir_private(&app).map_err(prepare_error)?;
+    }
+    let root = env.cli_dir();
+    mkdir_private(&root).map_err(prepare_error)?;
+    let home = tempfile::Builder::new()
+        .prefix("agy-")
+        .rand_bytes(6)
+        // mkdtemp's 0700: the home holds the bridge capability.
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(&root)
+        .map_err(prepare_error)?;
+    let gemini = home.path().join(".gemini");
+    let model = env.model(settings, &["ANTIGRAVITY_MODEL", "GEMINI_MODEL"]);
+    let mcp_servers = json!([{ "name": "octipus", "command": env.mcp.command, "args": env.mcp.args,
+        "env": {}, "timeoutSeconds": CLI_BRIDGE_TOOL_TIMEOUT_SECONDS }]);
+    // Native tools empty: no shell, no native spawning; MCP tools only.
+    let definition = json!({ "name": AGY_MANAGED_AGENT, "description": "Execute work using the scoped Octipus tools",
+        "mainAgent": true, "subagent": false, "tools": [], "mcpServers": mcp_servers });
+    let settings_path = home.path().join("settings.json");
+    let agent_settings = json!({ "toolPermission": "always-proceed", "model": "",
+        "modelProvider": if settings.inherit_api_keys == Some(true) { "gemini" } else { "" },
+        "customModelsConfig": {}, "agentMode": "", "disableSlashCommands": true,
+        "artifactReviewPolicy": "always-proceed", "notifications": false, "statusLine": false, "title": false,
+        "permissions": { "allow": [], "ask": [],
+            "deny": ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)"] } });
+    let written = mkdir_private(&gemini.join("config").join("agents"))
+        .and_then(|()| std::os::unix::fs::symlink(&app, gemini.join("antigravity-cli")))
+        .and_then(|()| {
+            write_private(
+                &gemini
+                    .join("config")
+                    .join("agents")
+                    .join(format!("{AGY_MANAGED_AGENT}.md")),
+                &format!("---\n{}\n---\n{instructions}\n", stringify(&definition)),
+            )
+        })
+        .and_then(|()| write_private(&settings_path, &stringify(&agent_settings)));
+    written.map_err(prepare_error)?;
+    let home = home.keep();
+    let mut args: Vec<String> = [
+        "--settings",
+        &settings_path.to_string_lossy(),
+        "--agent",
+        AGY_MANAGED_AGENT,
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+    ]
+    .map(String::from)
+    .to_vec();
+    if let Some(model) = model {
+        args.extend(["--model".into(), model]);
+    }
+    if let Some(r) = resume.filter(|r| !r.is_first_run) {
+        args.extend(["--conversation".into(), r.id.clone()]);
+    }
+    args.extend(
+        extra
+            .into_iter()
+            .filter(|a| a != "--disable-slash-commands"),
+    );
+    let home_str = home.to_string_lossy().into_owned();
+    Ok(BuiltCommand {
+        binary: "agy".into(),
+        args,
+        stdin_prompt: Some(
+            stringify(&json!({ "event": "user", "message": { "content": prompt } })) + "\n",
+        ),
+        keep_stdin_open: false,
+        env: vec![
+            ("HOME".into(), home_str.clone()),
+            ("USERPROFILE".into(), home_str),
+            (
+                "XDG_CONFIG_HOME".into(),
+                home.join(".config").to_string_lossy().into_owned(),
+            ),
+            (
+                "ANTIGRAVITY_GEMINI_DIR".into(),
+                gemini.to_string_lossy().into_owned(),
+            ),
+            ("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "1".into()),
+            ("OCTIPUS_AGENT_URL".into(), c.url.clone()),
+            ("OCTIPUS_AGENT_KEY".into(), c.key.clone()),
+        ],
+        cwd: Some(cwd),
+        cleanup_paths: vec![home],
+    })
+}
+
+/// `agyIsolationError`: Antigravity must run the isolated agent in its own
+/// directory and call only the scoped Octipus server.
+#[must_use]
+pub fn agy_isolation_error(
+    event: &Value,
+    cwd: &Path,
+    expected_conversation: Option<&str>,
+) -> Option<&'static str> {
+    match event.get("event").and_then(Value::as_str) {
+        Some("init") => {
+            let init = event.get("init");
+            let conversation = event.get("conversation_id").and_then(Value::as_str);
+            if expected_conversation.is_some_and(|e| conversation != Some(e)) {
+                return Some(
+                    "Antigravity session not found: the CLI opened a different conversation instead of resuming.",
+                );
+            }
+            let agent_ok = init.and_then(|i| i.get("agent")).and_then(Value::as_str)
+                == Some(AGY_MANAGED_AGENT);
+            let cwd_ok = init.and_then(|i| i.get("cwd")).and_then(Value::as_str)
+                == Some(&*cwd.to_string_lossy());
+            if !agent_ok
+                || !cwd_ok
+                || conversation.is_none_or(|c| octipus_models::js::trim(c).is_empty())
+            {
+                return Some("Antigravity did not load the isolated Octipus agent.");
+            }
+            None
+        }
+        Some("step_update") => {
+            let step = event.get("step_update");
+            if truthy(step.and_then(|s| s.get("subagent_info"))) {
+                return Some("Antigravity attempted native agent spawning outside Octipus.");
+            }
+            if step
+                .and_then(|s| s.get("step_type"))
+                .and_then(Value::as_str)
+                == Some("tool")
+            {
+                let server = step
+                    .and_then(|s| s.get("tool_info"))
+                    .and_then(|i| i.get("parameters"))
+                    .and_then(|p| p.get("ServerName"));
+                let tool = step
+                    .and_then(|s| s.get("tool_name"))
+                    .and_then(Value::as_str);
+                if tool != Some("call_mcp_tool")
+                    || server.and_then(Value::as_str) != Some("octipus")
+                {
+                    return Some("Antigravity attempted a tool outside the scoped Octipus server.");
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_extra_args_accept_only_policy_options() {
+        let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(
+            validate_scoped_extra_args("Claude Code", &v(&["--effort", "high", "--no-chrome"]))
+                .is_ok()
+        );
+        assert!(validate_scoped_extra_args("Codex CLI", &v(&["--color=never"])).is_ok());
+        let err =
+            validate_scoped_extra_args("Codex CLI", &v(&["--sandbox", "danger"])).unwrap_err();
+        assert_eq!(
+            err,
+            "Unsupported extraArgs for managed Codex CLI. Allowed options: --strict-config, --color. Configure model, permissions and budgets through their dedicated settings."
+        );
+        assert!(
+            validate_scoped_extra_args("Nope", &v(&["--x"]))
+                .unwrap_err()
+                .contains("Allowed options: none.")
+        );
+        assert!(validate_scoped_extra_args("Claude Code", &v(&["--effort"])).is_err());
+    }
+
+    #[test]
+    fn disallowed_tools_merge_from_every_form() {
+        let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let (d, rest) = split_claude_disallowed_tools(&v(&[
+            "--disallowedTools",
+            "A,B",
+            "C",
+            "--x",
+            "--disallowed-tools=D",
+        ]));
+        assert_eq!(d, v(&["A", "B", "C", "D"]));
+        assert_eq!(rest, v(&["--x"]));
+    }
+
+    #[test]
+    fn stable_parts_precede_volatile_tails() {
+        let parts = ["a\n\nCURRENT DATE/TIME: x".to_owned(), "vault".to_owned()];
+        assert_eq!(
+            stable_first(&parts),
+            ["a", "vault", "\n\nCURRENT DATE/TIME: x"]
+        );
+    }
+}

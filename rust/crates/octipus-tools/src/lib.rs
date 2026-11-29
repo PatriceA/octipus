@@ -10,6 +10,8 @@
 
 pub mod browser;
 pub mod browser_ext;
+#[cfg(unix)]
+pub mod cli_agent;
 pub mod codemode;
 pub mod credential_redaction;
 pub mod cron_date;

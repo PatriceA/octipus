@@ -2219,6 +2219,7 @@ dependencies = [
  "oxc_ast",
  "oxc_parser",
  "oxc_span",
+ "regex",
  "regress",
  "reqwest 0.12.28",
  "rquickjs",

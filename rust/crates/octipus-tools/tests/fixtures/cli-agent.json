@@ -1,0 +1,2948 @@
+[
+  {
+    "name": "claude-basic",
+    "built": {
+      "binary": "claude",
+      "args": [
+        "-p",
+        "fix the bug",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "bypassPermissions",
+        "--effort",
+        "high",
+        "--model",
+        "opus",
+        "--append-system-prompt",
+        "sys A\nsys B",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-empty.json",
+        "--allowedTools",
+        "Read",
+        "Grep",
+        "--max-budget-usd",
+        "1.5",
+        "--disallowedTools",
+        "WebFetch,Task,Glob,Agent",
+        "--foo"
+      ],
+      "keepStdinOpen": false,
+      "env": {},
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onContext",
+        "arg": {
+          "model": "claude-x",
+          "source": "CLI initialization"
+        }
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "s-1"
+        }
+      },
+      {
+        "cb": "onSessionInit"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onContext",
+        "arg": {
+          "model": "claude-x",
+          "source": "CLI request"
+        }
+      },
+      {
+        "cb": "onCommentary",
+        "arg": "Writing now."
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "t1",
+          "toolName": "Write",
+          "args": {
+            "file_path": "src/a.txt",
+            "content": "one\ntwo"
+          }
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "file_change",
+          "action": "write",
+          "path": "<ROOT>/claude-basic/work/src/a.txt",
+          "content": "one\ntwo",
+          "diff": {
+            "patch": "+one\n+two",
+            "added": 2,
+            "removed": 0
+          }
+        }
+      },
+      {
+        "cb": "onContext",
+        "arg": {
+          "usedTokens": 15,
+          "source": "CLI latest request input"
+        }
+      },
+      {
+        "cb": "onTokenUsage",
+        "arg": {
+          "input": 15,
+          "output": 3,
+          "total": 18,
+          "cacheRead": 5,
+          "cacheCreation": 0
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onContext",
+        "arg": {
+          "usedTokens": 15,
+          "source": "CLI latest request input"
+        }
+      },
+      {
+        "cb": "onTokenUsage",
+        "arg": {
+          "input": 0,
+          "output": 4,
+          "total": 4,
+          "cacheRead": 0,
+          "cacheCreation": 0
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "t1",
+          "toolName": "Write",
+          "output": "ok",
+          "isError": false
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "t2",
+          "toolName": "MultiEdit",
+          "args": {
+            "file_path": "/abs/b.rs",
+            "edits": [
+              {
+                "old_string": "a",
+                "new_string": "b"
+              },
+              {
+                "old_string": "c",
+                "new_string": "d"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "file_change",
+          "action": "edit",
+          "path": "/abs/b.rs",
+          "content": "b\nd",
+          "oldContent": "a\nc",
+          "diff": {
+            "patch": "-a\n-c\n+b\n+d",
+            "added": 2,
+            "removed": 2
+          }
+        }
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "t3",
+          "toolName": "Bash",
+          "args": {
+            "command": "sed -i 's/x/y/' ../c.txt"
+          }
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "file_change",
+          "action": "edit",
+          "path": "<ROOT>/claude-basic/c.txt"
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "t2",
+          "toolName": "MultiEdit",
+          "output": "done",
+          "isError": false
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "t9",
+          "toolName": "tool",
+          "output": "orphan",
+          "isError": true
+        }
+      },
+      {
+        "cb": "onContext",
+        "arg": {
+          "contextWindow": 200000,
+          "source": "CLI model window"
+        }
+      },
+      {
+        "cb": "onTurnCount",
+        "arg": 2
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "completed",
+          "vendorSessionId": "s-1",
+          "stats": {
+            "totalTokens": 38,
+            "inputTokens": 20,
+            "outputTokens": 9,
+            "cacheRead": 5,
+            "cacheCreation": 4,
+            "durationMs": 1234,
+            "numTurns": 2,
+            "totalCostUsd": 0.25
+          }
+        }
+      },
+      {
+        "cb": "onTokenUsage",
+        "arg": {
+          "input": 14,
+          "output": 2,
+          "total": 16,
+          "cacheRead": 0,
+          "cacheCreation": 4
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "All fixed."
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "-p",
+        "fix the bug",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "bypassPermissions",
+        "--effort",
+        "high",
+        "--model",
+        "opus",
+        "--append-system-prompt",
+        "sys A\nsys B",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-empty.json",
+        "--allowedTools",
+        "Read",
+        "Grep",
+        "--max-budget-usd",
+        "1.5",
+        "--disallowedTools",
+        "WebFetch,Task,Glob,Agent",
+        "--foo"
+      ],
+      "cwd": "<ROOT>/claude-basic/work\n",
+      "env": "",
+      "stdin": ""
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 3,
+      "filesChanged": 3,
+      "commandsRun": 1,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 1,
+      "byName": {
+        "Write": 1,
+        "MultiEdit": 1,
+        "Bash": 1
+      }
+    }
+  },
+  {
+    "name": "claude-bridge",
+    "built": {
+      "binary": "claude",
+      "args": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--session-id",
+        "sess-1",
+        "--permission-mode",
+        "acceptEdits",
+        "--append-system-prompt",
+        "stable part",
+        "--strict-mcp-config",
+        "--max-turns",
+        "7",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-7.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--effort",
+        "low"
+      ],
+      "stdinPrompt": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"use the tools\"},{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"aGk=\"}}]}}\n",
+      "keepStdinOpen": true,
+      "env": {
+        "MCP_TOOL_TIMEOUT": "7200000"
+      },
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "sess-1"
+        }
+      },
+      {
+        "cb": "onSessionInit"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onCommentary",
+        "arg": "Starting."
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "bg",
+          "toolName": "Bash",
+          "args": {
+            "command": "sleep 100",
+            "run_in_background": true,
+            "description": "long job"
+          }
+        }
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "n1",
+          "toolName": "mcp__octipus__notes",
+          "args": {}
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "ag",
+          "toolName": "Agent",
+          "args": {
+            "run_in_background": true,
+            "description": "helper"
+          }
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "n1",
+          "toolName": "mcp__octipus__notes",
+          "output": "saved",
+          "isError": false
+        }
+      },
+      {
+        "cb": "onTurnCount",
+        "arg": 2
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 0,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheRead": 0,
+            "cacheCreation": 0,
+            "numTurns": 2
+          }
+        }
+      },
+      {
+        "emit": "observation",
+        "data": {
+          "type": "warning",
+          "message": "CLI exited with 1 background task(s) still running: Agent: helper — their work was lost"
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "Done.\n\n⚠ CLI exited with 1 background task(s) still running: Agent: helper — their work was lost"
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--session-id",
+        "sess-1",
+        "--permission-mode",
+        "acceptEdits",
+        "--append-system-prompt",
+        "stable part",
+        "--strict-mcp-config",
+        "--max-turns",
+        "7",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-7.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--effort",
+        "low"
+      ],
+      "cwd": "<ROOT>/claude-bridge/work\n",
+      "env": "MCP_TOOL_TIMEOUT=7200000\n",
+      "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"use the tools\"},{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"aGk=\"}}]}}\n{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"allow\"}}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 2,
+      "filesChanged": 0,
+      "commandsRun": 1,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {
+        "Bash": 1,
+        "Agent": 1
+      }
+    }
+  },
+  {
+    "name": "claude-resume-failure",
+    "built": {
+      "binary": "claude",
+      "args": [
+        "-p",
+        "CURRENT DATE/TIME: 2026-11-29\n\n---\n\nnext turn",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--resume",
+        "sess-2",
+        "--permission-mode",
+        "plan",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "/etc/mcp.json",
+        "--disallowedTools",
+        "Task,Agent"
+      ],
+      "keepStdinOpen": false,
+      "env": {},
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onTurnCount",
+        "arg": 3
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "failed",
+          "stats": {
+            "totalTokens": 0,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheRead": 0,
+            "cacheCreation": 0,
+            "numTurns": 3
+          }
+        }
+      },
+      {
+        "cb": "onRunError",
+        "arg": "Claude Code hit the max-turns limit (3 turns): stopped at API_KEY=[REDACTED]\ncurl --token [REDACTED]"
+      }
+    ],
+    "outcome": {
+      "failed": "Claude Code hit the max-turns limit (3 turns): stopped at API_KEY=[REDACTED]\ncurl --token [REDACTED]"
+    },
+    "exitCode": 1,
+    "fake": {
+      "argv": [
+        "-p",
+        "CURRENT DATE/TIME: 2026-11-29\n\n---\n\nnext turn",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--resume",
+        "sess-2",
+        "--permission-mode",
+        "plan",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "/etc/mcp.json",
+        "--disallowedTools",
+        "Task,Agent"
+      ],
+      "cwd": "<ROOT>/claude-resume-failure/work\n",
+      "env": "",
+      "stdin": ""
+    },
+    "stderr": "boom\n",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "claude-space-permission-error",
+    "built": {
+      "binary": "claude",
+      "args": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "default",
+        "--strict-mcp-config",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-8.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--setting-sources=",
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/claude-space.json"
+      ],
+      "stdinPrompt": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"space work\"}}\n",
+      "keepStdinOpen": true,
+      "env": {
+        "MCP_TOOL_TIMEOUT": "7200000"
+      },
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "s"
+        }
+      },
+      {
+        "cb": "onSessionInit"
+      }
+    ],
+    "outcome": {
+      "stopped": {
+        "reason": "CLI permission protocol failed: approval service down",
+        "text": ""
+      }
+    },
+    "exitCode": null,
+    "signal": "SIGTERM",
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "fake": {
+      "argv": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "default",
+        "--strict-mcp-config",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-8.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--setting-sources=",
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/claude-space.json"
+      ],
+      "cwd": "<ROOT>/claude-space-permission-error/work\n",
+      "env": "MCP_TOOL_TIMEOUT=7200000\n",
+      "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"space work\"}}\n"
+    }
+  },
+  {
+    "name": "claude-non-json",
+    "built": {
+      "binary": "claude",
+      "args": [
+        "-p",
+        "x",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "acceptEdits",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-empty.json",
+        "--disallowedTools",
+        "Task,Agent"
+      ],
+      "keepStdinOpen": false,
+      "env": {},
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "observation",
+        "data": {
+          "type": "warning",
+          "message": "CLI Claude Code (z.ai GLM) is emitting non-JSON output; results may be incomplete",
+          "sample": "banner 6"
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "trailing words"
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "-p",
+        "x",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "acceptEdits",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-empty.json",
+        "--disallowedTools",
+        "Task,Agent"
+      ],
+      "cwd": "<ROOT>/claude-non-json/work\n",
+      "env": "",
+      "stdin": ""
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "claude-exit-code",
+    "built": {
+      "binary": "claude",
+      "args": [
+        "-p",
+        "x",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "acceptEdits",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-empty.json",
+        "--disallowedTools",
+        "Task,Agent"
+      ],
+      "keepStdinOpen": false,
+      "env": {},
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [],
+    "outcome": {
+      "failed": "CLI claude exited with code 3: fatal: not logged in"
+    },
+    "exitCode": 3,
+    "fake": {
+      "argv": [
+        "-p",
+        "x",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "acceptEdits",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-empty.json",
+        "--disallowedTools",
+        "Task,Agent"
+      ],
+      "cwd": "<ROOT>/claude-exit-code/work\n",
+      "env": "",
+      "stdin": ""
+    },
+    "stderr": "WARNING: --dangerously-bypass-hook-trust is enabled. Enabled hooks may run without review for this invocation.\nfatal: not logged in\n",
+    "counters": null
+  },
+  {
+    "name": "codex-basic",
+    "built": {
+      "binary": "codex",
+      "args": [
+        "exec",
+        "--skip-git-repo-check",
+        "--json",
+        "--ephemeral",
+        "--sandbox",
+        "read-only",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "--ignore-user-config",
+        "-c",
+        "model=\"gpt-5\"",
+        "-c",
+        "model_reasoning_effort=\"high\"",
+        "--strict-config",
+        "short task"
+      ],
+      "keepStdinOpen": false,
+      "env": {},
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onVendorSession",
+        "arg": "th-1"
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "th-1"
+        }
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onCommentary",
+        "arg": "Plan: write file."
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "i1",
+          "toolName": "write_file",
+          "commandExecution": true,
+          "title": "cat > out.txt",
+          "args": {
+            "command": "bash -lc 'cat > out.txt'"
+          }
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "file_change",
+          "action": "write",
+          "path": "<ROOT>/codex-basic/work/out.txt"
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "i1",
+          "toolName": "write_file",
+          "args": {
+            "command": "bash -lc 'cat > out.txt'"
+          },
+          "output": "",
+          "exitCode": 0,
+          "isError": false
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "i2",
+          "toolName": "search",
+          "commandExecution": true,
+          "title": "rg foo src",
+          "args": {
+            "command": "/bin/zsh -lc 'rg foo src'"
+          }
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "i2",
+          "toolName": "search",
+          "args": {
+            "command": "/bin/zsh -lc 'rg foo src'"
+          },
+          "output": "no match",
+          "exitCode": 1,
+          "isError": true
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "i3",
+          "toolName": "apply_patch"
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "file_change",
+          "action": "write",
+          "path": "<ROOT>/codex-basic/work/a.rs"
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "file_change",
+          "action": "edit",
+          "path": "/x/b.rs"
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "i3",
+          "toolName": "apply_patch",
+          "output": "add a.rs\nupdate /x/b.rs\ndelete ",
+          "isError": false
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "i4",
+          "toolName": "octipus_run.notes__read",
+          "args": {
+            "arguments": {
+              "id": 1
+            }
+          }
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "i4",
+          "toolName": "octipus_run.notes__read",
+          "output": "failed",
+          "isError": true
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "i5",
+          "toolName": "web_search",
+          "title": "web_search rust regress crate",
+          "args": {
+            "query": "rust regress crate"
+          }
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "i5",
+          "toolName": "web_search",
+          "args": {
+            "query": "rust regress crate"
+          },
+          "output": "",
+          "isError": false
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "text": "thinking..."
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 112,
+            "inputTokens": 100,
+            "outputTokens": 12,
+            "cacheRead": 40
+          }
+        }
+      },
+      {
+        "cb": "onTokenUsage",
+        "arg": {
+          "input": 100,
+          "output": 12,
+          "total": 112,
+          "cacheRead": 40
+        }
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 10,
+            "inputTokens": 9,
+            "outputTokens": 1,
+            "cacheRead": 9
+          }
+        }
+      },
+      {
+        "cb": "onTokenUsage",
+        "arg": {
+          "input": 9,
+          "output": 1,
+          "total": 10,
+          "cacheRead": 9
+        }
+      },
+      {
+        "emit": "observation",
+        "data": {
+          "warning": "WARNING: --dangerously-bypass-hook-trust is enabled. Enabled hooks may run without review for this invocation."
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "Finished."
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "exec",
+        "--skip-git-repo-check",
+        "--json",
+        "--ephemeral",
+        "--sandbox",
+        "read-only",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "--ignore-user-config",
+        "-c",
+        "model=\"gpt-5\"",
+        "-c",
+        "model_reasoning_effort=\"high\"",
+        "--strict-config",
+        "short task"
+      ],
+      "cwd": "<ROOT>/codex-basic/work\n",
+      "env": "",
+      "stdin": ""
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 5,
+      "filesChanged": 3,
+      "commandsRun": 2,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 2,
+      "byName": {
+        "write_file": 1,
+        "search": 1,
+        "apply_patch": 1,
+        "octipus_run.notes__read": 1,
+        "web_search": 1
+      }
+    }
+  },
+  {
+    "name": "codex-bridge-resume",
+    "built": {
+      "binary": "codex",
+      "args": [
+        "exec",
+        "resume",
+        "th-9",
+        "--skip-git-repo-check",
+        "--json",
+        "-c",
+        "sandbox_mode=\"workspace-write\"",
+        "-c",
+        "sandbox_workspace_write.writable_roots=[\"/rt/a\",\"/rt/b\"]",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "-c",
+        "mcp_servers={\"github\"={enabled=false},\"my \\\"odd\\\" one\"={enabled=false},octipus_run_449370cc308b7409={ command = \"<NODE>\", args = [\"<ENTRY>\"], env_vars = [\"OCTIPUS_AGENT_URL\", \"OCTIPUS_AGENT_KEY\"], default_tools_approval_mode = \"approve\", tool_timeout_sec = 7200 }}",
+        "--image",
+        "/w/i.png",
+        "-c",
+        "model=\"o4\"",
+        "-"
+      ],
+      "stdinPrompt": "\n\nCURRENT DATE/TIME: today\n\n---\n\nline one\nline two",
+      "keepStdinOpen": false,
+      "env": {},
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "emit": "error",
+        "data": {
+          "error": "model unavailable"
+        }
+      },
+      {
+        "cb": "onRunError",
+        "arg": "model unavailable"
+      },
+      {
+        "emit": "error",
+        "data": {
+          "error": "turn crashed"
+        }
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "failed",
+          "error": "turn crashed"
+        }
+      },
+      {
+        "cb": "onRunError",
+        "arg": "turn crashed"
+      }
+    ],
+    "outcome": {
+      "failed": "model unavailable"
+    },
+    "exitCode": 1,
+    "fake": {
+      "argv": [
+        "exec",
+        "resume",
+        "th-9",
+        "--skip-git-repo-check",
+        "--json",
+        "-c",
+        "sandbox_mode=\"workspace-write\"",
+        "-c",
+        "sandbox_workspace_write.writable_roots=[\"/rt/a\",\"/rt/b\"]",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "-c",
+        "mcp_servers={\"github\"={enabled=false},\"my \\\"odd\\\" one\"={enabled=false},octipus_run_449370cc308b7409={ command = \"<NODE>\", args = [\"<ENTRY>\"], env_vars = [\"OCTIPUS_AGENT_URL\", \"OCTIPUS_AGENT_KEY\"], default_tools_approval_mode = \"approve\", tool_timeout_sec = 7200 }}",
+        "--image",
+        "/w/i.png",
+        "-c",
+        "model=\"o4\"",
+        "-"
+      ],
+      "cwd": "<ROOT>/codex-bridge-resume/work\n",
+      "env": "",
+      "stdin": "\n\nCURRENT DATE/TIME: today\n\n---\n\nline one\nline two"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "codex-unscoped-refusal",
+    "buildError": "Scoped Codex launch requires discovered MCP configuration; refusing to launch an unscoped CLI run"
+  },
+  {
+    "name": "codex-bad-permission",
+    "buildError": "Invalid permissionMode \"bypassPermissions\" for Codex CLI — use 'safe'|'workspace'|'full' or a native codex sandbox (read-only, workspace-write, danger-full-access)"
+  },
+  {
+    "name": "codex-bad-extra-args",
+    "buildError": "Unsupported extraArgs for managed Codex CLI. Allowed options: --strict-config, --color. Configure model, permissions and budgets through their dedicated settings."
+  },
+  {
+    "name": "codex-timeout",
+    "built": {
+      "binary": "codex",
+      "args": [
+        "exec",
+        "--skip-git-repo-check",
+        "--json",
+        "--ephemeral",
+        "--sandbox",
+        "workspace-write",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "--ignore-user-config",
+        "wait"
+      ],
+      "keepStdinOpen": false,
+      "env": {},
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onTurn"
+      }
+    ],
+    "outcome": {
+      "stopped": {
+        "reason": "CLI agent Codex CLI timed out after 400ms of active work",
+        "text": ""
+      }
+    },
+    "exitCode": null,
+    "signal": "SIGTERM",
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "fake": {
+      "argv": [
+        "exec",
+        "--skip-git-repo-check",
+        "--json",
+        "--ephemeral",
+        "--sandbox",
+        "workspace-write",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "--ignore-user-config",
+        "wait"
+      ],
+      "cwd": "<ROOT>/codex-timeout/work\n",
+      "env": "",
+      "stdin": ""
+    }
+  },
+  {
+    "name": "agy-ok",
+    "built": {
+      "binary": "agy",
+      "args": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--model",
+        "gemini-3",
+        "--effort",
+        "low"
+      ],
+      "stdinPrompt": "{\"event\":\"user\",\"message\":{\"content\":\"do it\"}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "USERPROFILE": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>/.config",
+        "ANTIGRAVITY_GEMINI_DIR": "<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+        "OCTIPUS_AGENT_URL": "http://127.0.0.1:4555",
+        "OCTIPUS_AGENT_KEY": "cap"
+      },
+      "cwd": "<ROOT>/agy-ok/home/.octipus/antigravity/<id>/work",
+      "cleanupPaths": [
+        "<ROOT>/tmp/octipus-cli/agy-<rand>"
+      ]
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/antigravity-cli",
+        "link": "<ROOT>/agy-ok/home/.octipus/antigravity/<id>/unsigned-application",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents/octipus-managed.md",
+        "mode": "600",
+        "content": "---\n{\"name\":\"octipus-managed\",\"description\":\"Execute work using the scoped Octipus tools\",\"mainAgent\":true,\"subagent\":false,\"tools\":[],\"mcpServers\":[{\"name\":\"octipus\",\"command\":\"<NODE>\",\"args\":[\"<ENTRY>\"],\"env\":{},\"timeoutSeconds\":7200}]}\n---\nBe careful.\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/settings.json",
+        "mode": "600",
+        "content": "{\"toolPermission\":\"always-proceed\",\"model\":\"\",\"modelProvider\":\"gemini\",\"customModelsConfig\":{},\"agentMode\":\"\",\"disableSlashCommands\":true,\"artifactReviewPolicy\":\"always-proceed\",\"notifications\":false,\"statusLine\":false,\"title\":false,\"permissions\":{\"allow\":[],\"ask\":[],\"deny\":[\"command(*)\",\"read_file(*)\",\"write_file(*)\",\"read_url(*)\",\"execute_url(*)\"]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/unsigned-application",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work/.git",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onVendorSession",
+        "arg": "conv-1"
+      },
+      {
+        "cb": "onSessionInit"
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "conv-1"
+        }
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onTurn"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onVendorReply"
+      },
+      {
+        "cb": "onTokenUsage",
+        "arg": {
+          "input": 50,
+          "output": 5,
+          "total": 55,
+          "cacheRead": 50
+        }
+      },
+      {
+        "cb": "onCommentary",
+        "arg": "Looking."
+      },
+      {
+        "cb": "onToolCall"
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "agy-conv-1-1",
+          "toolName": "octipus.notes__read",
+          "args": {
+            "id": 2
+          }
+        }
+      },
+      {
+        "emit": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "agy-conv-1-1",
+          "toolName": "octipus.notes__read",
+          "output": "{\"ok\":true,\"n\":[1,2]}",
+          "isError": false
+        }
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "completed",
+          "vendorSessionId": "conv-1",
+          "stats": {
+            "inputTokens": 50,
+            "outputTokens": 5,
+            "totalTokens": 55,
+            "cacheRead": 50,
+            "usageAvailable": true,
+            "usageIncomplete": true,
+            "numTurns": 1,
+            "vendorConversationTurns": 1
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "completed": "Done it."
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--model",
+        "gemini-3",
+        "--effort",
+        "low"
+      ],
+      "cwd": "<ROOT>/agy-ok/home/.octipus/antigravity/<id>/work\n",
+      "env": "AGY_CLI_DISABLE_AUTO_UPDATE=1\nANTIGRAVITY_GEMINI_DIR=<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini\nHOME=<ROOT>/tmp/octipus-cli/agy-<rand>\nOCTIPUS_AGENT_KEY=cap\nOCTIPUS_AGENT_URL=http://127.0.0.1:4555\nUSERPROFILE=<ROOT>/tmp/octipus-cli/agy-<rand>\nXDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/agy-<rand>/.config\n",
+      "stdin": "{\"event\":\"user\",\"message\":{\"content\":\"do it\"}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 1,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {
+        "octipus.notes__read": 1
+      }
+    }
+  },
+  {
+    "name": "agy-isolation-breach",
+    "built": {
+      "binary": "agy",
+      "args": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands"
+      ],
+      "stdinPrompt": "{\"event\":\"user\",\"message\":{\"content\":\"x\"}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "USERPROFILE": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>/.config",
+        "ANTIGRAVITY_GEMINI_DIR": "<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+        "OCTIPUS_AGENT_URL": "u",
+        "OCTIPUS_AGENT_KEY": "k"
+      },
+      "cwd": "<ROOT>/agy-isolation-breach/home/.octipus/antigravity/<id>/work",
+      "cleanupPaths": [
+        "<ROOT>/tmp/octipus-cli/agy-<rand>"
+      ]
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/antigravity-cli",
+        "link": "<ROOT>/agy-isolation-breach/home/.octipus/antigravity/<id>/unsigned-application",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents/octipus-managed.md",
+        "mode": "600",
+        "content": "---\n{\"name\":\"octipus-managed\",\"description\":\"Execute work using the scoped Octipus tools\",\"mainAgent\":true,\"subagent\":false,\"tools\":[],\"mcpServers\":[{\"name\":\"octipus\",\"command\":\"<NODE>\",\"args\":[\"<ENTRY>\"],\"env\":{},\"timeoutSeconds\":7200}]}\n---\ninstr\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/settings.json",
+        "mode": "600",
+        "content": "{\"toolPermission\":\"always-proceed\",\"model\":\"\",\"modelProvider\":\"\",\"customModelsConfig\":{},\"agentMode\":\"\",\"disableSlashCommands\":true,\"artifactReviewPolicy\":\"always-proceed\",\"notifications\":false,\"statusLine\":false,\"title\":false,\"permissions\":{\"allow\":[],\"ask\":[],\"deny\":[\"command(*)\",\"read_file(*)\",\"write_file(*)\",\"read_url(*)\",\"execute_url(*)\"]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/unsigned-application",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work/.git",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onVendorSession",
+        "arg": "conv-1"
+      },
+      {
+        "cb": "onSessionInit"
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "conv-1"
+        }
+      },
+      {
+        "cb": "onRunError",
+        "arg": "Antigravity emitted a step without a stable index"
+      }
+    ],
+    "outcome": {
+      "stopped": {
+        "reason": "Antigravity attempted a tool outside the scoped Octipus server.",
+        "text": ""
+      }
+    },
+    "exitCode": null,
+    "signal": "SIGTERM",
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "fake": {
+      "argv": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands"
+      ],
+      "cwd": "<ROOT>/agy-isolation-breach/home/.octipus/antigravity/<id>/work\n",
+      "env": "AGY_CLI_DISABLE_AUTO_UPDATE=1\nANTIGRAVITY_GEMINI_DIR=<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini\nHOME=<ROOT>/tmp/octipus-cli/agy-<rand>\nOCTIPUS_AGENT_KEY=k\nOCTIPUS_AGENT_URL=u\nUSERPROFILE=<ROOT>/tmp/octipus-cli/agy-<rand>\nXDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/agy-<rand>/.config\n",
+      "stdin": ""
+    }
+  },
+  {
+    "name": "agy-resume-wrong-conversation",
+    "built": {
+      "binary": "agy",
+      "args": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--conversation",
+        "conv-9"
+      ],
+      "stdinPrompt": "{\"event\":\"user\",\"message\":{\"content\":\"x\"}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "USERPROFILE": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>/.config",
+        "ANTIGRAVITY_GEMINI_DIR": "<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+        "OCTIPUS_AGENT_URL": "u",
+        "OCTIPUS_AGENT_KEY": "k"
+      },
+      "cwd": "<ROOT>/agy-resume-wrong-conversation/home/.octipus/antigravity/<id>/work",
+      "cleanupPaths": [
+        "<ROOT>/tmp/octipus-cli/agy-<rand>"
+      ]
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/antigravity-cli",
+        "link": "<ROOT>/agy-resume-wrong-conversation/home/.octipus/antigravity/<id>/unsigned-application",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents/octipus-managed.md",
+        "mode": "600",
+        "content": "---\n{\"name\":\"octipus-managed\",\"description\":\"Execute work using the scoped Octipus tools\",\"mainAgent\":true,\"subagent\":false,\"tools\":[],\"mcpServers\":[{\"name\":\"octipus\",\"command\":\"<NODE>\",\"args\":[\"<ENTRY>\"],\"env\":{},\"timeoutSeconds\":7200}]}\n---\n\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/settings.json",
+        "mode": "600",
+        "content": "{\"toolPermission\":\"always-proceed\",\"model\":\"\",\"modelProvider\":\"\",\"customModelsConfig\":{},\"agentMode\":\"\",\"disableSlashCommands\":true,\"artifactReviewPolicy\":\"always-proceed\",\"notifications\":false,\"statusLine\":false,\"title\":false,\"permissions\":{\"allow\":[],\"ask\":[],\"deny\":[\"command(*)\",\"read_file(*)\",\"write_file(*)\",\"read_url(*)\",\"execute_url(*)\"]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/unsigned-application",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work/.git",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      }
+    ],
+    "signals": [],
+    "outcome": {
+      "stopped": {
+        "reason": "Antigravity session not found: the CLI opened a different conversation instead of resuming.",
+        "text": ""
+      }
+    },
+    "exitCode": null,
+    "signal": "SIGTERM",
+    "stderr": "",
+    "counters": null,
+    "fake": {
+      "argv": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--conversation",
+        "conv-9"
+      ],
+      "cwd": "<ROOT>/agy-resume-wrong-conversation/home/.octipus/antigravity/<id>/work\n",
+      "env": "AGY_CLI_DISABLE_AUTO_UPDATE=1\nANTIGRAVITY_GEMINI_DIR=<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini\nHOME=<ROOT>/tmp/octipus-cli/agy-<rand>\nOCTIPUS_AGENT_KEY=k\nOCTIPUS_AGENT_URL=u\nUSERPROFILE=<ROOT>/tmp/octipus-cli/agy-<rand>\nXDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/agy-<rand>/.config\n",
+      "stdin": ""
+    }
+  },
+  {
+    "name": "agy-startup-failure",
+    "built": {
+      "binary": "agy",
+      "args": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands"
+      ],
+      "stdinPrompt": "{\"event\":\"user\",\"message\":{\"content\":\"x\"}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "USERPROFILE": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>/.config",
+        "ANTIGRAVITY_GEMINI_DIR": "<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+        "OCTIPUS_AGENT_URL": "u",
+        "OCTIPUS_AGENT_KEY": "k"
+      },
+      "cwd": "<ROOT>/agy-startup-failure/home/.octipus/antigravity/<id>/work",
+      "cleanupPaths": [
+        "<ROOT>/tmp/octipus-cli/agy-<rand>"
+      ]
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/antigravity-cli",
+        "link": "<ROOT>/agy-startup-failure/home/.octipus/antigravity/<id>/unsigned-application",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents/octipus-managed.md",
+        "mode": "600",
+        "content": "---\n{\"name\":\"octipus-managed\",\"description\":\"Execute work using the scoped Octipus tools\",\"mainAgent\":true,\"subagent\":false,\"tools\":[],\"mcpServers\":[{\"name\":\"octipus\",\"command\":\"<NODE>\",\"args\":[\"<ENTRY>\"],\"env\":{},\"timeoutSeconds\":7200}]}\n---\n\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/settings.json",
+        "mode": "600",
+        "content": "{\"toolPermission\":\"always-proceed\",\"model\":\"\",\"modelProvider\":\"\",\"customModelsConfig\":{},\"agentMode\":\"\",\"disableSlashCommands\":true,\"artifactReviewPolicy\":\"always-proceed\",\"notifications\":false,\"statusLine\":false,\"title\":false,\"permissions\":{\"allow\":[],\"ask\":[],\"deny\":[\"command(*)\",\"read_file(*)\",\"write_file(*)\",\"read_url(*)\",\"execute_url(*)\"]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/unsigned-application",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work/.git",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "thought",
+        "data": {
+          "status": "failed",
+          "stats": {
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "totalTokens": 0,
+            "cacheRead": 0,
+            "usageAvailable": false,
+            "usageIncomplete": true,
+            "numTurns": 0
+          }
+        }
+      },
+      {
+        "cb": "onRunError",
+        "arg": "Antigravity failed: login with --api-key=[REDACTED]"
+      }
+    ],
+    "outcome": {
+      "stopped": {
+        "reason": "Antigravity failed: login with --api-key=[REDACTED]",
+        "text": ""
+      }
+    },
+    "exitCode": null,
+    "signal": "SIGTERM",
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "fake": {
+      "argv": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands"
+      ],
+      "cwd": "<ROOT>/agy-startup-failure/home/.octipus/antigravity/<id>/work\n",
+      "env": "AGY_CLI_DISABLE_AUTO_UPDATE=1\nANTIGRAVITY_GEMINI_DIR=<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini\nHOME=<ROOT>/tmp/octipus-cli/agy-<rand>\nOCTIPUS_AGENT_KEY=k\nOCTIPUS_AGENT_URL=u\nUSERPROFILE=<ROOT>/tmp/octipus-cli/agy-<rand>\nXDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/agy-<rand>/.config\n",
+      "stdin": ""
+    }
+  },
+  {
+    "name": "agy-wrong-agent",
+    "built": {
+      "binary": "agy",
+      "args": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands"
+      ],
+      "stdinPrompt": "{\"event\":\"user\",\"message\":{\"content\":\"x\"}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "USERPROFILE": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>/.config",
+        "ANTIGRAVITY_GEMINI_DIR": "<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+        "OCTIPUS_AGENT_URL": "u",
+        "OCTIPUS_AGENT_KEY": "k"
+      },
+      "cwd": "<ROOT>/agy-wrong-agent/home/.octipus/antigravity/<id>/work",
+      "cleanupPaths": [
+        "<ROOT>/tmp/octipus-cli/agy-<rand>"
+      ]
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/antigravity-cli",
+        "link": "<ROOT>/agy-wrong-agent/home/.octipus/antigravity/<id>/unsigned-application",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents/octipus-managed.md",
+        "mode": "600",
+        "content": "---\n{\"name\":\"octipus-managed\",\"description\":\"Execute work using the scoped Octipus tools\",\"mainAgent\":true,\"subagent\":false,\"tools\":[],\"mcpServers\":[{\"name\":\"octipus\",\"command\":\"<NODE>\",\"args\":[\"<ENTRY>\"],\"env\":{},\"timeoutSeconds\":7200}]}\n---\n\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/settings.json",
+        "mode": "600",
+        "content": "{\"toolPermission\":\"always-proceed\",\"model\":\"\",\"modelProvider\":\"\",\"customModelsConfig\":{},\"agentMode\":\"\",\"disableSlashCommands\":true,\"artifactReviewPolicy\":\"always-proceed\",\"notifications\":false,\"statusLine\":false,\"title\":false,\"permissions\":{\"allow\":[],\"ask\":[],\"deny\":[\"command(*)\",\"read_file(*)\",\"write_file(*)\",\"read_url(*)\",\"execute_url(*)\"]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/unsigned-application",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work/.git",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      }
+    ],
+    "signals": [],
+    "outcome": {
+      "stopped": {
+        "reason": "Antigravity did not load the isolated Octipus agent.",
+        "text": ""
+      }
+    },
+    "exitCode": null,
+    "signal": "SIGTERM",
+    "stderr": "",
+    "counters": null,
+    "fake": {
+      "argv": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands"
+      ],
+      "cwd": "<ROOT>/agy-wrong-agent/home/.octipus/antigravity/<id>/work\n",
+      "env": "AGY_CLI_DISABLE_AUTO_UPDATE=1\nANTIGRAVITY_GEMINI_DIR=<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini\nHOME=<ROOT>/tmp/octipus-cli/agy-<rand>\nOCTIPUS_AGENT_KEY=k\nOCTIPUS_AGENT_URL=u\nUSERPROFILE=<ROOT>/tmp/octipus-cli/agy-<rand>\nXDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/agy-<rand>/.config\n",
+      "stdin": ""
+    }
+  },
+  {
+    "name": "agy-no-terminal",
+    "built": {
+      "binary": "agy",
+      "args": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands"
+      ],
+      "stdinPrompt": "{\"event\":\"user\",\"message\":{\"content\":\"x\"}}\n",
+      "keepStdinOpen": false,
+      "env": {
+        "HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "USERPROFILE": "<ROOT>/tmp/octipus-cli/agy-<rand>",
+        "XDG_CONFIG_HOME": "<ROOT>/tmp/octipus-cli/agy-<rand>/.config",
+        "ANTIGRAVITY_GEMINI_DIR": "<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+        "OCTIPUS_AGENT_URL": "u",
+        "OCTIPUS_AGENT_KEY": "k"
+      },
+      "cwd": "<ROOT>/agy-no-terminal/home/.octipus/antigravity/<id>/work",
+      "cleanupPaths": [
+        "<ROOT>/tmp/octipus-cli/agy-<rand>"
+      ]
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/antigravity-cli",
+        "link": "<ROOT>/agy-no-terminal/home/.octipus/antigravity/<id>/unsigned-application",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents",
+        "mode": "700",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/.gemini/config/agents/octipus-managed.md",
+        "mode": "600",
+        "content": "---\n{\"name\":\"octipus-managed\",\"description\":\"Execute work using the scoped Octipus tools\",\"mainAgent\":true,\"subagent\":false,\"tools\":[],\"mcpServers\":[{\"name\":\"octipus\",\"command\":\"<NODE>\",\"args\":[\"<ENTRY>\"],\"env\":{},\"timeoutSeconds\":7200}]}\n---\n\n",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/agy-<rand>/settings.json",
+        "mode": "600",
+        "content": "{\"toolPermission\":\"always-proceed\",\"model\":\"\",\"modelProvider\":\"\",\"customModelsConfig\":{},\"agentMode\":\"\",\"disableSlashCommands\":true,\"artifactReviewPolicy\":\"always-proceed\",\"notifications\":false,\"statusLine\":false,\"title\":false,\"permissions\":{\"allow\":[],\"ask\":[],\"deny\":[\"command(*)\",\"read_file(*)\",\"write_file(*)\",\"read_url(*)\",\"execute_url(*)\"]}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": ".octipus",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/unsigned-application",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      },
+      {
+        "path": ".octipus/antigravity/<id>/work/.git",
+        "mode": "700",
+        "dir": true,
+        "root": "home"
+      }
+    ],
+    "signals": [
+      {
+        "cb": "onVendorSession",
+        "arg": "conv-1"
+      },
+      {
+        "cb": "onSessionInit"
+      },
+      {
+        "emit": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "conv-1"
+        }
+      }
+    ],
+    "outcome": {
+      "failed": "Antigravity exited without a terminal result; completion is unverified."
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/agy-<rand>/settings.json",
+        "--agent",
+        "octipus-managed",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands"
+      ],
+      "cwd": "<ROOT>/agy-no-terminal/home/.octipus/antigravity/<id>/work\n",
+      "env": "AGY_CLI_DISABLE_AUTO_UPDATE=1\nANTIGRAVITY_GEMINI_DIR=<ROOT>/tmp/octipus-cli/agy-<rand>/.gemini\nHOME=<ROOT>/tmp/octipus-cli/agy-<rand>\nOCTIPUS_AGENT_KEY=k\nOCTIPUS_AGENT_URL=u\nUSERPROFILE=<ROOT>/tmp/octipus-cli/agy-<rand>\nXDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/agy-<rand>/.config\n",
+      "stdin": "{\"event\":\"user\",\"message\":{\"content\":\"x\"}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  },
+  {
+    "name": "agy-space-refusal",
+    "buildError": "Antigravity cannot run in a shared space: it has no mode in which its own tools stay behind Octipus's permission checks. Pick an API model or another CLI model."
+  },
+  {
+    "name": "agy-without-bridge",
+    "buildError": "Antigravity requires the scoped Octipus tool bridge"
+  },
+  {
+    "name": "claude-personal-plan",
+    "built": {
+      "binary": "claude",
+      "args": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "plan",
+        "--append-system-prompt",
+        "s",
+        "--strict-mcp-config",
+        "--max-turns",
+        "7",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-9.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--setting-sources=",
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/claude-space.json",
+        "--no-chrome"
+      ],
+      "stdinPrompt": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"plan\"}}\n",
+      "keepStdinOpen": true,
+      "env": {
+        "MCP_TOOL_TIMEOUT": "7200000"
+      },
+      "cleanupPaths": []
+    },
+    "files": [
+      {
+        "path": "octipus-cli",
+        "mode": "755",
+        "dir": true,
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/claude-space.json",
+        "mode": "600",
+        "content": "{\"permissions\":{\"allow\":[],\"defaultMode\":\"default\",\"disableBypassPermissionsMode\":\"disable\"},\"enableAllProjectMcpServers\":false,\"hooks\":{}}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-7.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-8.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"k\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-agent-9.json",
+        "mode": "600",
+        "content": "{\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"http://127.0.0.1:4555\",\n        \"OCTIPUS_AGENT_KEY\": \"cap-key\"\n      }\n    }\n  }\n}",
+        "root": "tmp"
+      },
+      {
+        "path": "octipus-cli/mcp-config-empty.json",
+        "mode": "600",
+        "content": "{\"mcpServers\":{}}",
+        "root": "tmp"
+      }
+    ],
+    "signals": [
+      {
+        "emit": "thought",
+        "data": {
+          "status": "failed",
+          "stats": {
+            "totalTokens": 0,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheRead": 0,
+            "cacheCreation": 0
+          }
+        }
+      },
+      {
+        "cb": "onRunError",
+        "arg": "Claude Code failed during execution"
+      }
+    ],
+    "outcome": {
+      "failed": "Claude Code failed during execution"
+    },
+    "exitCode": 0,
+    "fake": {
+      "argv": [
+        "-p",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "plan",
+        "--append-system-prompt",
+        "s",
+        "--strict-mcp-config",
+        "--max-turns",
+        "7",
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        "<ROOT>/tmp/octipus-cli/mcp-config-agent-9.json",
+        "--disallowedTools",
+        "Task,Agent",
+        "--setting-sources=",
+        "--settings",
+        "<ROOT>/tmp/octipus-cli/claude-space.json",
+        "--no-chrome"
+      ],
+      "cwd": "<ROOT>/claude-personal-plan/work\n",
+      "env": "MCP_TOOL_TIMEOUT=7200000\n",
+      "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"plan\"}}\n"
+    },
+    "stderr": "",
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    }
+  }
+]
