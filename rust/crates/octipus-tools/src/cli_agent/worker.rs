@@ -1,0 +1,2749 @@
+//! The worker layer of `CLIAgentWorker.executeCLI`
+//! (src/core/cli-agent-worker.ts) around [`run_cli_hooked`]: one vendor CLI
+//! invocation with its settings, quota and spend checks, vendor session
+//! reuse (store key, fingerprint, resume, cold retries after a dead session
+//! or an overflowing prompt), the run's environment (`cliEnvFor`, runtime
+//! credentials and their masking, a managed scratch directory), live
+//! steering over Claude's stream-json input (interrupt at a tool boundary,
+//! acknowledged guidance), the permission relay, the turn and billable-token
+//! budget kills, usage accounting with character estimates, commentary,
+//! context telemetry, prompt dumps and quota detection.
+//!
+//! Everything owned by other subsystems — repositories, the quota tracker,
+//! cost accounting, the permission decision path, credential redaction and
+//! the agent service — is reached through [`WorkerHost`]. The prompt
+//! assembly of `run()` (history, run-context block, bridge guidance) and the
+//! bridge's own tool execution stay with the caller: it hands the worker its
+//! messages, system parts and the bridge connection.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use octipus_models::js::{stringify, utf16_len};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
+
+use super::args::{
+    BuildEnv, BuildRequest, CliConnection, CliImage, CliSettings, McpLaunch, Resume, build,
+    stable_first, volatile_marker,
+};
+use super::parser::{CliOutputParser, CliSignal};
+use super::run::{
+    Before, Control, PermissionFn, RunHooks, RunIo, RunSpec, exit_failure, run_cli_hooked,
+};
+use super::session_store::{
+    ResumeStyle, child_cli_session_key, claim_cli_session, cli_session_holder, fingerprint_run,
+    owned_resume_key, release_cli_sessions, resume_style, root_cli_session_key, usable_record,
+};
+use crate::credential_redaction::redact_credential_data;
+use crate::environment::runtime_path_in;
+use crate::format::FILE_CHANGE_TOOLS;
+
+/// `CLI_MIN_CONTEXT_TOKENS`.
+const CLI_MIN_CONTEXT_TOKENS: u64 = 128_000;
+const CHECKPOINT_PREFIX: &str = "[Conversation checkpoint]";
+const TOOL_DISCOVERY_TOOL_ID: &str = "tool_discovery";
+/// How long Claude has to acknowledge a steering interrupt.
+const INTERRUPT_ACK: Duration = Duration::from_secs(30);
+
+fn js_regex(pattern: &str) -> regress::Regex {
+    regress::Regex::with_flags(pattern, "i").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+}
+
+static PROMPT_TOO_LONG: LazyLock<regress::Regex> = LazyLock::new(|| {
+    js_regex(
+        "prompt is too long|context[_ ]length[_ ]exceeded|exceeds? the context window|maximum context length",
+    )
+});
+static DEAD_SESSION: LazyLock<regress::Regex> = LazyLock::new(|| {
+    js_regex(
+        "no conversation found|session not found|sessionNotFound|invalid run configuration: unknown tool names",
+    )
+});
+static BRIDGED_TOOL: LazyLock<regress::Regex> = LazyLock::new(|| {
+    regress::Regex::new(r"^mcp__octipus(?:_run_[a-f0-9]+)?__|^octipus[_.]|^octipus_run_[a-f0-9]+\.")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+static INTERRUPTED: LazyLock<regress::Regex> = LazyLock::new(|| {
+    js_regex(
+        r"^(?:error:\s*)?(?:\[request interrupted by user\]|(?:(?:execution|request|turn|operation|run|task)\s+(?:was\s+)?)?(?:interrupted|aborted)(?: by user)?)[.!]?$",
+    )
+});
+static TURN_LIMIT: LazyLock<regress::Regex> = LazyLock::new(|| {
+    regress::Regex::new("max-turns limit").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+fn matches(re: &regress::Regex, text: &str) -> bool {
+    re.find(text).is_some()
+}
+
+/// One `CLIToolConfig` row, as far as the worker uses it.
+#[derive(Debug)]
+pub struct CliTool {
+    pub name: &'static str,
+    /// The adapter family (`adapter ?? name`).
+    pub adapter: &'static str,
+    pub quota_provider: &'static str,
+    pub model_provider: &'static str,
+    pub octipus_tools_only: bool,
+    patterns: &'static [&'static str],
+    quota: &'static str,
+}
+
+const CLAUDE_QUOTA: &str = "rate.?limit|quota|exceeded|too many";
+
+static CLI_TOOLS: [CliTool; 8] = [
+    CliTool {
+        name: "Claude Code",
+        adapter: "Claude Code",
+        quota_provider: "claude-code",
+        model_provider: "anthropic",
+        octipus_tools_only: false,
+        patterns: &["cli/claude", "cli/claude-code"],
+        quota: CLAUDE_QUOTA,
+    },
+    CliTool {
+        name: "Antigravity",
+        adapter: "Antigravity",
+        quota_provider: "antigravity",
+        model_provider: "google",
+        octipus_tools_only: true,
+        patterns: &["cli/antigravity", "cli/agy", "cli/gemini", "cli/gemini-cli"],
+        quota: "rate.?limit|quota|exceeded|resource.?exhausted",
+    },
+    // isProviderQuotaMessage || the adapter's own pattern.
+    CliTool {
+        name: "Codex CLI",
+        adapter: "Codex CLI",
+        quota_provider: "codex-cli",
+        model_provider: "openai",
+        octipus_tools_only: false,
+        patterns: &["cli/codex", "cli/codex-cli"],
+        quota: "(?:hit|reached|exceeded).{0,20}(?:usage|subscription) limit|quota.{0,20}(?:exhaust|exceed)|insufficient.quota|rate.?limit|quota|exceeded|limit reached",
+    },
+    // ponytail: Vibe, Muse and Grok are refused by `build` (item 3i-4), so
+    // their quota patterns are never consulted here.
+    CliTool {
+        name: "Mistral Vibe",
+        adapter: "Mistral Vibe",
+        quota_provider: "mistral-vibe",
+        model_provider: "mistral",
+        octipus_tools_only: false,
+        patterns: &["cli/vibe", "cli/mistral-vibe"],
+        quota: CLAUDE_QUOTA,
+    },
+    CliTool {
+        name: "Muse Code",
+        adapter: "Muse Code",
+        quota_provider: "muse-code",
+        model_provider: "meta",
+        octipus_tools_only: true,
+        patterns: &["cli/muse"],
+        quota: CLAUDE_QUOTA,
+    },
+    CliTool {
+        name: "Claude Code (z.ai GLM)",
+        adapter: "Claude Code",
+        quota_provider: "zai-cli",
+        model_provider: "zai",
+        octipus_tools_only: false,
+        patterns: &["cli/glm", "cli/glm-code", "cli/zai"],
+        quota: CLAUDE_QUOTA,
+    },
+    CliTool {
+        name: "Claude Code (Moonshot Kimi)",
+        adapter: "Claude Code",
+        quota_provider: "moonshot-cli",
+        model_provider: "moonshot",
+        octipus_tools_only: false,
+        patterns: &["cli/kimi", "cli/kimi-code", "cli/moonshot"],
+        quota: CLAUDE_QUOTA,
+    },
+    CliTool {
+        name: "Grok Build",
+        adapter: "Grok Build",
+        quota_provider: "grok-build",
+        model_provider: "grok",
+        octipus_tools_only: true,
+        patterns: &["cli/grok"],
+        quota: "rate.?limit|quota|too many requests|usage limit",
+    },
+];
+
+/// `getCLIToolConfig(modelId)`.
+#[must_use]
+pub fn cli_tool_for(model_id: &str) -> Option<&'static CliTool> {
+    CLI_TOOLS.iter().find(|t| {
+        t.patterns
+            .iter()
+            .any(|p| model_id == *p || model_id.strip_prefix(p).is_some_and(|r| r.starts_with('/')))
+    })
+}
+
+impl CliTool {
+    /// `isQuotaError(output)`.
+    #[must_use]
+    pub fn is_quota_error(&self, output: &str) -> bool {
+        matches(&js_regex(self.quota), output)
+    }
+}
+
+/// `cliQuotaKey`.
+#[must_use]
+pub fn cli_quota_key(provider: &str, owner: Option<&CredentialOwner>) -> String {
+    owner.map_or_else(
+        || provider.to_owned(),
+        |o| format!("{provider}:user:{}", o.user_id),
+    )
+}
+
+/// Whose CLI login a run uses (`CliCredentialOwner`); `None` is the install's.
+#[derive(Debug, Clone)]
+pub struct CredentialOwner {
+    pub user_id: String,
+    pub token: String,
+}
+
+type Env = Vec<(String, String)>;
+
+fn set(env: &mut Env, key: &str, value: String) {
+    if let Some(slot) = env.iter_mut().find(|(k, _)| k == key) {
+        slot.1 = value;
+    } else {
+        env.push((key.to_owned(), value));
+    }
+}
+
+fn get<'e>(env: &'e Env, key: &str) -> Option<&'e str> {
+    env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+/// `buildChildEnv`: PATH/HOME/locale and the CLI's own auth, never the
+/// server's whole environment. `process` is the server's environment.
+#[must_use]
+pub fn build_child_env(
+    model_provider: &str,
+    tool_env: &Env,
+    inherit_api_keys: bool,
+    process: &Env,
+) -> Env {
+    let mut env = Env::new();
+    let pass = |env: &mut Env, k: &str| {
+        if let Some(v) = get(process, k) {
+            set(env, k, v.to_owned());
+        }
+    };
+    for k in [
+        "PATH",
+        "HOME",
+        "LANG",
+        "TERM",
+        "TZ",
+        "SHELL",
+        "USER",
+        "LOGNAME",
+        "TMPDIR",
+        "CODEX_HOME",
+        "SystemRoot",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PATHEXT",
+        "ComSpec",
+        "TEMP",
+        "TMP",
+        "CLAUDE_CODE_GIT_BASH_PATH",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "ProgramData",
+        "CommonProgramFiles",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "USERNAME",
+        "USERDOMAIN",
+        "windir",
+        "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS",
+        "OS",
+    ] {
+        pass(&mut env, k);
+    }
+    for (k, _) in process.iter().filter(|(k, _)| k.starts_with("LC_")) {
+        pass(&mut env, k);
+    }
+    let auth: &[&str] = match model_provider {
+        "anthropic" => &["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
+        "openai" => &["OPENAI_API_KEY", "CODEX_API_KEY"],
+        "google" => &[
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+        ],
+        "mistral" => &["MISTRAL_API_KEY"],
+        "meta" => &["META_API_KEY"],
+        "grok" => &["XAI_API_KEY"],
+        _ => &[],
+    };
+    if model_provider == "google" {
+        pass(&mut env, "ANTIGRAVITY_GEMINI_DIR");
+    }
+    if model_provider == "grok" {
+        pass(&mut env, "GROK_HOME");
+        pass(&mut env, "GROK_AUTH_PATH");
+    }
+    if inherit_api_keys {
+        for k in auth {
+            pass(&mut env, k);
+        }
+    }
+    if model_provider == "anthropic" {
+        pass(&mut env, "CLAUDE_CODE_OAUTH_TOKEN");
+    }
+    for (k, v) in tool_env {
+        set(&mut env, k, v.clone());
+    }
+    let path = runtime_path_in(
+        get(&env, "PATH").unwrap_or_default(),
+        get(process, "HOME").unwrap_or_default(),
+    );
+    set(&mut env, "PATH", path);
+    if get(&env, "npm_config_store_dir").is_none() {
+        set(
+            &mut env,
+            "npm_config_store_dir",
+            "/tmp/octipus-pnpm-store".into(),
+        );
+    }
+    env.retain(|(k, _)| k != "CLAUDECODE");
+    env
+}
+
+/// Every auth variable a vendor CLI reads, stripped from a personal run.
+const SERVER_AUTH_VARS: [&str; 13] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "OPENAI_BASE_URL",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "MISTRAL_API_KEY",
+    "XAI_API_KEY",
+    "META_API_KEY",
+];
+
+/// `cliEnvFor`: an install row keeps `buildChildEnv`; a personal row runs in
+/// its owner's CLI home with only the owner's token.
+///
+/// # Errors
+/// An invalid owner id, an uncreatable home, or a vendor without a personal mode.
+pub fn cli_env_for(
+    owner: Option<&CredentialOwner>,
+    tool: &CliTool,
+    tool_env: &Env,
+    inherit_api_keys: bool,
+    process: &Env,
+    workspace_root: &Path,
+) -> Result<Env, String> {
+    let Some(owner) = owner else {
+        return Ok(build_child_env(
+            tool.model_provider,
+            tool_env,
+            inherit_api_keys,
+            process,
+        ));
+    };
+    let mut env = build_child_env(tool.model_provider, tool_env, false, process);
+    env.retain(|(k, _)| !SERVER_AUTH_VARS.contains(&k.as_str()));
+    let uuid = uuid::Uuid::try_parse(&owner.user_id)
+        .ok()
+        .filter(|_| owner.user_id.len() == 36);
+    if uuid.is_none() {
+        return Err(format!("Invalid CLI credential owner: {}", owner.user_id));
+    }
+    let home = workspace_root
+        .join("users")
+        .join(&owner.user_id)
+        .join("cli-home");
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&home)
+            .map_err(|e| e.to_string())?;
+    }
+    let h = home.to_string_lossy().into_owned();
+    set(&mut env, "HOME", h.clone());
+    set(&mut env, "USERPROFILE", h.clone());
+    set(&mut env, "CLAUDE_CONFIG_DIR", format!("{h}/.claude"));
+    set(&mut env, "CODEX_HOME", format!("{h}/.codex"));
+    set(&mut env, "XDG_CONFIG_HOME", format!("{h}/.config"));
+    let var = match tool.model_provider {
+        "anthropic" if owner.token.starts_with("sk-ant-api") => "ANTHROPIC_API_KEY",
+        "anthropic" => "CLAUDE_CODE_OAUTH_TOKEN",
+        "openai" => "OPENAI_API_KEY",
+        "google" => "GEMINI_API_KEY",
+        "mistral" => "MISTRAL_API_KEY",
+        _ => return Err(format!("{} cannot run on a personal credential", tool.name)),
+    };
+    set(&mut env, var, owner.token.clone());
+    Ok(env)
+}
+
+/// `discoverCodexMcpServers`: the MCP servers Codex would load, so the run
+/// can disable every one of them except the bridge.
+///
+/// # Errors
+/// The listing failed or is malformed: an unscoped run is refused.
+pub async fn discover_codex_mcp_servers(
+    working_directory: &Path,
+    run_env: &Env,
+) -> Result<Vec<super::args::NamedServer>, String> {
+    if !working_directory.is_absolute() {
+        return Err(
+            "Scoped Codex MCP discovery requires the absolute session working directory".into(),
+        );
+    }
+    // `codex` from the run's own PATH, as execFile resolves it.
+    let mut cmd = tokio::process::Command::new("codex");
+    cmd.args(["mcp", "list", "--json"])
+        .current_dir(working_directory)
+        .env_clear()
+        .kill_on_drop(true);
+    for k in [
+        "PATH",
+        "HOME",
+        "CODEX_HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "SystemRoot",
+        "PATHEXT",
+        "ComSpec",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+    ] {
+        if let Some(v) = get(run_env, k) {
+            cmd.env(k, v);
+        }
+    }
+    let unscoped = || {
+        "Cannot inspect effective Codex MCP configuration; refusing to launch an unscoped CLI run. Check codex mcp list --json in the session directory.".to_owned()
+    };
+    let out = tokio::time::timeout(Duration::from_secs(10), cmd.output())
+        .await
+        .map_err(|_| unscoped())?
+        .map_err(|_| unscoped())?;
+    if !out.status.success() || out.stdout.len() > 4 * 1024 * 1024 {
+        return Err(unscoped());
+    }
+    let configured: Value = serde_json::from_slice(&out.stdout).map_err(|_| unscoped())?;
+    let invalid = || {
+        "Invalid Codex MCP configuration listing; refusing to launch an unscoped CLI run".to_owned()
+    };
+    let list = configured.as_array().ok_or_else(invalid)?;
+    list.iter()
+        .map(|s| match s.get("name").and_then(Value::as_str) {
+            Some(name) if !name.is_empty() => Ok(super::args::NamedServer {
+                name: name.to_owned(),
+            }),
+            _ => Err(invalid()),
+        })
+        .collect()
+}
+
+/// `boundColdHistory`: the checkpoint, then the newest parts that fit
+/// `budget` (UTF-16 units plus two per part), with a note on what was left out.
+#[must_use]
+pub fn bound_cold_history(parts: &[String], budget: usize) -> Vec<String> {
+    let size = |p: &String| utf16_len(p) + 2;
+    if parts.iter().map(size).sum::<usize>() <= budget {
+        return parts.to_vec();
+    }
+    let head: Vec<String> = parts
+        .first()
+        .filter(|p| p.starts_with(CHECKPOINT_PREFIX))
+        .cloned()
+        .into_iter()
+        .collect();
+    let mut room = budget.saturating_sub(head.iter().map(size).sum());
+    let mut kept = Vec::new();
+    for p in parts[head.len()..].iter().rev() {
+        if size(p) > room {
+            break;
+        }
+        room -= size(p);
+        kept.push(p.clone());
+    }
+    kept.reverse();
+    let omitted = parts.len() - head.len() - kept.len();
+    let note = format!(
+        "[Octipus] {omitted} earlier message{} left out here to fit the model's context.",
+        if omitted == 1 {
+            " of this conversation is"
+        } else {
+            "s of this conversation are"
+        }
+    );
+    head.into_iter()
+        .chain(std::iter::once(note))
+        .chain(kept)
+        .collect()
+}
+
+/// `configuredCliEffort`.
+#[must_use]
+pub fn configured_cli_effort(settings: &CliSettings, adapter: &str) -> Option<String> {
+    if let Some(e) = settings.effort.as_ref().filter(|e| !e.is_empty()) {
+        return Some(e.clone());
+    }
+    let flag = if adapter == "Muse Code" {
+        "--reasoning-effort"
+    } else {
+        "--effort"
+    };
+    let args = settings.extra_args.as_deref().unwrap_or_default();
+    let (mut found, mut i) = (None, 0);
+    while i < args.len() {
+        if args[i] == flag {
+            i += 1;
+            found = args.get(i).cloned();
+        } else if let Some(v) = args[i].strip_prefix(flag).and_then(|r| r.strip_prefix('=')) {
+            found = Some(v.to_owned());
+        }
+        i += 1;
+    }
+    found
+}
+
+/// `providerResetAt`: the reset time a quota message names.
+#[must_use]
+pub fn provider_reset_at(message: &str) -> Option<String> {
+    static AT: LazyLock<regress::Regex> =
+        LazyLock::new(|| js_regex(r"(?:try again at|resets? at)\s+(.+?)(?:\n|$)"));
+    let m = AT.find(message)?;
+    let text = &message[m.group(1)?];
+    // ponytail: RFC 3339 only; Date.parse also reads free-form dates (scheduling.rs has the same ceiling).
+    let text = text.trim_end_matches(['.', '!']);
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|d| iso(d.with_timezone(&chrono::Utc)))
+}
+
+fn iso(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+fn now_iso() -> String {
+    iso(chrono::Utc::now())
+}
+
+/// One conversation message (`AgentMessage`, as far as a CLI prompt needs it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub role: String,
+    pub content: String,
+}
+
+impl Message {
+    #[must_use]
+    pub fn user(content: impl Into<String>) -> Self {
+        Self {
+            role: "user".into(),
+            content: content.into(),
+        }
+    }
+}
+
+/// A registered tool, as fingerprinting sees it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolDef {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+    #[serde(default)]
+    pub tool_id: Option<String>,
+}
+
+/// `get_cli_run_context`, which the worker always registers.
+#[must_use]
+pub fn cli_run_context_tool(codex: bool) -> ToolDef {
+    let properties = if codex {
+        json!({ "acknowledgeGuidanceIds": { "type": "array", "items": { "type": "string" },
+            "description": "IDs of owner guidance handled or explicitly reported as blocked." } })
+    } else {
+        json!({})
+    };
+    ToolDef {
+        name: "get_cli_run_context".into(),
+        description: "Read the current Octipus plan, feedback and new user guidance. Check before further work and before your final answer.".into(),
+        parameters: json!({ "type": "object", "properties": properties }),
+        tool_id: None,
+    }
+}
+
+/// A transcript position (`{ id, createdAt }`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cursor {
+    pub id: String,
+    pub created_at: String,
+}
+
+/// A transcript row the resumed vendor has not seen yet.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ContextRow {
+    pub id: String,
+    pub role: String,
+    /// `toContextMessage(row).content`.
+    pub content: String,
+}
+
+/// `getCLISettings()`: the row's settings after session overrides, and whose
+/// credentials it runs on.
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedSettings {
+    pub settings: CliSettings,
+    /// The model row's name (`accountingModelName`).
+    pub model_name: Option<String>,
+    pub owner: Option<CredentialOwner>,
+    /// `toolConfig.buildEnv(settings)` (z.ai / Kimi endpoints), in order.
+    pub provider_env: Option<Map<String, Value>>,
+}
+
+/// The quota tracker's answer.
+#[derive(Debug, Clone, Default)]
+pub struct QuotaStatus {
+    pub exhausted: bool,
+    pub resets_at: Option<String>,
+}
+
+/// The services a CLI invocation reaches outside this crate.
+pub trait WorkerHost: Send + Sync {
+    /// `getCLISettings` (registry row, install/protection gates, session overrides).
+    fn cli_settings(&self) -> BoxFuture<'_, Result<ResolvedSettings, String>>;
+    /// `cliNativeToolsRefusal(octipusToolsOnly)`.
+    fn native_tools_refusal(&self, _octipus_tools_only: bool) -> Option<String> {
+        None
+    }
+    fn quota_status(&self, key: &str) -> BoxFuture<'_, Result<QuotaStatus, String>>;
+    fn mark_exhausted(
+        &self,
+        key: &str,
+        resets_at: Option<String>,
+    ) -> BoxFuture<'_, Result<(), String>>;
+    /// `checkSpend`: `Err(Some(message))` refuses the run; `Err(None)` is an
+    /// unavailable check, which does not block.
+    fn check_spend(&self) -> BoxFuture<'_, Result<(), Option<String>>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// The session's `context` (`None`: no such session).
+    fn session_context(&self, session_id: &str) -> BoxFuture<'_, Result<Option<Value>, String>>;
+    /// `saveCliSession` (`record`, generation-checked) or `dropCliSession` (`None`).
+    fn set_cli_session(
+        &self,
+        session_id: &str,
+        key: &str,
+        record: Option<Value>,
+    ) -> BoxFuture<'_, Result<(), String>>;
+    /// `messageRepository.findContextMessages(session, clearedAt, after, generation)`.
+    fn context_messages(
+        &self,
+        session_id: &str,
+        cleared_at: Option<&str>,
+        after: &Cursor,
+        generation: &str,
+    ) -> BoxFuture<'_, Result<Vec<ContextRow>, String>>;
+    fn merge_agent_metadata(
+        &self,
+        agent_id: &str,
+        patch: Value,
+    ) -> BoxFuture<'_, Result<(), String>>;
+    /// `recordProviderUsage(…, 'cli', { model, usage }, incomplete)`.
+    fn record_usage(&self, record: Value, incomplete: bool) -> BoxFuture<'_, ()>;
+    /// `redactAgentDiagnostics` over the failure channels.
+    fn redact(
+        &self,
+        stderr: String,
+        run_error: Option<String>,
+    ) -> BoxFuture<'_, Result<(String, Option<String>), String>>;
+    /// `nativeCliEnvironment` then `environmentCredentialOptions`: the final
+    /// environment and the credential values to mask.
+    fn runtime_env(
+        &self,
+        env: Env,
+        octipus_tools_only: bool,
+    ) -> BoxFuture<'_, Result<(Env, Vec<String>), String>>;
+    /// `personalBuildCaches()`: writable paths and their environment.
+    ///
+    /// # Errors
+    /// A cache directory is unsafe or cannot be created.
+    fn build_caches(&self) -> Result<Option<(Vec<String>, Env)>, String> {
+        Ok(None)
+    }
+    /// `configuredCliBinary`.
+    fn cli_binary(&self, binary: &str) -> String {
+        binary.to_owned()
+    }
+    /// `codexRuntimeInfo(env, cwd)`: `{ model?, effort?, contextWindow? }`.
+    fn codex_runtime_info(&self, _env: &Env, _cwd: &Path) -> BoxFuture<'_, Value> {
+        Box::pin(async { json!({}) })
+    }
+    /// `answerCliPermissionRequest`; `None` refuses every request.
+    fn permission(&self) -> Option<PermissionFn>;
+    /// `observeFlow(sessionId, { toolId, action, args })`.
+    fn observe_flow(&self, _tool_id: &str, _action: &str, _args: Option<&Value>) {}
+    /// `AgentService.sendStatusUpdate(text, context, 'commentary', …, generation)`.
+    fn commentary(&self, text: String, generation: String) -> BoxFuture<'_, ()>;
+    /// `writePromptDump(fileName, body)`.
+    fn prompt_dump(&self, _file_name: &str, _body: &str) {}
+    /// An agent event (`emit(type, data)`).
+    fn emit(&self, kind: &str, data: Value);
+}
+
+/// The fixed part of a worker.
+#[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // AgentContext flags
+pub struct WorkerSetup {
+    pub agent_id: String,
+    pub session_id: String,
+    pub model: String,
+    pub role: String,
+    pub root: bool,
+    /// A child's `metadata.resumeKey`.
+    pub resume_key: Option<String>,
+    /// The session is a room (`isRoomSession`): never resumed.
+    pub room: bool,
+    /// A shared-space run (refused here: its tool home is item 3i-4's).
+    pub space: bool,
+    pub max_iterations: u32,
+    pub max_token_budget: u64,
+    pub timeout_ms: u64,
+    pub context_window_size: u64,
+    /// `WorkspaceFS.forSession(session).root`, absolute.
+    pub workspace_cwd: PathBuf,
+    /// A dev-mode `projectPath` (`isBorrowedProjectDir`): missing means gone.
+    pub borrowed_project: bool,
+    /// `worktreeCwdOverride`, already validated.
+    pub worktree_cwd: Option<PathBuf>,
+    /// The turn's image attachments, loaded.
+    pub images: Vec<CliImage>,
+    /// The run-scoped bridge (`this.connection`), when it started.
+    pub connection: Option<CliConnection>,
+    /// `agent.promptDumps !== false && !contentStorageOff`.
+    pub prompt_dumps: bool,
+    /// `agent.cliShellGuard !== false`.
+    pub shell_guard: bool,
+    /// How the bridge server starts (`octipus-mcp`).
+    pub mcp: McpLaunch,
+    /// `os.tmpdir()` and the home the adapters write under.
+    pub tmp_dir: PathBuf,
+    pub home: PathBuf,
+    /// `workspace.rootPath` (personal CLI homes).
+    pub workspace_root: PathBuf,
+    /// The server's environment.
+    pub process_env: Env,
+}
+
+/// The conversation state the caller assembles (`run()` / `addUserMessage`).
+#[derive(Debug, Clone, Default)]
+pub struct TurnState {
+    pub messages: Vec<Message>,
+    pub system_messages: Vec<String>,
+    /// Where this run's own messages start.
+    pub turn_start: usize,
+    pub user_cursor: Option<Cursor>,
+    pub generation: String,
+    pub cleared_at: Option<String>,
+}
+
+/// How an invocation failed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CliErrorKind {
+    Plain,
+    /// `BudgetExceededError`.
+    Budget {
+        used: u64,
+        cap: u64,
+    },
+    /// `ClassifiedError(QUOTA_EXHAUSTED)`.
+    Quota {
+        provider: String,
+        resets_at: Option<String>,
+    },
+    /// `SpendBudgetExceededError`.
+    Spend,
+}
+
+/// A failed invocation: the message, its kind and `cliDiagnostics`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CliError {
+    pub message: String,
+    pub kind: CliErrorKind,
+    pub diagnostics: Option<Value>,
+}
+
+impl CliError {
+    fn plain(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            kind: CliErrorKind::Plain,
+            diagnostics: None,
+        }
+    }
+}
+
+impl std::fmt::Display for CliError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// `{ requestId, acknowledged, cancellationReported }`.
+#[derive(Debug, Clone)]
+struct Interrupt {
+    request_id: String,
+    acknowledged: bool,
+    cancellation_reported: bool,
+}
+
+/// Worker state shared between the run loop and [`CliWorker::steer`]/[`CliWorker::stop`].
+#[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // the worker's flags
+struct Shared {
+    turn: TurnState,
+    max_iterations: u32,
+    iteration: u32,
+    total_tokens: u64,
+    billable: u64,
+    aborted: bool,
+    budget_exceeded: bool,
+    abort_reason: Option<String>,
+    run_error: Option<String>,
+    terminal_emitted: bool,
+    accepting_steering: bool,
+    steering_queue: Vec<Message>,
+    live_guidance: Vec<(String, Vec<Message>)>,
+    accepts_live_guidance: bool,
+    live_turn_active: bool,
+    live_results_pending: u32,
+    live_tools: HashSet<String>,
+    seen_live_tools: HashSet<String>,
+    interrupt: Option<Interrupt>,
+    wake_pending: bool,
+    process_running: bool,
+    control: Option<mpsc::UnboundedSender<Control>>,
+    metadata: Map<String, Value>,
+    diagnostics: Option<Map<String, Value>>,
+    counters: Option<Value>,
+    /// Events collected under the lock, emitted after it is released.
+    outbox: Vec<(&'static str, Value)>,
+}
+
+impl Shared {
+    fn emit(&mut self, kind: &'static str, data: Value) {
+        self.outbox.push((kind, data));
+    }
+
+    /// `wakeForGuidance`.
+    fn wake(&mut self, io: &mut RunIo) {
+        if !self.accepts_live_guidance
+            || !io.stdin_open()
+            || self.aborted
+            || self.steering_queue.is_empty()
+        {
+            return;
+        }
+        if !self.live_tools.is_empty()
+            || self.interrupt.is_some()
+            || !self.live_guidance.is_empty()
+            || self.live_results_pending > 1
+        {
+            return;
+        }
+        if !self.live_turn_active {
+            self.submit(io);
+            return;
+        }
+        let request_id = uuid::Uuid::new_v4().to_string();
+        self.interrupt = Some(Interrupt {
+            request_id: request_id.clone(),
+            acknowledged: false,
+            cancellation_reported: false,
+        });
+        // Claude's streaming control protocol: never kills the process or a running tool.
+        io.write(stringify(&json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": "interrupt" } })) + "\n");
+        self.emit(
+            "thought",
+            json!({ "type": "steering_wakeup", "delivery": "CLI interrupt at tool boundary" }),
+        );
+        io.set_timer(Some(INTERRUPT_ACK));
+    }
+
+    /// `failUnacknowledgedCancellation`.
+    fn fail_unacknowledged(&mut self, reason: &str, io: Option<&mut RunIo>) -> bool {
+        if !self
+            .interrupt
+            .as_ref()
+            .is_some_and(|i| i.cancellation_reported && !i.acknowledged)
+        {
+            return false;
+        }
+        self.run_error.get_or_insert_with(|| {
+            format!(
+                "Claude Code failed during execution: {reason}; queued steering was not delivered"
+            )
+        });
+        self.accepts_live_guidance = false;
+        if let Some(io) = io {
+            io.end_stdin();
+        }
+        true
+    }
+
+    /// `finishSteeringInterrupt`.
+    fn finish_interrupt(&mut self, io: &mut RunIo) {
+        if !self.interrupt.as_ref().is_some_and(|i| i.acknowledged) || self.live_turn_active {
+            return;
+        }
+        io.set_timer(None);
+        self.interrupt = None;
+        self.submit(io);
+    }
+
+    /// `submitLiveGuidance`: one user turn per queued batch.
+    fn submit(&mut self, io: &mut RunIo) {
+        if !self.accepts_live_guidance
+            || !io.stdin_open()
+            || self.aborted
+            || self.steering_queue.is_empty()
+        {
+            return;
+        }
+        let guidance: Vec<Message> = self.steering_queue.drain(..).collect();
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let content: Vec<&str> = guidance.iter().map(|m| m.content.as_str()).collect();
+        // ponytail: Node restores the batch when the pipe write fails; here a
+        // failed write ends the run and the close path returns unacknowledged
+        // guidance to the queue, which is where restore would put it.
+        io.write(stringify(&json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": content.join("\n\n") } })) + "\n");
+        let count = guidance.len();
+        self.live_guidance.push((uuid.clone(), guidance));
+        self.live_results_pending += 1;
+        self.live_turn_active = true;
+        self.emit("thought", json!({ "type": "steering_submitted", "delivery": "CLI input stream", "id": uuid, "count": count }));
+    }
+
+    /// `stop()` from inside the run (turn limit, budget).
+    fn stop_inside(&mut self, io: &mut RunIo) {
+        self.aborted = true;
+        io.stop("CLI agent stopped".into());
+    }
+}
+
+/// `invocationUsage`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Usage {
+    input_tokens: i64,
+    output_tokens: i64,
+    total_tokens: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache_read_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache_creation_tokens: Option<i64>,
+    available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated: Option<bool>,
+}
+
+fn billable(input: i64, cache_read: i64, output: i64) -> u64 {
+    u64::try_from((input - cache_read).max(0) + output).unwrap_or(0)
+}
+
+fn int(v: Option<&Value>) -> Option<i64> {
+    #[allow(clippy::cast_possible_truncation)] // token counts
+    v.and_then(Value::as_f64).map(|f| f as i64)
+}
+
+/// Sequential side effects of one invocation (Node's promise chains).
+struct Effects(
+    mpsc::UnboundedSender<BoxFuture<'static, ()>>,
+    tokio::task::JoinHandle<()>,
+);
+
+impl Effects {
+    fn new() -> Self {
+        let (tx, mut rx) = mpsc::unbounded_channel::<BoxFuture<'static, ()>>();
+        let task = tokio::spawn(async move {
+            while let Some(f) = rx.recv().await {
+                f.await;
+            }
+        });
+        Self(tx, task)
+    }
+
+    fn push(&self, f: BoxFuture<'static, ()>) {
+        let _ = self.0.send(f);
+    }
+
+    async fn settle(self) {
+        drop(self.0);
+        let _ = self.1.await;
+    }
+}
+
+/// Per-invocation state the hooks own.
+struct Invocation {
+    shared: Arc<Mutex<Shared>>,
+    host: Arc<dyn WorkerHost>,
+    setup: Arc<WorkerSetup>,
+    tool: &'static CliTool,
+    keep_stdin_open: bool,
+    usage: Usage,
+    captured_vendor_id: Option<String>,
+    vendor_session_started: bool,
+    vendor_replied: bool,
+    resume: Option<Resume>,
+    previously_acknowledged: Option<Cursor>,
+    store: Option<StoreKey>,
+    fingerprint: String,
+    model_name: Option<String>,
+    owner_id: Option<String>,
+    start_iteration: u32,
+    session_writes: Effects,
+    context_writes: Effects,
+    commentary: Effects,
+    cli_run: Map<String, Value>,
+}
+
+#[derive(Clone)]
+struct StoreKey {
+    key: String,
+    root: bool,
+}
+
+impl StoreKey {
+    /// `ownsStoreKey()`: a child's late save never overwrites a new holder's.
+    fn owned(&self, session_id: &str, agent_id: &str) -> bool {
+        self.root || cli_session_holder(session_id, &self.key).is_none_or(|h| h == agent_id)
+    }
+}
+
+impl Invocation {
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn flush(&self) {
+        let out = std::mem::take(&mut self.lock().outbox);
+        for (kind, data) in out {
+            self.host.emit(kind, data);
+        }
+    }
+
+    fn record(&self, id: &str, generation: &str, acknowledged: Option<&Cursor>) -> Value {
+        let mut rec = json!({ "id": id, "fingerprint": self.fingerprint, "lastUsedAt": now_iso(),
+            "generation": generation, "ownerAgentId": self.setup.agent_id });
+        if let Some(a) = acknowledged {
+            rec["acknowledged"] = json!(a);
+        }
+        if let Some(m) = &self.model_name {
+            rec["modelName"] = json!(m);
+        }
+        if let Some(o) = &self.owner_id {
+            rec["credentialOwner"] = json!(o);
+        }
+        rec
+    }
+
+    /// `recordSession`: an early write, queued behind the run's earlier ones.
+    fn record_session(&self, id: &str, acknowledged: Option<&Cursor>) {
+        let Some(store) = self
+            .store
+            .clone()
+            .filter(|s| s.owned(&self.setup.session_id, &self.setup.agent_id))
+        else {
+            return;
+        };
+        let generation = self.lock().turn.generation.clone();
+        let rec = self.record(id, &generation, acknowledged);
+        let (host, session) = (self.host.clone(), self.setup.session_id.clone());
+        self.session_writes.push(Box::pin(async move {
+            if let Err(err) = host.set_cli_session(&session, &store.key, Some(rec)).await {
+                tracing::warn!(%err, "Failed to store CLI session id");
+            }
+        }));
+    }
+
+    /// `observeContext`.
+    fn observe_context(&mut self, observation: &Map<String, Value>) {
+        let shared = self.shared.clone();
+        let mut sh = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = sh
+            .metadata
+            .get("cliContext")
+            .and_then(Value::as_object)
+            .cloned();
+        if let Some(p) = &previous
+            && observation
+                .iter()
+                .all(|(k, v)| !v.is_object() && !v.is_array() && p.get(k) == Some(v))
+        {
+            return;
+        }
+        let mut ctx = previous.clone().unwrap_or_default();
+        for (k, v) in observation {
+            ctx.insert(k.clone(), v.clone());
+        }
+        let at = observation.get("at").cloned().unwrap_or_else(|| {
+            if observation.contains_key("usedTokens") {
+                json!(now_iso())
+            } else {
+                previous
+                    .as_ref()
+                    .and_then(|p| p.get("at").cloned())
+                    .unwrap_or_else(|| json!(now_iso()))
+            }
+        });
+        ctx.insert("at".into(), at);
+        if let Some(m) = observation
+            .get("model")
+            .filter(|m| m.as_str().is_some_and(|s| !s.is_empty()))
+        {
+            self.cli_run.insert("model".into(), m.clone());
+        }
+        if let Some(e) = observation
+            .get("effort")
+            .filter(|e| e.as_str().is_some_and(|s| !s.is_empty()))
+        {
+            self.cli_run.insert("effort".into(), e.clone());
+        }
+        sh.metadata
+            .insert("cliContext".into(), Value::Object(ctx.clone()));
+        sh.metadata
+            .insert("cliRun".into(), Value::Object(self.cli_run.clone()));
+        drop(sh);
+        let (host, agent) = (self.host.clone(), self.setup.agent_id.clone());
+        let patch = json!({ "cliContext": ctx, "cliRun": self.cli_run.clone() });
+        self.context_writes.push(Box::pin(async move {
+            if let Err(err) = host.merge_agent_metadata(&agent, patch).await {
+                tracing::warn!(%err, "CLI context observation could not be saved");
+            }
+        }));
+    }
+
+    fn turn_limit(sh: &mut Shared, io: &mut RunIo) {
+        if sh.iteration > sh.max_iterations {
+            sh.abort_reason = Some("CLI agent exceeded its turn limit".into());
+            sh.stop_inside(io);
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one callback table, as the parser's options
+    fn on_signal(&mut self, signal: CliSignal, io: &mut RunIo) {
+        match signal {
+            CliSignal::Emit { kind, data } => {
+                if kind == "thought"
+                    && let Some(stats) = data
+                        .get("stats")
+                        .filter(|s| s.get("totalTokens").is_some_and(|t| !t.is_null()))
+                {
+                    let messages_usage = matches!(
+                        self.tool.model_provider,
+                        "anthropic" | "zai" | "moonshot" | "grok"
+                    );
+                    let aggregate = messages_usage || self.tool.adapter == "Antigravity";
+                    let n = |k: &str| int(stats.get(k)).unwrap_or(0);
+                    let input = n("inputTokens")
+                        + if messages_usage {
+                            n("cacheRead") + n("cacheCreation")
+                        } else {
+                            0
+                        };
+                    let prev = if aggregate {
+                        Usage::default()
+                    } else {
+                        self.usage.clone()
+                    };
+                    let total = n("totalTokens");
+                    self.usage = Usage {
+                        input_tokens: prev.input_tokens + input,
+                        output_tokens: prev.output_tokens + n("outputTokens"),
+                        total_tokens: prev.total_tokens + total,
+                        cache_read_tokens: Some(
+                            prev.cache_read_tokens.unwrap_or(0) + n("cacheRead"),
+                        ),
+                        cache_creation_tokens: int(stats.get("cacheCreation")),
+                        available: stats
+                            .get("usageAvailable")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(total > 0),
+                        estimated: None,
+                    };
+                }
+                if kind == "action"
+                    && data.get("type").and_then(Value::as_str) == Some("cli_tool_use")
+                    && let Some(name) = data
+                        .get("toolName")
+                        .and_then(Value::as_str)
+                        .filter(|n| !n.is_empty())
+                    && !matches(&BRIDGED_TOOL, name)
+                {
+                    self.host
+                        .observe_flow(&format!("cli-native:{name}"), name, data.get("args"));
+                }
+                self.lock().emit(kind, data);
+            }
+            CliSignal::Context(observation) => {
+                if let Value::Object(o) = observation {
+                    self.observe_context(&o);
+                }
+            }
+            CliSignal::Commentary(text) => {
+                let (aborted, generation) = {
+                    let sh = self.lock();
+                    (sh.aborted, sh.turn.generation.clone())
+                };
+                if !self.setup.root || aborted {
+                    return;
+                }
+                let host = self.host.clone();
+                self.commentary.push(Box::pin(
+                    async move { host.commentary(text, generation).await },
+                ));
+            }
+            CliSignal::Turn => {
+                let mut sh = self.lock();
+                sh.iteration += 1;
+                Self::turn_limit(&mut sh, io);
+                let iteration = sh.iteration;
+                sh.emit(
+                    "thought",
+                    json!({ "type": "iteration_update", "iteration": iteration }),
+                );
+            }
+            CliSignal::TurnCount(turns) => {
+                let mut sh = self.lock();
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // num_turns
+                let total = self.start_iteration + turns.as_f64().unwrap_or(0.0).max(0.0) as u32;
+                if total > sh.iteration {
+                    sh.iteration = total;
+                    Self::turn_limit(&mut sh, io);
+                    sh.emit(
+                        "thought",
+                        json!({ "type": "iteration_update", "iteration": total }),
+                    );
+                }
+            }
+            CliSignal::TokenUsage(t) => {
+                let n = |k: &str| int(t.get(k)).unwrap_or(0);
+                if self.tool.adapter == "Antigravity" {
+                    self.usage = Usage {
+                        input_tokens: self.usage.input_tokens + n("input"),
+                        output_tokens: self.usage.output_tokens + n("output"),
+                        total_tokens: self.usage.total_tokens + n("total"),
+                        cache_read_tokens: Some(
+                            self.usage.cache_read_tokens.unwrap_or(0) + n("cacheRead"),
+                        ),
+                        cache_creation_tokens: None,
+                        available: true,
+                        estimated: None,
+                    };
+                }
+                let mut sh = self.lock();
+                sh.total_tokens += u64::try_from(n("total")).unwrap_or(0);
+                // Cache reads excluded: a resumed session replaying its context must not look expensive.
+                sh.billable += billable(n("input"), n("cacheRead"), n("output"));
+                let cap = self.setup.max_token_budget;
+                if !sh.budget_exceeded && cap > 0 && sh.billable >= cap {
+                    sh.budget_exceeded = true;
+                    tracing::warn!(
+                        used = sh.billable,
+                        cap,
+                        "CLI sub-agent exceeded token budget — killing subprocess"
+                    );
+                    sh.stop_inside(io);
+                }
+            }
+            CliSignal::RunError(reason) => {
+                self.lock().run_error.get_or_insert(reason);
+            }
+            CliSignal::SessionInit => self.vendor_session_started = true,
+            CliSignal::VendorSession(id) => {
+                // ponytail: Codex's live context reading (codexContextReader,
+                // every 5 s) is not ported; its telemetry comes from the host's
+                // runtime info before launch.
+                let id = id
+                    .map(|v| v.as_str().map_or_else(|| stringify(&v), str::to_owned))
+                    .unwrap_or_default();
+                self.captured_vendor_id = Some(id.clone()).filter(|i| !i.is_empty());
+                let ack = self.previously_acknowledged.clone();
+                self.record_session(&id, ack.as_ref());
+            }
+            CliSignal::VendorReply => {
+                if self.vendor_replied {
+                    return;
+                }
+                self.vendor_replied = true;
+                let id = self
+                    .captured_vendor_id
+                    .clone()
+                    .or_else(|| self.resume.as_ref().map(|r| r.id.clone()))
+                    .filter(|i| !i.is_empty());
+                if let Some(id) = id {
+                    let ack = self
+                        .lock()
+                        .turn
+                        .user_cursor
+                        .clone()
+                        .or_else(|| self.previously_acknowledged.clone());
+                    self.record_session(&id, ack.as_ref());
+                }
+            }
+            CliSignal::ToolCall => {}
+        }
+    }
+}
+
+impl RunHooks for Invocation {
+    fn spawned(&mut self, io: &mut RunIo) {
+        {
+            let mut sh = self.lock();
+            sh.process_running = true;
+            sh.accepts_live_guidance = self.keep_stdin_open;
+            sh.live_tools.clear();
+            sh.seen_live_tools.clear();
+            sh.live_turn_active = true;
+            sh.live_results_pending = 1;
+            sh.wake(io);
+        }
+        self.flush();
+    }
+
+    fn before_parse(&mut self, event: &Value, io: &mut RunIo) -> Before {
+        if !self.keep_stdin_open {
+            return Before::Parse;
+        }
+        let kind = event.get("type").and_then(Value::as_str);
+        let mut sh = self.lock();
+        let mut out = Before::Parse;
+        if kind == Some("control_response")
+            && let Some(interrupt) = sh.interrupt.clone()
+            && event
+                .get("response")
+                .and_then(|r| r.get("request_id"))
+                .and_then(Value::as_str)
+                == Some(interrupt.request_id.as_str())
+        {
+            if event
+                .get("response")
+                .and_then(|r| r.get("subtype"))
+                .and_then(Value::as_str)
+                == Some("success")
+            {
+                if let Some(i) = sh.interrupt.as_mut() {
+                    i.acknowledged = true;
+                }
+                sh.finish_interrupt(io);
+            } else {
+                let failed = sh.fail_unacknowledged("interrupt was rejected", Some(io));
+                io.set_timer(None);
+                sh.interrupt = None;
+                if !failed {
+                    sh.submit(io);
+                }
+            }
+            drop(sh);
+            self.flush();
+            return Before::Skip;
+        }
+        if kind == Some("assistant") {
+            // The whole parallel batch first, so one finished tool cannot interrupt its sibling.
+            let content = event
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(Value::as_array);
+            for block in content.into_iter().flatten() {
+                if block.get("type").and_then(Value::as_str) == Some("tool_use")
+                    && let Some(id) = block
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|i| !i.is_empty())
+                    && sh.seen_live_tools.insert(id.to_owned())
+                {
+                    sh.live_tools.insert(id.to_owned());
+                }
+            }
+        }
+        if kind == Some("user")
+            && let Some(uuid) = event.get("uuid").and_then(Value::as_str)
+            && let Some(at) = sh.live_guidance.iter().position(|(u, _)| u == uuid)
+        {
+            let (_, guidance) = sh.live_guidance.remove(at);
+            sh.turn.messages.extend(guidance);
+            sh.emit("thought", json!({ "type": "steering_delivered", "delivery": "CLI acknowledged input", "id": uuid }));
+            sh.wake_pending = true;
+        }
+        if kind == Some("result")
+            && sh.interrupt.is_some()
+            && event.get("subtype").and_then(Value::as_str) == Some("error_during_execution")
+        {
+            let result = event.get("result");
+            let errors = event.get("errors");
+            let diagnostics: Vec<&str> = std::iter::once(result)
+                .flatten()
+                .chain(errors.and_then(Value::as_array).into_iter().flatten())
+                .filter_map(Value::as_str)
+                .filter(|s| !octipus_models::js::trim(s).is_empty())
+                .collect();
+            let null_or = |v: Option<&Value>| v.is_none_or(Value::is_null);
+            let no_diagnostics = (null_or(result) || result == Some(&json!("")))
+                && (null_or(errors) || errors.and_then(Value::as_array).is_some_and(Vec::is_empty));
+            let expected = !diagnostics.is_empty()
+                && (null_or(result) || result.is_some_and(Value::is_string))
+                && (null_or(errors) || errors.and_then(Value::as_array).is_some_and(|a| a.iter().all(Value::is_string)))
+                && diagnostics.iter().all(|d| {
+                    let d = octipus_models::js::trim(d);
+                    matches(&INTERRUPTED, d) || d == "[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"
+                });
+            if no_diagnostics || expected {
+                if let Some(i) = sh.interrupt.as_mut() {
+                    i.cancellation_reported = true;
+                }
+                let mut replaced = event.clone();
+                replaced["subtype"] = json!("success");
+                replaced["is_error"] = json!(false);
+                out = Before::Replace(replaced);
+            }
+        }
+        drop(sh);
+        self.flush();
+        out
+    }
+
+    fn after_parse(&mut self, event: &Value, io: &mut RunIo) {
+        if !self.keep_stdin_open {
+            return;
+        }
+        let kind = event.get("type").and_then(Value::as_str);
+        let mut sh = self.lock();
+        if kind == Some("result") {
+            sh.live_results_pending = sh.live_results_pending.saturating_sub(1);
+            sh.live_turn_active = sh.live_results_pending > 0;
+            sh.live_tools.clear();
+            if sh.run_error.is_some() {
+                io.set_timer(None);
+                sh.interrupt = None;
+                sh.accepts_live_guidance = false;
+                io.end_stdin();
+            } else if sh.interrupt.is_some() {
+                sh.finish_interrupt(io);
+            } else if !sh.steering_queue.is_empty() && !sh.live_turn_active {
+                sh.submit(io);
+            } else if sh.live_guidance.is_empty() && !sh.live_turn_active {
+                sh.accepts_live_guidance = false;
+                io.end_stdin();
+            }
+            sh.wake_pending = true;
+        }
+        if kind == Some("user")
+            && let Some(content) = event
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(Value::as_array)
+        {
+            for block in content {
+                if block.get("type").and_then(Value::as_str) == Some("tool_result")
+                    && let Some(id) = block.get("tool_use_id").and_then(Value::as_str)
+                {
+                    sh.live_tools.remove(id);
+                }
+            }
+            sh.wake_pending = true;
+        }
+        drop(sh);
+        self.flush();
+    }
+
+    fn signal(&mut self, signal: CliSignal, io: &mut RunIo) {
+        self.on_signal(signal, io);
+        self.flush();
+    }
+
+    fn settle(&mut self, io: &mut RunIo) {
+        {
+            let mut sh = self.lock();
+            if std::mem::take(&mut sh.wake_pending) {
+                sh.wake(io);
+            }
+        }
+        self.flush();
+    }
+
+    fn timer(&mut self, io: &mut RunIo) {
+        {
+            let mut sh = self.lock();
+            let failed = sh.fail_unacknowledged("interrupt acknowledgement timed out", Some(io));
+            sh.interrupt = None;
+            if !failed {
+                sh.emit("observation", json!({ "type": "warning",
+                    "message": "CLI did not finish the steering interrupt within 30 seconds; submitting guidance through its input stream." }));
+                sh.submit(io);
+            }
+        }
+        self.flush();
+    }
+
+    fn owns_stdin(&self) -> bool {
+        true
+    }
+}
+
+/// A private scratch directory for one invocation
+/// (`createManagedTemporaryDirectory`): `TMPDIR`/`TMP`/`TEMP` point at it and
+/// it is removed after the CLI's process group has gone.
+struct Scratch {
+    root: PathBuf,
+    dir: PathBuf,
+}
+
+impl Scratch {
+    fn create(tmp: &Path) -> Result<Self, String> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let tmp = std::fs::canonicalize(tmp).map_err(|e| e.to_string())?;
+        let base = tmp.join(format!(
+            "octipus-owned-temp-{}",
+            rustix::process::getuid().as_raw()
+        ));
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&base)
+            .map_err(|e| e.to_string())?;
+        let root = tempfile::Builder::new()
+            .prefix("run-")
+            .tempdir_in(&base)
+            .map_err(|e| e.to_string())?
+            .keep();
+        let dir = root.join("files");
+        let made = std::fs::DirBuilder::new().mode(0o700).create(&dir).and_then(|()| {
+            let owner = json!({ "version": 1, "token": uuid::Uuid::new_v4().to_string(), "ownerPid": std::process::id(), "released": false });
+            std::fs::write(root.join("owner.json"), owner.to_string())
+        });
+        if let Err(e) = made {
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(e.to_string());
+        }
+        // ponytail: no cross-process sweeper; `run_cli` waits for the process
+        // group before returning, so removal at drop is after quiescence.
+        Ok(Self { root, dir })
+    }
+
+    fn env(&self) -> Env {
+        let d = self.dir.to_string_lossy().into_owned();
+        vec![
+            ("TMPDIR".into(), d.clone()),
+            ("TMP".into(), d.clone()),
+            ("TEMP".into(), d),
+        ]
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Retry flags of a recovery invocation.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExecOpts {
+    /// Never load the stored vendor session.
+    pub force_cold: bool,
+    /// A quarter of the cold transcript budget.
+    pub tightened: bool,
+}
+
+/// What the worker observed, for status, accounting and parity checks.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerSnapshot {
+    pub messages: Vec<Message>,
+    pub steering_queue: Vec<Message>,
+    pub iteration: u32,
+    pub max_iterations: u32,
+    pub total_tokens: u64,
+    pub billable_tokens: u64,
+    pub aborted: bool,
+    pub budget_exceeded: bool,
+    pub abort_reason: Option<String>,
+    pub run_error: Option<String>,
+    pub metadata: Map<String, Value>,
+    pub diagnostics: Option<Map<String, Value>>,
+}
+
+/// A CLI agent worker: one vendor CLI conversation for one agent.
+pub struct CliWorker {
+    setup: Arc<WorkerSetup>,
+    host: Arc<dyn WorkerHost>,
+    shared: Arc<Mutex<Shared>>,
+    tools: Vec<ToolDef>,
+}
+
+impl CliWorker {
+    /// A worker whose registered tools are `tools` (`get_cli_run_context`
+    /// is added, as the constructor registers it).
+    #[must_use]
+    pub fn new(setup: WorkerSetup, host: Arc<dyn WorkerHost>, mut tools: Vec<ToolDef>) -> Self {
+        let codex = cli_tool_for(&setup.model).is_some_and(|t| t.adapter == "Codex CLI");
+        if !tools.iter().any(|t| t.name == "get_cli_run_context") {
+            tools.push(cli_run_context_tool(codex));
+        }
+        let shared = Shared {
+            max_iterations: setup.max_iterations,
+            accepting_steering: true,
+            ..Shared::default()
+        };
+        Self {
+            setup: Arc::new(setup),
+            host,
+            shared: Arc::new(Mutex::new(shared)),
+            tools,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn flush(&self) {
+        let out = std::mem::take(&mut self.lock().outbox);
+        for (kind, data) in out {
+            self.host.emit(kind, data);
+        }
+    }
+
+    /// Sets the conversation the next invocation sends.
+    pub fn update_turn(&self, f: impl FnOnce(&mut TurnState)) {
+        f(&mut self.lock().turn);
+    }
+
+    /// The worker's observable state.
+    #[must_use]
+    pub fn snapshot(&self) -> WorkerSnapshot {
+        let sh = self.lock();
+        WorkerSnapshot {
+            messages: sh.turn.messages.clone(),
+            steering_queue: sh.steering_queue.clone(),
+            iteration: sh.iteration,
+            max_iterations: sh.max_iterations,
+            total_tokens: sh.total_tokens,
+            billable_tokens: sh.billable,
+            aborted: sh.aborted,
+            budget_exceeded: sh.budget_exceeded,
+            abort_reason: sh.abort_reason.clone(),
+            run_error: sh.run_error.clone(),
+            metadata: sh.metadata.clone(),
+            diagnostics: sh.diagnostics.clone(),
+        }
+    }
+
+    /// `getSideEffectCounters()` of the last invocation.
+    #[must_use]
+    pub fn side_effect_counters(&self) -> Option<Value> {
+        self.lock().counters.clone()
+    }
+
+    /// `canAcceptSteering()`.
+    #[must_use]
+    pub fn can_accept_steering(&self) -> bool {
+        let sh = self.lock();
+        sh.accepting_steering && !sh.aborted
+    }
+
+    /// `steer(message)`: queue user guidance; a live Claude run is woken at
+    /// its next tool boundary.
+    #[must_use = "false: the worker no longer takes guidance"]
+    pub fn steer(&self, message: Message) -> bool {
+        {
+            let mut sh = self.lock();
+            if !sh.accepting_steering || sh.aborted {
+                return false;
+            }
+            sh.steering_queue.push(message);
+            sh.max_iterations += 1;
+            let delivery = if sh.accepts_live_guidance {
+                "CLI input stream"
+            } else {
+                "next Octipus tool response or follow-up turn"
+            };
+            sh.emit(
+                "thought",
+                json!({ "type": "steering_queued", "delivery": delivery }),
+            );
+            sh.wake_pending = true;
+            if let Some(tx) = &sh.control {
+                let _ = tx.send(Control::Wake);
+            }
+        }
+        self.flush();
+        true
+    }
+
+    /// `stop()`: the user or the parent stopped this worker.
+    pub fn stop(&self) {
+        {
+            let mut sh = self.lock();
+            if sh.terminal_emitted {
+                return;
+            }
+            sh.aborted = true;
+            if !sh.process_running {
+                release_cli_sessions(&self.setup.agent_id);
+            }
+            if let Some(tx) = &sh.control {
+                let _ = tx.send(Control::Stop("CLI agent stopped".into()));
+            }
+            if sh.abort_reason.is_none() && sh.run_error.is_none() && !sh.budget_exceeded {
+                sh.emit("status_change", json!({ "status": "stopped" }));
+                sh.emit(
+                    "complete",
+                    json!({ "result": "Agent stopped", "stopped": true }),
+                );
+                sh.terminal_emitted = true;
+            }
+        }
+        self.flush();
+    }
+
+    /// Marks the end of the run (`acceptingSteering = false`, claims released).
+    pub fn finish(&self) {
+        self.lock().accepting_steering = false;
+        release_cli_sessions(&self.setup.agent_id);
+    }
+
+    fn build_prompt(&self, resuming: bool, resume_delta: &[String], budget: usize) -> String {
+        let sh = self.lock();
+        let messages = &sh.turn.messages;
+        if resuming {
+            let run_context = messages
+                .iter()
+                .find(|m| m.role == "user" && m.content.starts_with("Octipus run context:"));
+            let current = messages
+                .iter()
+                .rev()
+                .find(|m| m.role == "user" && !m.content.starts_with("Octipus run context:"));
+            let mut parts = bound_cold_history(resume_delta, budget);
+            parts.extend(
+                run_context
+                    .map(|m| m.content.clone())
+                    .filter(|c| !c.is_empty()),
+            );
+            parts.extend(current.map(|m| m.content.clone()).filter(|c| !c.is_empty()));
+            return parts.join("\n\n");
+        }
+        let flatten = |ms: &[Message]| -> Vec<String> {
+            ms.iter()
+                .filter_map(|m| match m.role.as_str() {
+                    "user" => Some(m.content.clone()),
+                    "assistant" => Some(format!("[Octipus] {}", m.content)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let start = sh.turn.turn_start.min(messages.len());
+        let mut parts = bound_cold_history(&flatten(&messages[..start]), budget);
+        parts.extend(flatten(&messages[start..]));
+        parts.join("\n\n")
+    }
+
+    fn cold_history_budget(&self, tightened: bool) -> usize {
+        #[allow(clippy::cast_possible_truncation)] // a character budget
+        let chars = (self.setup.context_window_size.max(CLI_MIN_CONTEXT_TOKENS) * 3 / 2) as usize;
+        if tightened { chars / 4 } else { chars }
+    }
+
+    fn diagnostics(
+        exit_code: Option<i32>,
+        signal: Option<&str>,
+        stderr: &str,
+        owner: Option<&str>,
+        tool: &CliTool,
+    ) -> Value {
+        json!({ "exitCode": exit_code, "signal": signal, "stderr": stderr,
+            "credentialSource": if owner.is_some() { "personal_cli" } else { "operator_cli" },
+            "credentialOwnerId": owner, "quotaProvider": tool.quota_provider })
+    }
+
+    /// One CLI invocation (`executeCLI`), including its single cold retry.
+    ///
+    /// # Errors
+    /// The invocation could not run or the CLI failed; a stopped run is `Ok`
+    /// with what it captured (the caller reads [`WorkerSnapshot::aborted`]).
+    #[must_use]
+    pub fn execute_cli(&self, opts: ExecOpts) -> BoxFuture<'_, Result<String, CliError>> {
+        Box::pin(self.execute_once(opts))
+    }
+
+    #[allow(clippy::too_many_lines)] // executeCLI, in order
+    async fn execute_once(&self, opts: ExecOpts) -> Result<String, CliError> {
+        let setup = self.setup.clone();
+        let Some(tool) = cli_tool_for(&setup.model) else {
+            return Err(CliError::plain(format!(
+                "No CLI tool config found for model: {}",
+                setup.model
+            )));
+        };
+        if let Some(refusal) = self.host.native_tools_refusal(tool.octipus_tools_only) {
+            return Err(CliError::plain(refusal));
+        }
+        let resolved = self.host.cli_settings().await.map_err(CliError::plain)?;
+        let settings = &resolved.settings;
+        let owner = resolved.owner.as_ref();
+        let owner_id = owner.map(|o| o.user_id.clone());
+        let quota_key = cli_quota_key(tool.quota_provider, owner);
+        {
+            let mut d = Map::new();
+            d.insert("providerStartedAt".into(), Value::Null);
+            d.insert(
+                "credentialSource".into(),
+                json!(if owner.is_some() {
+                    "personal_cli"
+                } else {
+                    "operator_cli"
+                }),
+            );
+            d.insert("credentialOwnerId".into(), json!(owner_id));
+            d.insert("quotaProvider".into(), json!(tool.quota_provider));
+            self.lock().diagnostics = Some(d);
+        }
+        let quota = self
+            .host
+            .quota_status(&quota_key)
+            .await
+            .map_err(CliError::plain)?;
+        if quota.exhausted {
+            return Err(CliError {
+                message: format!(
+                    "Quota exhausted for {}. Resets at {}",
+                    tool.name,
+                    quota.resets_at.as_deref().unwrap_or("unknown")
+                ),
+                kind: CliErrorKind::Quota {
+                    provider: tool.quota_provider.into(),
+                    resets_at: quota.resets_at,
+                },
+                diagnostics: None,
+            });
+        }
+        match self.host.check_spend().await {
+            Err(Some(message)) => {
+                return Err(CliError {
+                    message,
+                    kind: CliErrorKind::Spend,
+                    diagnostics: None,
+                });
+            }
+            Err(None) => tracing::debug!("spend budget check unavailable (not blocking)"),
+            Ok(()) => {}
+        }
+
+        let system_messages = self.lock().turn.system_messages.clone();
+        let system_prompt =
+            (!system_messages.is_empty()).then(|| stable_first(&system_messages).join("\n\n"));
+        let adapter = tool.adapter;
+        self.host.emit(
+            "thought",
+            json!({ "model": setup.model, "tool": tool.name, "status": "spawning" }),
+        );
+
+        let mut cwd = setup.workspace_cwd.clone();
+        if !setup.images.is_empty() && setup.connection.is_none() {
+            return Err(CliError::plain(
+                "Image attachments require a connected CLI run",
+            ));
+        }
+        if !cwd.exists() {
+            if setup.borrowed_project {
+                return Err(CliError::plain(format!(
+                    "CLI agent cwd does not exist: {}. This session is pinned to a dev-mode project path; it was present when the session was created, so it has since been moved, deleted or unmounted. Refusing to run an agent in an empty directory.",
+                    cwd.display()
+                )));
+            }
+            std::fs::create_dir_all(&cwd).map_err(|e| CliError::plain(e.to_string()))?;
+        }
+        if let Some(w) = &setup.worktree_cwd {
+            cwd = w.clone();
+        }
+        let cwd_str = cwd.to_string_lossy().into_owned();
+
+        // Vendor session reuse: the root continues one per session; a child
+        // only with its spawner's resume key, and never while another live
+        // agent holds the key.
+        let mut store: Option<StoreKey> = None;
+        if resume_style(adapter).is_some() && !setup.room {
+            if setup.root {
+                store = Some(StoreKey {
+                    key: root_cli_session_key(adapter, owner_id.as_deref()),
+                    root: true,
+                });
+            } else if let Some(rk) = setup.resume_key.as_deref().filter(|k| !k.is_empty()) {
+                let key =
+                    child_cli_session_key(adapter, &owned_resume_key(rk, owner_id.as_deref()));
+                if claim_cli_session(&setup.session_id, &key, &setup.agent_id) {
+                    store = Some(StoreKey { key, root: false });
+                } else {
+                    tracing::info!(
+                        resume_key = rk,
+                        "CLI resume key held by a running agent — starting cold"
+                    );
+                }
+            }
+        }
+        let var = |k: &str| {
+            get(&setup.process_env, k)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
+        let env_model = || match adapter {
+            "Claude Code" => var("CLAUDE_MODEL"),
+            "Codex CLI" => var("CODEX_MODEL"),
+            "Antigravity" => var("ANTIGRAVITY_MODEL").or_else(|| var("GEMINI_MODEL")),
+            "Muse Code" => var("MUSE_MODEL"),
+            _ => None,
+        };
+        let override_model = settings
+            .model
+            .clone()
+            .filter(|m| settings.session_model_override && !m.is_empty());
+        let settings_model = settings.model.clone().filter(|m| !m.is_empty());
+        let mut resume: Option<Resume> = None;
+        let mut fingerprint = String::new();
+        let mut previously_acknowledged: Option<Cursor> = None;
+        let mut resume_delta: Vec<String> = Vec::new();
+        if let Some(store) = &store {
+            let model = override_model
+                .clone()
+                .or_else(env_model)
+                .or_else(|| settings_model.clone())
+                .unwrap_or_default();
+            let tools: Vec<&ToolDef> = self
+                .tools
+                .iter()
+                .filter(|t| !FILE_CHANGE_TOOLS.contains(&t.name.as_str()))
+                .collect();
+            let instructions: Vec<&str> = system_messages
+                .iter()
+                .map(|p| volatile_marker(p).map_or(p.as_str(), |at| &p[..at]))
+                .collect();
+            let instructions = instructions.join("\n\n");
+            let extra = if let Some(effort) = settings.effort.as_ref().filter(|e| !e.is_empty()) {
+                let mut a = settings.extra_args.clone().unwrap_or_default();
+                a.push(format!("effort:{effort}"));
+                json!(a)
+            } else {
+                json!(settings.extra_args)
+            };
+            let provider_env = json!(resolved.provider_env);
+            let identity = |tools_json: Value| {
+                stringify(&json!([
+                    setup.model,
+                    tool.name,
+                    extra,
+                    provider_env,
+                    tools_json,
+                    owner_id
+                ]))
+            };
+            // ponytail: byte order; Node sorts names with localeCompare, equal
+            // for the lowercase/underscore tool names Octipus registers except
+            // where `_` meets a letter at the same position.
+            let sorted = |f: &dyn Fn(&ToolDef) -> Value| {
+                let mut v: Vec<&ToolDef> = tools.clone();
+                v.sort_by(|a, b| a.name.cmp(&b.name));
+                Value::Array(v.into_iter().map(f).collect())
+            };
+            let tool_identity = if setup.root {
+                sorted(&|t| json!([t.name, t.description, t.parameters]))
+            } else {
+                let mut ids: Vec<String> = tools
+                    .iter()
+                    .filter(|t| t.tool_id.as_deref() != Some(TOOL_DISCOVERY_TOOL_ID))
+                    .map(|t| t.tool_id.clone().unwrap_or_else(|| t.name.clone()))
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                ids.sort();
+                json!([setup.role, ids])
+            };
+            fingerprint =
+                fingerprint_run(&model, &cwd_str, &identity(tool_identity), &instructions);
+            let context = if opts.force_cold {
+                None
+            } else {
+                self.host
+                    .session_context(&setup.session_id)
+                    .await
+                    .map_err(CliError::plain)?
+            };
+            let mut existing = context
+                .as_ref()
+                .and_then(|c| usable_record(c, &store.key, &fingerprint));
+            if existing.is_none() && !opts.force_cold && setup.root && adapter == "Codex CLI" {
+                // The metadata-only `acknowledgeGuidanceIds` extension keeps the previous fingerprint valid.
+                let legacy = sorted(&|t| {
+                    let params = if t.name == "get_cli_run_context" {
+                        json!({ "type": "object", "properties": {} })
+                    } else {
+                        t.parameters.clone()
+                    };
+                    json!([t.name, t.description, params])
+                });
+                let legacy = fingerprint_run(&model, &cwd_str, &identity(legacy), &instructions);
+                existing = context
+                    .as_ref()
+                    .and_then(|c| usable_record(c, &store.key, &legacy));
+            }
+            // A root record without a cursor never proved it holds the conversation.
+            if setup.root
+                && existing
+                    .as_ref()
+                    .is_some_and(|e| e.get("acknowledged").is_none_or(Value::is_null))
+            {
+                existing = None;
+            }
+            previously_acknowledged = existing
+                .as_ref()
+                .and_then(|e| serde_json::from_value(e.get("acknowledged")?.clone()).ok());
+            if let Some(ack) = &previously_acknowledged {
+                let (generation, cleared, cursor) = {
+                    let sh = self.lock();
+                    (
+                        sh.turn.generation.clone(),
+                        sh.turn.cleared_at.clone(),
+                        sh.turn.user_cursor.clone(),
+                    )
+                };
+                resume_delta = self
+                    .host
+                    .context_messages(&setup.session_id, cleared.as_deref(), ack, &generation)
+                    .await
+                    .map_err(CliError::plain)?
+                    .into_iter()
+                    .filter(|r| cursor.as_ref().is_none_or(|c| c.id != r.id))
+                    .map(|r| format!("[{}] {}", r.role, r.content))
+                    .collect();
+            }
+            let existing_id = existing
+                .as_ref()
+                .and_then(|e| e.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            resume = Some(match resume_style(adapter) {
+                Some(ResumeStyle::CallerMinted) => Resume {
+                    is_first_run: existing_id.is_none(),
+                    id: existing_id.unwrap_or_else(|| uuid::Uuid::now_v7().to_string()),
+                },
+                _ => Resume {
+                    is_first_run: existing_id.is_none(),
+                    id: existing_id.unwrap_or_default(),
+                },
+            });
+        }
+
+        let resuming = resume.as_ref().is_some_and(|r| !r.is_first_run);
+        let prompt = self.build_prompt(
+            resuming,
+            &resume_delta,
+            self.cold_history_budget(opts.tightened),
+        );
+        let system_parts = stable_first(&system_messages);
+        let resumed_system: Option<Vec<String>> = resuming.then(|| {
+            system_parts
+                .iter()
+                .filter(|p| volatile_marker(p).is_some())
+                .cloned()
+                .collect()
+        });
+
+        if setup.space {
+            // ponytail: a space run's own tool home (openSpaceToolHome) is not wired yet (item 3i-4).
+            return Err(CliError::plain(
+                "A CLI model in a shared space is not supported by the Rust worker yet",
+            ));
+        }
+        if owner.is_some() && setup.connection.is_none() {
+            return Err(CliError::plain(
+                "A personal CLI model needs the Octipus bridge, which did not start",
+            ));
+        }
+        let mut tool_env: Env = Vec::new();
+        let provider_env: Env = resolved
+            .provider_env
+            .iter()
+            .flatten()
+            .map(|(k, v)| {
+                (
+                    k.clone(),
+                    v.as_str().map_or_else(|| stringify(v), str::to_owned),
+                )
+            })
+            .collect();
+        let codex_servers = if setup.connection.is_some() && adapter == "Codex CLI" {
+            // The config.toml the run will read: the run's own HOME/CODEX_HOME.
+            let env = cli_env_for(
+                owner,
+                tool,
+                &Vec::new(),
+                false,
+                &setup.process_env,
+                &setup.workspace_root,
+            )
+            .map_err(CliError::plain)?;
+            Some(
+                discover_codex_mcp_servers(&cwd, &env)
+                    .await
+                    .map_err(CliError::plain)?,
+            )
+        } else {
+            None
+        };
+        let caches = self.host.build_caches().map_err(CliError::plain)?;
+        let connection = setup.connection.clone().map(|mut c| {
+            let iteration = self.lock().iteration;
+            let max = self.lock().max_iterations;
+            c.images.clone_from(&setup.images);
+            c.working_directory = Some(cwd_str.clone());
+            c.writable_runtime_paths = caches.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
+            c.codex_mcp_servers = codex_servers;
+            c.shell_guard = setup.shell_guard;
+            c.max_iterations = Some(f64::from(max.saturating_sub(iteration).max(1)));
+            c.space = setup.space;
+            c.personal = owner.is_some();
+            c
+        });
+        let built = {
+            let var_fn = |k: &str| get(&setup.process_env, k).map(str::to_owned);
+            let build_env = BuildEnv {
+                tmp_dir: setup.tmp_dir.clone(),
+                home: setup.home.clone(),
+                mcp: setup.mcp.clone(),
+                var: &var_fn,
+            };
+            let prompt_for_build = if tool.name == "Mistral Vibe"
+                && let Some(s) = &system_prompt
+            {
+                format!("{s}\n\n{prompt}")
+            } else {
+                prompt.clone()
+            };
+            let resumed_joined = resumed_system.as_ref().map(|r| r.join("\n\n"));
+            build(
+                &build_env,
+                BuildRequest {
+                    tool_name: adapter,
+                    prompt: prompt_for_build,
+                    settings,
+                    system_messages: resumed_system.as_deref().unwrap_or(&system_parts),
+                    system_prompt: resumed_joined.as_deref().or(system_prompt.as_deref()),
+                    agent_id: Some(&setup.agent_id),
+                    connection: connection.as_ref(),
+                    resume: resume.as_ref(),
+                },
+            )
+            .map_err(CliError::plain)?
+        };
+        // The bridge's MCP config is the worker's to remove (Node's launchCleanup).
+        let mcp_config = setup.connection.as_ref().and_then(|_| {
+            built
+                .args
+                .iter()
+                .position(|a| a == "--mcp-config")
+                .and_then(|i| built.args.get(i + 1))
+                .map(PathBuf::from)
+        });
+        let _mcp_cleanup = PathGuard(mcp_config);
+
+        let configured_model = override_model
+            .clone()
+            .or_else(env_model)
+            .or_else(|| settings_model.clone())
+            .or_else(|| {
+                resolved
+                    .provider_env
+                    .as_ref()
+                    .and_then(|e| e.get("ANTHROPIC_MODEL"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            });
+        let mut cli_run = Map::new();
+        cli_run.insert("adapter".into(), json!(tool.name));
+        if let Some(m) = &configured_model {
+            cli_run.insert("model".into(), json!(m));
+        }
+        if let Some(e) = configured_cli_effort(settings, adapter) {
+            cli_run.insert("effort".into(), json!(e));
+        }
+        cli_run.insert("resumed".into(), json!(resuming));
+        self.lock()
+            .metadata
+            .insert("cliRun".into(), Value::Object(cli_run.clone()));
+        // ponytail: prompt-composition telemetry (measureCliPayload) is the
+        // prompt-budget item's; only `cliRun` is saved here.
+        if let Err(err) = self
+            .host
+            .merge_agent_metadata(&setup.agent_id, json!({ "cliRun": cli_run }))
+            .await
+        {
+            tracing::warn!(%err, "CLI prompt sizes could not be saved");
+        }
+
+        let binary = self.host.cli_binary(&built.binary);
+        for (k, v) in caches
+            .iter()
+            .flat_map(|(_, e)| e.iter())
+            .chain(&built.env)
+            .chain(&provider_env)
+        {
+            set(&mut tool_env, k, v.clone());
+        }
+        let start_iteration = self.lock().iteration;
+
+        if setup.prompt_dumps {
+            let ts = now_iso().replace([':', '.'], "-");
+            let shown: Vec<String> = std::iter::once(binary.clone())
+                .chain(built.args.iter().map(|a| {
+                    let n = utf16_len(a);
+                    if n > 400 {
+                        format!("<{n} chars — see sections above>")
+                    } else {
+                        a.clone()
+                    }
+                }))
+                .collect();
+            let stdin = if setup.images.is_empty() {
+                built
+                    .stdin_prompt
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "(none)".into())
+            } else {
+                "[multimodal input: original image bytes omitted from prompt dump]".into()
+            };
+            let body = [
+                format!("# Agent {}", setup.agent_id),
+                format!("tool: {}", tool.name),
+                format!("model: {}", setup.model),
+                format!("cwd: {cwd_str}"),
+                String::new(),
+                "## System Prompt".into(),
+                system_prompt
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "(none)".into()),
+                String::new(),
+                "## User Prompt".into(),
+                if prompt.is_empty() {
+                    "(none)".into()
+                } else {
+                    prompt.clone()
+                },
+                String::new(),
+                "## stdinPrompt".into(),
+                stdin,
+                String::new(),
+                "## CLI args".into(),
+                "```".into(),
+                shown.join(" "),
+                "```".into(),
+            ]
+            .join("\n");
+            let name: String = tool.name.split_whitespace().collect::<Vec<_>>().join("-");
+            self.host
+                .prompt_dump(&format!("{ts}_{}_{name}.md", setup.agent_id), &body);
+        }
+
+        let mut base = tool_env.clone();
+        if let Some(c) = &setup.connection {
+            set(&mut base, "OCTIPUS_AGENT_URL", c.url.clone());
+            set(&mut base, "OCTIPUS_AGENT_KEY", c.key.clone());
+        }
+        let base = cli_env_for(
+            owner,
+            tool,
+            &base,
+            settings.inherit_api_keys == Some(true),
+            &setup.process_env,
+            &setup.workspace_root,
+        )
+        .map_err(CliError::plain)?;
+        let (mut env, secrets) = self
+            .host
+            .runtime_env(base, tool.octipus_tools_only)
+            .await
+            .map_err(CliError::plain)?;
+        if tool.octipus_tools_only {
+            for (k, v) in &built.env {
+                set(&mut env, k, v.clone());
+            }
+        }
+        let scratch = Scratch::create(&setup.tmp_dir).map_err(CliError::plain)?;
+        for (k, v) in scratch.env() {
+            set(&mut env, &k, v);
+        }
+
+        let mut inv = Invocation {
+            shared: self.shared.clone(),
+            host: self.host.clone(),
+            setup: setup.clone(),
+            tool,
+            keep_stdin_open: built.keep_stdin_open,
+            usage: Usage::default(),
+            captured_vendor_id: None,
+            vendor_session_started: false,
+            vendor_replied: false,
+            resume: resume.clone(),
+            previously_acknowledged: previously_acknowledged.clone(),
+            store: store.clone(),
+            fingerprint: fingerprint.clone(),
+            model_name: resolved.model_name.clone(),
+            owner_id: owner_id.clone(),
+            start_iteration,
+            session_writes: Effects::new(),
+            context_writes: Effects::new(),
+            commentary: Effects::new(),
+            cli_run,
+        };
+        if adapter == "Codex CLI" {
+            let defaults = self.host.codex_runtime_info(&env, &cwd).await;
+            let mut obs = Map::new();
+            let effort = inv.cli_run.get("effort").cloned();
+            if let Some(m) = configured_model
+                .clone()
+                .map(Value::String)
+                .or_else(|| defaults.get("model").cloned().filter(|v| !v.is_null()))
+            {
+                obs.insert("model".into(), m);
+            }
+            if let Some(e) =
+                effort.or_else(|| defaults.get("effort").cloned().filter(|v| !v.is_null()))
+            {
+                obs.insert("effort".into(), e);
+            }
+            if let Some(w) = defaults
+                .get("contextWindow")
+                .filter(|w| w.as_f64().is_some_and(|n| n != 0.0))
+            {
+                obs.insert("contextWindow".into(), w.clone());
+            }
+            obs.insert("source".into(), json!("CLI configuration"));
+            inv.observe_context(&obs);
+        }
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        {
+            let mut sh = self.lock();
+            if sh.aborted {
+                return Err(CliError::plain("Agent was aborted before CLI spawn"));
+            }
+            sh.control = Some(tx);
+        }
+        let spec = RunSpec {
+            adapter: adapter.into(),
+            display_name: tool.name.into(),
+            // The worker's env already holds the adapter's: provider values win over it, as in Node.
+            built: super::args::BuiltCommand {
+                binary: binary.clone(),
+                env: Vec::new(),
+                ..built.clone()
+            },
+            base_env: env,
+            workspace_cwd: cwd.clone(),
+            octipus_tools_only: tool.octipus_tools_only,
+            expected_conversation: resume
+                .as_ref()
+                .filter(|r| !r.is_first_run)
+                .map(|r| r.id.clone()),
+            // ponytail: wall-clock; Node's elapsed() excludes approval and delegation pauses (recorded deviation).
+            timeout: (setup.timeout_ms > 0).then(|| Duration::from_millis(setup.timeout_ms)),
+            mask: secrets.clone(),
+        };
+        let mut parser =
+            CliOutputParser::new(cwd.clone()).with_bridged_tools(|n| matches(&BRIDGED_TOOL, n));
+        if let Some(d) = self.lock().diagnostics.as_mut() {
+            d.insert("providerStartedAt".into(), json!(now_iso()));
+        }
+        let outcome = run_cli_hooked(
+            &spec,
+            &mut parser,
+            self.host.permission(),
+            &mut inv,
+            Some(rx),
+        )
+        .await;
+        let stopped_by_user = {
+            let mut sh = self.lock();
+            sh.control = None;
+            sh.process_running = false;
+            sh.aborted
+        };
+        if stopped_by_user {
+            release_cli_sessions(&setup.agent_id);
+        }
+        drop(scratch);
+        let outcome = match outcome {
+            Ok(o) => o,
+            Err(e) => {
+                inv.session_writes.settle().await;
+                inv.context_writes.settle().await;
+                inv.commentary.settle().await;
+                return Err(CliError::plain(format!("Failed to spawn {binary}: {e}")));
+            }
+        };
+        let Invocation {
+            session_writes,
+            context_writes,
+            commentary,
+            usage,
+            captured_vendor_id,
+            vendor_session_started,
+            ..
+        } = inv;
+        let mut usage = usage;
+        let code = outcome.exit_code;
+        let signal = outcome.signal.clone();
+        let mut stderr = outcome.stderr.clone();
+        {
+            let mut sh = self.lock();
+            if let Some(d) = sh.diagnostics.as_mut() {
+                d.insert("exitCode".into(), json!(code));
+                d.insert("signal".into(), json!(signal));
+            }
+            // Close: unacknowledged live input goes back to the queue.
+            sh.accepts_live_guidance = false;
+            sh.fail_unacknowledged("CLI exited before acknowledging the interrupt", None);
+            sh.interrupt = None;
+            sh.live_tools.clear();
+            sh.seen_live_tools.clear();
+            sh.live_turn_active = false;
+            sh.live_results_pending = 0;
+            let returned: Vec<Message> = sh.live_guidance.drain(..).flat_map(|(_, g)| g).collect();
+            sh.steering_queue.splice(0..0, returned);
+            if let Some(e) = outcome.run_error.clone() {
+                sh.run_error.get_or_insert(e);
+            }
+            if let super::run::RunResult::Stopped { reason, .. } = &outcome.result
+                && !sh.aborted
+            {
+                // The runner's own stop: its timeout, or a failure it reported as run_error.
+                sh.aborted = true;
+                if outcome.run_error.is_none() {
+                    sh.abort_reason.get_or_insert(reason.clone());
+                }
+            }
+            // ponytail: this invocation's parser only; Node's worker-level
+            // getSideEffectCounters also merges earlier parsers and the bridge
+            // executor's tally, which the gateway item owns.
+            sh.counters.clone_from(&outcome.counters);
+        }
+        context_writes.settle().await;
+        let text = outcome.text.clone();
+        let images_chars: usize = if adapter == "Claude Code" {
+            setup.images.iter().map(|i| utf16_len(&i.data)).sum()
+        } else {
+            0
+        };
+        if !usage.available {
+            let est = |s: &str| i64::try_from(utf16_len(s).div_ceil(4)).unwrap_or(i64::MAX);
+            let stdin_chars = built
+                .stdin_prompt
+                .as_deref()
+                .map_or(0, utf16_len)
+                .saturating_sub(images_chars);
+            let input = est(system_prompt.as_deref().unwrap_or_default())
+                + est(&prompt)
+                + i64::try_from(stdin_chars.div_ceil(4)).unwrap_or(0)
+                + i64::try_from(setup.images.len()).unwrap_or(0) * 1500;
+            let output = est(&text);
+            usage = Usage {
+                input_tokens: input,
+                output_tokens: output,
+                total_tokens: input + output,
+                available: true,
+                estimated: Some(true),
+                ..Usage::default()
+            };
+            let mut sh = self.lock();
+            sh.total_tokens += u64::try_from(usage.total_tokens).unwrap_or(0);
+            sh.billable += billable(usage.input_tokens, 0, usage.output_tokens);
+        }
+        let (aborted, run_error, budget_exceeded) = {
+            let sh = self.lock();
+            (sh.aborted, sh.run_error.clone(), sh.budget_exceeded)
+        };
+        let mut record = json!({ "model": setup.model, "usage": usage });
+        if let Some(m) = &resolved.model_name {
+            record["modelConfigName"] = json!(m);
+        }
+        self.host
+            .record_usage(record, code != Some(0) || aborted || run_error.is_some())
+            .await;
+        session_writes.settle().await;
+
+        let generation = self.lock().turn.generation.clone();
+        let save = |id: &str, ack: Option<&Cursor>| {
+            let mut rec = json!({ "id": id, "fingerprint": fingerprint, "lastUsedAt": now_iso(),
+                "generation": generation, "ownerAgentId": setup.agent_id });
+            if let Some(a) = ack {
+                rec["acknowledged"] = json!(a);
+            }
+            if let Some(m) = &resolved.model_name {
+                rec["modelName"] = json!(m);
+            }
+            if let Some(o) = &owner_id {
+                rec["credentialOwner"] = json!(o);
+            }
+            rec
+        };
+        let owns = |s: &StoreKey| s.owned(&setup.session_id, &setup.agent_id);
+        if let Some(s) = store.as_ref().filter(|s| !s.root && owns(s)) {
+            let confirmed = captured_vendor_id.clone().or_else(|| {
+                vendor_session_started
+                    .then(|| resume.as_ref().map(|r| r.id.clone()))
+                    .flatten()
+            });
+            let hit_turn_limit = run_error
+                .as_deref()
+                .is_some_and(|e| matches(&TURN_LIMIT, e));
+            if budget_exceeded {
+                if let Err(err) = self
+                    .host
+                    .set_cli_session(&setup.session_id, &s.key, None)
+                    .await
+                {
+                    tracing::warn!(%err, "Failed to drop over-budget CLI session id");
+                }
+            } else if (aborted || hit_turn_limit)
+                && let Some(id) = confirmed.filter(|i| !i.is_empty())
+                && let Err(err) = self
+                    .host
+                    .set_cli_session(&setup.session_id, &s.key, Some(save(&id, None)))
+                    .await
+            {
+                tracing::warn!(%err, "Failed to store stopped CLI session id");
+            }
+        }
+        commentary.settle().await;
+
+        if budget_exceeded {
+            let (used, cap) = (self.lock().billable, setup.max_token_budget);
+            let message = octipus_agent::swarm::ChildError::Budget {
+                agent_id: setup.agent_id.clone(),
+                used,
+                cap,
+                projected: None,
+            }
+            .to_string();
+            return Err(CliError {
+                message,
+                kind: CliErrorKind::Budget { used, cap },
+                diagnostics: None,
+            });
+        }
+        if aborted {
+            return Ok(if text.is_empty() {
+                "Task was stopped. Would you like to adjust the request or start something new?"
+                    .into()
+            } else {
+                text
+            });
+        }
+        let mut run_error = run_error;
+        if !stderr.is_empty() || run_error.is_some() {
+            let (s, r) = self.host.redact(stderr, run_error).await.map_err(|_| {
+                CliError::plain(
+                    "CLI failure diagnostics withheld: credential redaction is unavailable",
+                )
+            })?;
+            stderr = s;
+            run_error = r;
+            self.lock().run_error.clone_from(&run_error);
+        }
+        let diagnostics =
+            Self::diagnostics(code, signal.as_deref(), &stderr, owner_id.as_deref(), tool);
+        let failed = code != Some(0) || signal.is_some() || run_error.is_some();
+        let evidence = format!("{stderr}\n{}", run_error.as_deref().unwrap_or_default());
+        if failed && tool.is_quota_error(&evidence) {
+            let resets_at = provider_reset_at(&evidence);
+            self.host
+                .mark_exhausted(&quota_key, resets_at.clone())
+                .await
+                .map_err(CliError::plain)?;
+            return Err(CliError {
+                message: format!("Quota exhausted for {}: {evidence}", tool.name),
+                kind: CliErrorKind::Quota {
+                    provider: tool.quota_provider.into(),
+                    resets_at,
+                },
+                diagnostics: Some(diagnostics),
+            });
+        }
+        let errored = run_error.is_some() || code.is_some_and(|c| c != 0);
+        // The dead-session check comes before the run-error rejection: Claude
+        // reports a stale id on both channels.
+        if !opts.force_cold
+            && errored
+            && let Some(r) = &resume
+            && matches(&DEAD_SESSION, &evidence)
+        {
+            if let Some(s) = &store {
+                self.host
+                    .set_cli_session(&setup.session_id, &s.key, None)
+                    .await
+                    .map_err(CliError::plain)?;
+            }
+            tracing::warn!(
+                adapter,
+                id = r.id,
+                "Vendor CLI session is gone — retrying cold with the full prompt"
+            );
+            self.lock().run_error = None;
+            return self
+                .execute_cli(ExecOpts {
+                    force_cold: true,
+                    tightened: false,
+                })
+                .await;
+        }
+        if !opts.tightened && errored && matches(&PROMPT_TOO_LONG, &evidence) {
+            if let Some(s) = store.as_ref().filter(|s| owns(s))
+                && let Err(err) = self
+                    .host
+                    .set_cli_session(&setup.session_id, &s.key, None)
+                    .await
+            {
+                tracing::warn!(%err, "Failed to drop overflowing CLI session id");
+            }
+            tracing::warn!(
+                adapter,
+                resumed = resuming,
+                "CLI prompt did not fit the model context — retrying cold on a shorter transcript"
+            );
+            self.lock().run_error = None;
+            return self
+                .execute_cli(ExecOpts {
+                    force_cold: true,
+                    tightened: true,
+                })
+                .await;
+        }
+        if let Some(e) = run_error {
+            return Err(CliError {
+                message: e,
+                kind: CliErrorKind::Plain,
+                diagnostics: Some(diagnostics),
+            });
+        }
+        if code != Some(0) || signal.is_some() {
+            return Err(CliError {
+                message: exit_failure(&binary, code, signal.as_deref(), &stderr),
+                kind: CliErrorKind::Plain,
+                diagnostics: Some(diagnostics),
+            });
+        }
+        let vendor_id = captured_vendor_id
+            .or_else(|| resume.as_ref().map(|r| r.id.clone()))
+            .filter(|i| !i.is_empty());
+        if let (Some(s), Some(id)) = (store.as_ref().filter(|s| owns(s)), vendor_id) {
+            let ack = self
+                .lock()
+                .turn
+                .user_cursor
+                .clone()
+                .or(previously_acknowledged);
+            self.host
+                .set_cli_session(&setup.session_id, &s.key, Some(save(&id, ack.as_ref())))
+                .await
+                .map_err(CliError::plain)?;
+        }
+        let masked = if secrets.is_empty() {
+            text
+        } else {
+            redact_credential_data(&Value::String(text.clone()), &secrets)
+                .as_str()
+                .map_or(text, str::to_owned)
+        };
+        Ok(if masked.is_empty() {
+            "(no response)".into()
+        } else {
+            masked
+        })
+    }
+}
+
+/// Removes a launch file when the invocation ends.
+struct PathGuard(Option<PathBuf>);
+
+impl Drop for PathGuard {
+    fn drop(&mut self) {
+        if let Some(p) = &self.0 {
+            // ponytail: best effort, as Node's launch cleanup.
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cold_history_keeps_checkpoint_and_newest() {
+        let parts: Vec<String> = ["[Conversation checkpoint] s", "aaaa", "bbbb", "cccc"]
+            .map(String::from)
+            .to_vec();
+        let kept = bound_cold_history(&parts, 40);
+        assert_eq!(kept[0], "[Conversation checkpoint] s");
+        assert!(kept[1].contains("2 earlier messages of this conversation are"));
+        assert_eq!(kept.last().map(String::as_str), Some("cccc"));
+        assert_eq!(bound_cold_history(&parts, 1000), parts);
+    }
+
+    #[test]
+    fn tool_table_effort_and_reset() {
+        assert_eq!(
+            cli_tool_for("cli/claude-code/opus").map(|t| t.name),
+            Some("Claude Code")
+        );
+        assert!(cli_tool_for("cli/claudex").is_none());
+        assert!(
+            cli_tool_for("cli/codex")
+                .is_some_and(|t| t.is_quota_error("You've hit your usage limit"))
+        );
+        let s = CliSettings {
+            extra_args: Some(vec!["--effort".into(), "low".into(), "--effort=max".into()]),
+            ..CliSettings::default()
+        };
+        assert_eq!(
+            configured_cli_effort(&s, "Claude Code").as_deref(),
+            Some("max")
+        );
+        assert_eq!(
+            provider_reset_at("limit. Try again at 2026-12-01T00:00:00Z.").as_deref(),
+            Some("2026-12-01T00:00:00.000Z")
+        );
+    }
+}

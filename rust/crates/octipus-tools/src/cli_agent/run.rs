@@ -2,10 +2,12 @@
 //! spawn the vendor CLI, feed its prompt, parse its JSONL stdout, answer its
 //! permission requests over stdin, and classify how the run ended.
 //!
-//! Not here (the worker/gateway items own them): session store and resume
-//! retries, steering and live guidance, turn and token budgets, usage
-//! accounting, prompt dumps, runtime-credential masking and the scratch
-//! directory. The worker maps [`RunResult::Stopped`] to its abort path.
+//! The worker layer (session store and resume retries, steering and live
+//! guidance, turn and token budgets, usage accounting, prompt dumps, the
+//! scratch directory) is [`super::worker`]; it drives a run through
+//! [`RunHooks`] and a [`Control`] channel. [`RunSpec::mask`] is the run's
+//! runtime-credential masking. The worker maps [`RunResult::Stopped`] to its
+//! abort path.
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -27,6 +29,7 @@ use tokio::time::{Instant, sleep_until};
 use super::args::{BuiltCommand, agy_isolation_error};
 use super::command::js_prefix;
 use super::parser::{CliOutputParser, CliSignal, is_codex_hook_trust_warning};
+use crate::credential_redaction::redact_credential_data;
 
 /// Characters of stderr kept for the failure diagnostic.
 const STDERR_TAIL: usize = 8192;
@@ -55,6 +58,9 @@ pub struct RunSpec {
     pub expected_conversation: Option<String>,
     /// `config.timeout`; `None` is unlimited.
     pub timeout: Option<Duration>,
+    /// Runtime credential values (`environmentCredentialOptions().mask`):
+    /// masked in every event, the non-JSON sample, the trailing text and stderr.
+    pub mask: Vec<String>,
 }
 
 /// How a run ended.
@@ -78,6 +84,118 @@ pub struct RunOutcome {
     pub stderr: String,
     /// `getSideEffectCounters()`.
     pub counters: Option<Value>,
+    /// The answer text captured, before any `(no response)` default.
+    pub text: String,
+    /// The first failure the CLI (or the runner: isolation, permission
+    /// protocol) reported, whether or not the run was stopped.
+    pub run_error: Option<String>,
+}
+
+/// What a [`RunHooks`] callback asks the runner to do, applied in order.
+#[derive(Debug)]
+enum IoCmd {
+    Write(String),
+    EndStdin,
+    Stop(String),
+    Timer(Option<Duration>),
+}
+
+/// The runner's side of a hook callback: stdin, stop and one timer.
+#[derive(Debug, Default)]
+pub struct RunIo {
+    cmds: Vec<IoCmd>,
+    stdin_open: bool,
+    stopped: bool,
+}
+
+impl RunIo {
+    /// Queues `data` on the CLI's stdin.
+    pub fn write(&mut self, data: String) {
+        if self.stdin_open {
+            self.cmds.push(IoCmd::Write(data));
+        }
+    }
+
+    /// `stdin.end()`: queued writes still go out, then stdin closes.
+    pub fn end_stdin(&mut self) {
+        self.stdin_open = false;
+        self.cmds.push(IoCmd::EndStdin);
+    }
+
+    /// `stop()`; the first reason wins.
+    pub fn stop(&mut self, reason: String) {
+        self.stopped = true;
+        self.cmds.push(IoCmd::Stop(reason));
+    }
+
+    /// Arms (or with `None` clears) the hooks' one timer.
+    pub fn set_timer(&mut self, after: Option<Duration>) {
+        self.cmds.push(IoCmd::Timer(after));
+    }
+
+    /// `stdin.writable && !stdin.writableEnded`.
+    #[must_use]
+    pub const fn stdin_open(&self) -> bool {
+        self.stdin_open
+    }
+
+    /// The run is being stopped.
+    #[must_use]
+    pub const fn stopped(&self) -> bool {
+        self.stopped
+    }
+}
+
+/// What the runner does with an event after [`RunHooks::before_parse`].
+pub enum Before {
+    /// Parse the event as it is.
+    Parse,
+    /// Parse this replacement instead.
+    Replace(Value),
+    /// Drop it (`continue` in executeCLI's handler).
+    Skip,
+}
+
+/// The worker's view into a running CLI. Every callback runs on the run's
+/// event loop, so state shared with [`Control`] senders is the hook's own.
+pub trait RunHooks {
+    /// The process started; stdin holds the prompt.
+    fn spawned(&mut self, _io: &mut RunIo) {}
+    /// A masked, isolation-checked stdout event, before it is parsed.
+    fn before_parse(&mut self, _event: &Value, _io: &mut RunIo) -> Before {
+        Before::Parse
+    }
+    /// The same event after the parser saw it.
+    fn after_parse(&mut self, _event: &Value, _io: &mut RunIo) {}
+    /// A parser emission or callback, or a runner warning.
+    fn signal(&mut self, signal: CliSignal, io: &mut RunIo);
+    /// After each handled stdout line, a control message or the timer.
+    fn settle(&mut self, _io: &mut RunIo) {}
+    /// The timer set through [`RunIo::set_timer`] fired.
+    fn timer(&mut self, _io: &mut RunIo) {}
+    /// Whether the hooks close stdin at the end of a turn themselves; the
+    /// runner otherwise ends it on a stream-json `result`.
+    fn owns_stdin(&self) -> bool {
+        false
+    }
+}
+
+/// A message to a running CLI from outside its event loop.
+#[derive(Debug, Clone)]
+pub enum Control {
+    /// Re-run [`RunHooks::settle`] (new steering was queued).
+    Wake,
+    /// `stop()` with this reason.
+    Stop(String),
+}
+
+/// [`run_cli`]'s hooks: forward every signal.
+struct FnHooks<F: FnMut(CliSignal)>(F);
+
+impl<F: FnMut(CliSignal)> RunHooks for FnHooks<F> {
+    fn signal(&mut self, signal: CliSignal, _io: &mut RunIo) {
+        (self.0)(signal);
+    }
 }
 
 fn signal_name(n: i32) -> String {
@@ -96,9 +214,14 @@ fn signal_name(n: i32) -> String {
 }
 
 /// Run state shared by the event handlers.
-struct State<'p, F: FnMut(CliSignal)> {
+#[allow(clippy::struct_excessive_bools)] // executeCLI's handler flags
+struct State<'p, H: RunHooks> {
     parser: &'p mut CliOutputParser,
-    on_signal: F,
+    hooks: &'p mut H,
+    stdin: StdinWriter,
+    stdin_open: bool,
+    timer: Option<Instant>,
+    mask: Vec<String>,
     text: String,
     run_error: Option<String>,
     stopped: Option<String>,
@@ -108,7 +231,55 @@ struct State<'p, F: FnMut(CliSignal)> {
     non_json_warned: bool,
 }
 
-impl<F: FnMut(CliSignal)> State<'_, F> {
+impl<H: RunHooks> State<'_, H> {
+    fn io(&self) -> RunIo {
+        RunIo {
+            cmds: Vec::new(),
+            stdin_open: self.stdin_open && self.stopped.is_none(),
+            stopped: self.stopped.is_some(),
+        }
+    }
+
+    /// Applies what a hook callback asked for, in order.
+    fn apply(&mut self, io: RunIo) {
+        for cmd in io.cmds {
+            match cmd {
+                IoCmd::Write(data) => {
+                    if self.stdin_open && self.stopped.is_none() {
+                        self.stdin.send(data);
+                    }
+                }
+                IoCmd::EndStdin => {
+                    self.stdin_open = false;
+                    self.stdin.finish();
+                }
+                IoCmd::Stop(reason) => self.stop(reason),
+                IoCmd::Timer(after) => self.timer = after.map(|d| Instant::now() + d),
+            }
+        }
+    }
+
+    fn with_hooks(&mut self, f: impl FnOnce(&mut H, &mut RunIo)) {
+        let mut io = self.io();
+        f(self.hooks, &mut io);
+        self.apply(io);
+    }
+
+    fn mask_value(&self, value: Value) -> Value {
+        if self.mask.is_empty() {
+            value
+        } else {
+            redact_credential_data(&value, &self.mask)
+        }
+    }
+
+    fn mask_text(&self, text: &str) -> String {
+        match self.mask_value(Value::String(text.to_owned())) {
+            Value::String(s) => s,
+            _ => text.to_owned(),
+        }
+    }
+
     fn drain(&mut self) {
         for s in self.parser.drain_signals() {
             if let CliSignal::RunError(reason) = &s
@@ -116,12 +287,12 @@ impl<F: FnMut(CliSignal)> State<'_, F> {
             {
                 self.run_error = Some(reason.clone());
             }
-            (self.on_signal)(s);
+            self.with_hooks(|h, io| h.signal(s, io));
         }
     }
 
     fn emit(&mut self, kind: &'static str, data: Value) {
-        (self.on_signal)(CliSignal::Emit { kind, data });
+        self.with_hooks(|h, io| h.signal(CliSignal::Emit { kind, data }, io));
     }
 
     fn parse(&mut self, event: &Value, adapter: &str) {
@@ -281,12 +452,58 @@ impl Drop for Cleanup<'_> {
 ///
 /// # Errors
 /// The process could not be started.
-#[allow(clippy::too_many_lines)] // one event loop, as executeCLI's handlers
 pub async fn run_cli(
     spec: &RunSpec,
     parser: &mut CliOutputParser,
     permission: Option<PermissionFn>,
     on_signal: impl FnMut(CliSignal),
+) -> Result<RunOutcome, String> {
+    run_cli_hooked(spec, parser, permission, &mut FnHooks(on_signal), None).await
+}
+
+/// `CLI <binary> exited with <reason>: <diagnostic>` — the failure of a run
+/// that reported none itself, from its stderr tail.
+#[must_use]
+pub fn exit_failure(
+    binary: &str,
+    exit_code: Option<i32>,
+    signal: Option<&str>,
+    stderr: &str,
+) -> String {
+    let diagnostic: Vec<&str> = stderr
+        .split('\n')
+        .filter(|l| !is_codex_hook_trust_warning(l))
+        .collect();
+    let diagnostic = octipus_models::js::trim(&diagnostic.join("\n")).to_owned();
+    let len = utf16_len(&diagnostic);
+    let diagnostic =
+        &diagnostic[octipus_models::js::utf16_to_byte(&diagnostic, len.saturating_sub(1000))..];
+    let reason = match (signal, exit_code) {
+        (Some(s), _) => format!("signal {s}"),
+        (None, Some(c)) => format!("code {c}"),
+        (None, None) => "code unknown".into(),
+    };
+    let diagnostic = if diagnostic.is_empty() {
+        "no failure diagnostic reported"
+    } else {
+        diagnostic
+    };
+    format!("CLI {binary} exited with {reason}: {diagnostic}")
+}
+
+/// [`run_cli`] driven by the worker layer: `hooks` see every event and
+/// signal and may write stdin, stop the run or arm a timer; `control` reaches
+/// the run from outside its loop.
+///
+/// # Errors
+/// The process could not be started.
+#[allow(clippy::too_many_lines)] // one event loop, as executeCLI's handlers
+pub async fn run_cli_hooked<H: RunHooks>(
+    spec: &RunSpec,
+    parser: &mut CliOutputParser,
+    permission: Option<PermissionFn>,
+    hooks: &mut H,
+    mut control: Option<mpsc::UnboundedReceiver<Control>>,
 ) -> Result<RunOutcome, String> {
     let built = &spec.built;
     let _cleanup = Cleanup(&built.cleanup_paths);
@@ -311,19 +528,16 @@ pub async fn run_cli(
         .id()
         .and_then(|id| i32::try_from(id).ok())
         .and_then(Pid::from_raw);
-    let mut stdin = StdinWriter::new(child.stdin.take());
-    if let Some(prompt) = &built.stdin_prompt {
-        stdin.send(prompt.clone());
-    }
-    if !built.keep_stdin_open {
-        stdin.finish();
-    }
     let mut stdout = BufReader::new(child.stdout.take().ok_or("CLI stdout unavailable")?);
     let mut stderr_pipe = child.stderr.take().ok_or("CLI stderr unavailable")?;
 
     let mut st = State {
         parser,
-        on_signal,
+        hooks,
+        stdin: StdinWriter::new(child.stdin.take()),
+        stdin_open: true,
+        timer: None,
+        mask: spec.mask.clone(),
         text: String::new(),
         run_error: None,
         stopped: None,
@@ -332,6 +546,14 @@ pub async fn run_cli(
         consecutive_non_json: 0,
         non_json_warned: false,
     };
+    if let Some(prompt) = &built.stdin_prompt {
+        st.stdin.send(prompt.clone());
+    }
+    if !built.keep_stdin_open {
+        st.stdin_open = false;
+        st.stdin.finish();
+    }
+    st.with_hooks(H::spawned);
     let mut pending: FuturesUnordered<BoxFuture<'static, Result<Value, String>>> =
         FuturesUnordered::new();
     let deadline = spec.timeout.map(|t| Instant::now() + t);
@@ -347,7 +569,9 @@ pub async fn run_cli(
         if st.stopped.is_some() && kill_at.is_none() && !terminated {
             // `stop()`: close stdin, SIGTERM, SIGKILL after the grace period.
             terminated = true;
-            stdin.close();
+            st.stdin_open = false;
+            st.stdin.close();
+            st.timer = None;
             if let Some(pid) = pid {
                 // ponytail: ESRCH means it already exited.
                 let _ = kill_process_group(pid, Signal::TERM);
@@ -360,6 +584,7 @@ pub async fn run_cli(
             break;
         }
         let stopped_now = st.stopped.is_some();
+        let timer = st.timer;
         tokio::select! {
             result = child.wait(), if status.is_none() => {
                 status = Some(result.map_err(|e| format!("CLI wait failed: {e}"))?);
@@ -395,18 +620,27 @@ pub async fn run_cli(
                         st.consecutive_non_json += 1;
                         if st.consecutive_non_json >= 5 && !st.non_json_warned {
                             st.non_json_warned = true;
+                            let sample = js_prefix(&st.mask_text(text), 200).to_owned();
                             st.emit("observation", json!({ "type": "warning",
                                 "message": format!("CLI {} is emitting non-JSON output; results may be incomplete", spec.display_name),
-                                "sample": js_prefix(text, 200) }));
+                                "sample": sample }));
                         }
                         continue;
                     }
-                    Ok(v) => v,
+                    Ok(v) => st.mask_value(v),
                 };
                 if !st.verify_isolation(spec, &cwd, &event) {
                     continue;
                 }
-                let kind = event.get("type").and_then(Value::as_str);
+                let mut before = Before::Parse;
+                st.with_hooks(|h, io| before = h.before_parse(&event, io));
+                let kind = event.get("type").and_then(Value::as_str).map(str::to_owned);
+                let kind = kind.as_deref();
+                let event = match before {
+                    Before::Skip => { st.with_hooks(H::settle); continue; }
+                    Before::Replace(v) if kind != Some("control_request") => v,
+                    _ => event,
+                };
                 if built.keep_stdin_open && kind == Some("control_request") {
                     let answer = permission.clone();
                     let request = event.clone();
@@ -416,14 +650,17 @@ pub async fn run_cli(
                             None => Err("no permission handler".into()),
                         }
                     }));
+                    st.with_hooks(H::settle);
                     continue;
                 }
                 st.consecutive_non_json = 0;
                 st.parse(&event, &spec.adapter);
-                if built.keep_stdin_open && kind == Some("result") {
+                if built.keep_stdin_open && kind == Some("result") && !st.hooks.owns_stdin() {
                     // No live guidance queued here: the turn is over.
-                    stdin.finish();
+                    st.stdin_open = false;
+                    st.stdin.finish();
                 }
+                st.with_hooks(|h, io| { h.after_parse(&event, io); h.settle(io); });
             }
             read = stderr_pipe.read(&mut ebuf), if !stderr_done => {
                 match read {
@@ -441,13 +678,29 @@ pub async fn run_cli(
             Some(answer) = pending.next(), if !pending.is_empty() => {
                 if stopped_now { continue; }
                 match answer {
-                    Ok(response) => stdin.send(serde_json::to_string(&response).unwrap_or_default() + "\n"),
+                    Ok(response) => {
+                        if st.stdin_open {
+                            st.stdin.send(serde_json::to_string(&response).unwrap_or_default() + "\n");
+                        }
+                    }
                     Err(e) => {
                         let reason = format!("CLI permission protocol failed: {e}");
                         st.run_error.get_or_insert(reason.clone());
                         st.stop(reason);
                     }
                 }
+            }
+            message = async { match control.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
+                match message {
+                    Some(Control::Wake) => if !stopped_now { st.with_hooks(H::settle); },
+                    Some(Control::Stop(reason)) => st.stop(reason),
+                    // Every sender is gone: nothing can reach this run any more.
+                    None => control = None,
+                }
+            }
+            () = async { if let Some(t) = timer { sleep_until(t).await } else { std::future::pending().await } }, if !stopped_now => {
+                st.timer = None;
+                st.with_hooks(|h, io| { h.timer(io); h.settle(io); });
             }
             () = async { if let Some(d) = deadline { sleep_until(d).await } else { std::future::pending().await } }, if !stopped_now => {
                 let ms = spec.timeout.unwrap_or_default().as_millis();
@@ -459,7 +712,7 @@ pub async fn run_cli(
             }
         }
     }
-    drop(stdin);
+    st.stdin.close();
     if let (Some(kill_at), Some(pid)) = (kill_at, pid) {
         // The leader exited and the pipes closed inside the grace period, but
         // SIGTERM-resistant descendants may still hold the group: escalate.
@@ -474,17 +727,19 @@ pub async fn run_cli(
     let status = status.ok_or("CLI exit status unavailable")?;
     let exit_code = status.code();
     let signal = std::os::unix::process::ExitStatusExt::signal(&status).map(signal_name);
+    let stderr = st.mask_text(&stderr);
 
     if !tail_line.trim().is_empty() {
         match serde_json::from_str::<Value>(&tail_line) {
             Ok(event) if !event.is_null() => {
+                let event = st.mask_value(event);
                 if st.verify_isolation(spec, &cwd, &event) {
                     st.parse(&event, &spec.adapter);
                 }
             }
             _ => {
                 if st.text.is_empty() {
-                    st.text = octipus_models::js::trim(&tail_line).to_owned();
+                    st.text = st.mask_text(octipus_models::js::trim(&tail_line));
                 }
             }
         }
@@ -523,27 +778,11 @@ pub async fn run_cli(
     } else if let Some(error) = st.run_error.clone() {
         RunResult::Failed(error)
     } else if exit_code != Some(0) || signal.is_some() {
-        let diagnostic: Vec<&str> = stderr
-            .split('\n')
-            .filter(|l| !is_codex_hook_trust_warning(l))
-            .collect();
-        let diagnostic = octipus_models::js::trim(&diagnostic.join("\n")).to_owned();
-        let len = utf16_len(&diagnostic);
-        let diagnostic =
-            &diagnostic[octipus_models::js::utf16_to_byte(&diagnostic, len.saturating_sub(1000))..];
-        let reason = match (&signal, exit_code) {
-            (Some(s), _) => format!("signal {s}"),
-            (None, Some(c)) => format!("code {c}"),
-            (None, None) => "code unknown".into(),
-        };
-        let diagnostic = if diagnostic.is_empty() {
-            "no failure diagnostic reported"
-        } else {
-            diagnostic
-        };
-        RunResult::Failed(format!(
-            "CLI {} exited with {reason}: {diagnostic}",
-            built.binary
+        RunResult::Failed(exit_failure(
+            &built.binary,
+            exit_code,
+            signal.as_deref(),
+            &stderr,
         ))
     } else if st.text.is_empty() {
         RunResult::Completed("(no response)".into())
@@ -556,5 +795,7 @@ pub async fn run_cli(
         signal,
         stderr,
         counters: st.parser.side_effect_counters(),
+        text: st.text,
+        run_error: st.run_error,
     })
 }

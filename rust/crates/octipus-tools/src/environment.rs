@@ -441,9 +441,15 @@ pub fn os_env(vars: Vec<(std::ffi::OsString, std::ffi::OsString)>) -> Env {
 /// appended, first occurrence kept.
 #[must_use]
 pub fn runtime_path(path: &str) -> String {
-    let home = home_dir();
+    runtime_path_in(path, &home_dir())
+}
+
+/// [`runtime_path`] for a run whose home is `home` (`os.homedir()` of the
+/// server the run belongs to).
+#[must_use]
+pub fn runtime_path_in(path: &str, home: &str) -> String {
     let extra = [".local/bin", ".npm-global/bin", ".local/go/bin", "go/bin"]
-        .map(|d| path_str(&Path::new(&home).join(d)));
+        .map(|d| path_str(&Path::new(home).join(d)));
     let mut out: Vec<String> = Vec::new();
     for p in path
         .split(':')

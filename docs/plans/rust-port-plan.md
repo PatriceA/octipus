@@ -10793,3 +10793,156 @@ times with 7 replays per round; an executor-captured sentinel must be released
 after keyed calls, close and drop). Both fail on 13ee72dd and pass with the
 fix. The Node-peer parity target still gives zero diff. No protocol deviation
 was added; proxy table and native-route registry are unchanged.
+
+## Item #74 (3i-3) handoff: CLI agent worker layer — 2026-11-29
+
+### Completed scope
+
+`rust/crates/octipus-tools/src/cli_agent/worker.rs` ports the worker layer of
+`CLIAgentWorker.executeCLI` (src/core/cli-agent-worker.ts) around the process
+runner from item 3i. `CliWorker::execute_cli` runs one vendor CLI invocation
+with its single cold retry. Services owned by other subsystems are reached
+through the `WorkerHost` trait: repositories, the quota tracker, cost
+accounting, the permission decision path, credential redaction, the agent
+service and prompt dumps. The port covers:
+
+- **Checks before launch.** The CLI tool table (`getCLIToolConfig`, including
+  the per-adapter `isQuotaError` patterns) and the native-tools refusal. Also
+  the row settings and credential owner, the quota pre-check and the spend
+  check. The missing-cwd rule for a borrowed dev-mode project path, and the
+  worktree override.
+- **Vendor session reuse.** `cli_agent/session_store.rs` ports the store keys,
+  `fingerprintRun`, the stored-record check and the in-process child claims.
+  The worker computes the fingerprint for root and keyed children, with the
+  legacy Codex fingerprint. It mints the Claude id as UUIDv7 or takes the Codex
+  id from the stream. For a resumed run it builds the resume delta and the
+  history bounded by `boundColdHistory`. Session records are written early,
+  when the vendor announces or answers, through a sequential chain, then at the
+  end of the run. A child stopped by a limit keeps its confirmed id; a child
+  over budget drops it. A dead session triggers one cold retry. A prompt that
+  is too long triggers one tightened cold retry.
+- **Run environment.** `cliEnvFor` and `buildChildEnv`, including the personal
+  CLI home. The bridge variables, the host's runtime environment and the
+  credentials to mask. A managed scratch directory sets
+  `TMPDIR`/`TMP`/`TEMP`. Codex MCP discovery (`codex mcp list --json` from the
+  run's PATH) and Codex runtime-info telemetry.
+- **Live steering.** Steering over Claude's stream-json input, through the new
+  `RunHooks` and `Control` interface of `run.rs`. The interrupt waits for a tool
+  boundary. The tool-use batch is registered first. The control-response is
+  acknowledged, and an interrupted cancellation counts as success. Guidance is
+  submitted as one user turn, and its acknowledgement adds it to the messages.
+  The 30 s acknowledgement timeout is armed, unacknowledged guidance goes back
+  to the queue on close, and `steer()`/`stop()` work from outside the run loop.
+- **Limits and failures.** The permission relay and its failure. The turn
+  limit (`onTurn`/`onTurnCount`) and the billable-token budget kill
+  (`BudgetExceededError`). The aborted-run result. Quota detection with
+  `providerResetAt` and `markExhausted`. The run-error and exit-code failures,
+  with `cliDiagnostics`.
+- **Telemetry and accounting.** Usage accounting: thought stats, Antigravity
+  step usage, and character estimates when the vendor reports none. Native
+  tool flow observation and root commentary delivery. `cliRun`/`cliContext`
+  metadata through `observeContext`, prompt dumps and execution diagnostics.
+
+`run.rs` gained `run_cli_hooked` (with hooks, a control channel and one timer)
+and `RunSpec::mask` (runtime credential masking of events, samples, trailing
+text and stderr). `RunOutcome` now carries the raw `text` and `run_error`.
+`run_cli` keeps its signature and behaviour, and the 22-scenario fixture and
+the lifecycle suite are unchanged. `environment::runtime_path_in` takes the
+run's home explicitly.
+
+### Parity
+
+`tests/cli_agent_worker_parity.rs` runs 13 scenarios through two paths, both
+against the fake vendor CLI `tests/fake-cli-worker.sh` (multi-spawn, interrupt
+and user-uuid acknowledgement, Codex MCP listing):
+
+- **Node.** Node's real `CLIAgentWorker.executeCLI`, through the peer
+  `tests/cli-agent-worker-peer.test.ts` run under vitest, with the repositories
+  and services mocked.
+- **Rust.** `CliWorker`, with a host that behaves like those mocks.
+
+Both sides run in the same root, so fingerprints compare raw. The test
+compares:
+
+- every agent event in order;
+- each turn's result or error (name, message, `resetsAt`, `cliDiagnostics`);
+- what every spawn saw: argv, cwd, chosen environment, and stdin with the
+  steering, interrupt and permission lines;
+- the final `cliSessions` and every session-store write;
+- usage records, quota marks and metadata patches;
+- flow observations, commentary and prompt dumps;
+- the worker's final state;
+- the parser counters.
+
+The scenarios cover:
+
+- resume across two turns;
+- the dead-session retry;
+- the prompt-too-long retry;
+- the budget kill;
+- a keyed child over its turn limit;
+- the permission relay and its failure;
+- live steering;
+- a user stop;
+- the post-run quota and the quota pre-check;
+- masking with a character estimate;
+- a Codex thread with MCP discovery.
+
+Results:
+
+- Live comparison: zero diff.
+- The full target (live, recorded fixture, non-degenerate check) passed in
+  3 of 3 consecutive runs.
+- The recorded fixture is `tests/fixtures/cli-agent-worker.json`, recorded
+  with `RECORD_CLI_AGENT_WORKER_FIXTURE=1`. Fingerprints, UUIDs, clock
+  timestamps and scratch names are numbered.
+- Mutation check, then restored: removing `finish_interrupt` on the
+  interrupted result makes `claude-steering` differ from the fixture.
+
+### Deviations
+
+- **Scope.** This item is `executeCLI` and the steering, permission and budget
+  handling around it. The `run()` layer is not here: bridge startup and bridged
+  tool execution, the run-context block, follow-up turns, the auto-collect of
+  detached children, inline UI, approval waits and terminal bookkeeping. It is
+  the new item 3i-5.
+- **Space runs** are refused (`openSpaceToolHome` is not wired). The 30 s
+  interrupt-timeout path has no scenario. Both belong to the new item 3i-6.
+- **Codex context reading.** Live reading (`codexContextReader`, every 5 s and
+  at close) is not ported, and nor is prompt-composition telemetry
+  (`measureCliPayload`, `recordLatestComposition`, context fill). The worker
+  saves `cliRun` only; the peer strips `promptComposition` from the patch.
+- **Muse and Vibe.** The Muse allowance quota and Vibe's buffered output do
+  not apply, because `build` refuses both adapters (item 3i-4).
+- **Steering wake timing.** Node wakes in a microtask after each stdout
+  chunk; Rust settles after each line. The two are equal when the CLI blocks
+  on input between the events that matter, as Claude does at tool boundaries.
+  `steer()` from outside reaches the loop as `Control::Wake` after the current
+  line; Node calls `wakeForGuidance` synchronously.
+- **Live-guidance write failures** are not restored to the queue at write
+  time. The close path returns unacknowledged guidance instead.
+- **Launch files.** The bridge's MCP config file is removed at the end of each
+  invocation. Node removes it at the next launch or at the end of the run.
+- **Small ceilings.**
+  - The fingerprint sorts tool names in byte order, where Node uses
+    `localeCompare`.
+  - `providerResetAt` reads RFC 3339 only.
+  - The scratch directory has no cross-process sweeper.
+  - The run timeout is wall-clock time; this is unchanged from 3i.
+- **Side-effect counters** are the invocation's parser only. The worker-level
+  merge belongs to 3i-5.
+
+### Verification
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --workspace --no-fail-fast` (rust/) | 0 | 975 passed, 0 failed, 27 ignored |
+| `cargo test -p octipus-tools --test cli_agent_worker_parity` ×3 | 0 | 3 passed each run |
+| `npm run test` / `lint` / `typecheck` / `coverage` (conformance/) | 0 / 0 / 0 / 0 | 205 passed; HTTP 212/796, WS 4/26 + 6/24, MCP 88/88 (unchanged) |
+
+Proxy table and native-route registry are unchanged. Node reference
+directories and D1–D5 are unchanged. No containers were created. Nothing was
+pushed and no GitHub action was taken.

@@ -1,0 +1,884 @@
+//! CLI agent worker parity: each scenario runs through Node's own
+//! `CLIAgentWorker.executeCLI` (`tests/cli-agent-worker-peer.test.ts`, the
+//! real worker under vitest with its repositories and services mocked) and
+//! through [`octipus_tools::cli_agent::CliWorker`] with a host that mirrors
+//! those mocks, both against the fake vendor CLI (`tests/fake-cli-worker.sh`).
+//! The traces must be equal: every agent event in order, each turn's result
+//! or error (message, kind, `cliDiagnostics`), what each spawned CLI saw
+//! (argv, cwd, chosen environment, stdin incl. steering and permission
+//! answers), the stored vendor sessions and every session-store write, usage
+//! records, quota marks, metadata patches, flow observations, commentary,
+//! prompt dumps and the worker's final state.
+//!
+//! Both sides run in the same root, so fingerprints compare raw; the recorded
+//! fixture (`fixtures/cli-agent-worker.json`, `RECORD_CLI_AGENT_WORKER_FIXTURE=1`)
+//! numbers them instead, as it does UUIDs, timestamps and scratch names. The
+//! live comparison needs the repository's `node_modules` and a built
+//! `mcp-server/dist`.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex, Weak};
+
+use futures_util::future::BoxFuture;
+use octipus_tools::cli_agent::args::{CliConnection, CliSettings, McpLaunch};
+use octipus_tools::cli_agent::worker::{
+    ContextRow, Cursor, Message, QuotaStatus, ResolvedSettings, ToolDef, TurnState,
+};
+use octipus_tools::cli_agent::{
+    CliErrorKind, CliWorker, ExecOpts, PermissionFn, WorkerHost, WorkerSetup,
+};
+use regex::Regex;
+use serde_json::{Map, Value, json};
+
+fn repo() -> PathBuf {
+    fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")).unwrap()
+}
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-agent-worker.json")
+}
+
+/// Rust scenario runs share the process-wide session claims.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const INIT: &str =
+    r#"{"type":"system","subtype":"init","session_id":"vendor-1","model":"claude-x"}"#;
+
+fn ok_result(text: &str) -> String {
+    json!({ "type": "result", "subtype": "success", "result": text, "num_turns": 1,
+        "usage": { "input_tokens": 12, "output_tokens": 5, "cache_read_input_tokens": 3 } })
+    .to_string()
+}
+
+fn assistant(id: &str, text: &str) -> String {
+    json!({ "type": "assistant", "message": { "id": id, "content": [{ "type": "text", "text": text }],
+        "usage": { "input_tokens": 12, "output_tokens": 5, "cache_read_input_tokens": 3 } } }).to_string()
+}
+
+fn user(text: &str, id: &str, at: u32) -> Value {
+    json!({ "messages": [{ "role": "user", "content": text }],
+        "userCursor": { "id": id, "createdAt": format!("2001-01-01T00:00:{at:02}.000Z") } })
+}
+
+fn scenarios() -> Vec<Value> {
+    let claude = |name: &str| {
+        json!({ "name": name, "model": "cli/claude-code", "connection": true,
+        "settings": {}, "systemMessages": ["You are a test agent.", "Rules.\n\nCURRENT DATE/TIME: 2026-11-29"],
+        "tools": [{ "name": "notes", "description": "Take notes.", "parameters": { "type": "object", "properties": { "text": { "type": "string" } } } }],
+        "maxIterations": 10, "maxTokenBudget": 0, "timeoutMs": 60_000 })
+    };
+    let with = |mut base: Value, extra: Value| {
+        for (k, v) in extra.as_object().unwrap() {
+            base[k] = v.clone();
+        }
+        base
+    };
+    let ok_spawn = |text: &str| {
+        json!([
+            "@read",
+            INIT,
+            assistant("m1", text),
+            ok_result(text),
+            "@exit 0"
+        ])
+    };
+    vec![
+        // Two turns: the first records the minted vendor session with its
+        // cursor, the second resumes it and sends only the delta.
+        with(
+            claude("claude-resume"),
+            json!({
+            "turns": [user("hello", "m-1", 1), user("again", "m-3", 3)],
+            "contextRows": [
+                { "id": "m-2", "role": "assistant", "content": "First answer.", "createdAt": "2001-01-01T00:00:02.000Z" },
+                { "id": "m-3", "role": "user", "content": "again", "createdAt": "2001-01-01T00:00:03.000Z" }],
+            "spawns": [ok_spawn("First answer."), ok_spawn("Second answer.")] }),
+        ),
+        // The stored vendor session is gone: dropped, then one cold retry.
+        with(
+            claude("claude-dead-session"),
+            json!({
+            "turns": [user("hello", "m-1", 1), user("again", "m-3", 3)],
+            "spawns": [ok_spawn("First answer."),
+                ["@read", "@stderr No conversation found with session ID: abc", "@quit 1"],
+                ok_spawn("Recovered.")] }),
+        ),
+        // The vendor says the prompt is too long: one tightened cold retry.
+        with(
+            claude("claude-prompt-too-long"),
+            json!({
+            "turns": [user("big", "m-1", 1)],
+            "spawns": [["@read", INIT, json!({ "type": "result", "subtype": "error_during_execution", "is_error": true,
+                    "result": "Prompt is too long" }).to_string(), "@exit 1"],
+                ok_spawn("Short enough.")] }),
+        ),
+        // Billable tokens cross the cap: the CLI is killed, BudgetExceededError.
+        with(
+            claude("claude-budget-kill"),
+            json!({ "maxTokenBudget": 50,
+            "turns": [user("spend", "m-1", 1)],
+            "spawns": [["@read", INIT, json!({ "type": "assistant", "message": { "id": "b1", "content": [{ "type": "text", "text": "Thinking hard." }],
+                "usage": { "input_tokens": 100, "output_tokens": 10, "cache_read_input_tokens": 20 } } }).to_string(), "@hang"]] }),
+        ),
+        // A keyed child over its turn limit: stopped, its confirmed session kept without a cursor.
+        with(
+            claude("claude-child-turn-limit"),
+            json!({ "root": false, "resumeKey": "task-7", "role": "coder", "maxIterations": 1,
+            "turns": [user("work", "m-1", 1)],
+            "spawns": [["@read", INIT, assistant("t1", "Step one."), assistant("t2", "Step two."), "@hang"]] }),
+        ),
+        // Claude's stdio permission tool: the host's answer goes back over stdin.
+        with(
+            claude("claude-permission-relay"),
+            json!({ "permission": { "behavior": "allow", "updatedInput": { "command": "ls" } },
+            "turns": [user("list", "m-1", 1)],
+            "spawns": [["@read", INIT,
+                r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#,
+                "@read", ok_result("Listed."), "@exit 0"]] }),
+        ),
+        with(
+            claude("claude-permission-failure"),
+            json!({ "permissionError": "approval service down",
+            "turns": [user("list", "m-1", 1)],
+            "spawns": [["@read", INIT,
+                r#"{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Write","input":{}}}"#,
+                "@hang"]] }),
+        ),
+        // Live steering: guidance queued during a tool interrupts at the tool
+        // boundary, is submitted as one user turn and acknowledged by the CLI.
+        with(
+            claude("claude-steering"),
+            json!({
+            "triggers": [{ "when": "steer-marker", "steer": "Also update the README." }],
+            "turns": [user("fix it", "m-1", 1)],
+            "spawns": [["@read", INIT,
+                json!({ "type": "assistant", "message": { "id": "s1", "content": [
+                    { "type": "text", "text": "Checking the tests." },
+                    { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "echo steer-marker" } }] } }).to_string(),
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#,
+                "@ack-interrupt",
+                r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["[Request interrupted by user]"]}"#,
+                "@ack-user",
+                assistant("s2", "README updated too."),
+                ok_result("Fixed and README updated."),
+                "@exit 0"]] }),
+        ),
+        // The user stops the worker mid-run.
+        with(
+            claude("claude-user-stop"),
+            json!({
+            "triggers": [{ "when": "stop-marker", "stop": true }],
+            "turns": [user("go", "m-1", 1)],
+            "spawns": [["@read", INIT, json!({ "type": "assistant", "message": { "id": "u1", "content": [
+                    { "type": "tool_use", "id": "t9", "name": "Bash", "input": { "command": "echo stop-marker" } }] } }).to_string(),
+                "@hang"]] }),
+        ),
+        // A failed run whose stderr names a quota: marked exhausted until the reset.
+        with(
+            claude("claude-quota"),
+            json!({
+            "turns": [user("go", "m-1", 1)],
+            "spawns": [["@read", "@stderr Usage limit: rate limit exceeded. Try again at 2030-12-01T00:00:00Z", "@quit 1"]] }),
+        ),
+        with(
+            claude("claude-quota-precheck"),
+            json!({ "quotaExhausted": true, "quotaResetsAt": "2030-12-01T00:00:00.000Z",
+            "turns": [user("go", "m-1", 1)], "spawns": [] }),
+        ),
+        // No bridge, no usage report: character estimate; credential values masked.
+        with(
+            claude("claude-masked-estimate"),
+            json!({ "connection": false, "secrets": ["s3cr3t-value-123"],
+            "turns": [user("show", "m-1", 1)],
+            "spawns": [["@stderr warn s3cr3t-value-123",
+                json!({ "type": "result", "subtype": "success", "result": "token s3cr3t-value-123 here" }).to_string(),
+                "@exit 0"]] }),
+        ),
+        // Codex: MCP discovery, runtime info, the announced thread recorded early.
+        json!({ "name": "codex-thread", "model": "cli/codex", "connection": true, "settings": { "effort": "high" },
+            "systemMessages": ["Codex agent."], "maxIterations": 10, "maxTokenBudget": 0, "timeoutMs": 60_000,
+            "codexMcp": [{ "name": "github" }], "codexInfo": { "model": "gpt-5", "contextWindow": 272_000 },
+            "turns": [user("do it", "m-1", 1)],
+            "spawns": [[r#"{"type":"thread.started","thread_id":"th-1"}"#,
+                r#"{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"Done."}}"#,
+                r#"{"type":"turn.completed","usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":7}}"#,
+                "@exit 0"]] }),
+    ]
+}
+
+/// Lays out one scenario's fake CLI: bin/, spawns/N.txt, codex-mcp.json, work/.
+fn prepare(root: &Path, s: &Value) {
+    let dir = root.join(s["name"].as_str().unwrap());
+    let _ = fs::remove_dir_all(&dir);
+    for d in ["bin", "spawns", "out", "work"] {
+        fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-cli-worker.sh");
+    for b in ["claude", "codex"] {
+        std::os::unix::fs::symlink(&fake, dir.join("bin").join(b)).unwrap();
+    }
+    for (i, spawn) in s["spawns"].as_array().unwrap().iter().enumerate() {
+        let lines: Vec<&str> = spawn
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l.as_str().unwrap())
+            .collect();
+        fs::write(
+            dir.join("spawns").join(format!("{}.txt", i + 1)),
+            lines.join("\n") + "\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("codex-mcp.json"),
+        s.get("codexMcp").cloned().unwrap_or(json!([])).to_string(),
+    )
+    .unwrap();
+}
+
+/// What each spawn of the fake saw.
+fn spawns(dir: &Path) -> Value {
+    let count: usize =
+        fs::read_to_string(dir.join("count")).map_or(0, |c| c.trim().parse().unwrap());
+    Value::Array(
+        (1..=count)
+            .map(|n| {
+                let out = dir.join("out").join(n.to_string());
+                let read = |f: &str| fs::read_to_string(out.join(f)).unwrap_or_else(|_| "<missing>".into());
+                let argv: Vec<String> = read("argv").split('\0').filter(|a| !a.is_empty()).map(str::to_owned).collect();
+                json!({ "argv": argv, "cwd": read("cwd").trim_end(), "env": read("env").lines().collect::<Vec<_>>(), "stdin": read("stdin") })
+            })
+            .collect(),
+    )
+}
+
+/// The server environment of both sides; the scenario's fake `bin/` leads
+/// PATH (Codex MCP discovery runs `codex` from it).
+fn process_env(root: &Path, scenario: &str) -> Vec<(String, String)> {
+    vec![
+        (
+            "PATH".into(),
+            format!(
+                "{}:{}",
+                root.join(scenario).join("bin").display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        ),
+        (
+            "HOME".into(),
+            root.join("home").to_string_lossy().into_owned(),
+        ),
+        (
+            "TMPDIR".into(),
+            root.join("tmp").to_string_lossy().into_owned(),
+        ),
+        ("NODE_ENV".into(), "test".into()),
+        ("LOG_LEVEL".into(), "fatal".into()),
+    ]
+}
+
+fn node_traces(root: &Path) -> Vec<Value> {
+    let repo = repo();
+    let input = root.join("input.json");
+    let output = root.join("output.json");
+    fs::write(&input, Value::Array(scenarios()).to_string()).unwrap();
+    let mut cmd = Command::new(repo.join("node_modules/.bin/vitest"));
+    cmd.args([
+        "run",
+        "-c",
+        "rust/crates/octipus-tools/tests/cli-agent-worker.vitest.config.ts",
+    ])
+    .current_dir(&repo)
+    .env_clear()
+    .env("WORKER_INPUT", &input)
+    .env("WORKER_OUT", &output)
+    .env("WORKER_ROOT", root)
+    .env(
+        "DATABASE_URL",
+        "postgres://none:none@no-database-in-this-test-lane.invalid:5432/none",
+    )
+    .env("MASTER_KEY", "test-master-cli-worker-parity-000000")
+    .env("JWT_SECRET", "test-jwt-cli-worker-parity-0000000000")
+    .env("SESSION_SECRET", "test-session-cli-worker-parity-00000")
+    .env("LITELLM_URL", "http://localhost:4000");
+    for (k, v) in process_env(root, "") {
+        if k != "PATH" {
+            cmd.env(k, v);
+        }
+    }
+    cmd.env("PATH", std::env::var("PATH").unwrap_or_default());
+    let out = cmd
+        .output()
+        .expect("the repository's node_modules (vitest) is required");
+    assert!(
+        out.status.success(),
+        "peer failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+    // The Rust side launches the bridge as `<NODE> <ENTRY>`.
+    let subs = [
+        (report["entry"].as_str().unwrap(), "<ENTRY>"),
+        (report["node"].as_str().unwrap(), "<NODE>"),
+    ];
+    scenarios()
+        .iter()
+        .zip(report["traces"].as_array().unwrap())
+        .map(|(s, t)| {
+            let mut t = t.clone();
+            t["spawns"] = spawns(&root.join(s["name"].as_str().unwrap()));
+            let mut text = t.to_string();
+            for (from, to) in subs {
+                text = text.replace(from, to);
+            }
+            serde_json::from_str(&text)
+                .unwrap_or_else(|e| panic!("{e}: {subs:?}\n{}", &text[..text.len().min(4000)]))
+        })
+        .collect()
+}
+
+type Log = Arc<Mutex<Map<String, Value>>>;
+
+fn push(log: &Log, key: &str, value: Value) {
+    log.lock()
+        .unwrap()
+        .entry(key.to_owned())
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .unwrap()
+        .push(value);
+}
+
+/// The Rust host: the same behaviour as the peer's mocks.
+struct Host {
+    s: Value,
+    root: PathBuf,
+    sessions: Mutex<Value>,
+    log: Log,
+    events: Mutex<Vec<Value>>,
+    triggers: Mutex<Vec<Value>>,
+    worker: Mutex<Weak<CliWorker>>,
+}
+
+impl WorkerHost for Host {
+    fn cli_settings(&self) -> BoxFuture<'_, Result<ResolvedSettings, String>> {
+        let settings: CliSettings = serde_json::from_value(self.s["settings"].clone()).unwrap();
+        Box::pin(async move {
+            Ok(ResolvedSettings {
+                settings,
+                model_name: Some("cli-row".into()),
+                owner: None,
+                provider_env: None,
+            })
+        })
+    }
+    fn quota_status(&self, _key: &str) -> BoxFuture<'_, Result<QuotaStatus, String>> {
+        let st = QuotaStatus {
+            exhausted: self.s["quotaExhausted"] == json!(true),
+            resets_at: self.s["quotaResetsAt"].as_str().map(str::to_owned),
+        };
+        Box::pin(async move { Ok(st) })
+    }
+    fn mark_exhausted(
+        &self,
+        key: &str,
+        resets_at: Option<String>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        push(
+            &self.log,
+            "quota",
+            json!({ "key": key, "resetsAt": resets_at }),
+        );
+        Box::pin(async { Ok(()) })
+    }
+    fn session_context(&self, _session_id: &str) -> BoxFuture<'_, Result<Option<Value>, String>> {
+        let ctx = self.sessions.lock().unwrap().clone();
+        Box::pin(async move { Ok(Some(ctx)) })
+    }
+    fn set_cli_session(
+        &self,
+        _session_id: &str,
+        key: &str,
+        record: Option<Value>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        push(
+            &self.log,
+            "sessionWrites",
+            json!({ "key": key, "record": record }),
+        );
+        let mut ctx = self.sessions.lock().unwrap();
+        let generation = ctx
+            .get("conversationGeneration")
+            .or_else(|| ctx.get("clearedAt"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let accept = record
+            .as_ref()
+            .is_none_or(|r| r["generation"].as_str() == Some(generation.as_str()));
+        if accept {
+            let map = ctx
+                .as_object_mut()
+                .unwrap()
+                .entry("cliSessions")
+                .or_insert_with(|| json!({}));
+            match record {
+                Some(r) => {
+                    map[key] = r;
+                }
+                None => {
+                    map.as_object_mut().unwrap().shift_remove(key);
+                }
+            }
+        }
+        Box::pin(async { Ok(()) })
+    }
+    fn context_messages(
+        &self,
+        _s: &str,
+        _c: Option<&str>,
+        after: &Cursor,
+        _g: &str,
+    ) -> BoxFuture<'_, Result<Vec<ContextRow>, String>> {
+        let rows: Vec<ContextRow> = self.s["contextRows"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r["createdAt"].as_str().unwrap() > after.created_at.as_str())
+            .map(|r| serde_json::from_value(r).unwrap())
+            .collect();
+        Box::pin(async move { Ok(rows) })
+    }
+    fn merge_agent_metadata(
+        &self,
+        _agent_id: &str,
+        patch: Value,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        push(&self.log, "metadata", patch);
+        Box::pin(async { Ok(()) })
+    }
+    fn record_usage(&self, record: Value, incomplete: bool) -> BoxFuture<'_, ()> {
+        push(
+            &self.log,
+            "usage",
+            json!({ "record": record, "incomplete": incomplete }),
+        );
+        Box::pin(async {})
+    }
+    fn redact(
+        &self,
+        stderr: String,
+        run_error: Option<String>,
+    ) -> BoxFuture<'_, Result<(String, Option<String>), String>> {
+        Box::pin(async move { Ok((stderr, run_error)) })
+    }
+    fn runtime_env(
+        &self,
+        env: Vec<(String, String)>,
+        _o: bool,
+    ) -> BoxFuture<'_, Result<(Vec<(String, String)>, Vec<String>), String>> {
+        let secrets: Vec<String> = self.s["secrets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        Box::pin(async move { Ok((env, secrets)) })
+    }
+    fn build_caches(&self) -> Result<Option<(Vec<String>, Vec<(String, String)>)>, String> {
+        Ok(Some((Vec::new(), Vec::new())))
+    }
+    fn cli_binary(&self, binary: &str) -> String {
+        self.root
+            .join("bin")
+            .join(binary)
+            .to_string_lossy()
+            .into_owned()
+    }
+    fn codex_runtime_info(
+        &self,
+        _env: &Vec<(String, String)>,
+        _cwd: &Path,
+    ) -> BoxFuture<'_, Value> {
+        let info = self.s.get("codexInfo").cloned().unwrap_or(json!({}));
+        Box::pin(async move { info })
+    }
+    fn permission(&self) -> Option<PermissionFn> {
+        let (answer, error) = (
+            self.s
+                .get("permission")
+                .cloned()
+                .unwrap_or(json!({ "behavior": "deny", "message": "no" })),
+            self.s["permissionError"].as_str().map(str::to_owned),
+        );
+        Some(Arc::new(move |event: Value| {
+            let (answer, error) = (answer.clone(), error.clone());
+            Box::pin(async move {
+                if let Some(e) = error {
+                    return Err(e);
+                }
+                Ok(
+                    json!({ "type": "control_response", "response": { "subtype": "success", "request_id": event["request_id"], "response": answer } }),
+                )
+            })
+        }))
+    }
+    fn observe_flow(&self, tool_id: &str, action: &str, args: Option<&Value>) {
+        push(
+            &self.log,
+            "flow",
+            json!({ "toolId": tool_id, "action": action, "args": args.cloned().unwrap_or(Value::Null) }),
+        );
+    }
+    fn commentary(&self, text: String, generation: String) -> BoxFuture<'_, ()> {
+        push(
+            &self.log,
+            "commentary",
+            json!({ "text": text, "kind": "commentary", "generation": generation }),
+        );
+        Box::pin(async {})
+    }
+    fn prompt_dump(&self, file_name: &str, body: &str) {
+        push(
+            &self.log,
+            "dumps",
+            json!({ "name": file_name, "body": body }),
+        );
+    }
+    fn emit(&self, kind: &str, data: Value) {
+        let text = data.to_string();
+        self.events
+            .lock()
+            .unwrap()
+            .push(json!({ "type": kind, "data": data }));
+        let fired = {
+            let mut t = self.triggers.lock().unwrap();
+            t.iter()
+                .position(|x| text.contains(x["when"].as_str().unwrap()))
+                .map(|at| t.remove(at))
+        };
+        if let Some(t) = fired
+            && let Some(w) = self.worker.lock().unwrap().upgrade()
+        {
+            if let Some(m) = t["steer"].as_str() {
+                let _ = w.steer(Message::user(m));
+            }
+            if t["stop"] == json!(true) {
+                w.stop();
+            }
+        }
+    }
+}
+
+async fn rust_trace(root: &Path, s: &Value) -> Value {
+    let name = s["name"].as_str().unwrap();
+    let dir = root.join(name);
+    let session_id = format!("session-{name}");
+    let host = Arc::new(Host {
+        s: s.clone(),
+        root: dir.clone(),
+        sessions: Mutex::new(json!({ "devMode": true, "projectPath": dir.join("work") })),
+        log: Arc::default(),
+        events: Mutex::default(),
+        triggers: Mutex::new(s["triggers"].as_array().cloned().unwrap_or_default()),
+        worker: Mutex::new(Weak::new()),
+    });
+    let env = process_env(root, name);
+    let setup = WorkerSetup {
+        agent_id: format!("agent-{name}"),
+        session_id: session_id.clone(),
+        model: s["model"].as_str().unwrap().into(),
+        role: s["role"].as_str().unwrap_or("general").into(),
+        root: s["root"] != json!(false),
+        resume_key: s["resumeKey"].as_str().map(str::to_owned),
+        room: false,
+        space: false,
+        max_iterations: u32::try_from(s["maxIterations"].as_u64().unwrap_or(10)).unwrap(),
+        max_token_budget: s["maxTokenBudget"].as_u64().unwrap_or(0),
+        timeout_ms: s["timeoutMs"].as_u64().unwrap_or(60_000),
+        context_window_size: 32_000,
+        workspace_cwd: dir.join("work"),
+        borrowed_project: true,
+        worktree_cwd: None,
+        images: Vec::new(),
+        connection: (s["connection"] == json!(true)).then(|| CliConnection {
+            url: "http://127.0.0.1:4555".into(),
+            key: "cap-key".into(),
+            conversation_id: Some(session_id.clone()),
+            plan_mode: false,
+            max_iterations: Some(10.0),
+            ..CliConnection::default()
+        }),
+        prompt_dumps: true,
+        shell_guard: false,
+        mcp: McpLaunch {
+            command: "<NODE>".into(),
+            args: vec!["<ENTRY>".into()],
+        },
+        tmp_dir: root.join("tmp"),
+        home: root.join("home"),
+        workspace_root: root.join("workspace"),
+        process_env: env,
+    };
+    let tools: Vec<ToolDef> = serde_json::from_value(s["tools"].clone()).unwrap_or_default();
+    let worker = Arc::new(CliWorker::new(setup, host.clone(), tools));
+    *host.worker.lock().unwrap() = Arc::downgrade(&worker);
+    let system: Vec<String> =
+        serde_json::from_value(s["systemMessages"].clone()).unwrap_or_default();
+    worker.update_turn(|t| {
+        *t = TurnState {
+            system_messages: system,
+            ..TurnState::default()
+        }
+    });
+    let mut turns = Vec::new();
+    for turn in s["turns"].as_array().unwrap() {
+        let added: Vec<Message> = serde_json::from_value(turn["messages"].clone()).unwrap();
+        let cursor: Option<Cursor> = serde_json::from_value(turn["userCursor"].clone()).ok();
+        worker.update_turn(|t| {
+            t.turn_start = t.messages.len();
+            t.messages.extend(added);
+            t.user_cursor = cursor;
+        });
+        match worker.execute_cli(ExecOpts::default()).await {
+            Ok(result) => {
+                worker.update_turn(|t| {
+                    t.messages.push(Message {
+                        role: "assistant".into(),
+                        content: result.clone(),
+                    });
+                });
+                turns.push(json!({ "result": result }));
+            }
+            Err(e) => {
+                let mut err = json!({ "name": match e.kind { CliErrorKind::Budget { .. } => "BudgetExceededError", CliErrorKind::Quota { .. } => "ClassifiedError", _ => "Error" },
+                    "message": e.message });
+                if let CliErrorKind::Quota { resets_at, .. } = &e.kind
+                    && e.diagnostics.is_some()
+                {
+                    // Node's post-run ClassifiedError carries metadata.resetsAt (undefined is dropped).
+                    if let Some(r) = resets_at {
+                        err["resetsAt"] = json!(r);
+                    }
+                }
+                if let Some(d) = e.diagnostics {
+                    err["diagnostics"] = d;
+                }
+                turns.push(json!({ "error": err }));
+            }
+        }
+    }
+    worker.finish();
+    let snap = worker.snapshot();
+    let log = Value::Object(host.log.lock().unwrap().clone());
+    let cli_sessions = host
+        .sessions
+        .lock()
+        .unwrap()
+        .get("cliSessions")
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({
+        "name": name, "turns": turns, "events": host.events.lock().unwrap().clone(), "log": log,
+        "cliSessions": cli_sessions,
+        "state": {
+            "messages": snap.messages, "steeringQueue": snap.steering_queue, "iteration": snap.iteration,
+            "maxIterations": snap.max_iterations, "totalTokens": snap.total_tokens, "billableTokens": snap.billable_tokens,
+            "aborted": snap.aborted, "budgetExceeded": snap.budget_exceeded, "abortReason": snap.abort_reason,
+            "runError": snap.run_error,
+            "metadata": { "cliRun": snap.metadata.get("cliRun").cloned().unwrap_or(Value::Null),
+                "cliContext": snap.metadata.get("cliContext").cloned().unwrap_or(Value::Null) },
+            "diagnostics": snap.diagnostics,
+        },
+        "counters": worker.side_effect_counters(),
+        "spawns": spawns(&dir),
+    })
+}
+
+async fn rust_traces(root: &Path) -> Vec<Value> {
+    let _serial = SERIAL.lock().await;
+    let mut out = Vec::new();
+    for s in scenarios() {
+        prepare(root, &s);
+        out.push(rust_trace(root, &s).await);
+    }
+    out
+}
+
+/// Placeholders for what differs per run: paths, UUIDs, timestamps, scratch
+/// names (and, for the fixture, fingerprints), numbered in order of appearance.
+fn normalise(t: &Value, root: &Path, fingerprints: bool) -> Value {
+    // Log channels are independent chains: compare them by name, not first-write order.
+    let mut t = t.clone();
+    if let Some(log) = t.get_mut("log").and_then(Value::as_object_mut) {
+        log.sort_keys();
+    }
+    let mut text = t
+        .to_string()
+        .replace(&root.to_string_lossy().into_owned(), "<ROOT>");
+    let numbered = |re: &str, tag: &str, text: &mut String| {
+        let re = Regex::new(re).unwrap();
+        let mut seen: Vec<String> = Vec::new();
+        *text = re
+            .replace_all(text, |c: &regex::Captures| {
+                // The first group, when there is one, is the part replaced.
+                let m = c
+                    .get(1)
+                    .unwrap_or_else(|| c.get(0).unwrap())
+                    .as_str()
+                    .to_owned();
+                let n = seen.iter().position(|x| *x == m).unwrap_or_else(|| {
+                    seen.push(m.clone());
+                    seen.len() - 1
+                });
+                c[0].replace(&m, &format!("<{tag}{}>", n + 1))
+            })
+            .into_owned();
+    };
+    numbered(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        "UUID",
+        &mut text,
+    );
+    numbered(r"run-[A-Za-z0-9]{6}", "RUN", &mut text);
+    if fingerprints {
+        numbered(r#""fingerprint":"([0-9a-f]{16})""#, "FP", &mut text);
+    }
+    let text = Regex::new(r"202\d-\d\d-\d\dT\d\d[:-]\d\d[:-]\d\d[.-]\d{3}Z")
+        .unwrap()
+        .replace_all(&text, "<TS>");
+    // Inputs use 2001 and 2030, so only clock readings (202x) are replaced.
+    serde_json::from_str(&text).unwrap()
+}
+
+fn assert_same(expected: &[Value], got: &[Value], what: &str) {
+    assert_eq!(expected.len(), got.len(), "{what}: scenario count");
+    for (e, g) in expected.iter().zip(got) {
+        assert_eq!(
+            e,
+            g,
+            "{what}: scenario {} differs\nexpected: {}\n     got: {}",
+            e["name"],
+            serde_json::to_string_pretty(e).unwrap(),
+            serde_json::to_string_pretty(g).unwrap()
+        );
+    }
+}
+
+fn recorded() -> Vec<Value> {
+    serde_json::from_str(
+        &fs::read_to_string(fixture()).expect(
+            "fixtures/cli-agent-worker.json (record with RECORD_CLI_AGENT_WORKER_FIXTURE=1)",
+        ),
+    )
+    .unwrap()
+}
+
+fn temp_root() -> (tempfile::TempDir, PathBuf) {
+    let guard = tempfile::Builder::new()
+        .prefix("cli-worker-")
+        .tempdir()
+        .unwrap();
+    let root = fs::canonicalize(guard.path()).unwrap();
+    for d in ["home", "tmp", "workspace"] {
+        fs::create_dir_all(root.join(d)).unwrap();
+    }
+    (guard, root)
+}
+
+/// Node and Rust give equal traces in the same root (raw fingerprints).
+#[tokio::test(flavor = "multi_thread")]
+async fn rust_worker_matches_node() {
+    let (_guard, root) = temp_root();
+    for s in scenarios() {
+        prepare(&root, &s);
+    }
+    let from_node = node_traces(&root);
+    let from_rust = rust_traces(&root).await;
+    let node: Vec<Value> = from_node
+        .iter()
+        .map(|t| normalise(t, &root, false))
+        .collect();
+    let rust: Vec<Value> = from_rust
+        .iter()
+        .map(|t| normalise(t, &root, false))
+        .collect();
+    if let Some(dir) = std::env::var_os("CLI_WORKER_DUMP") {
+        // Debugging aid: both traces, for a line diff.
+        fs::write(
+            Path::new(&dir).join("node.json"),
+            serde_json::to_string_pretty(&node).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            Path::new(&dir).join("rust.json"),
+            serde_json::to_string_pretty(&rust).unwrap(),
+        )
+        .unwrap();
+    }
+    assert_same(&node, &rust, "live Node");
+    let node_fixture: Vec<Value> = from_node
+        .iter()
+        .map(|t| normalise(t, &root, true))
+        .collect();
+    if std::env::var_os("RECORD_CLI_AGENT_WORKER_FIXTURE").is_some() {
+        fs::write(
+            fixture(),
+            serde_json::to_string_pretty(&node_fixture).unwrap() + "\n",
+        )
+        .unwrap();
+    }
+    assert_same(&recorded(), &node_fixture, "fixture is stale against Node");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rust_worker_matches_the_recorded_fixture() {
+    let (_guard, root) = temp_root();
+    let rust: Vec<Value> = rust_traces(&root)
+        .await
+        .iter()
+        .map(|t| normalise(t, &root, true))
+        .collect();
+    assert_same(&recorded(), &rust, "recorded fixture");
+}
+
+/// Every behaviour the scenarios pin shows up in the fixture.
+#[test]
+fn worker_fixture_is_not_degenerate() {
+    let text = Value::Array(recorded()).to_string();
+    for needle in [
+        "--resume",
+        "[assistant] First answer.",
+        "\"record\":null",
+        "Recovered.",
+        "Short enough.",
+        "Token budget exceeded for agent-claude-budget-kill",
+        "CLI agent exceeded its turn limit",
+        "Claude Code::task-7",
+        "updatedInput",
+        "CLI permission protocol failed: approval service down",
+        "steering_wakeup",
+        "steering_submitted",
+        "steering_delivered",
+        "Also update the README.",
+        "\"stopped\":true",
+        "Quota exhausted for Claude Code",
+        "2030-12-01T00:00:00.000Z",
+        "[REDACTED_CREDENTIAL]",
+        "\"estimated\":true",
+        "th-1",
+        "CLI configuration",
+        "cli-native:Bash",
+        "Checking the tests.",
+        "## CLI args",
+    ] {
+        assert!(text.contains(needle), "fixture lacks {needle}");
+    }
+}

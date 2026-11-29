@@ -353,7 +353,7 @@ pub fn split_claude_disallowed_tools(extra_args: &[String]) -> (Vec<String>, Vec
 }
 
 /// The UTF-16 offset of `VOLATILE_MARKER` (the per-turn tail of a system prompt).
-fn volatile_marker(text: &str) -> Option<usize> {
+pub(crate) fn volatile_marker(text: &str) -> Option<usize> {
     static MARKER: LazyLock<regress::Regex> = LazyLock::new(|| {
         regress::Regex::new(r"\n\nCURRENT DATE ?&? ?\/?\s?TIME")
             .unwrap_or_else(|e| unreachable!("static pattern: {e}"))

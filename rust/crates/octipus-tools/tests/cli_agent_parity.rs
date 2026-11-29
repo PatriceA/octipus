@@ -363,6 +363,7 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             .get("timeoutMs")
             .and_then(Value::as_u64)
             .map(Duration::from_millis),
+        mask: Vec::new(),
     };
     let mut signals = Vec::new();
     let outcome = run_cli(&spec, &mut parser, permission, |sig| {
