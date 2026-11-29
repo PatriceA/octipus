@@ -10769,3 +10769,27 @@ Proxy table and native-route registry are unchanged. Existing recorded
 protocol deviations remain; worker wiring is still 3i-3. No stage-owned test
 container remains; the 23 pre-existing labelled containers were left untouched.
 No arena container was operated on. No push or GitHub action was taken.
+
+## Item #73 review fixes — 2026-11-29
+
+The review found two defects that Node's single thread cannot produce.
+
+Simultaneous retries of one `clientRequestId` could all miss the retry cache
+and each execute the tool (88 executions over 50 rounds, Node 50), because the
+lookup and the later `remember` took the `keyed` lock separately on a
+multi-threaded runtime. Lookup, fingerprint conflict check, enqueue and
+reservation now happen under one `keyed` guard (lock order `keyed` → `queue` →
+`queue_bounded`). `enqueue` also swaps `queue_bounded` under the queue lock and
+returns the predecessor's `bounded`, so concurrent queued calls start their
+queue-wait clock from their real predecessor rather than a racy read.
+
+Finished keyed calls kept the bridge alive after close and drop through the
+cycle `Inner.keyed → Keyed.call → Call.inner → Inner`. `Call.inner` is now a
+`Weak<Inner>`; the `abandoned` hook is skipped once the bridge is gone.
+
+`rust/crates/octipus-tools/tests/cli_tool_bridge_races.rs` adds both
+regressions (50 rounds × 8 simultaneous same-key requests must execute 50
+times with 7 replays per round; an executor-captured sentinel must be released
+after keyed calls, close and drop). Both fail on 13ee72dd and pass with the
+fix. The Node-peer parity target still gives zero diff. No protocol deviation
+was added; proxy table and native-route registry are unchanged.

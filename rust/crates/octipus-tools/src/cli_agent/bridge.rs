@@ -25,7 +25,7 @@ use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -252,7 +252,8 @@ struct CallState {
 
 /// One `POST /call` request.
 struct Call {
-    inner: Arc<Inner>,
+    /// Weak: `Inner.keyed` keeps finished calls, so a strong ref would cycle.
+    inner: Weak<Inner>,
     name: String,
     unqueued: bool,
     long_wait: bool,
@@ -272,6 +273,12 @@ impl Call {
 
     fn bound(&self) {
         self.bounded.send_replace(true);
+    }
+
+    fn abandoned(&self) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.abandoned(&self.name);
+        }
     }
 
     fn expire(&self, fault: Fault) {
@@ -321,7 +328,7 @@ impl Call {
         };
         self.bound();
         if started && !settled && !self.unqueued {
-            self.inner.abandoned(&self.name);
+            self.abandoned();
         }
         // A retry that joined an earlier keyed call never starts itself, but
         // the earlier call may well have run: only an unjoined, unstarted
@@ -439,10 +446,16 @@ impl Inner {
         }
     }
 
-    /// Queue behind the call ahead; that call's `bounded` starts our wait clock.
-    fn enqueue(self: &Arc<Self>, call: &Arc<Call>, args: Map<String, Value>) -> Op {
+    /// Queue behind the call ahead; returns that call's `bounded`, which starts
+    /// our wait clock. Swapped under the queue lock so concurrent callers each
+    /// get their real predecessor.
+    fn enqueue(
+        self: &Arc<Self>,
+        call: &Arc<Call>,
+        args: Map<String, Value>,
+    ) -> (Op, watch::Receiver<bool>) {
         let mut tail = lock(&self.queue);
-        *lock(&self.queue_bounded) = call.bounded.subscribe();
+        let bounded = std::mem::replace(&mut *lock(&self.queue_bounded), call.bounded.subscribe());
         let ahead = tail.clone();
         let (inner, call) = (self.clone(), call.clone());
         let op = spawn_op(async move {
@@ -450,11 +463,14 @@ impl Inner {
             run(&inner, &call, args).await
         });
         *tail = op.clone().map(|_| ()).boxed().shared();
-        op
+        (op, bounded)
     }
 
+    /// Records a keyed call; the caller holds `keyed` from lookup to here so
+    /// simultaneous retries of one key cannot both miss and both run.
     fn remember(
         self: &Arc<Self>,
+        keyed: &mut Vec<(String, Keyed)>,
         request_key: &str,
         op: Op,
         fingerprint: String,
@@ -462,7 +478,6 @@ impl Inner {
     ) {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         {
-            let mut keyed = lock(&self.keyed);
             let entry = Keyed {
                 id,
                 op: op.clone(),
@@ -685,7 +700,7 @@ impl Drop for Watch {
             let state = lock(&call.state);
             if state.started && !state.settled && !call.unqueued {
                 drop(state);
-                call.inner.abandoned(&call.name);
+                call.abandoned();
             }
         }
     }
@@ -843,7 +858,7 @@ async fn answer(
     let budget = base + own_timeout(&name, &args, &tools, inner.options.tool_timeout_floor_ms);
     let unqueued = inner.is_unqueued(&name);
     let call = Arc::new(Call {
-        inner: inner.clone(),
+        inner: Arc::downgrade(inner),
         unqueued,
         long_wait: inner.options.long_wait.contains(&name),
         budget,
@@ -887,70 +902,82 @@ async fn answer(
         rest.remove(RETRY_KEY);
         crate::recovery::canonical(&Value::Object(rest))
     });
-    let earlier = request_key.as_ref().and_then(|k| {
-        lock(&inner.keyed)
-            .iter()
-            .find(|(key, _)| key == k)
-            .map(|(_, e)| (e.op.clone(), e.fingerprint.clone(), e.call.clone()))
-    });
-    if let Some((_, earlier_fingerprint, _)) = &earlier
-        && *earlier_fingerprint != fingerprint
-    {
-        return Err(coded(
-            format!(
-                "clientRequestId \"{client_request_id}\" was already used for a different {name} call in this run. Use a new clientRequestId for new work."
-            ),
-            "CLIENT_REQUEST_ID_REUSED",
-        ));
-    }
-
-    // The queue wait clock starts when the call ahead is done or expired. A
-    // joining retry has none: it is bounded by the execution clock below.
-    let ahead = if unqueued {
-        Some(watch::Sender::new(true).subscribe())
-    } else if earlier.is_some() {
-        None
-    } else {
-        Some(lock(&inner.queue_bounded).clone())
-    };
-    let op = if let Some((earlier_op, _, earlier_call)) = earlier {
-        lock(&call.state).joined = true;
-        call.arm(budget);
-        let (inner, call, request_key) = (
-            inner.clone(),
-            call.clone(),
-            request_key.clone().unwrap_or_default(),
-        );
-        spawn_op(async move {
-            match earlier_op.await {
-                Ok(result) => with_replay_note(result),
-                // The first call was dropped before it ran (its caller left
-                // while it queued): nothing happened, so this request runs it
-                // itself rather than inheriting that cancellation.
-                Err(err) => {
-                    if earlier_call.started()
-                        || lock(&call.state).expired
-                        || call.gone.load(Ordering::SeqCst)
-                    {
-                        return Err(err);
-                    }
-                    let own = inner.enqueue(&call, args);
-                    inner.remember(&request_key, own.clone(), fingerprint, &call);
-                    own.await
-                }
-            }
-        })
-    } else {
-        let op = if unqueued {
-            let (inner, call) = (inner.clone(), call.clone());
-            spawn_op(async move { run(&inner, &call, args).await })
-        } else {
-            inner.enqueue(&call, args)
-        };
-        if let Some(k) = &request_key {
-            inner.remember(k, op.clone(), fingerprint, &call);
+    // A block: the `keyed` guard must not live across an await.
+    let (op, ahead) = {
+        // Lookup, conflict check and reservation under one `keyed` lock: two
+        // simultaneous retries of a key must not both miss and both execute.
+        let mut keyed = request_key.as_ref().map(|_| lock(&inner.keyed));
+        let earlier = request_key
+            .as_ref()
+            .zip(keyed.as_deref())
+            .and_then(|(k, keyed)| {
+                keyed
+                    .iter()
+                    .find(|(key, _)| key == k)
+                    .map(|(_, e)| (e.op.clone(), e.fingerprint.clone(), e.call.clone()))
+            });
+        if let Some((_, earlier_fingerprint, _)) = &earlier
+            && *earlier_fingerprint != fingerprint
+        {
+            return Err(coded(
+                format!(
+                    "clientRequestId \"{client_request_id}\" was already used for a different {name} call in this run. Use a new clientRequestId for new work."
+                ),
+                "CLIENT_REQUEST_ID_REUSED",
+            ));
         }
-        op
+
+        // The queue wait clock starts when the call ahead is done or expired. A
+        // joining retry has none: it is bounded by the execution clock below.
+        if let Some((earlier_op, _, earlier_call)) = earlier {
+            drop(keyed);
+            lock(&call.state).joined = true;
+            call.arm(budget);
+            let (inner, call, request_key) = (
+                inner.clone(),
+                call.clone(),
+                request_key.clone().unwrap_or_default(),
+            );
+            let op = spawn_op(async move {
+                match earlier_op.await {
+                    Ok(result) => with_replay_note(result),
+                    // The first call was dropped before it ran (its caller left
+                    // while it queued): nothing happened, so this request runs it
+                    // itself rather than inheriting that cancellation.
+                    Err(err) => {
+                        if earlier_call.started()
+                            || lock(&call.state).expired
+                            || call.gone.load(Ordering::SeqCst)
+                        {
+                            return Err(err);
+                        }
+                        let (own, _) = inner.enqueue(&call, args);
+                        inner.remember(
+                            &mut lock(&inner.keyed),
+                            &request_key,
+                            own.clone(),
+                            fingerprint,
+                            &call,
+                        );
+                        own.await
+                    }
+                }
+            });
+            (op, None)
+        } else {
+            let (op, ahead) = if unqueued {
+                let (inner, call) = (inner.clone(), call.clone());
+                let op = spawn_op(async move { run(&inner, &call, args).await });
+                (op, watch::Sender::new(true).subscribe())
+            } else {
+                inner.enqueue(&call, args)
+            };
+            if let (Some(k), Some(keyed)) = (&request_key, keyed.as_deref_mut()) {
+                inner.remember(keyed, k, op.clone(), fingerprint, &call);
+            }
+            drop(keyed);
+            (op, Some(ahead))
+        }
     };
     if let Some(mut ahead) = ahead {
         let call = call.clone();
