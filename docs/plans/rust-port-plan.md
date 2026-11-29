@@ -11452,3 +11452,83 @@ No push, no GitHub action. Containers: each conformance run removed its own
 `octipus-conformance-*` database (`docker ps -a --filter label=octipus-conformance=1`
 is empty). Pre-existing `octipus-rust-db-test-*` containers from earlier stages
 and the `octipus-arena-*` containers were left untouched.
+
+## Item 76 independent QA handoff — 2026-11-29
+
+Verified implementation commit `82be8851` on `rust-port`. Added nine isolated,
+deterministic tests in `conformance/test/doc-frames-edge.test.ts`: valid empty
+updates, delete ranges, corrupt updates/vectors/awareness, invalid non-string
+fields, epoch-label reset, non-mutation, unrelated/empty frames, and the real
+`canonicalWsFrames` → `normalize` → `diff` comparison path. The observational
+benchmark decoded 1,000 updates in 8.14 ms; no timing threshold was imposed.
+No production implementation or baseline recording was changed by QA.
+
+### Acceptance verdict
+
+| Criterion | Verdict | Evidence |
+|---|---|---|
+| WS coverage 26/26 c2s and 24/24 s2c | **Not met** | 26/26 and 23/24; only `remote.link` remains uncovered (3j-2, `e98d5184`) |
+| Node and Rust zero diff twice | Met | Four fresh compares exited 0, with all 41 recording files matching |
+| Four Rust gates exit 0 | Met | Commands below |
+| Native gateway, event bus and replay buffer | **Not delivered** | `/gateway` and `/ws` remain proxied; native flip deferred to 3j-3 (`1bcb2442`) |
+
+Do not close the original item as a completed native gateway. The split has
+delivered conformance preparation only. Preserve the MOVE-WITH-gateway groups
+until 3j-3; coordinator must reorder the hub-publishing parts of 3k after that
+flip, or narrow 3k accordingly. `events_dropped` remains asserted absent.
+
+### Verification
+
+| Command | Cwd | Exit | Result |
+|---|---|---|---|
+| `npm test` (before edits) | conformance/ | 0 | 208 passed, 0 failed |
+| `npm test` (intermediate) | conformance/ | 0 | 216 passed, 0 failed |
+| `npm test` (final) | conformance/ | 0 | 217 passed, 0 failed |
+| `npm run lint` | conformance/ | 0 each, three runs | Final: 56 files checked |
+| `npm run typecheck` | conformance/ | 0 each, three runs | No errors |
+| `npm run coverage` | conformance/ | 0 each, two runs | HTTP 217/796 (27.3%); WS 26/26 (100%), 23/24 (95.8%); MCP 88/88 (100%) |
+| `CONFORMANCE_TARGET=node npm run compare` | conformance/ | 0, 0 | No differences from the baseline |
+| `CONFORMANCE_TARGET=rust npm run compare` | conformance/ | 0, 0 | No differences from the baseline; vault-order flake did not recur |
+| `cargo fmt --all --check` | rust/ | 0 | Clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | rust/ | 0 | Clean |
+| `cargo test --workspace --no-fail-fast` | rust/ | 0 | 992 passed, 0 failed, 29 ignored; default parallelism |
+| `cargo deny check` | rust/ | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm run catalog:check` | repository root | 0 | Catalog is current |
+| `git diff --check` | repository root | 0 | Clean |
+
+The comparison result is parity, not a claim that all reference assertions
+pass. Each target's final index records 40 scenarios, 1,249 assertions:
+1,232 passing, 17 pre-existing failures, zero unmatched provider requests.
+`gateway-native` itself has 15 passing assertions, zero failures. The existing
+failing scenario set is health, tools, experts, skills, messaging, channels,
+gateway, expert-routing-flow and expert-registry-parity. Coverage numbers above
+measure contract operations/messages/tools, not source statement coverage.
+
+Logs (git-ignored): `conformance/runs/item76-qa-{node,rust}-{1,2}.log`
+and `conformance/runs/item76-qa-cargo-test.log`; each records the actual command
+exit status as `EXIT_CODE=0`. The registered QA tool set did not expose
+`run_test_container`; commands ran through registered host `shell__run` /
+`shell__run_background`. Existing dependencies required no installation.
+
+### Baseline audit correction
+
+`git diff --exit-code 82be8851^ 82be8851 -- conformance/baseline/0*.json
+conformance/baseline/1[0-7]-*.json` exited 0: recordings 00–17 are unchanged.
+Upstream #595 (`9c7e9823`) does change the codemode description, and recording
+18 shows its section growing from 2,690 chars / 673 tokens to 3,021 / 756,
+with derived prompt totals and canonical row/identity ordering changes.
+
+However, the earlier handoff's attribution of all 18–39 drift to #595 is
+incomplete: recording 35 also changes `GET /api/tasks?due=today` from HTTP 500
+to 200 with an empty task list. This matches upstream #596 (`997690c7`),
+merged by `e3c282ce`. This is a real reference behavior correction, not
+normalization noise. QA did not re-record or alter the baseline.
+
+### Scope and cleanup
+
+Proxy table and `native-routes.json` are unchanged. No push, no GitHub action,
+no edits to `src/`, `mcp-server/`, `web/` or the user's main Octipus checkout.
+After all gates, `docker ps -a --filter label=octipus-conformance=1` is empty;
+remaining `octipus-rust-test=1` containers were created before this QA run
+(latest remaining creation: 2026-11-29 17:31 CET). Test-created containers
+were removed by their harnesses. No arena container was touched.
