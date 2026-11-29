@@ -9920,3 +9920,103 @@ The pipe-EOF timeout fix and private process-group signalling from 9c10d836 are
 kept. The group-wide SIGKILL escalation extends the recorded hardening deviation
 from Node's parent-PID-only termination. The 22-scenario parity fixture is
 unchanged. Follow-ups 3i-2, 3i-3 and 3i-4 remain open.
+
+## Item #69 (3c-2) handoff: swarm spawn policy — 2026-11-29
+
+### Completed scope
+
+Library only, in `rust/crates/octipus-agent/src/swarm/` (no route uses it yet;
+the gateway item wires it):
+
+- `call_graph.rs` — `taskFingerprint` (JS `\s`/`trim` whitespace set, Unicode
+  lower-casing, UTF-16 artifact sort), `buildTopicPath`, `SwarmCallGraph`
+  (`check_spawn` with the fingerprint, parent-topic and ancestor-topic
+  refusals and Node's three notices, atomic reservation, `register`,
+  `release_fingerprint`, `unregister_fingerprint`, ancestors, escalation
+  allowance, counts) and the per-root-session registry `CallGraphs`
+  (`getCallGraph` / `peekCallGraph` / `releaseCallGraph`).
+- `policy.rs` — runtime role rules and limits (`spawnRefusal`, `UnknownRoleError`
+  text, `clampToRoleLimits`) over a caller-supplied `RoleRegistry`; the global
+  cap as `RunningAgents` (atomic `try_enter(max)` permit, released on drop) with
+  `checkConcurrency`'s refusal; the per-user window adapter
+  `check_user_fan_out` over a `FanOutLimiter` trait (empty user never limited,
+  limiter failure fails open, Node's `user_rate_limit` note); the `SpawnCache`
+  seam (`lookupCacheHit`); the child's tool scope: `resolveChildTools`,
+  `stripMutatingTools` (`FILE_CHANGE_TOOLS` moved here, re-exported from
+  `octipus-tools::format`), `withoutPersonalOnlyTools`, `personalOnlyReason`,
+  `isReadCall`, `commenterMayRun`, `writesWithheld`, composed by `child_tools`
+  in Node's order (parent ∩ role, plan mode, space filters).
+- `spawn_child_with` runs every gate in Node's order: depth, same role, role
+  rules, input guards on `taskBrief`, `parentSummary` and each `ancestry[i]`,
+  call graph (duplicate → `cancelled` with the existing node id and notice),
+  fan-out, cache (`cache_hit`, no node), per-user window (opt-in), global
+  concurrency, budget cascade with the role's limits clamping the child's
+  tokens and wall clock. Fingerprint reservation, registration and freeing on
+  failure/cancel/drop are drop guards. `spawn_child` keeps its signature and
+  runs with an empty `SpawnPolicy`.
+
+### Verification
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-agent --test swarm_policy_parity` | 0 | 3 passed: 69 ops equal Node (`tests/swarm-policy-peer.ts`, real `src/` modules) and the recorded fixture `tests/fixtures/swarm-policy.json` |
+| `cargo test -p octipus-agent --test swarm_policy` | 0 | 8 passed |
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --no-fail-fast` (rust/) | 0 | 904 passed, 0 failed, 20 ignored |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | 205 pass; no conformance file changed |
+
+A first plain `cargo test` run stopped at one failure in
+`octipus-api/tests/front.rs::dead_upstream_is_a_502_with_json_error_and_a_metric`:
+the test's dropped "dead" port was rebound by a concurrent test's upstream (the
+502 assertion received another test's 200 echo). It passed 3/3 alone and in the
+full `--no-fail-fast` run above; plan item `598abb2b` owns the fix.
+
+Mutation checks (restored afterwards): disabling the fingerprint release on
+refusal fails 3 of the 8 behaviour tests; lifting the global cap additionally
+fails `concurrent_spawns_never_exceed_the_global_cap`.
+
+No container was created (only pre-existing `octipus-rust-db-test-*`
+containers, hours old, remain; `label=octipus-conformance=1` empty). No push,
+no GitHub action.
+
+Parity ops: 12 fingerprints (whitespace, case, Unicode, artifact order, fork),
+5 topic paths, a 35-step call-graph script over two root sessions (dedup,
+reservation/release, parent and ancestor topics, unknown parent, unregister,
+escalation, root re-registration, registry release), role rules (11 checks
+incl. unknown parent/child) and 6 clamps, 4 concurrency and 5 per-user
+decisions (allowed, refused, fail-open, empty user), 32 space classifications
+and 9 tool-scope compositions (plan mode, every space role, listen trigger,
+narrow and empty parent sets).
+
+Behaviour tests (`tests/swarm_policy.rs`): 30 concurrent spawns over two trees
+against a global cap of 5 with two roots running → exactly 3 children run, peak
+≤ 5, 27 refusals with Node's note, permits back to 2; 40 concurrent spawns for
+two users at 4/minute → exactly 4 each; nine refusal kinds reserve nothing
+(`run` never called, no slot, spend, permit or fingerprint left); duplicate,
+failure-retry, cache-hit and cache-error flows through the graph; root-session
+isolation of graph and cache; role limits lowering budget and enforcing the
+wall clock; a dropped spawn freeing slot, permit and fingerprint.
+
+### Deviations (open)
+
+- Fix, known issue #29: `unregister_fingerprint` also gives up the failed
+  node's hash ownership, so a refused retry cannot wedge the brief.
+- Concurrency is admitted atomically with a held permit; Node only compares
+  `getRunningCount()` and the manager's own cap catches races later. Stricter.
+- Node ships `checkUserFanOutBudget` but no spawn path calls it; the Rust gate
+  exists and is off by default (`SpawnPolicy::user_fan_out`). When on it runs
+  before the reserving gates, so a later concurrency/budget refusal has spent
+  one window token (no worker or slot side effect).
+- A cache read failure returns `Err(SpawnFailure)` (Node throws).
+- Not in this item, with owners: the KV-backed `FanOutLimiter` and the
+  `swarm_nodes` `SpawnCache` (`findCacheHit` + `incrementCacheHits`) with
+  persistence `c98c595d`; `swarm.call_graph_cycle_blocked` / node-completed
+  events and the companion maintenance-review scope with the gateway item;
+  small-model tool cap, skill loader, lazy discovery and plan-tool gaps with
+  routing `07450f90`.
+
+### Proxy table
+
+Unchanged (no route went native).

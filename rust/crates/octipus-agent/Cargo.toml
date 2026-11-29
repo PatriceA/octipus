@@ -15,6 +15,8 @@ regex = "1"
 # NFKC folding of envelope look-alikes, as `String.prototype.normalize`.
 unicode-normalization = "0.1.26"
 serde.workspace = true
+# taskFingerprint (call graph) is a SHA-256 hex digest.
+sha2.workspace = true
 # Tool calls are serialised for the summariser as JSON.stringify did: in key order.
 serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true

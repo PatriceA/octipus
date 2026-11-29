@@ -3,11 +3,14 @@
 //! a child's failure onto its result status.
 //!
 //! Library only. The caller supplies the child's run (an [`crate::Agent`] on
-//! the child node's budget), so persistence, events, the call graph, the
-//! spawn cache, routing and scorers stay with the items that own them.
+//! the child node's budget) and, through [`SpawnPolicy`], the call graph, the
+//! role registry, the result cache and the global/per-user caps; persistence,
+//! events, routing and scorers stay with the items that own them.
 
 mod budget;
+mod call_graph;
 mod errors;
+mod policy;
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,8 +24,18 @@ pub use budget::{
     LevelDefaults, MIN_CHILD_TOKENS, MIN_RETRY_WALL, NodeBudget, ROOT_TOKENS, SUBAGENT_TOKENS,
     derive_child_budget,
 };
+pub use call_graph::{
+    BriefKey, CallGraph, CallGraphs, Duplicate, GraphNode, build_topic_path, task_fingerprint,
+};
 pub use errors::{
     ChildError, classify_child_error, is_cancellation_error, is_provider_quota_error,
+};
+pub use policy::{
+    AgentPermit, FILE_CHANGE_TOOLS, FanOutLimiter, RateDecision, RoleRegistry, RoleRule,
+    RunningAgents, ScopeContext, SpaceRole, SpaceToolCall, SpawnCache, ToolAction, ToolScope,
+    check_user_fan_out, child_tools, clamp_to_role_limits, commenter_may_run, concurrency_refusal,
+    is_read_call, personal_only_reason, resolve_child_tools, spawn_refusal, strip_mutating_tools,
+    unknown_role_message, without_personal_only_tools, writes_withheld,
 };
 
 use crate::{GuardAction, guard_input};
@@ -124,6 +137,8 @@ pub struct SwarmNode {
     pub id: String,
     pub role: String,
     pub depth: u8,
+    /// `AgentNode.topicPath`: `parent / topic / subtopic`.
+    pub topic_path: String,
     parent: Option<Arc<SwarmNode>>,
     budget: Mutex<NodeBudget>,
     own_spend: AtomicU64,
@@ -139,10 +154,22 @@ impl SwarmNode {
         role: impl Into<String>,
         defaults: &LevelDefaults,
     ) -> Arc<Self> {
+        Self::root_on(id, role, String::new(), defaults)
+    }
+
+    /// A root whose turn has a topic path (the call graph's root entry).
+    #[must_use]
+    pub fn root_on(
+        id: impl Into<String>,
+        role: impl Into<String>,
+        topic_path: impl Into<String>,
+        defaults: &LevelDefaults,
+    ) -> Arc<Self> {
         Arc::new(Self {
             id: id.into(),
             role: role.into(),
             depth: 0,
+            topic_path: topic_path.into(),
             parent: None,
             budget: Mutex::new(NodeBudget::root(defaults)),
             own_spend: AtomicU64::new(0),
@@ -214,12 +241,61 @@ pub struct SpawnRequest {
     pub task_brief: String,
 }
 
-/// Holds one of the parent's fan-out slots and settles the child's spend
-/// into the parent's pool when the child ends, however it ends (including
-/// the spawn future being dropped).
+/// The rest of `SpawnChildParams` and the parent's metadata that the policy
+/// gates read. `Default`: no topic, no inherited context.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpawnBrief {
+    pub topic: String,
+    pub subtopic: String,
+    /// `metadata.parentSummary`, input-guarded like the brief.
+    pub parent_summary: String,
+    /// `readTaskAncestry(metadata)`, each entry input-guarded.
+    pub ancestry: Vec<String>,
+    /// `inputArtifacts[].ref` (part of the fingerprint).
+    pub input_artifacts: Vec<String>,
+    pub fork: bool,
+    pub expert_id: Option<String>,
+}
+
+/// The per-user fan-out window to consult. Node ships the adapter
+/// (`checkUserFanOutBudget`) but no spawn path calls it, so the runtime
+/// leaves this off for parity until that changes.
+#[derive(Clone, Copy)]
+pub struct UserFanOut<'a> {
+    pub limiter: &'a dyn FanOutLimiter,
+    pub user_id: &'a str,
+    /// `swarm.perUserSpawnsPerMinute`.
+    pub per_minute: u32,
+}
+
+/// The live policy a spawn runs under. `Default` applies none of these gates
+/// (item #43's bounded behaviour); the runtime passes all but `user_fan_out`.
+#[derive(Clone, Copy, Default)]
+pub struct SpawnPolicy<'a> {
+    /// `getCallGraph(parent.rootSessionId)`; also scopes the cache.
+    pub graph: Option<&'a CallGraph>,
+    /// `ROLE_CONFIGS` for the runtime role rules and limits.
+    pub roles: Option<&'a RoleRegistry>,
+    /// Consulted only with a graph (it supplies session and brief hash).
+    pub cache: Option<&'a dyn SpawnCache>,
+    /// The process's running agents and `agent.maxConcurrentAgents`.
+    pub running: Option<(&'a RunningAgents, usize)>,
+    pub user_fan_out: Option<UserFanOut<'a>>,
+}
+
+/// What Node throws out of `spawnChild` instead of returning a result: the
+/// cache read failing.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct SpawnFailure(pub String);
+
+/// Holds one of the parent's fan-out slots (and a running-agent permit) and
+/// settles the child's spend into the parent's pool when the child ends,
+/// however it ends (including the spawn future being dropped).
 struct Slot<'a> {
     parent: &'a SwarmNode,
     child: Arc<SwarmNode>,
+    _permit: Option<AgentPermit<'a>>,
 }
 
 impl Drop for Slot<'_> {
@@ -231,20 +307,69 @@ impl Drop for Slot<'_> {
     }
 }
 
+/// A fingerprint `check_spawn` reserved; released on every exit
+/// (`denyAndRelease` / `releaseOnThrow` / the final release). A no-op once a
+/// registered node owns it.
+struct Reserved<'a> {
+    graph: &'a CallGraph,
+    fingerprint: String,
+}
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        self.graph.release_fingerprint(&self.fingerprint);
+    }
+}
+
+/// A registered child's fingerprint, freed unless the child succeeded, so a
+/// corrected retry of a failed, cancelled or dropped spawn is not a duplicate.
+struct Registered<'a> {
+    graph: &'a CallGraph,
+    node_id: String,
+    keep: bool,
+}
+
+impl Drop for Registered<'_> {
+    fn drop(&mut self) {
+        if !self.keep {
+            self.graph.unregister_fingerprint(&self.node_id);
+        }
+    }
+}
+
 fn denial(parent: &SwarmNode, reason: String) -> ChildResult {
     tracing::warn!(parent_node_id = %parent.id, depth = parent.depth, %reason, "Swarm spawn denied");
     ChildResult::refused(ChildKind::Agent, ChildStatus::Denied, reason)
 }
 
-/// Gates and reservation, in Node's order: depth, same role, input guard,
-/// fan-out, budget cascade. The fan-out check, the pool sync, the derivation
-/// and the reservation share one lock, so concurrent siblings can never
-/// overrun the cap.
-fn admit<'a>(
-    parent: &'a Arc<SwarmNode>,
+const fn kind_at(depth: u8) -> ChildKind {
+    if depth == 1 {
+        ChildKind::Agent
+    } else {
+        ChildKind::Subagent
+    }
+}
+
+fn fan_out_refusal(parent: &SwarmNode, b: &NodeBudget, kind: ChildKind) -> ChildResult {
+    tracing::warn!(parent_node_id = %parent.id, used = b.fan_out_used, cap = b.fan_out_cap, "Swarm fan-out cap reached — refusing spawn");
+    ChildResult::refused(
+        kind,
+        ChildStatus::ConcurrencyLimit,
+        format!(
+            "fan-out cap ({}) reached: that many children are running at once (not a per-turn limit); wait for one to finish or synthesize with existing results",
+            b.fan_out_cap
+        ),
+    )
+}
+
+/// The gates before the call graph, in Node's order: depth, same role,
+/// runtime role rules, input guards on the brief and inherited context.
+fn pre_gates(
+    parent: &SwarmNode,
     req: &SpawnRequest,
-    defaults: &LevelDefaults,
-) -> Result<Slot<'a>, ChildResult> {
+    brief: &SpawnBrief,
+    roles: Option<&RoleRegistry>,
+) -> Result<(), ChildResult> {
     if parent.depth >= 2 {
         return Err(denial(
             parent,
@@ -254,13 +379,7 @@ fn admit<'a>(
             ),
         ));
     }
-    let child_depth = parent.depth + 1;
-    let kind = if child_depth == 1 {
-        ChildKind::Agent
-    } else {
-        ChildKind::Subagent
-    };
-    if parent.role == req.role && child_depth == 1 {
+    if parent.role == req.role && parent.depth == 0 {
         return Err(denial(
             parent,
             format!(
@@ -270,38 +389,77 @@ fn admit<'a>(
             ),
         ));
     }
-    let guard = guard_input(&req.task_brief);
-    if guard.action == GuardAction::Block {
-        return Err(denial(
-            parent,
-            format!(
-                "spawn_child refused: taskBrief blocked by input guard ({}){}.",
-                guard.flags.join(", "),
-                guard
-                    .block_reason
-                    .map(|r| format!(": {r}"))
-                    .unwrap_or_default()
-            ),
-        ));
+    if let Some(reason) = roles.and_then(|r| spawn_refusal(r, &parent.role, &req.role)) {
+        return Err(denial(parent, format!("spawn_child refused: {reason}")));
     }
+    let fields = [
+        ("taskBrief".to_owned(), req.task_brief.as_str()),
+        ("parentSummary".to_owned(), brief.parent_summary.as_str()),
+    ]
+    .into_iter()
+    .chain(
+        brief
+            .ancestry
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (format!("ancestry[{i}]"), a.as_str())),
+    );
+    for (field, value) in fields {
+        if value.is_empty() {
+            continue;
+        }
+        let guard = guard_input(value);
+        if guard.action == GuardAction::Block {
+            return Err(denial(
+                parent,
+                format!(
+                    "spawn_child refused: {field} blocked by input guard ({}){}.",
+                    guard.flags.join(", "),
+                    guard
+                        .block_reason
+                        .map(|r| format!(": {r}"))
+                        .unwrap_or_default()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
 
+/// The gates that reserve, under the parent's lock so concurrent siblings can
+/// never overrun a cap: fan-out (re-checked), global concurrency, budget
+/// cascade + role clamp, then the slot. A refusal leaves no reservation.
+fn reserve<'a>(
+    parent: &'a Arc<SwarmNode>,
+    req: &SpawnRequest,
+    topic_path: String,
+    defaults: &LevelDefaults,
+    policy: SpawnPolicy<'a>,
+) -> Result<Slot<'a>, ChildResult> {
+    let child_depth = parent.depth + 1;
+    let kind = kind_at(child_depth);
     let mut b = parent.lock();
     if b.fan_out_used >= b.fan_out_cap {
-        tracing::warn!(parent_node_id = %parent.id, used = b.fan_out_used, cap = b.fan_out_cap, "Swarm fan-out cap reached — refusing spawn");
-        return Err(ChildResult::refused(
-            kind,
-            ChildStatus::ConcurrencyLimit,
-            format!(
-                "fan-out cap ({}) reached: that many children are running at once (not a per-turn limit); wait for one to finish or synthesize with existing results",
-                b.fan_out_cap
-            ),
-        ));
+        return Err(fan_out_refusal(parent, &b, kind));
     }
+    let permit = match policy.running {
+        None => None,
+        Some((running, max)) => Some(running.try_enter(max).map_err(|n| {
+            tracing::warn!(parent_node_id = %parent.id, running = n, cap = max, "Swarm concurrency limit reached — refusing spawn");
+            concurrency_refusal(kind, max)
+        })?),
+    };
     b.sync_token_usage(parent.own_spend());
-    let budget = derive_child_budget(&mut b, child_depth, defaults).map_err(|e| {
+    let mut budget = derive_child_budget(&mut b, child_depth, defaults).map_err(|e| {
         tracing::warn!(parent_node_id = %parent.id, available = e.available, minimum = e.minimum, "Swarm spawn refused — parent near token exhaustion");
         ChildResult::refused(kind, ChildStatus::Budget, e.to_string())
     })?;
+    if let Some(roles) = policy.roles {
+        let (tokens, wall_ms) =
+            clamp_to_role_limits(roles, &req.role, budget.tokens_cap, millis(budget.wall_cap));
+        budget.tokens_cap = tokens;
+        budget.wall_cap = std::time::Duration::from_millis(wall_ms);
+    }
     if b.should_warn() {
         tracing::info!(parent_node_id = %parent.id, used = b.tokens_used, cap = b.tokens_cap, "Swarm budget warning");
     }
@@ -312,13 +470,18 @@ fn admit<'a>(
         id: req.id.clone(),
         role: req.role.clone(),
         depth: child_depth,
+        topic_path,
         parent: Some(Arc::clone(parent)),
         budget: Mutex::new(budget),
         own_spend: AtomicU64::new(0),
         cancel: parent.cancel.child_token(),
         cancel_reason: OnceLock::new(),
     });
-    Ok(Slot { parent, child })
+    Ok(Slot {
+        parent,
+        child,
+        _permit: permit,
+    })
 }
 
 fn millis(d: std::time::Duration) -> u64 {
@@ -336,22 +499,142 @@ pub async fn spawn_child<F, Fut>(
     parent: &Arc<SwarmNode>,
     req: SpawnRequest,
     defaults: &LevelDefaults,
+    run: F,
+) -> ChildResult
+where
+    F: FnMut(Arc<SwarmNode>) -> Fut,
+    Fut: Future<Output = Result<String, ChildError>>,
+{
+    spawn_child_with(
+        parent,
+        req,
+        &SpawnBrief::default(),
+        defaults,
+        SpawnPolicy::default(),
+        run,
+    )
+    .await
+    // Unreachable without a cache, the only source of a failure.
+    .unwrap_or_else(|e| ChildResult::refused(ChildKind::Agent, ChildStatus::ToolError, e.0))
+}
+
+/// [`spawn_child`] under the full spawn policy, gates in Node's order:
+/// depth, same role, role rules, input guards, call graph (duplicate →
+/// `cancelled` with the existing node), fan-out, result cache
+/// (`cache_hit`), per-user window (when on), global concurrency, budget
+/// cascade with the role's limits. A refusal reserves nothing: no slot, no
+/// permit, no fingerprint, and `run` is never called.
+///
+/// # Errors
+///
+/// The cache read failed (Node throws out of `spawnChild`).
+pub async fn spawn_child_with<F, Fut>(
+    parent: &Arc<SwarmNode>,
+    req: SpawnRequest,
+    brief: &SpawnBrief,
+    defaults: &LevelDefaults,
+    policy: SpawnPolicy<'_>,
+    run: F,
+) -> Result<ChildResult, SpawnFailure>
+where
+    F: FnMut(Arc<SwarmNode>) -> Fut,
+    Fut: Future<Output = Result<String, ChildError>>,
+{
+    if let Err(refusal) = pre_gates(parent, &req, brief, policy.roles) {
+        return Ok(refusal);
+    }
+    let kind = kind_at(parent.depth + 1);
+    let topic_path = build_topic_path(&parent.topic_path, &brief.topic, &brief.subtopic);
+
+    let reserved = match policy.graph {
+        None => None,
+        Some(graph) => {
+            graph.register_root(&parent.id, &parent.topic_path, &parent.role);
+            let key = BriefKey {
+                topic_path: &topic_path,
+                task_brief: &req.task_brief,
+                input_artifacts: &brief.input_artifacts,
+                fork: brief.fork,
+            };
+            match graph.check_spawn(&parent.id, &key) {
+                Ok(fingerprint) => Some(Reserved { graph, fingerprint }),
+                Err(d) => {
+                    tracing::info!(parent_node_id = %parent.id, topic_path = %d.topic_path, existing = ?d.existing_node_id, "Swarm duplicate spawn rejected");
+                    return Ok(ChildResult {
+                        node_id: d.existing_node_id.unwrap_or_default(),
+                        kind,
+                        status: ChildStatus::Cancelled,
+                        output: None,
+                        used_tokens: 0,
+                        duration_ms: 0,
+                        notes: Some(d.parent_notice),
+                    });
+                }
+            }
+        }
+    };
+
+    {
+        let b = parent.lock();
+        if b.fan_out_used >= b.fan_out_cap {
+            return Ok(fan_out_refusal(parent, &b, kind));
+        }
+    }
+    if let (Some(cache), Some(r)) = (policy.cache, &reserved)
+        && let Some(mut hit) = cache
+            .lookup(&r.graph.root_session_id, &r.fingerprint)
+            .await
+            .map_err(SpawnFailure)?
+    {
+        tracing::info!(parent_node_id = %parent.id, cached_node_id = %hit.node_id, brief_hash = %r.fingerprint, %topic_path, "Swarm cache hit — skipping spawn");
+        hit.status = ChildStatus::CacheHit;
+        return Ok(hit);
+    }
+    if let Some(u) = policy.user_fan_out
+        && let Some(refusal) =
+            check_user_fan_out(u.limiter, u.user_id, u.per_minute, &parent.id, &topic_path).await
+    {
+        return Ok(refusal);
+    }
+
+    let slot = match reserve(parent, &req, topic_path.clone(), defaults, policy) {
+        Ok(slot) => slot,
+        Err(refusal) => return Ok(refusal),
+    };
+    let mut registered = reserved.as_ref().map(|r| {
+        r.graph.register(GraphNode {
+            id: req.id.clone(),
+            parent_node_id: Some(parent.id.clone()),
+            topic_path,
+            role: req.role.clone(),
+            brief_hash: r.fingerprint.clone(),
+            expert_id: brief.expert_id.clone(),
+            escalation_used: false,
+        });
+        Registered {
+            graph: r.graph,
+            node_id: req.id.clone(),
+            keep: false,
+        }
+    });
+    let result = run_child(parent, &slot, kind, run).await;
+    if let Some(r) = registered.as_mut() {
+        r.keep = matches!(result.status, ChildStatus::Ok | ChildStatus::CacheHit);
+    }
+    Ok(result)
+}
+
+async fn run_child<F, Fut>(
+    parent: &SwarmNode,
+    slot: &Slot<'_>,
+    kind: ChildKind,
     mut run: F,
 ) -> ChildResult
 where
     F: FnMut(Arc<SwarmNode>) -> Fut,
     Fut: Future<Output = Result<String, ChildError>>,
 {
-    let slot = match admit(parent, &req, defaults) {
-        Ok(slot) => slot,
-        Err(refusal) => return refusal,
-    };
     let child = &slot.child;
-    let kind = if child.depth == 1 {
-        ChildKind::Agent
-    } else {
-        ChildKind::Subagent
-    };
     let started = Instant::now();
     let wall_cap = child.lock().wall_cap;
     let mut provider_retry_used = false;

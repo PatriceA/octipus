@@ -1,0 +1,750 @@
+[
+  "ba641261156cb7da1ff72d0c85e34b46c0fd4a6ba2de69a276491e400f8c5f10",
+  "ba641261156cb7da1ff72d0c85e34b46c0fd4a6ba2de69a276491e400f8c5f10",
+  "ba641261156cb7da1ff72d0c85e34b46c0fd4a6ba2de69a276491e400f8c5f10",
+  "386b45d08f09f92d171c680d75224f182a97fa8415f18a0a927ebcaf81a1370e",
+  "565d240f5343e625ae579a4d45a770f1f02c6368b5ed4d06da4fbe6f47c28866",
+  "35f59e1f6806cd1274af026a267923b46aab358f7634364c6acf80c95ec7bf96",
+  "39bc3dffff6f82dd8732ddf87c818962c96208505850dac71d9ad844dbd71644",
+  "d79f531f1d2c1710a05b23d1a754d8c95b23d6a100fd46e53bc3f60e23d7f51f",
+  "ba24d6aecb28983dbe2f09afda29cec2b0943d32736747b694c69af6f2421b07",
+  "b2e61ec29bc05963a496430639642cbda098f042b04b8e9cdd7ac30f9d84590b",
+  "ccbf29cd36189789d80d323aaf3b9cd551de176524dd877e2005f5e4bd85d263",
+  "d92d06fa2f9a33ad7843ef05320d56aa58f05c0442c2668a0435267a72a26061",
+  "root / sec / oauth",
+  "sec",
+  "root / sec / ",
+  "",
+  "a / b / c / d",
+  [
+    null,
+    {
+      "fingerprint": "2db1d8be18f62ce26e9e2398e427df0837488014d922997263bfa8f5138ecc17"
+    },
+    {
+      "existing": null,
+      "notice": "Subtopic \"root / a\" is already in flight elsewhere in the swarm."
+    },
+    {
+      "fingerprint": "2db1d8be18f62ce26e9e2398e427df0837488014d922997263bfa8f5138ecc17"
+    },
+    [
+      1,
+      1
+    ],
+    [
+      0,
+      1
+    ],
+    null,
+    {
+      "fingerprint": "2db1d8be18f62ce26e9e2398e427df0837488014d922997263bfa8f5138ecc17"
+    },
+    null,
+    null,
+    {
+      "existing": "c1",
+      "notice": "Subtopic \"root / a\" already handled by node c1. Use its result."
+    },
+    {
+      "existing": "c1",
+      "notice": "Subtopic \"root / a\" is identical to parent c1's topic. Refine the subtopic or synthesize without re-spawning."
+    },
+    {
+      "existing": "r",
+      "notice": "Subtopic \"root\" already covered by ancestor r. Synthesize against its result instead of re-spawning."
+    },
+    {
+      "fingerprint": "119ed1bf35e08e8b7868b2a00799e2c5df5713271616f2c46df550d45fc545c0"
+    },
+    null,
+    {
+      "existing": "r",
+      "notice": "Subtopic \"root\" already covered by ancestor r. Synthesize against its result instead of re-spawning."
+    },
+    {
+      "existing": "c1",
+      "notice": "Subtopic \"root / a\" already covered by ancestor c1. Synthesize against its result instead of re-spawning."
+    },
+    [
+      "c1",
+      "r"
+    ],
+    [],
+    [],
+    {
+      "fingerprint": "eca129d7f3b9f9dfd8a165bc3a7162d6ed418e96aa54680391a9c0cf4f38c737"
+    },
+    null,
+    {
+      "fingerprint": "119ed1bf35e08e8b7868b2a00799e2c5df5713271616f2c46df550d45fc545c0"
+    },
+    null,
+    {
+      "marked": true,
+      "escalated": true
+    },
+    {
+      "marked": false,
+      "escalated": true
+    },
+    {
+      "marked": false,
+      "escalated": false
+    },
+    null,
+    {
+      "fingerprint": "9a252d70a3b1b472a1e8f0411a5ad593ca2cbd2c79aa410b430b3aa3489d81e1"
+    },
+    [
+      3,
+      4
+    ],
+    null,
+    [
+      0,
+      0
+    ],
+    {
+      "fingerprint": "2db1d8be18f62ce26e9e2398e427df0837488014d922997263bfa8f5138ecc17"
+    },
+    null,
+    [
+      1,
+      1
+    ]
+  ],
+  {
+    "builtinRules": [
+      {
+        "id": "general",
+        "registered": true,
+        "spawns": null,
+        "spawnedBy": null,
+        "limits": null
+      },
+      {
+        "id": "coding",
+        "registered": true,
+        "spawns": null,
+        "spawnedBy": null,
+        "limits": null
+      },
+      {
+        "id": "research",
+        "registered": true,
+        "spawns": null,
+        "spawnedBy": null,
+        "limits": null
+      },
+      {
+        "id": "review",
+        "registered": true,
+        "spawns": null,
+        "spawnedBy": null,
+        "limits": null
+      },
+      {
+        "id": "qa",
+        "registered": true,
+        "spawns": null,
+        "spawnedBy": null,
+        "limits": null
+      }
+    ],
+    "refusals": [
+      null,
+      "Role 'ghost' is not registered. It may have been removed, or the plugin package that contributed it disabled or uninstalled; nothing was run as another role in its place.",
+      null,
+      null,
+      null,
+      "role 'lead' may spawn only worker, research",
+      "role 'solo' may not spawn other agents",
+      "role 'worker' may be spawned only by lead",
+      "role 'solo' may not spawn other agents",
+      null,
+      null
+    ],
+    "clamps": [
+      {
+        "tokens": 50000,
+        "wallClockMs": 60000
+      },
+      {
+        "tokens": 10000,
+        "wallClockMs": 30000
+      },
+      {
+        "tokens": 2000,
+        "wallClockMs": 3600000
+      },
+      {
+        "tokens": 300000,
+        "wallClockMs": 20000
+      },
+      {
+        "tokens": 800000,
+        "wallClockMs": 3600000
+      },
+      {
+        "tokens": 800000,
+        "wallClockMs": 3600000
+      }
+    ]
+  },
+  null,
+  {
+    "status": "concurrency_limit",
+    "kind": "agent",
+    "notes": "Max concurrent agents (10) reached"
+  },
+  {
+    "status": "concurrency_limit",
+    "kind": "subagent",
+    "notes": "Max concurrent agents (10) reached"
+  },
+  null,
+  null,
+  {
+    "status": "concurrency_limit",
+    "kind": "agent",
+    "notes": "user_rate_limit: max 30 spawns/minute per user (retry in 17s)"
+  },
+  {
+    "status": "concurrency_limit",
+    "kind": "agent",
+    "notes": "user_rate_limit: max 30 spawns/minute per user (retry in 1s)"
+  },
+  null,
+  null,
+  {
+    "reason": null,
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": true
+  },
+  {
+    "reason": "list_jobs acts on your personal account and automation, so it is not available in a shared space",
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": "monitor acts on your personal account and automation, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": "remember_this acts on your personal account and automation, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": "sync_vault acts on your personal account and automation, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": "index_file acts on your personal account and automation, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": true
+  },
+  {
+    "reason": "google-workspace writes through your personal connection, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": "messaging writes through your personal connection, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": "mcp writes through your personal connection, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": "mcp writes through your personal connection, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": "browser-ext writes through your personal connection, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": "data writes through your personal connection, so it is not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": "plugin-x is not known to act only on the space, so its writes are not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": false
+  },
+  {
+    "reason": "plugin-x is not known to act only on the space, so its writes are not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": false,
+    "commenter": true
+  },
+  {
+    "reason": "plugin-y is not known to act only on the space, so its writes are not available in a shared space",
+    "read": false,
+    "commenter": false
+  },
+  {
+    "reason": null,
+    "read": true,
+    "commenter": true
+  },
+  {
+    "reason": null,
+    "read": false,
+    "commenter": false
+  },
+  {
+    "resolved": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "notes__sync_vault",
+      "scheduling__create_job",
+      "mcp_call_tool",
+      "monitor__check",
+      "messaging__send",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__act",
+      "plugin__search",
+      "update_skill",
+      "spawn_child",
+      "reflect",
+      "shell__run"
+    ],
+    "personal": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ],
+    "withheld": null,
+    "child": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "notes__sync_vault",
+      "scheduling__create_job",
+      "mcp_call_tool",
+      "monitor__check",
+      "messaging__send",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__act",
+      "plugin__search",
+      "update_skill",
+      "spawn_child",
+      "reflect",
+      "shell__run"
+    ]
+  },
+  {
+    "resolved": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "notes__sync_vault",
+      "scheduling__create_job",
+      "mcp_call_tool",
+      "monitor__check",
+      "messaging__send",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__act",
+      "plugin__search",
+      "update_skill",
+      "spawn_child",
+      "reflect",
+      "shell__run"
+    ],
+    "personal": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ],
+    "withheld": null,
+    "child": [
+      "filesystem__read_file",
+      "notes__create_note",
+      "notes__sync_vault",
+      "scheduling__create_job",
+      "mcp_call_tool",
+      "monitor__check",
+      "messaging__send",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__act",
+      "plugin__search",
+      "update_skill",
+      "spawn_child",
+      "reflect",
+      "shell__run"
+    ]
+  },
+  {
+    "resolved": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "notes__sync_vault",
+      "scheduling__create_job",
+      "mcp_call_tool",
+      "monitor__check",
+      "messaging__send",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__act",
+      "plugin__search",
+      "update_skill",
+      "spawn_child",
+      "reflect",
+      "shell__run"
+    ],
+    "personal": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ],
+    "withheld": false,
+    "child": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ]
+  },
+  {
+    "resolved": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "notes__sync_vault",
+      "scheduling__create_job",
+      "mcp_call_tool",
+      "monitor__check",
+      "messaging__send",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__act",
+      "plugin__search",
+      "update_skill",
+      "spawn_child",
+      "reflect",
+      "shell__run"
+    ],
+    "personal": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ],
+    "withheld": true,
+    "child": [
+      "filesystem__read_file",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ]
+  },
+  {
+    "resolved": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "notes__sync_vault",
+      "scheduling__create_job",
+      "mcp_call_tool",
+      "monitor__check",
+      "messaging__send",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__act",
+      "plugin__search",
+      "update_skill",
+      "spawn_child",
+      "reflect",
+      "shell__run"
+    ],
+    "personal": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ],
+    "withheld": true,
+    "child": [
+      "filesystem__read_file",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ]
+  },
+  {
+    "resolved": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "notes__sync_vault",
+      "scheduling__create_job",
+      "mcp_call_tool",
+      "monitor__check",
+      "messaging__send",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__act",
+      "plugin__search",
+      "update_skill",
+      "spawn_child",
+      "reflect",
+      "shell__run"
+    ],
+    "personal": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ],
+    "withheld": true,
+    "child": [
+      "filesystem__read_file",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ]
+  },
+  {
+    "resolved": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "notes__sync_vault",
+      "scheduling__create_job",
+      "mcp_call_tool",
+      "monitor__check",
+      "messaging__send",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__act",
+      "plugin__search",
+      "update_skill",
+      "spawn_child",
+      "reflect",
+      "shell__run"
+    ],
+    "personal": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ],
+    "withheld": true,
+    "child": [
+      "filesystem__read_file",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ]
+  },
+  {
+    "resolved": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "spawn_child"
+    ],
+    "personal": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ],
+    "withheld": null,
+    "child": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "spawn_child"
+    ]
+  },
+  {
+    "resolved": [],
+    "personal": [
+      "filesystem__read_file",
+      "filesystem__write_file",
+      "filesystem__create_directory",
+      "notes__create_note",
+      "mcp_call_tool",
+      "messaging__history",
+      "google-workspace__gmail_send",
+      "plugin__search",
+      "spawn_child",
+      "shell__run"
+    ],
+    "withheld": false,
+    "child": []
+  }
+]

@@ -25,16 +25,9 @@ pub const WORK_STREAM_META_KEY: &str = "__workStream";
 /// `BINARY_BLOB_MIN_CHARS`.
 const BINARY_BLOB_MIN_CHARS: usize = 1024;
 
-/// The file-mutating handlers (`FILE_CHANGE_TOOLS`).
-pub const FILE_CHANGE_TOOLS: [&str; 7] = [
-    "filesystem__write_file",
-    "filesystem__edit_file",
-    "filesystem__append_file",
-    "filesystem__delete_file",
-    "filesystem__copy_file",
-    "filesystem__move_file",
-    "filesystem__create_directory",
-];
+/// The file-mutating handlers (`FILE_CHANGE_TOOLS`), shared with the swarm's
+/// plan-mode and space filters.
+pub use octipus_agent::swarm::FILE_CHANGE_TOOLS;
 
 fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
