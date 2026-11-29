@@ -353,54 +353,88 @@ export function canonicalWsFrames<T extends { dir: string; data: unknown }>(raw:
  * Live-document frames (`doc.*`, src/core/docs/hub.ts) carry Yjs bytes whose client ids are random per process
  * (`new Y.Doc()`) and an `epoch` of 9 random bytes per opened document. Within one WS stream, in arrival order:
  * - `epoch` → `<epoch:n>` by first appearance, so a frame naming a stale epoch still differs from the current one;
- * - `state` / `update` (Yjs updates) → their decoded structs and delete set, client ids → `c<n>` by first appearance;
+ * - `state` / `update` (Yjs updates) → their decoded structs (id, origins, parent, parentSub, full content payload)
+ *   and delete set;
  * - `stateVector` → `[client label, clock]` pairs;
  * - `doc.awareness` `update` → `[client label, clock, state]` entries.
- * Clocks, lengths, inserted text, deletes and awareness states stay, so any content difference still diffs.
- * Bytes that do not decode are kept as `{ undecodable: <raw> }`, so they diff and no key rule masks them.
+ * Client ids → `c<n>`. A client keeps the label it first got; clients new in a frame are labelled in the order of
+ * what they wrote (rendered with unlabelled refs as `?`), never by their numeric id, which decides the wire order
+ * (`Y.encodeStateAsUpdate` writes clients by descending id). Entries are emitted in label order.
+ * Clocks, lengths, parents, content, deletes and awareness states stay, so any content difference still diffs.
+ * Bytes that do not decode, and non-string values, are kept as `{ undecodable: <raw> }`, so they diff and no key
+ * rule masks them (`update` ends in `date`).
  */
 export function canonicalDocFrames<T extends { dir: string; data: unknown }>(frames: T[]): T[] {
   const epochs = new Map<string, string>();
-  const clients = new Map<number, string>();
-  const client = (id: number) => {
-    if (!clients.has(id)) clients.set(id, `c${clients.size + 1}`);
-    return clients.get(id) as string;
+  const clients = new Map<number, number>();
+  type Lab = (id: number) => string;
+  const known: Lab = (id) => (clients.has(id) ? `c${clients.get(id)}` : '?');
+  const final: Lab = (id) => `c${clients.get(id)}`;
+  /** Labels the clients new in this frame by their rendered signature (ties are indistinguishable writers). */
+  const assign = (ids: Iterable<number>, signature: (id: number) => string) => {
+    const fresh = [...new Set(ids)].filter((id) => !clients.has(id)).map((id) => [signature(id), id] as const);
+    // ponytail: two new writers with byte-identical signatures keep wire order; only cross refs could tell them apart.
+    fresh.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const [, id] of fresh) clients.set(id, clients.size + 1);
   };
+  const byLabel = (a: number, b: number) => (clients.get(a) as number) - (clients.get(b) as number);
   const bytes = (b64: string) => new Uint8Array(Buffer.from(b64, 'base64'));
-  const ref = (id: { client: number; clock: number } | null) => (id ? `${client(id.client)}:${id.clock}` : null);
+  const payload = (v: unknown): unknown => {
+    if (v instanceof Uint8Array) return { bytes: Buffer.from(v).toString('base64') };
+    if (v instanceof Y.Doc) return { doc: v.guid };
+    if (v instanceof Y.AbstractType) return { yType: v.constructor.name, ...(v instanceof Y.XmlElement ? { nodeName: v.nodeName } : {}) };
+    return v;
+  };
   const update = (b64: string): unknown => {
     const { structs, ds } = Y.decodeUpdate(bytes(b64));
+    const render = (lab: Lab) => (s: (typeof structs)[number]) => {
+      const ref = (id: { client: number; clock: number } | null) => (id ? `${lab(id.client)}:${id.clock}` : null);
+      const item = s instanceof Y.Item ? s : null;
+      const parent = item?.parent;
+      return {
+        kind: s.constructor.name,
+        id: ref(s.id),
+        length: s.length,
+        ...(item
+          ? { origin: ref(item.origin), rightOrigin: ref(item.rightOrigin), parent: typeof parent === 'string' || parent === null ? parent : parent instanceof Y.ID ? ref(parent) : payload(parent), parentSub: item.parentSub }
+          : {}),
+        ...(item ? { content: item.content.constructor.name, payload: Object.fromEntries(Object.entries(item.content).map(([k, v]) => [k, payload(v)])) } : {}),
+      };
+    };
+    const deletes = (id: number) => (ds.clients.get(id) ?? []).map((d) => [d.clock, d.len]);
+    const ids = [...structs.map((s) => s.id.client), ...ds.clients.keys()];
+    assign(ids, (id) => JSON.stringify([structs.filter((s) => s.id.client === id).map(render(known)), deletes(id)]));
+    const order = (s: (typeof structs)[number], t: (typeof structs)[number]) => byLabel(s.id.client, t.id.client) || s.id.clock - t.id.clock;
     return {
-      structs: structs.map((s) => {
-        const item = s instanceof Y.Item ? s : null;
-        const content = item?.content;
-        return {
-          kind: s.constructor.name,
-          id: ref(s.id),
-          length: s.length,
-          ...(item ? { origin: ref(item.origin), rightOrigin: ref(item.rightOrigin), parentSub: item.parentSub } : {}),
-          ...(content ? { content: content.constructor.name, ...(content instanceof Y.ContentString ? { str: content.str } : {}) } : {}),
-        };
-      }),
-      deletes: [...ds.clients].map(([id, items]) => [client(id), items.map((d) => [d.clock, d.len])]),
+      structs: [...structs].sort(order).map(render(final)),
+      deletes: [...ds.clients.keys()].sort(byLabel).map((id) => [final(id), deletes(id)]),
     };
   };
-  const stateVector = (b64: string): unknown => [...Y.decodeStateVector(bytes(b64))].map(([id, clock]) => [client(id), clock]);
+  const stateVector = (b64: string): unknown => {
+    const sv = Y.decodeStateVector(bytes(b64));
+    assign(sv.keys(), (id) => String(sv.get(id)).padStart(16, '0'));
+    return [...sv.keys()].sort(byLabel).map((id) => [final(id), sv.get(id)]);
+  };
   const awareness = (b64: string): unknown => {
     const dec = decoding.createDecoder(bytes(b64));
     const n = decoding.readVarUint(dec);
-    return Array.from({ length: n }, () => {
+    const entries = Array.from({ length: n }, () => {
       const id = decoding.readVarUint(dec);
       const clock = decoding.readVarUint(dec);
-      return [client(id), clock, JSON.parse(decoding.readVarString(dec)) as unknown];
+      return { id, clock, state: JSON.parse(decoding.readVarString(dec)) as unknown };
     });
+    assign(entries.map((e) => e.id), (id) => JSON.stringify(entries.filter((e) => e.id === id).map((e) => [e.clock, e.state])));
+    return [...entries].sort((a, b) => byLabel(a.id, b.id)).map((e) => [final(e.id), e.clock, e.state]);
   };
   const decoded = (fn: (b64: string) => unknown, v: unknown) => {
-    if (typeof v !== 'string') return v;
+    if (typeof v !== 'string') return { undecodable: v };
+    // A failed decode may have labelled clients already; restore so the bytes leave no trace.
+    const before = new Map(clients);
     try {
       return fn(v);
     } catch {
-      // Undecodable bytes stay raw (and so diff), under a key no other rule masks (`update` ends in `date`).
+      clients.clear();
+      for (const [k, l] of before) clients.set(k, l);
       return { undecodable: v };
     }
   };

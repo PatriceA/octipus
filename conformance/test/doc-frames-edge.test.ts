@@ -67,8 +67,12 @@ describe('QA: doc frames through canonicalisation and normalization', () => {
 
   it('preserves invalid non-string fields for comparison', () => {
     for (const value of [null, 0, false, { invalid: true }, []]) {
-      assert.deepEqual(canonicalDocFrames([frame(value)])[0].data.update, value);
+      assert.deepEqual(canonicalDocFrames([frame(value)])[0].data.update, { undecodable: value });
     }
+    // Whole path: `update` matches RULES.timeKeys, so a bare number would collapse to <time> on both sides.
+    assert.deepEqual((comparable([frame(0)]) as unknown[])[0], { dir: 'in', data: { type: 'doc.update', noteId: 'note', epoch: '<epoch:1>', update: { undecodable: 0 } } });
+    assert.notDeepEqual(comparable([frame(0)]), comparable([frame(1)]));
+    assert.ok(diff({ ws: comparable([frame(1700000000000)]) }, { ws: comparable([frame(1800000000000)]) }).length > 0);
   });
 
   it('does not mutate input and resets epoch labels between recordings', () => {

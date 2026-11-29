@@ -11364,6 +11364,25 @@ state vectors become `[client, clock]` pairs; awareness updates become
 `{ undecodable }`, because the key `update` otherwise matches
 `RULES.timeKeys` and would be masked as a clock value.
 
+Code review of e8bb6e27 found three gaps in that rule, fixed in the follow-up
+commit. Structs dropped their `parent` reference and every non-string content
+payload (`ContentAny`, `ContentFormat`, `ContentEmbed`, `ContentBinary`,
+`ContentType`, ...), so drift in those parts was invisible; each struct now
+carries `parent` (root type name or `c<n>:<clock>`) and its full content under
+`payload`. Client labels followed wire order, which `Y.encodeStateAsUpdate`
+derives from the numeric client id (descending), so two equivalent
+multi-writer histories could compare unequal. Clients new in a frame are now
+labelled by what they wrote (rendered with unlabelled refs as `?`), and
+structs, delete sets, state vectors and awareness entries are emitted in label
+order. Non-string `state`/`update`/`stateVector` values passed through raw and
+a number under `update` was then masked as `<time>`; every non-string is now
+kept as `{ undecodable }`. Whole-path regressions (canonicalisation followed
+by `normalize`) live in `conformance/test/doc-frames.test.ts` and
+`doc-frames-edge.test.ts`; all three fail against the previous rule.
+`baseline/40-gateway-native.json` was re-recorded from Node because of the
+representation change only (new `parent` and `payload` keys; labels and
+content unchanged); no other baseline file changed.
+
 Two ordering races were found and fixed in the suite, not normalised away.
 `ping` is answered by the hub directly, while `room.presence` and
 `space.presence` are published after an asynchronous name lookup, so the

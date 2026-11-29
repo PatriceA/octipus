@@ -1374,9 +1374,12 @@
          "kind": "Item",
          "length": 27,
          "origin": null,
+         "parent": "body",
          "parentSub": null,
-         "rightOrigin": null,
-         "str": "# Gateway plan\n\nfirst line\n"
+         "payload": {
+          "str": "# Gateway plan\n\nfirst line\n"
+         },
+         "rightOrigin": null
         }
        ]
       },
@@ -1406,9 +1409,12 @@
          "kind": "Item",
          "length": 27,
          "origin": null,
+         "parent": "body",
          "parentSub": null,
-         "rightOrigin": null,
-         "str": "# Gateway plan\n\nfirst line\n"
+         "payload": {
+          "str": "# Gateway plan\n\nfirst line\n"
+         },
+         "rightOrigin": null
         },
         {
          "content": "ContentString",
@@ -1416,9 +1422,12 @@
          "kind": "Item",
          "length": 10,
          "origin": "c1:26",
+         "parent": null,
          "parentSub": null,
-         "rightOrigin": null,
-         "str": "live line\n"
+         "payload": {
+          "str": "live line\n"
+         },
+         "rightOrigin": null
         }
        ]
       },
@@ -1554,9 +1563,12 @@
          "kind": "Item",
          "length": 10,
          "origin": "c1:26",
+         "parent": null,
          "parentSub": null,
-         "rightOrigin": null,
-         "str": "live line\n"
+         "payload": {
+          "str": "live line\n"
+         },
+         "rightOrigin": null
         }
        ]
       }
@@ -1577,9 +1589,12 @@
          "kind": "Item",
          "length": 10,
          "origin": "c1:26",
+         "parent": null,
          "parentSub": null,
-         "rightOrigin": null,
-         "str": "live line\n"
+         "payload": {
+          "str": "live line\n"
+         },
+         "rightOrigin": null
         }
        ]
       }
@@ -1700,9 +1715,12 @@
          "kind": "Item",
          "length": 27,
          "origin": null,
+         "parent": "body",
          "parentSub": null,
-         "rightOrigin": null,
-         "str": "# Gateway plan\n\nfirst line\n"
+         "payload": {
+          "str": "# Gateway plan\n\nfirst line\n"
+         },
+         "rightOrigin": null
         }
        ]
       },
@@ -1730,9 +1748,12 @@
          "kind": "Item",
          "length": 10,
          "origin": "c1:26",
+         "parent": null,
          "parentSub": null,
-         "rightOrigin": null,
-         "str": "live line\n"
+         "payload": {
+          "str": "live line\n"
+         },
+         "rightOrigin": null
         }
        ]
       }
