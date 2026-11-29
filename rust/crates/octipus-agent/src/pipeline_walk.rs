@@ -1533,7 +1533,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 return Ok(summary);
             }
 
-            s.steps += 1;
+            s.steps = s.steps.saturating_add(1);
             if s.steps > MAX_STEPS {
                 set_status(
                     db,
@@ -1591,7 +1591,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             {
                 let auto = spec.as_ref().is_some_and(|sp| sp.auto_approve_unattended)
                     && cfg.attended == Some(false);
-                match self.approve_step(id, &node, &s, auto).await? {
+                match self.approve_step(id, &node, &s, auto, &cfg.user_id).await? {
                     Approval::Stop => return Ok(format!("Pipeline stopped at \"{}\".", node.name)),
                     Approval::Skip => {
                         set_node_status(db, &node.id, "skipped").await?;
@@ -2308,6 +2308,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         node: &NodeRow,
         s: &WalkState,
         auto: bool,
+        user_id: &str,
     ) -> Result<Approval> {
         let db = &self.db;
         if auto {
@@ -2363,6 +2364,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             NodeUpdate {
                 status: Some("approved"),
                 approved_at: true,
+                approved_by: Some(user_id),
                 ..NodeUpdate::default()
             },
         )
@@ -2484,6 +2486,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 NodeUpdate {
                     status: Some("approved"),
                     approved_at: true,
+                    approved_by: Some(&run.cfg.user_id),
                     ..NodeUpdate::default()
                 },
             )

@@ -10549,3 +10549,44 @@ Unchanged. No route went native, and `native-routes.json` is unchanged.
 - **Queued plan edits.** The Rust walker refuses `pendingItemEdits` with an error rather than walking a plan the user changed (`applyItemEdits` is in `16953043`).
 - **Work-plan projection.** Plan-item and pipeline writes do not run the `syncWorkPlan` projection. The octipus-tools plan projection wraps them when the walker is wired (`74afb27c`).
 - **Metadata writes.** Metadata updates merge with jsonb `||` and remove keys with `-`, where Node writes a spread copy. The result is equal for the keys the walker writes. Node's handling of `pendingItemEdits` is not needed, because the walker refuses that case.
+
+## Item 72 independent QA handoff — 2026-11-29
+
+Expanded `pipeline_walk_parity` from 17 to 23 Node/Rust scenarios and added five
+checkpoint/prompt/retry-boundary unit tests plus an opt-in serialization
+benchmark. New scenarios cover empty plans/replies, exhausted contract retries,
+audit repair recovery, approval timeout/resume and repeated human waits. The
+crash/reconcile/rewind test also checks refused resumes leave saved traces
+unchanged and exhausted visit counters execute no stage effects.
+
+The new tests reproduced two defects before fixing them: a checkpoint carrying
+`steps=u32::MAX` panicked before the visit guard, and manual plan/step approvals
+lost `approved_by`. Saturating the step increment and persisting manual approvers
+fix both. Human-input and automatic-approval actor semantics still match Node.
+The scripted contract-failure effect now emits Node's exact error text.
+
+Focused tests exit 0: five unit tests; both Postgres integration tests with all
+23 differential traces equal; one explicit benchmark (10,000 checkpoint round
+trips in 249.792247 ms). All four Rust gates exit 0, including
+`cargo test --workspace --no-fail-fast`: 957 passed, 0 failed, 26 ignored,
+661.71 s, default parallelism. Full command evidence and the initially failing
+regressions are recorded in `rust/QA-item72-pipeline-walker.md`.
+
+Conformance gates exit 0: 205 tests, lint, typecheck and coverage ratchet. Coverage
+is HTTP 212/796, WS client-to-server 4/26, server-to-client 6/24, MCP 88/88.
+Proxy table and `native-routes.json` are unchanged; pipeline routes remain
+proxied. Frozen reference directories match the input commit `d41b21c1`.
+
+Existing effect/evidence/projection/wiring deviations above remain open under
+`51998aea`, `16953043` and the gateway integration items. Additional source-review
+gaps (human field/option metadata and caller-supplied stop events) are tracked by
+new prerequisite `9927d5b6-1cdb-498e-95cb-8a5e312b4f36` before native pipeline
+routes; no runtime failure is claimed for those untested adapter paths.
+Rust line coverage and full-stack web E2E are not measured by this item.
+Separate source-review prerequisite `a74ffbe4-56e6-4dcd-9683-0d41a13f6d82`
+adds a runtime audit of plan approval timeout/resume at the foreach head. Its
+first-visit approval condition needs a dedicated reproduction before native
+routes; no runtime failure is claimed by this QA for that untested path.
+Final container checks show the same 19 pre-existing labelled Rust-test
+containers and no conformance containers; none created here remain. No push,
+GitHub action, or arena-container operation ran.

@@ -58,6 +58,9 @@ fn templates() -> Value {
             { "name": "Draft", "topic": "coding", "promptTemplate": "draft {{description}}" },
             { "name": "Publish", "topic": "coding", "requiresApproval": true, "promptTemplate": "publish {{previousOutput}}" },
         ],
+        "walk-empty": [
+            { "name": "Implement", "topic": "coding", "loopOverPlan": true, "promptTemplate": "implement {{description}}" },
+        ],
     })
 }
 
@@ -87,6 +90,12 @@ fn scenarios() -> Vec<Value> {
         json!({ "name": "step_unanswered", "template": "walk-gated", "replies": {}, "answers": [timed_out] }),
         json!({ "name": "stop_resume", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "stopAt": { "QA": 0 }, "resumes": 1, "answers": [] }),
         json!({ "name": "pause_resume", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "pauseAt": { "Implement": 0 }, "resumes": 1, "answers": [] }),
+        json!({ "name": "empty_plan", "template": "walk-empty", "replies": {}, "answers": [] }),
+        json!({ "name": "empty_reply", "template": "walk-loop", "replies": { "QA": [" \n\t"] }, "answers": [] }),
+        json!({ "name": "contract_exhausted", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "contractFail": { "QA": [0, 1, 2] }, "answers": [] }),
+        json!({ "name": "audit_repaired", "template": "walk-loop", "replies": { "QA": ["Unparseable audit", QA_PASS] }, "answers": [] }),
+        json!({ "name": "step_wait_resume", "template": "walk-gated", "replies": {}, "answers": [timed_out, yes], "resumes": 1 }),
+        json!({ "name": "human_wait_twice", "template": "walk-human", "replies": {}, "answers": [timed_out, timed_out, { "approved": true, "response": "red" }], "resumes": 2 }),
     ]
 }
 
@@ -200,7 +209,7 @@ impl PipelineEffects for Fx {
         if broken {
             return StageResult::ContractFailure {
                 message: format!(
-                    "Stage \"{}\" declared runsCommands but ran no command.",
+                    "Stage \"{}\" did not do what it declared: ran 0 commands (1 tool calls, 0 tool errors) — a stage that verifies by executing cannot have executed nothing. Reporting it complete would claim work that did not happen.",
                     run.name
                 ),
                 tokens: 0,
@@ -409,6 +418,13 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
     .fetch_all(pool)
     .await
     .unwrap();
+    let approvals: Vec<(String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT name, approved_at IS NOT NULL, approved_by::text FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
     let checkpoints: Vec<(String, String)> =
         sqlx::query_as("SELECT node_key, state::text FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid ORDER BY seq")
             .bind(id)
@@ -453,6 +469,7 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
         "items": items.iter().map(|(_, t, s, e)| json!([t, s, e])).collect::<Vec<_>>(),
         "nodes": nodes.iter().map(|(n, v, s)| json!([n, v, s])).collect::<Vec<_>>(),
         "edges": edges.iter().map(|(e, t)| json!([e, t])).collect::<Vec<_>>(),
+        "approvals": approvals.iter().map(|(n, at, by)| json!([n, at, by])).collect::<Vec<_>>(),
         "checkpoints": checkpoints,
     })
 }
@@ -470,6 +487,11 @@ async fn trace(pool: &PgPool, run: &Value) -> Value {
 async fn walker_matches_node() {
     let (pg, pool) = migrated().await;
     let from_node = node_runs(&pg.url);
+    assert_eq!(
+        from_node.len(),
+        scenarios().len(),
+        "Node must run every scenario"
+    );
     let fx = Fx {
         pool: pool.clone(),
         script: Mutex::new(Script::default()),
@@ -486,9 +508,15 @@ async fn walker_matches_node() {
         let expected = trace(&pool, node_run).await;
         let got = trace(&pool, &rust).await;
         assert_eq!(
-            got, expected,
-            "scenario {name}: Rust walk differs from Node\nrust: {got:#}\nnode: {expected:#}"
+            got.as_object().unwrap().len(),
+            expected.as_object().unwrap().len()
         );
+        for (field, value) in expected.as_object().unwrap() {
+            assert_eq!(
+                &got[field], value,
+                "scenario {name}: Rust differs from Node in {field}"
+            );
+        }
         by_name.insert(name.to_owned(), got);
     }
 
@@ -571,6 +599,31 @@ async fn walker_matches_node() {
         ["Plan", "Implement", "QA", "Implement", "QA"]
     );
     assert_eq!(t("pause_resume")["status"], "completed");
+    for name in ["empty_plan", "empty_reply", "contract_exhausted"] {
+        assert_eq!(t(name)["status"], "failed", "{name}");
+        assert_eq!(t(name)["completedAt"], false, "{name}");
+    }
+    assert!(stages("empty_plan").is_empty());
+    assert_eq!(stages("empty_reply"), ["Plan", "Implement", "QA"]);
+    assert_eq!(t("empty_reply")["items"][0][1], "failed");
+    assert_eq!(t("empty_reply")["items"][1][1], "pending");
+    assert_eq!(
+        stages("contract_exhausted"),
+        ["Plan", "Implement", "QA", "QA", "QA"]
+    );
+    assert_eq!(t("contract_exhausted")["asks"], json!([]));
+    assert_eq!(t("audit_repaired")["status"], "completed");
+    assert_eq!(visits("audit_repaired"), [1, 3, 2, 3]);
+    assert_eq!(t("audit_repaired")["calls"][3]["repair"], true);
+    assert_eq!(t("step_wait_resume")["asks"], json!(["step", "step"]));
+    assert_eq!(stages("step_wait_resume"), ["Draft", "Publish"]);
+    assert_eq!(t("step_wait_resume")["status"], "completed");
+    assert_eq!(
+        t("human_wait_twice")["asks"],
+        json!(["human", "human", "human"])
+    );
+    assert_eq!(stages("human_wait_twice"), ["Do"]);
+    assert_eq!(t("human_wait_twice")["status"], "completed");
     drop(pool);
 }
 
@@ -597,6 +650,51 @@ async fn reconcile_then_resume_reruns_only_the_interrupted_node() {
     let cfg = config(&scenario);
     let run = rust_run(&manager, &json!({ "name": "crash", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "answers": [], "stopAt": { "QA": 1 } })).await;
     let id = run["pipelineId"].as_str().unwrap();
+    // Refused resumes must leave saved state and completed effects untouched.
+    let stopped = persisted(&pool, id).await;
+    let error = manager
+        .resume(&cfg, id, &specs, Some(-1), false)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("has no checkpoint"));
+    assert_eq!(persisted(&pool, id).await, stopped);
+    sqlx::query("UPDATE pipelines SET metadata = metadata || '{\"resumeAfter\":\"2100-01-01T00:00:00Z\"}'::jsonb WHERE id = $1::uuid")
+        .bind(id).execute(&pool).await.unwrap();
+    let error = manager
+        .resume(&cfg, id, &specs, None, true)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Pipeline deferred until 2100-01-01")
+    );
+    assert_eq!(persisted(&pool, id).await, stopped);
+    sqlx::query("UPDATE pipelines SET metadata = metadata - 'resumeAfter' WHERE id = $1::uuid")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (saved_seq, saved_state): (i64, String) = sqlx::query_as("SELECT seq, state::text FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid ORDER BY seq DESC LIMIT 1")
+        .bind(id).fetch_one(&pool).await.unwrap();
+    sqlx::query("UPDATE pipeline_checkpoints SET state = jsonb_set(state, '{cursor}', '\"\"') WHERE seq = $1")
+        .bind(saved_seq).execute(&pool).await.unwrap();
+    let error = manager
+        .resume(&cfg, id, &specs, None, false)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("does not hold a readable walk state")
+    );
+    sqlx::query("UPDATE pipeline_checkpoints SET state = $2::jsonb WHERE seq = $1")
+        .bind(saved_seq)
+        .bind(saved_state)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(persisted(&pool, id).await, stopped);
     // Simulate a process that died inside item two's QA: status running, node running.
     sqlx::query("UPDATE pipelines SET status = 'running' WHERE id = $1::uuid")
         .bind(id)
@@ -673,4 +771,20 @@ async fn reconcile_then_resume_reruns_only_the_interrupted_node() {
         .collect();
     assert_eq!(calls, ["Implement", "QA"]);
     assert_eq!(persisted(&pool, id).await["status"], "completed");
+    // User-editable checkpoints can carry a large step counter. The limit
+    // must fail the run before another effect, including at u32::MAX.
+    for steps in [500_u32, u32::MAX] {
+        sqlx::query("UPDATE pipelines SET status = 'paused' WHERE id = $1::uuid")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE pipeline_checkpoints SET state = jsonb_set(state, '{steps}', to_jsonb($2::bigint)) WHERE pipeline_id = $1::uuid AND seq = (SELECT max(seq) FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid)")
+            .bind(id).bind(i64::from(steps)).execute(&pool).await.unwrap();
+        manager.effects().script.lock().unwrap().calls.clear();
+        let result = manager.resume(&cfg, id, &specs, None, false).await.unwrap();
+        assert!(result.contains("exceeded 500 node visits"));
+        assert_eq!(persisted(&pool, id).await["status"], "failed");
+        assert!(manager.effects().script.lock().unwrap().calls.is_empty());
+    }
 }
