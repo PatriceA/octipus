@@ -746,5 +746,61 @@
     ],
     "withheld": false,
     "child": []
+  },
+  {
+    "queries": [
+      [
+        "alice-session",
+        "f6ab8d603ca190c5a5bc3e78be56bdbf0095c4d3996e44147400775858fcde56"
+      ]
+    ],
+    "result": {
+      "nodeId": "cached-node",
+      "kind": "subagent",
+      "status": "cache_hit",
+      "output": "stored answer",
+      "usedTokens": 1234,
+      "durationMs": 9,
+      "notes": "original note"
+    },
+    "error": null
+  },
+  {
+    "queries": [
+      [
+        "bob-session",
+        "f6ab8d603ca190c5a5bc3e78be56bdbf0095c4d3996e44147400775858fcde56"
+      ]
+    ],
+    "result": {
+      "nodeId": "cached-node",
+      "kind": "subagent",
+      "status": "cache_hit",
+      "output": "stored answer",
+      "usedTokens": 1234,
+      "durationMs": 9,
+      "notes": "original note"
+    },
+    "error": null
+  },
+  {
+    "queries": [
+      [
+        "alice-session",
+        "f6ab8d603ca190c5a5bc3e78be56bdbf0095c4d3996e44147400775858fcde56"
+      ]
+    ],
+    "result": null,
+    "error": null
+  },
+  {
+    "queries": [
+      [
+        "alice-session",
+        "f6ab8d603ca190c5a5bc3e78be56bdbf0095c4d3996e44147400775858fcde56"
+      ]
+    ],
+    "result": null,
+    "error": "cache unavailable"
   }
 ]

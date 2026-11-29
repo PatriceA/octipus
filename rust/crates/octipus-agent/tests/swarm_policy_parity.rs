@@ -16,11 +16,12 @@ use std::sync::Mutex;
 use common::{node_command, repo_root};
 use futures_util::future::BoxFuture;
 use octipus_agent::swarm::{
-    BriefKey, CallGraphs, ChildKind, FanOutLimiter, GraphNode, RateDecision, RoleRegistry,
-    RoleRule, ScopeContext, SpaceRole, SpaceToolCall, ToolAction, ToolScope, build_topic_path,
-    check_user_fan_out, child_tools, clamp_to_role_limits, commenter_may_run, concurrency_refusal,
-    is_read_call, personal_only_reason, resolve_child_tools, spawn_refusal, task_fingerprint,
-    without_personal_only_tools, writes_withheld,
+    BriefKey, CallGraph, CallGraphs, ChildKind, ChildResult, ChildStatus, FanOutLimiter, GraphNode,
+    LevelDefaults, RateDecision, RoleRegistry, RoleRule, ScopeContext, SpaceRole, SpaceToolCall,
+    SpawnBrief, SpawnCache, SpawnPolicy, SpawnRequest, SwarmNode, ToolAction, ToolScope,
+    build_topic_path, check_user_fan_out, child_tools, clamp_to_role_limits, commenter_may_run,
+    concurrency_refusal, is_read_call, personal_only_reason, resolve_child_tools, spawn_child_with,
+    spawn_refusal, task_fingerprint, without_personal_only_tools, writes_withheld,
 };
 use serde_json::{Value, json};
 
@@ -269,6 +270,14 @@ fn ops() -> Vec<Value> {
             "planMode": plan, "space": space, "trigger": trigger}),
         );
     }
+    for (mode, session) in [
+        ("hit", "alice-session"),
+        ("hit", "bob-session"),
+        ("miss", "alice-session"),
+        ("error", "alice-session"),
+    ] {
+        ops.push(json!({"fn": "cache", "mode": mode, "session": session}));
+    }
     ops
 }
 
@@ -380,6 +389,85 @@ fn registry(op: &Value) -> RoleRegistry {
 
 struct Fixed(Mutex<Value>);
 
+struct CacheProbe {
+    mode: String,
+    queries: Mutex<Vec<Value>>,
+}
+
+impl SpawnCache for CacheProbe {
+    fn lookup<'a>(
+        &'a self,
+        session: &'a str,
+        hash: &'a str,
+    ) -> BoxFuture<'a, Result<Option<ChildResult>, String>> {
+        self.queries.lock().unwrap().push(json!([session, hash]));
+        Box::pin(async move {
+            match self.mode.as_str() {
+                "error" => Err("cache unavailable".to_owned()),
+                "miss" => Ok(None),
+                "hit" => Ok(Some(ChildResult {
+                    node_id: "cached-node".to_owned(),
+                    kind: ChildKind::Subagent,
+                    status: ChildStatus::Ok,
+                    output: Some("stored answer".to_owned()),
+                    used_tokens: 1234,
+                    duration_ms: 9,
+                    notes: Some("original note".to_owned()),
+                })),
+                other => panic!("cache mode {other}"),
+            }
+        })
+    }
+}
+
+fn cache_decision(op: &Value) -> Value {
+    let graph = CallGraph::new(s(op, "session"));
+    let cache = CacheProbe {
+        mode: s(op, "mode"),
+        queries: Mutex::default(),
+    };
+    let defaults = LevelDefaults::default();
+    let root = SwarmNode::root_on("p", "general", "root", &defaults);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let r = rt.block_on(spawn_child_with(
+        &root,
+        SpawnRequest {
+            id: "new-node".to_owned(),
+            role: "research".to_owned(),
+            task_brief: "cached work".to_owned(),
+        },
+        &SpawnBrief {
+            topic: "cached".to_owned(),
+            ..SpawnBrief::default()
+        },
+        &defaults,
+        SpawnPolicy {
+            graph: Some(&graph),
+            cache: Some(&cache),
+            ..SpawnPolicy::default()
+        },
+        |_| async { Ok("miss ran worker".to_owned()) },
+    ));
+    let (result, error) = match r {
+        Err(e) => (Value::Null, json!(e.0)),
+        Ok(r) if r.status == ChildStatus::CacheHit => (
+            json!({
+                "nodeId": r.node_id, "kind": r.kind.as_str(), "status": r.status.as_str(),
+                "output": r.output, "usedTokens": r.used_tokens, "durationMs": r.duration_ms, "notes": r.notes,
+            }),
+            Value::Null,
+        ),
+        Ok(r) => {
+            assert_eq!(r.output.as_deref(), Some("miss ran worker"));
+            (Value::Null, Value::Null)
+        }
+    };
+    json!({"queries": *cache.queries.lock().unwrap(), "result": result, "error": error})
+}
+
 impl FanOutLimiter for Fixed {
     fn check<'a>(
         &'a self,
@@ -437,6 +525,7 @@ fn refusal_json(r: Option<octipus_agent::swarm::ChildResult>) -> Value {
 
 fn rust(op: &Value) -> Value {
     match op["fn"].as_str().unwrap() {
+        "cache" => cache_decision(op),
         "fingerprint" => json!(fingerprint(&op["brief"])),
         "topicPath" => {
             let p = strings(&op["parts"]);
@@ -622,6 +711,10 @@ fn fixture_is_not_degenerate() {
         "is not known to act only on the space",
         "\"withheld\":true",
         "\"withheld\":false",
+        "\"status\":\"cache_hit\"",
+        "stored answer",
+        "original note",
+        "cache unavailable",
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }

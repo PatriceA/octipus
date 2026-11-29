@@ -19,6 +19,8 @@ import type { AgentRole, RoleConfig } from '@/core/agent/types';
 import { __resetCallGraphsForTests, getCallGraph, releaseCallGraph, taskFingerprint } from '@/core/swarm/call-graph';
 import { DuplicateSpawnError } from '@/core/swarm/errors';
 import { checkUserFanOutBudget } from '@/core/swarm/fan-out-budget';
+import { swarmNodeRepository } from '@/core/swarm/node-repository';
+import { lookupCacheHit } from '@/core/swarm/spawn-cache';
 import { resolveChildTools, SwarmSpawner } from '@/core/swarm/spawner';
 import { checkConcurrency } from '@/core/swarm/spawn-validator';
 import type { AgentNode, TaskBrief } from '@/core/swarm/types';
@@ -144,6 +146,37 @@ for (const op of ops) {
       };
       const r = await checkUserFanOutBudget({ userId: op.userId as string, parentNodeId: 'p', topicPath: 't' });
       out.push(r.rejection ? { status: r.rejection.status, kind: r.rejection.kind, notes: r.rejection.notes } : null);
+      break;
+    }
+    case 'cache': {
+      const queries: unknown[] = [];
+      const savedFind = swarmNodeRepository.findCacheHit;
+      const savedIncrement = swarmNodeRepository.incrementCacheHits;
+      let increments = 0;
+      swarmNodeRepository.findCacheHit = async (session, hash) => {
+        queries.push([session, hash]);
+        if (op.mode === 'error') throw new Error('cache unavailable');
+        if (op.mode === 'miss') return null;
+        return { id: 'cached-node', result: {
+          nodeId: 'cached-node', kind: 'subagent', status: 'ok',
+          output: 'stored answer', usedTokens: 1234, durationMs: 9, notes: 'original note',
+        } } as unknown as NonNullable<Awaited<ReturnType<typeof savedFind>>>;
+      };
+      swarmNodeRepository.incrementCacheHits = async () => { increments += 1; };
+      try {
+        const hit = await lookupCacheHit(
+          { id: 'p', rootSessionId: op.session as string } as AgentNode,
+          taskFingerprint(brief({ topicPath: 'root / cached', taskBrief: 'cached work' })),
+          'root / cached', 'agent', 1, 'research',
+        );
+        if (increments !== (hit ? 1 : 0)) throw new Error('wrong cache-hit increment');
+        out.push({ queries, result: hit?.result ?? null, error: null });
+      } catch (error) {
+        out.push({ queries, result: null, error: error instanceof Error ? error.message : String(error) });
+      } finally {
+        swarmNodeRepository.findCacheHit = savedFind;
+        swarmNodeRepository.incrementCacheHits = savedIncrement;
+      }
       break;
     }
     case 'space': {

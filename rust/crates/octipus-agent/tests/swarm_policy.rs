@@ -148,17 +148,19 @@ async fn concurrent_spawns_never_exceed_the_global_cap() {
     let gate = CancellationToken::new();
     let runs = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
+    let finished = Arc::new(AtomicUsize::new(0));
 
     let tasks: Vec<_> = (0..30)
         .map(|i| {
             let root = Arc::clone(&trees[i % 2]);
             let (gate, runs, peak) = (gate.clone(), Arc::clone(&runs), Arc::clone(&peak));
+            let finished = Arc::clone(&finished);
             tokio::spawn(async move {
                 let policy = SpawnPolicy {
                     running: Some((running, 5)),
                     ..SpawnPolicy::default()
                 };
-                spawn_child_with(
+                let result = spawn_child_with(
                     &root,
                     req(&format!("c{i}"), "research", "look"),
                     &topic(&format!("t{i}")),
@@ -176,7 +178,9 @@ async fn concurrent_spawns_never_exceed_the_global_cap() {
                     },
                 )
                 .await
-                .unwrap()
+                .unwrap();
+                finished.fetch_add(1, Ordering::SeqCst);
+                result
             })
         })
         .collect();
@@ -185,7 +189,9 @@ async fn concurrent_spawns_never_exceed_the_global_cap() {
         runs.load(Ordering::SeqCst) == 3
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    // All refusals must finish before releasing workers. A fixed sleep lets
+    // late contenders enter after permits are returned on a loaded machine.
+    wait_until("all 27 refusals", || finished.load(Ordering::SeqCst) == 27).await;
     assert_eq!(running.count(), 5, "2 roots + 3 children");
     gate.cancel();
     let mut ok = 0;
@@ -880,5 +886,237 @@ async fn a_dropped_spawn_frees_its_slot_permit_and_fingerprint() {
             graph.counts().1
         ),
         (0, 0, 0)
+    );
+}
+
+/// Exercise cancellation at both async admission seams, before any worker exists.
+#[derive(Default)]
+struct PendingCheck(AtomicUsize);
+
+impl SpawnCache for PendingCheck {
+    fn lookup<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Option<ChildResult>, String>> {
+        Box::pin(async move {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            std::future::pending().await
+        })
+    }
+}
+
+impl FanOutLimiter for PendingCheck {
+    fn check<'a>(&'a self, _: &'a str, _: u32) -> BoxFuture<'a, Result<RateDecision, String>> {
+        Box::pin(async move {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            std::future::pending().await
+        })
+    }
+}
+
+#[tokio::test]
+async fn dropping_pending_cache_or_limiter_releases_duplicate_reservation() {
+    for cache_pending in [true, false] {
+        let graph = CallGraph::new("isolated-session");
+        let running = RunningAgents::default();
+        let check = PendingCheck::default();
+        let d = defaults(5_000_000, 5);
+        let root = SwarmNode::root_on("r", "general", "root", &d);
+        let brief = topic("pending");
+        let base = SpawnPolicy {
+            graph: Some(&graph),
+            running: Some((&running, 1)),
+            ..SpawnPolicy::default()
+        };
+        let policy = if cache_pending {
+            SpawnPolicy {
+                cache: Some(&check),
+                ..base
+            }
+        } else {
+            SpawnPolicy {
+                user_fan_out: Some(UserFanOut {
+                    limiter: &check,
+                    user_id: "alice",
+                    per_minute: 1,
+                }),
+                ..base
+            }
+        };
+        let mut pending = Box::pin(spawn_child_with(
+            &root,
+            req("pending", "research", "same work"),
+            &brief,
+            &d,
+            policy,
+            |_| async { panic!("admission pending: worker must not be built") },
+        ));
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        assert_eq!(check.0.load(Ordering::SeqCst), 1);
+        assert_eq!(graph.counts(), (1, 1));
+        assert_eq!(running.count(), 0);
+        assert_eq!(root.budget().fan_out_used, 0);
+        assert_eq!(root.budget().child_tokens_used, 0);
+
+        let duplicate = spawn_child_with(
+            &root,
+            req("duplicate", "research", "same work"),
+            &brief,
+            &d,
+            policy,
+            |_| async { panic!("duplicate must not build worker") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(duplicate.status, ChildStatus::Cancelled);
+        assert_eq!(
+            check.0.load(Ordering::SeqCst),
+            1,
+            "duplicate bypasses adapter"
+        );
+
+        drop(pending);
+        assert_eq!(graph.counts(), (1, 0));
+        let retry = spawn_child_with(
+            &root,
+            req("retry", "research", "same work"),
+            &brief,
+            &d,
+            base,
+            |_| async { Ok("retry ran".to_owned()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(retry.status, ChildStatus::Ok);
+        assert_eq!(running.count(), 0);
+        assert_eq!(root.budget().fan_out_used, 0);
+    }
+}
+
+#[tokio::test]
+async fn cache_hit_bypasses_rate_and_global_caps_but_not_role_rules() {
+    let graph = CallGraph::new("s");
+    let cache = MemCache::default();
+    let limiter = PendingCheck::default();
+    let running = RunningAgents::default();
+    let registry = roles(&[(
+        "restricted",
+        RoleRule {
+            spawned_by: Some(vec!["coding".to_owned()]),
+            ..RoleRule::default()
+        },
+    )]);
+    let d = defaults(5_000_000, 5);
+    let root = SwarmNode::root_on("r", "general", "root", &d);
+    let hash = task_fingerprint(&BriefKey {
+        topic_path: "root / cached",
+        task_brief: "cached work",
+        ..BriefKey::default()
+    });
+    cache
+        .entries
+        .lock()
+        .unwrap()
+        .insert(("s".to_owned(), hash), ok_result("old", "saved"));
+    let policy = SpawnPolicy {
+        graph: Some(&graph),
+        cache: Some(&cache),
+        roles: Some(&registry),
+        running: Some((&running, 0)),
+        user_fan_out: Some(UserFanOut {
+            limiter: &limiter,
+            user_id: "alice",
+            per_minute: 0,
+        }),
+    };
+    let denied = spawn_child_with(
+        &root,
+        req("denied", "restricted", "cached work"),
+        &topic("cached"),
+        &d,
+        policy,
+        |_| async { panic!("restricted role must not run") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        denied.notes.as_deref(),
+        Some("spawn_child refused: role 'restricted' may be spawned only by coding")
+    );
+    assert!(
+        cache.lookups.lock().unwrap().is_empty(),
+        "role gate precedes cache"
+    );
+    let hit = spawn_child_with(
+        &root,
+        req("hit", "research", "cached work"),
+        &topic("cached"),
+        &d,
+        policy,
+        |_| async { panic!("cache hit must not run") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(hit.status, ChildStatus::CacheHit);
+    assert_eq!(hit.output.as_deref(), Some("saved"));
+    assert_eq!(limiter.0.load(Ordering::SeqCst), 0);
+    assert_eq!(graph.counts(), (1, 0));
+    assert_eq!(running.count(), 0);
+    assert_eq!(root.budget().fan_out_used, 0);
+    assert_eq!(root.budget().child_tokens_used, 0);
+}
+
+/// Manual throughput evidence, no wall-clock threshold in correctness tests.
+#[test]
+#[ignore = "manual spawn-admission microbenchmark"]
+fn benchmark_global_admission() {
+    let running = RunningAgents::default();
+    let start = std::time::Instant::now();
+    for _ in 0..100_000 {
+        let permit = running.try_enter(1).unwrap();
+        assert_eq!(running.try_enter(1).unwrap_err(), 1);
+        drop(permit);
+    }
+    assert_eq!(running.count(), 0);
+    eprintln!("100000 admit/refuse/release cycles: {:?}", start.elapsed());
+}
+
+#[tokio::test]
+#[ignore = "manual end-to-end library spawn microbenchmark"]
+async fn benchmark_spawn_policy() {
+    let running = RunningAgents::default();
+    let d = defaults(5_000_000, 5);
+    let root = SwarmNode::root("root", "general", &d);
+    let registry = roles(&[]);
+    let graph = CallGraph::new("benchmark-session");
+    let cache = MemCache::default();
+    let policy = SpawnPolicy {
+        running: Some((&running, 1)),
+        roles: Some(&registry),
+        graph: Some(&graph),
+        cache: Some(&cache),
+        ..SpawnPolicy::default()
+    };
+    let start = std::time::Instant::now();
+    for i in 0..1_000 {
+        let r = spawn_child_with(
+            &root,
+            req(&format!("child-{i}"), "research", &format!("work {i}")),
+            &topic("benchmark"),
+            &d,
+            policy,
+            |_| async { Ok("answer".to_owned()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status, ChildStatus::Ok);
+    }
+    assert_eq!(running.count(), 0);
+    assert_eq!(root.budget().fan_out_used, 0);
+    assert_eq!(cache.lookups.lock().unwrap().len(), 1_000);
+    eprintln!(
+        "1000 policy/cache-miss/worker cycles: {:?}",
+        start.elapsed()
     );
 }

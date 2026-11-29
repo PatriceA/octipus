@@ -10020,3 +10020,41 @@ wall clock; a dropped spawn freeing slot, permit and fingerprint.
 ### Proxy table
 
 Unchanged (no route went native).
+
+## Item #69 (3c-2) independent QA handoff — 2026-11-29
+
+Added deterministic cancellation tests at both async admission seams (cache and
+per-user limiter), duplicate rejection while admission is pending, successful
+retry after dropping that future, and cache-hit precedence over global/per-user
+caps while role restrictions still apply. Every path checks that no worker or
+budget/global reservation leaks. Replaced the global-cap test's fixed 50 ms
+sleep with waiting for all 27 refusals; 20 consecutive invocations passed.
+
+Extended the Node peer with the real `lookupCacheHit` over a controlled
+repository seam. Four new recorded operations cover hits in two root sessions,
+miss and lookup failure, including session/hash query arguments and preservation
+of the cached result's kind/output/spend/duration/notes. The peer checks Node's
+hit counter too. All 73 operations match Node and the recorded fixture. This
+does not prove the deferred persistent cache adapter or gateway event delivery.
+
+Verification (each exit 0): `cargo fmt --all --check`,
+`cargo clippy --all-targets --all-features -- -D warnings`, `cargo deny check`,
+and `cargo test --workspace --no-fail-fast` from `rust/`; captured full run:
+906 passed, 0 failed, 22 ignored. Focused swarm targets: 13 passed, 0 failed,
+two manual benchmarks ignored. Those benchmarks were separately run and passed:
+100,000 admission/refusal/release cycles in 8.22588 ms; 1,000 full library
+policy/cache-miss/worker cycles in 62.961128 ms (debug, observational).
+Peer-specific TypeScript checking also exits 0.
+
+From `conformance/`, `npm test` (205 passed), `npm run lint`, `npm run typecheck`
+and `npm run coverage` exit 0. Coverage stays HTTP 212/796, WS 4/26 + 6/24,
+MCP 88/88; native-group coverage gate passes. No instrumented Rust coverage
+percentage was collected. Exact commands, corrected test-expectation/formatting
+failures, evidence and limits: `rust/QA-SWARM-POLICY.md`.
+
+Proxy table/native-route registry unchanged. No production code, Node reference
+directory or backend differential baseline changed. Full-stack web E2E and full
+backend comparisons were not rerun for this library-only item. The implementation
+handoff's deviations and the existing gateway/persistence/routing owners remain
+unchanged. No stage-owned container remains; the 19 older test containers remain.
+No pushes or GitHub actions. D1–D5 unchanged.
