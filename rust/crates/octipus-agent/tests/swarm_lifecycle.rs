@@ -1,0 +1,827 @@
+//! Swarm lifecycle against an in-memory store and fake workers: live level
+//! defaults reaching `spawn_child`, active-clock pauses (approvals, awaited
+//! and collected children), detach / collect / steer, settle-once on
+//! cancel, failure and a dropped spawn, unrecorded spawns, the ledger
+//! reconcile and the orphan reaper's liveness gate.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use futures_util::future::BoxFuture;
+use octipus_agent::swarm::{
+    Activity, CallGraph, ChildError, ChildStatus, DetachedChildren, LedgerEvent, LedgerRow,
+    NewNode, NodeUpdate, PendingInfo, Persist, SPAWN_DROPPED, SpawnBrief, SpawnMode, SpawnPolicy,
+    SpawnRequest, StoreError, SwarmConfig, SwarmEvent, SwarmEvents, SwarmLedger, SwarmNode,
+    SwarmStore, Workers, reap_orphaned_swarm_nodes, spawn_child, spawn_child_with,
+};
+use serde_json::{Value, json};
+
+// ── In-memory store ───────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+struct Row {
+    node: NewNode,
+    status: String,
+    error: Option<String>,
+    collected: bool,
+    created: Instant,
+    updates: usize,
+}
+
+#[derive(Default)]
+struct Mem {
+    rows: Mutex<HashMap<String, Row>>,
+    events: Mutex<Vec<(String, LedgerRow)>>,
+    fail_create: bool,
+    fail_spawn_event: bool,
+}
+
+impl Mem {
+    fn row(&self, id: &str) -> Row {
+        self.rows.lock().unwrap()[id].clone()
+    }
+    fn terminal_events(&self, id: &str) -> Vec<LedgerEvent> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, e)| e.node_id == id && e.event != LedgerEvent::Spawn)
+            .map(|(_, e)| e.event)
+            .collect()
+    }
+}
+
+fn ok<'a, T: Send + 'a>(v: T) -> BoxFuture<'a, Result<T, StoreError>> {
+    Box::pin(async move { Ok(v) })
+}
+
+impl SwarmStore for Mem {
+    fn create_node<'a>(&'a self, n: &'a NewNode) -> BoxFuture<'a, Result<(), StoreError>> {
+        if self.fail_create {
+            return Box::pin(async { Err("db down".to_owned()) });
+        }
+        self.rows.lock().unwrap().insert(
+            n.id.clone(),
+            Row {
+                node: n.clone(),
+                status: "running".into(),
+                error: None,
+                collected: false,
+                created: Instant::now(),
+                updates: 0,
+            },
+        );
+        ok(())
+    }
+    fn update_status<'a>(
+        &'a self,
+        id: &'a str,
+        u: &'a NodeUpdate,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        if let Some(r) = self.rows.lock().unwrap().get_mut(id) {
+            u.status.clone_into(&mut r.status);
+            r.error.clone_from(&u.error);
+            r.updates += 1;
+        }
+        ok(())
+    }
+    fn cancel_if_running<'a>(
+        &'a self,
+        id: &'a str,
+        error: &'a str,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut rows = self.rows.lock().unwrap();
+        let flipped = match rows.get_mut(id) {
+            Some(r) if r.status == "running" => {
+                r.status = "cancelled".into();
+                r.error = Some(error.to_owned());
+                r.updates += 1;
+                true
+            }
+            _ => false,
+        };
+        ok(flipped)
+    }
+    fn cancel_nodes<'a>(
+        &'a self,
+        ids: &'a [String],
+        error: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        for id in ids {
+            if let Some(r) = self.rows.lock().unwrap().get_mut(id) {
+                r.status = "cancelled".into();
+                r.error = Some(error.to_owned());
+            }
+        }
+        ok(())
+    }
+    fn mark_collected<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        if let Some(r) = self.rows.lock().unwrap().get_mut(id) {
+            r.collected = true;
+        }
+        ok(())
+    }
+    fn find_running_older_than(
+        &self,
+        older_than: Duration,
+    ) -> BoxFuture<'_, Result<Vec<String>, StoreError>> {
+        let mut ids: Vec<String> = self
+            .rows
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|r| r.status == "running" && r.created.elapsed() > older_than)
+            .map(|r| r.node.id.clone())
+            .collect();
+        ids.sort();
+        ok(ids)
+    }
+    fn reap_uncollected_detached(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<(String, Option<String>)>, StoreError>> {
+        let mut rows = self.rows.lock().unwrap();
+        let terminal: Vec<String> = rows
+            .values()
+            .filter(|r| r.status != "running" && r.status != "contract_failed")
+            .map(|r| r.node.id.clone())
+            .collect();
+        let mut out = Vec::new();
+        for r in rows.values_mut() {
+            let parent_done = r
+                .node
+                .parent_node_id
+                .as_ref()
+                .is_some_and(|p| terminal.contains(p));
+            if r.node.spawn_mode == SpawnMode::Detach && r.status == "running" && parent_done {
+                r.status = "cancelled".into();
+                r.error = Some("detached_parent_terminated_without_collect".into());
+                out.push((r.node.id.clone(), r.node.parent_node_id.clone()));
+            }
+        }
+        ok(out)
+    }
+    fn append_event<'a>(
+        &'a self,
+        root: &'a str,
+        node: &'a str,
+        parent: Option<&'a str>,
+        event: LedgerEvent,
+        payload: Option<Value>,
+    ) -> BoxFuture<'a, Result<i64, StoreError>> {
+        if self.fail_spawn_event && event == LedgerEvent::Spawn {
+            return Box::pin(async { Err("ledger down".to_owned()) });
+        }
+        let mut ev = self.events.lock().unwrap();
+        let seq = i64::try_from(ev.len()).unwrap() + 1;
+        ev.push((
+            root.to_owned(),
+            LedgerRow {
+                seq,
+                node_id: node.to_owned(),
+                parent_node_id: parent.map(str::to_owned),
+                event,
+                payload,
+                created_at_ms: 0,
+            },
+        ));
+        ok(seq)
+    }
+    fn events_by_root<'a>(
+        &'a self,
+        root: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<LedgerRow>, StoreError>> {
+        let rows = self
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(r, _)| r == root)
+            .map(|(_, e)| e.clone())
+            .collect();
+        ok(rows)
+    }
+    fn roots_with_incomplete(&self) -> BoxFuture<'_, Result<Vec<String>, StoreError>> {
+        let ev = self.events.lock().unwrap();
+        let mut roots: Vec<String> = ev
+            .iter()
+            .filter(|(root, e)| {
+                e.event == LedgerEvent::Spawn
+                    && !ev.iter().any(|(r2, t)| {
+                        r2 == root && t.node_id == e.node_id && t.event != LedgerEvent::Spawn
+                    })
+            })
+            .map(|(r, _)| r.clone())
+            .collect();
+        roots.sort();
+        roots.dedup();
+        ok(roots)
+    }
+}
+
+#[derive(Default)]
+struct Events(Mutex<Vec<SwarmEvent>>);
+
+impl SwarmEvents for Events {
+    fn publish(&self, event: SwarmEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+const ROOT_SESSION: &str = "00000000-0000-4000-8000-000000000001";
+
+fn persist<'a>(store: &'a Arc<dyn SwarmStore>, events: &'a Events) -> Persist<'a> {
+    Persist {
+        store,
+        root_session_id: ROOT_SESSION,
+        user_id: Some("alice"),
+        workspace_id: None,
+        model: "fake/model",
+        planned: false,
+        events: Some(events),
+    }
+}
+
+fn req(id: &str, brief: &str) -> SpawnRequest {
+    SpawnRequest {
+        id: id.into(),
+        role: "research".into(),
+        task_brief: brief.into(),
+    }
+}
+
+fn config(rows: &[(&str, Value)]) -> SwarmConfig {
+    SwarmConfig::from_settings(
+        &rows
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect(),
+    )
+}
+
+// ── Level defaults reach spawn_child ─────────────────────────────────
+
+#[tokio::test]
+async fn configured_level_defaults_reach_spawn_child() {
+    let cfg = config(&[
+        ("swarm.levelDefaults.root.tokens", json!(400_000)),
+        ("swarm.levelDefaults.agent.tokens", json!(50_000)),
+        ("swarm.levelDefaults.agent.wallMs", json!(20_000)),
+        ("swarm.levelDefaults.agent.fanOut", json!(2)),
+    ]);
+    let d = cfg.level_defaults;
+    let root = SwarmNode::root("r", "general", &d);
+    assert_eq!(root.budget().tokens_cap, 400_000);
+    let seen = Arc::new(Mutex::new(None));
+    let s = Arc::clone(&seen);
+    let r = spawn_child(&root, req("c", "work"), &d, move |n| {
+        let s = Arc::clone(&s);
+        async move {
+            *s.lock().unwrap() = Some(n.budget());
+            Ok("done".to_owned())
+        }
+    })
+    .await;
+    assert_eq!(r.status, ChildStatus::Ok);
+    let b = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(b.tokens_cap, 50_000);
+    assert_eq!(b.wall_cap, Duration::from_secs(20));
+    assert_eq!(b.fan_out_cap, 2);
+}
+
+// ── Active clock ─────────────────────────────────────────────────────
+
+#[tokio::test(start_paused = true)]
+async fn approval_waits_do_not_consume_the_child_wall_cap() {
+    let cfg = config(&[("swarm.levelDefaults.agent.wallMs", json!(20_000))]);
+    let d = cfg.level_defaults;
+    let root = SwarmNode::root("r", "general", &d);
+    // 60 s waiting on the user, then 5 s of own work: inside a 20 s cap.
+    let r = spawn_child(&root, req("c", "work"), &d, |n| async move {
+        {
+            let _approval = n.clock().pause();
+            tokio::time::sleep(Duration::from_mins(1)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        Ok("approved".to_owned())
+    })
+    .await;
+    assert_eq!(r.status, ChildStatus::Ok, "{:?}", r.notes);
+    // The parent awaited the child: none of it counts as the parent's time.
+    assert!(root.clock().active() < Duration::from_secs(1));
+
+    // The same work without the pause runs out the cap.
+    let r = spawn_child(&root, req("c2", "work 2"), &d, |_| async move {
+        tokio::time::sleep(Duration::from_mins(1)).await;
+        Ok("late".to_owned())
+    })
+    .await;
+    assert_eq!(r.status, ChildStatus::Timeout);
+    assert!(r.notes.unwrap().contains("20000"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn detached_children_run_on_parent_time_until_collected() {
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("r", "general", &d);
+    let det = DetachedChildren::new(Arc::clone(&root));
+    let parent = Arc::clone(&root);
+    let brief = SpawnBrief {
+        mode: SpawnMode::Detach,
+        ..SpawnBrief::default()
+    };
+    det.detach("h1", PendingInfo::default(), det.cap(3), async move {
+        spawn_child_with(
+            &parent,
+            req("c", "bg"),
+            &brief,
+            &d,
+            SpawnPolicy::default(),
+            |_| async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Ok("bg done".to_owned())
+            },
+        )
+        .await
+        .unwrap()
+    })
+    .unwrap();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    // Detach does not pause the parent: it keeps working meanwhile.
+    assert_eq!(root.clock().active(), Duration::from_secs(10));
+    let out = det.collect_all(Duration::from_mins(1)).await;
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].status, ChildStatus::Ok);
+    // The 20 s blocked in collect are credited back.
+    assert_eq!(root.clock().active(), Duration::from_secs(10));
+}
+
+// ── Detach / collect / steer ─────────────────────────────────────────
+
+#[tokio::test]
+async fn detach_collect_and_steer_with_persistence() {
+    let mem = Arc::new(Mem::default());
+    let store: Arc<dyn SwarmStore> = mem.clone();
+    let events = Events::default();
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("root", "general", &d);
+    let det = Arc::new(DetachedChildren::new(Arc::clone(&root)));
+    let release = Arc::new(tokio::sync::Notify::new());
+    let steered = Arc::new(Mutex::new(Vec::<String>::new()));
+
+    // Store and events must outlive the background spawns: leak for 'static.
+    let store: &'static Arc<dyn SwarmStore> = Box::leak(Box::new(store));
+    let events: &'static Events = Box::leak(Box::new(events));
+    for (handle, brief) in [("h1", "first"), ("h2", "second")] {
+        let (parent, det2, release, steered) = (
+            Arc::clone(&root),
+            Arc::clone(&det),
+            Arc::clone(&release),
+            Arc::clone(&steered),
+        );
+        let policy = SpawnPolicy {
+            persist: Some(persist(store, events)),
+            ..SpawnPolicy::default()
+        };
+        let mode = SpawnBrief {
+            mode: SpawnMode::Detach,
+            ..SpawnBrief::default()
+        };
+        let reply = det
+            .detach(handle, PendingInfo::default(), det.cap(3), async move {
+                spawn_child_with(&parent, req(handle, brief), &mode, &d, policy, move |n| {
+                    let (det2, release, steered) = (
+                        Arc::clone(&det2),
+                        Arc::clone(&release),
+                        Arc::clone(&steered),
+                    );
+                    async move {
+                        det2.worker_started(
+                            handle,
+                            &n.id,
+                            Arc::new(move |m| {
+                                steered.lock().unwrap().push(m);
+                                true
+                            }),
+                        );
+                        release.notified().await;
+                        n.record_spend(100);
+                        Ok(format!("{handle} result"))
+                    }
+                })
+                .await
+                .unwrap()
+            })
+            .unwrap();
+        assert!(reply.contains("status=\"pending\" mode=\"detach\""));
+    }
+    // A third over the cap of 2 is refused synchronously.
+    let refused = det
+        .detach("h3", PendingInfo::default(), 2, std::future::pending())
+        .unwrap_err();
+    assert!(refused.contains("already at max pending detached (2)"));
+
+    // Wait for both workers, then steer.
+    while det.list().iter().any(|p| p.agent_id.is_none()) {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        det.steer("nope", "x"),
+        "steer_child: this child is not pending under you. Collect its result and handle the change yourself or delegate a follow-up."
+    );
+    assert!(det.steer("h1", "  ").contains("nonempty message"));
+    assert!(
+        det.steer("h1", "focus on tests")
+            .starts_with("Guidance queued")
+    );
+    assert_eq!(*steered.lock().unwrap(), ["focus on tests"]);
+
+    // A short wait: both still running, rendered as running, still pending.
+    let early = det.collect_all(Duration::from_millis(20)).await;
+    assert!(early.iter().all(|r| r.status == ChildStatus::Timeout));
+    let text = octipus_agent::swarm::format_collected_results(&early);
+    assert!(text.contains("status=\"running\"") && text.contains("STILL RUNNING"));
+    assert_eq!(det.count(), 2);
+    assert_eq!(mem.row("h1").status, "running");
+
+    release.notify_waiters();
+    let text = det.collect_children(Some(store.as_ref()), &d, None).await;
+    assert!(text.starts_with("<CollectChildren count=\"2\">"), "{text}");
+    assert!(text.contains("h1 result") && text.contains("h2 result"));
+    assert_eq!(det.count(), 0);
+    assert!(det.steer("h1", "late").contains("not pending under you"));
+
+    for id in ["h1", "h2"] {
+        let row = mem.row(id);
+        assert_eq!(row.status, "completed");
+        assert!(row.collected);
+        assert_eq!(row.node.spawn_mode, SpawnMode::Detach);
+        assert_eq!(row.node.root_session_id, ROOT_SESSION);
+        assert_eq!(mem.terminal_events(id), [LedgerEvent::Result]);
+    }
+    let kinds: Vec<_> = events.0.lock().unwrap().iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds.iter().filter(|k| **k == "swarm.node_spawned").count(),
+        2
+    );
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| **k == "swarm.node_completed")
+            .count(),
+        2
+    );
+    // Pool settled: 2 × 100 charged, slots free.
+    let b = root.budget();
+    assert_eq!((b.child_tokens_used, b.fan_out_used), (200, 0));
+    // Nothing more to collect; redelivery restores the last answer.
+    assert_eq!(det.redeliver_last(), 2);
+    assert_eq!(det.collect_all(Duration::from_millis(5)).await.len(), 2);
+}
+
+#[tokio::test]
+async fn guidance_interrupts_a_collect_without_cancelling() {
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("r", "general", &d);
+    let det = Arc::new(DetachedChildren::new(Arc::clone(&root)));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let g = Arc::clone(&gate);
+    det.detach("h", PendingInfo::default(), 3, async move {
+        g.notified().await;
+        octipus_agent::swarm::ChildResult::new(
+            "h".into(),
+            octipus_agent::swarm::ChildKind::Subagent,
+            ChildStatus::Ok,
+            Some("x".into()),
+            0,
+            None,
+        )
+    })
+    .unwrap();
+    let d2 = Arc::clone(&det);
+    let waiting = tokio::spawn(async move { d2.collect_all(Duration::from_mins(1)).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    det.interrupt_waits();
+    let r = waiting.await.unwrap();
+    assert_eq!(r[0].status, ChildStatus::Timeout);
+    assert!(
+        r[0].notes
+            .as_deref()
+            .unwrap()
+            .contains("interrupted by new guidance")
+    );
+    assert_eq!(det.count(), 1, "still pending");
+    gate.notify_waiters();
+    assert_eq!(
+        det.collect_all(Duration::from_secs(5)).await[0].status,
+        ChildStatus::Ok
+    );
+}
+
+// ── Settle once ──────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn cancellation_failure_and_drop_each_settle_once() {
+    let mem = Arc::new(Mem::default());
+    let store: Arc<dyn SwarmStore> = mem.clone();
+    let events = Events::default();
+    let d = SwarmConfig::default().level_defaults;
+    let root = SwarmNode::root("root", "general", &d);
+    let policy = SpawnPolicy {
+        persist: Some(persist(&store, &events)),
+        ..SpawnPolicy::default()
+    };
+
+    // Failure: provider error twice (one same-node retry) → one terminal.
+    let r = spawn_child_with(
+        &root,
+        req("f", "fail"),
+        &SpawnBrief::default(),
+        &d,
+        policy,
+        |_| async { Err(ChildError::Other("boom".into())) },
+    )
+    .await
+    .unwrap();
+    assert_ne!(r.status, ChildStatus::Ok);
+    assert_eq!(mem.row("f").updates, 1);
+    assert_eq!(mem.terminal_events("f").len(), 1);
+    assert_eq!(mem.row("f").error, r.notes);
+
+    // Cancellation reaching a running child.
+    let child = Arc::new(Mutex::new(None));
+    let c2 = Arc::clone(&child);
+    let canceller = {
+        let root = Arc::clone(&root);
+        tokio::spawn(async move {
+            while c2.lock().unwrap().is_none() {
+                tokio::task::yield_now().await;
+            }
+            root.cancel("user stop");
+        })
+    };
+    let r = spawn_child_with(
+        &root,
+        req("c", "cancel me"),
+        &SpawnBrief::default(),
+        &d,
+        policy,
+        |n| {
+            let child = Arc::clone(&child);
+            async move {
+                *child.lock().unwrap() = Some(n.id.clone());
+                std::future::pending::<()>().await;
+                Ok(String::new())
+            }
+        },
+    )
+    .await
+    .unwrap();
+    canceller.await.unwrap();
+    assert_eq!(r.status, ChildStatus::Cancelled);
+    assert_eq!(mem.row("c").status, "cancelled");
+    assert_eq!(mem.row("c").updates, 1);
+    assert_eq!(mem.terminal_events("c"), [LedgerEvent::Cancel]);
+
+    // A dropped spawn future settles the row and ledger once, on the runtime.
+    let root2 = SwarmNode::root("root2", "general", &d);
+    let started = Arc::new(tokio::sync::Notify::new());
+    let s2 = Arc::clone(&started);
+    let plain = SpawnBrief::default();
+    let fut = spawn_child_with(&root2, req("x", "drop me"), &plain, &d, policy, move |_| {
+        let s2 = Arc::clone(&s2);
+        async move {
+            s2.notify_one();
+            std::future::pending::<()>().await;
+            Ok(String::new())
+        }
+    });
+    tokio::select! {
+        _ = fut => unreachable!(),
+        () = started.notified() => {}
+    }
+    for _ in 0..100 {
+        if mem.row("x").status != "running" {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let row = mem.row("x");
+    assert_eq!(
+        (row.status.as_str(), row.error.as_deref()),
+        ("cancelled", Some(SPAWN_DROPPED))
+    );
+    assert_eq!(row.updates, 1);
+    assert_eq!(mem.terminal_events("x"), [LedgerEvent::Cancel]);
+    assert_eq!(root2.budget().fan_out_used, 0);
+}
+
+#[tokio::test]
+async fn an_unrecorded_spawn_never_runs_and_frees_its_brief() {
+    for (fail_create, fail_spawn_event) in [(true, false), (false, true)] {
+        let mem = Arc::new(Mem {
+            fail_create,
+            fail_spawn_event,
+            ..Mem::default()
+        });
+        let store: Arc<dyn SwarmStore> = mem.clone();
+        let events = Events::default();
+        let d = SwarmConfig::default().level_defaults;
+        let root = SwarmNode::root("root", "general", &d);
+        let graph = CallGraph::new(ROOT_SESSION);
+        let policy = SpawnPolicy {
+            graph: Some(&graph),
+            persist: Some(persist(&store, &events)),
+            ..SpawnPolicy::default()
+        };
+        let runs = AtomicUsize::new(0);
+        let topic = SpawnBrief {
+            topic: "t".into(),
+            ..SpawnBrief::default()
+        };
+        let r = spawn_child_with(&root, req("u", "same brief"), &topic, &d, policy, |_| {
+            runs.fetch_add(1, Ordering::Relaxed);
+            async { Ok(String::new()) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(r.status, ChildStatus::Denied);
+        assert!(
+            r.notes
+                .unwrap()
+                .starts_with("Spawn could not be recorded: ")
+        );
+        assert!(r.node_id.is_empty());
+        assert_eq!(runs.load(Ordering::Relaxed), 0);
+        if fail_spawn_event {
+            assert_eq!(mem.row("u").error.as_deref(), Some("spawn_not_recorded"));
+        }
+        assert_eq!(root.budget().fan_out_used, 0);
+        // The brief is free again: a retry is not a duplicate.
+        let mem_ok: Arc<dyn SwarmStore> = Arc::new(Mem::default());
+        let retry = SpawnPolicy {
+            persist: Some(persist(&mem_ok, &events)),
+            ..policy
+        };
+        let r = spawn_child_with(
+            &root,
+            req("u2", "same brief"),
+            &topic,
+            &d,
+            retry,
+            |_| async { Ok("ok".to_owned()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status, ChildStatus::Ok);
+    }
+}
+
+// ── Restart: ledger reconcile, orphan reaper ─────────────────────────
+
+struct FakeWorkers {
+    live: HashMap<String, Activity>,
+    stopped: Mutex<Vec<String>>,
+}
+
+impl Workers for FakeWorkers {
+    fn activity(&self, id: &str) -> Option<Activity> {
+        self.live.get(id).copied()
+    }
+    fn stop(&self, id: &str) {
+        self.stopped.lock().unwrap().push(id.to_owned());
+    }
+}
+
+fn node(id: &str, parent: Option<&str>, mode: SpawnMode) -> NewNode {
+    NewNode {
+        id: id.into(),
+        root_session_id: ROOT_SESSION.into(),
+        user_id: None,
+        workspace_id: None,
+        parent_node_id: parent.map(str::to_owned),
+        depth: 1,
+        kind: octipus_agent::swarm::ChildKind::Agent,
+        role: "research".into(),
+        expert_id: None,
+        topic_path: "t".into(),
+        subtopic: None,
+        model: "m".into(),
+        token_cap: 1,
+        wall_clock_cap_ms: 1,
+        fan_out_cap: 0,
+        brief_hash: "h".into(),
+        task_brief_preview: String::new(),
+        spawn_mode: mode,
+        planned: false,
+    }
+}
+
+#[tokio::test]
+async fn reaper_spares_live_and_blocked_workers_and_stops_orphans() {
+    let mem = Mem::default();
+    for (id, parent, mode) in [
+        ("zombie", None, SpawnMode::Await),
+        ("blocked", None, SpawnMode::Await),
+        ("busy", None, SpawnMode::Await),
+        ("wedged", None, SpawnMode::Await),
+        ("done-parent", None, SpawnMode::Await),
+        ("forgotten", Some("done-parent"), SpawnMode::Detach),
+    ] {
+        mem.create_node(&node(id, parent, mode)).await.unwrap();
+    }
+    mem.update_status(
+        "done-parent",
+        &NodeUpdate {
+            status: "completed",
+            tokens_used: 0,
+            result: None,
+            error: None,
+        },
+    )
+    .await
+    .unwrap();
+    let now = Instant::now();
+    let long_ago = now.checked_sub(Duration::from_hours(1)).unwrap();
+    let workers = FakeWorkers {
+        live: [
+            (
+                "blocked",
+                Activity {
+                    last_activity: long_ago,
+                    blocked_since: Some(long_ago),
+                },
+            ),
+            (
+                "busy",
+                Activity {
+                    last_activity: now,
+                    blocked_since: None,
+                },
+            ),
+            (
+                "wedged",
+                Activity {
+                    last_activity: long_ago,
+                    blocked_since: None,
+                },
+            ),
+            (
+                "forgotten",
+                Activity {
+                    last_activity: now,
+                    blocked_since: None,
+                },
+            ),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect(),
+        stopped: Mutex::new(Vec::new()),
+    };
+    let r = reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO).await;
+    assert_eq!((r.reaped, r.uncollected_detached), (2, 1));
+    assert_eq!(mem.row("zombie").error.as_deref(), Some("orphaned_stale"));
+    assert_eq!(mem.row("wedged").status, "cancelled");
+    assert_eq!(mem.row("blocked").status, "running");
+    assert_eq!(mem.row("busy").status, "running");
+    assert_eq!(
+        mem.row("forgotten").error.as_deref(),
+        Some("detached_parent_terminated_without_collect")
+    );
+    assert_eq!(
+        *workers.stopped.lock().unwrap(),
+        ["forgotten", "wedged", "zombie"]
+    );
+    // Idempotent.
+    let again = reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO).await;
+    assert_eq!((again.reaped, again.uncollected_detached), (0, 0));
+}
+
+#[tokio::test]
+async fn restart_reconcile_cancels_in_flight_nodes_once() {
+    let mem = Mem::default();
+    let ledger = SwarmLedger::new(&mem, Duration::ZERO);
+    for id in ["a", "b"] {
+        mem.create_node(&node(id, Some("root"), SpawnMode::Await))
+            .await
+            .unwrap();
+        ledger
+            .record_spawn(ROOT_SESSION, id, Some("root"), "t", "research", 1)
+            .await
+            .unwrap();
+    }
+    ledger
+        .record_terminal(ROOT_SESSION, "a", Some("root"), "completed")
+        .await;
+    // "b" was in flight when the process died.
+    assert_eq!(ledger.reconcile_all_incomplete(0).await, (1, 1));
+    assert_eq!(mem.row("b").error.as_deref(), Some("orphaned_at_resume"));
+    assert_eq!(mem.terminal_events("b"), [LedgerEvent::Reconcile]);
+    assert_eq!(ledger.reconcile_all_incomplete(0).await, (0, 0));
+    let state = ledger.replay(ROOT_SESSION).await.unwrap();
+    assert!(state.incomplete.is_empty());
+    assert_eq!(state.nodes["a"].status.as_deref(), Some("completed"));
+}

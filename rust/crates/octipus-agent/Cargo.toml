@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 chrono.workspace = true
 futures-util.workspace = true
+octipus-core.workspace = true
 octipus-models.workspace = true
 regex = "1"
 # Scorer `regex` gates are JavaScript RegExps (UTF-16 code units, ECMAScript syntax).
@@ -19,6 +20,7 @@ unicode-normalization = "0.1.26"
 serde.workspace = true
 # taskFingerprint (call graph) is a SHA-256 hex digest.
 sha2.workspace = true
+sqlx.workspace = true
 # Tool calls are serialised for the summariser as JSON.stringify did: in key order.
 serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
@@ -28,7 +30,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 insta = "1"
-tokio = { workspace = true, features = ["process"] }
+octipus-db.workspace = true
+tokio = { workspace = true, features = ["process", "test-util"] }
 
 [lints]
 workspace = true

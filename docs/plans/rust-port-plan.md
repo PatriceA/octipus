@@ -10286,3 +10286,134 @@ Gates, all exit 0: `cargo fmt --check`, `cargo clippy --all-targets
 passed, 0 failed, 22 ignored), conformance `npm test`, `npm run lint`,
 `npm run typecheck`, `npm run coverage` (native-group ratchet passes,
 contract coverage unchanged).
+
+## Item #71 (3c-4) handoff: swarm lifecycle persistence and detached children — 2026-11-29
+
+### Completed scope
+
+Library only (no route uses it yet; gateway wiring is plan item
+`74afb27c`), in `rust/crates/octipus-core` and `rust/crates/octipus-agent`:
+
+- `octipus-core::swarm` — `LevelDefault`/`LevelDefaults` (moved from the agent
+  crate, re-exported there unchanged) and `SwarmConfig::from_settings`, the
+  runtime `swarm` section from the resolved settings map: one dotted key per
+  leaf over Node's defaults (`perUserSpawnsPerMinute`, `orphanReaperIntervalMs`,
+  `contractRetries`, `worktreeIsolation`, `worktreeLinkNodeModules`,
+  `levelDefaults.<root|agent|subagent>.<tokens|wallMs|fanOut|maxPendingDetached>`;
+  an absent `maxPendingDetached` keeps the depth's own default as
+  `getLevelDefault` does). The caller passes `cfg.level_defaults` to
+  `SwarmNode::root` and `spawn_child*`.
+- `swarm/clock.rs` — `ActiveClock` (`pausedMs`): nested pause guards
+  (approval/question waits, awaited children), credited waits (`addPausedMs`),
+  `active()`, and `expired(cap)`, which never fires while paused. Every
+  `SwarmNode` carries one; the child's wall-clock cap now races
+  `child.clock().expired(cap)` instead of a plain `tokio::time::timeout`, and
+  an awaited spawn (`SpawnBrief::mode = Await`, the default) pauses the
+  parent's clock for the child's run (`onDelegationPause`).
+- `swarm/store.rs` — the `SwarmStore` seam (object-safe) and `PgSwarmStore`
+  over `swarm_nodes` and `run_events` (`create`, `updateStatus`,
+  `cancelIfRunning`, `cancelNodes`, `markCollected`, `findRunningOlderThan`,
+  `reapUncollectedDetached`, ledger `append`/`findByRoot`/
+  `findRootsWithIncomplete`, `findById`), the persisted `SwarmChildResult` JSON
+  both ways, and `SpawnCache` for `PgSwarmStore` (`findCacheHit` +
+  `incrementCacheHits`, the item #69 cache seam).
+- `swarm/ledger.rs` — `replayEvents`, `computeReconciliation`, `SwarmLedger`
+  (`recordSpawn` fails loud, `recordTerminal` best effort, `replay`,
+  idempotent `reconcile`, `reconcileAllIncomplete`).
+- `swarm/reaper.rs` — `reapOrphanedSwarmNodes` with the liveness gate over a
+  `Workers` registry (absent → zombie, blocked or recently active → alive,
+  silent > max(threshold, 30 min) → wedged), the uncollected-detached pass,
+  stopping every orphan's worker, and `start_periodic` (awaited first pass,
+  then every 2 min re-reading the threshold).
+- `swarm/detached.rs` — `DetachedChildren` (`DetachedChildManager` + the
+  detach branch of `swarm-tool.ts`): pending cap `min(maxPendingDetached,
+  fanOut)` with Node's refusal and pending reply, background run (a panic
+  settles as `tool_error`), `worker_started` (agent id + steer sink),
+  `collect`/`collect_all` (timeout or guidance interrupt leaves the child
+  pending with Node's notes; re-registration of an id re-waits), the collect
+  wait credited to the parent clock, `redeliver_last`, `cancel_all`,
+  `auto_collect_timeout`, the `collect_children` tool body (timeout rules,
+  `markCollected` for settled results, `formatCollectedResults`) and the
+  `steer_child` tool body with Node's refusal texts.
+- Spawner lifecycle (`SpawnPolicy::persist`): each attempt node gets its row
+  (model, caps, brief hash, 4 000-unit preview, spawn mode, planned, user,
+  workspace) and ledger `spawn` before it runs; a failed write means the child
+  does not run (`denied`, `Spawn could not be recorded: …`, row cancelled as
+  `spawn_not_recorded`, fingerprint freed). On settle: one `updateStatus`
+  (result JSON, error = notes unless ok), one ledger terminal, and
+  `swarm.node_spawned` / `swarm.node_completed` through `SwarmEvents`. A spawn
+  future dropped mid-run settles the row (`cancelled`, `Spawn dropped before
+  the child settled`) and the ledger once from a drop guard on the runtime.
+
+### Verification
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-agent --test swarm_lifecycle` | 0 | 9 passed (in-memory store, fake workers, paused tokio clock) |
+| `cargo test -p octipus-agent --test swarm_lifecycle_pg` | 0 | 1 passed (Postgres container, removed on drop) |
+| `cargo fmt --all --check` (rust/) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (rust/) | 0 | |
+| `cargo deny check` (rust/) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --workspace --no-fail-fast` (rust/) | 0 | 939 passed, 0 failed, 22 ignored (923 before) |
+| `npm test` / `npm run lint` / `npm run typecheck` / `npm run coverage` (conformance/) | 0 / 0 / 0 / 0 | coverage unchanged HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; native-group ratchet passes |
+
+Behaviour tests (`tests/swarm_lifecycle.rs`): configured agent tokens/wall/
+fan-out (50 000 / 20 s / 2) reach the spawned child's budget; a child paused
+60 s on an approval then working 5 s finishes inside a 20 s cap while the same
+work unpaused times out, and the awaiting parent's active time stays < 1 s;
+a detached child leaves the parent's clock running until `collect_all`,
+whose 20 s wait is credited back; detach/steer/collect with persistence (cap
+refusal, not-pending / empty / not-started refusals, delivery, short wait →
+`running` + still pending, full collect → both `completed` and collected, one
+`result` event each, 2 spawned + 2 completed events, pool 200 charged, slots
+free, redelivery); a guidance interrupt returns `timeout` with Node's note
+and leaves the child pending; failure, cancellation and a dropped spawn each
+produce exactly one row update and one ledger terminal; an unrecorded spawn
+(row write fails, or ledger write fails) never runs and frees its brief;
+reaper spares blocked and busy workers, cancels zombie and wedged rows and
+the forgotten detached child, stops exactly those workers, then is a no-op;
+restart reconcile cancels only the in-flight node once.
+
+Postgres test (`tests/swarm_lifecycle_pg.rs`): real rows/ledger for an
+awaited child (workspace, parent, mode, tokens, result, planned, model), a
+cache hit in a fresh graph of the same root session (`cache_hits` 1, worker
+never run) and a miss from another root session, a detached child marked
+collected, a simulated crash with in-flight nodes in two root sessions:
+`reconcile(root A)` leaves root B untouched, the boot pass reconciles B, a
+second pass is a no-op, the reaper cancels the uncollected detached child and
+an hour-old zombie, completed rows of both roots/workspaces stay as they were.
+
+Mutation checks (restored): disabling the drop-guard settle fails
+`cancellation_failure_and_drop_each_settle_once`; removing the awaited-spawn
+pause fails `approval_waits_do_not_consume_the_child_wall_cap`.
+
+No push, no GitHub action. The single test container this item creates is
+removed on drop; the 19 older `octipus-rust-db-test-*` containers predate
+this stage (cleanup item `3437be9a`).
+
+### Proxy table
+
+Unchanged (no route went native).
+
+### Deviations (open)
+
+- Wall clock: the provider retry on the same node now shares the node's
+  clock (Node's behaviour); before this item each retry got a fresh cap.
+- `swarm.*` settings outside the schema range keep their default (Node
+  refuses them on write and fails the boot parse).
+- `findRunningOlderThan` compares against the database clock (Node: app
+  clock vs `created_at`); `incrementCacheHits` is one atomic update (Node
+  reads then writes).
+- The `swarm.node_spawned` budget payload omits `startedAt` and per-pool
+  `used` beyond 0; `swarm.node_completed` reports the persisted status.
+- `taskBriefPreview` never keeps half a surrogate pair.
+- `cancel_all` forgets pending children (as Node); they stop through the
+  parent's cancellation token.
+- Not in this item, with owners: worktrees (`swarm.worktreeIsolation`,
+  receipt worktree report, stale-worktree sweep) → `09a2e3ac`; attempt
+  history in collected results, child user-request notices / wake on
+  approval, the KV-backed `FanOutLimiter`, Node-peer fixtures for
+  `formatCollectedResults` and the ledger fold → `6c2562ce`; boot reconcile,
+  periodic reaper, `Workers` over the agent manager, events into the hub and
+  the tool registrations → `74afb27c`. Retry attempt nodes keep derived ids
+  (`<child>-retry<n>`) until the gateway mints UUIDs.

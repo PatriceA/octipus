@@ -1,0 +1,148 @@
+//! The swarm orphan reaper (`src/core/swarm/orphan-reaper.ts`): cancel
+//! `running` nodes nobody is running any more and stop their workers. Runs at
+//! boot and on an interval; idempotent.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::store::SwarmStore;
+
+/// A non-blocked worker silent this long is wedged (`WEDGE_INACTIVITY_MS`).
+pub const WEDGE_INACTIVITY: Duration = Duration::from_mins(30);
+/// How often the periodic loop runs (`DEFAULT_CHECK_INTERVAL_MS`); not the
+/// staleness threshold.
+pub const CHECK_INTERVAL: Duration = Duration::from_mins(2);
+
+/// An in-process worker's heartbeat (`getActivity()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Activity {
+    pub last_activity: Instant,
+    /// Set while blocked on a tool, model call, approval or children.
+    pub blocked_since: Option<Instant>,
+}
+
+/// The worker registry the reaper consults and stops through
+/// (`AgentManager`; node id = agent id).
+pub trait Workers: Send + Sync {
+    /// `None`: not in this process (a crash leftover). A worker that reports
+    /// no activity should answer "active now".
+    fn activity(&self, id: &str) -> Option<Activity>;
+    /// `stop(id, { cascade: true })`; a no-op for an unknown id.
+    fn stop(&self, id: &str);
+}
+
+/// `ReapResult` (the worktree sweep belongs to the worktree item).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReapResult {
+    /// Age-based rows flipped to `cancelled` (`orphaned_stale`).
+    pub reaped: usize,
+    pub uncollected_detached: usize,
+}
+
+/// `reapOrphanedSwarmNodes`: one pass. Errors are logged, never returned —
+/// a reaper must not take the server down.
+pub async fn reap_orphaned_swarm_nodes(
+    store: &dyn SwarmStore,
+    workers: &dyn Workers,
+    older_than: Duration,
+) -> ReapResult {
+    let mut result = ReapResult::default();
+    let mut orphans: Vec<String> = Vec::new();
+
+    // Age pass, liveness-gated: a blocked or recently active worker is alive.
+    match store.find_running_older_than(older_than).await {
+        Ok(candidates) => {
+            let inactivity = older_than.max(WEDGE_INACTIVITY);
+            let stale: Vec<String> = candidates
+                .iter()
+                .filter(|id| match workers.activity(id) {
+                    None => true,
+                    Some(a) => a.blocked_since.is_none() && a.last_activity.elapsed() > inactivity,
+                })
+                .cloned()
+                .collect();
+            if stale.is_empty() {
+                tracing::debug!(
+                    candidates = candidates.len(),
+                    "Swarm orphan reaper — no wedged nodes (all candidates alive or blocked)"
+                );
+            } else {
+                match store.cancel_nodes(&stale, "orphaned_stale").await {
+                    Ok(()) => {
+                        result.reaped = stale.len();
+                        tracing::warn!(
+                            reaped = stale.len(),
+                            candidates = candidates.len(),
+                            "Swarm orphan reaper — cancelled wedged/zombie nodes (healthy ones left running)"
+                        );
+                        orphans.extend(stale);
+                    }
+                    Err(err) => {
+                        tracing::error!(%err, "Swarm orphan reaper age-based pass failed — continuing");
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            tracing::error!(%err, "Swarm orphan reaper age-based pass failed — continuing");
+        }
+    }
+
+    // Detached children whose parent finished without collecting them.
+    match store.reap_uncollected_detached().await {
+        Ok(rows) => {
+            result.uncollected_detached = rows.len();
+            if !rows.is_empty() {
+                tracing::warn!(
+                    uncollected_detached = rows.len(),
+                    "Swarm orphan reaper — cancelled detached subagents whose parent forgot to collect"
+                );
+            }
+            orphans.extend(rows.into_iter().map(|(id, _)| id));
+        }
+        Err(err) => {
+            tracing::error!(%err, "Swarm orphan reaper uncollected-detached pass failed");
+        }
+    }
+
+    // Relabelling alone would leave a live orphan burning budget.
+    orphans.sort();
+    orphans.dedup();
+    for id in &orphans {
+        workers.stop(id);
+    }
+    if !orphans.is_empty() {
+        tracing::warn!(
+            stopped = orphans.len(),
+            "Orphan reaper — stopped orphaned workers"
+        );
+    }
+    result
+}
+
+/// `startPeriodicOrphanReaper`: one pass now (awaited, so the boot reconcile
+/// runs after it), then every `every`, re-reading the threshold each tick.
+/// Abort the returned task on shutdown.
+pub async fn start_periodic<S, W, F, Fut>(
+    store: Arc<S>,
+    workers: Arc<W>,
+    older_than: F,
+    every: Duration,
+) -> tokio::task::JoinHandle<()>
+where
+    S: SwarmStore + 'static,
+    W: Workers + 'static,
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Duration> + Send,
+{
+    reap_orphaned_swarm_nodes(&*store, &*workers, older_than().await).await;
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(every);
+        tick.tick().await; // the first tick is immediate; the pass above was it
+        loop {
+            tick.tick().await;
+            reap_orphaned_swarm_nodes(&*store, &*workers, older_than().await).await;
+        }
+    })
+}

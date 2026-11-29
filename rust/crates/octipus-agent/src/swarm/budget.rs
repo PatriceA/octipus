@@ -3,10 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-/// `TOKEN_BUDGET_DEFAULTS` (`src/shared/token-budget-defaults.ts`), swarm part.
-pub const ROOT_TOKENS: u64 = 2_000_000;
-pub const AGENT_TOKENS: u64 = 800_000;
-pub const SUBAGENT_TOKENS: u64 = 300_000;
+pub use octipus_core::swarm::{AGENT_TOKENS, ROOT_TOKENS, SUBAGENT_TOKENS};
 
 /// Fraction of the parent's cap kept back for its own synthesis.
 pub const BUDGET_RESERVE_FRACTION: f64 = 0.1;
@@ -17,60 +14,7 @@ pub const MIN_CHILD_TOKENS: i64 = 4_000;
 /// Least wall clock worth starting a corrective retry with.
 pub const MIN_RETRY_WALL: Duration = Duration::from_secs(30);
 
-/// One depth's envelope (`swarm.levelDefaults.<root|agent|subagent>`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LevelDefault {
-    pub tokens: u64,
-    pub wall: Duration,
-    pub fan_out: u32,
-    pub max_pending_detached: u32,
-}
-
-/// `swarm.levelDefaults`; `Default` is Node's `src/config/defaults.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LevelDefaults {
-    pub root: LevelDefault,
-    pub agent: LevelDefault,
-    pub subagent: LevelDefault,
-}
-
-impl Default for LevelDefaults {
-    fn default() -> Self {
-        let hour = Duration::from_hours(1);
-        Self {
-            root: LevelDefault {
-                tokens: ROOT_TOKENS,
-                wall: hour * 10,
-                fan_out: 6,
-                max_pending_detached: 6,
-            },
-            agent: LevelDefault {
-                tokens: AGENT_TOKENS,
-                wall: hour,
-                fan_out: 4,
-                max_pending_detached: 3,
-            },
-            subagent: LevelDefault {
-                tokens: SUBAGENT_TOKENS,
-                wall: hour,
-                fan_out: 0,
-                max_pending_detached: 0,
-            },
-        }
-    }
-}
-
-impl LevelDefaults {
-    /// `getLevelDefault(depth)`; depths past 2 read as subagent.
-    #[must_use]
-    pub const fn get(&self, depth: u8) -> LevelDefault {
-        match depth {
-            0 => self.root,
-            1 => self.agent,
-            _ => self.subagent,
-        }
-    }
-}
+pub use octipus_core::swarm::{LevelDefault, LevelDefaults};
 
 /// `NodeBudget`. Token counts are the pool's spend unit (billable tokens).
 #[derive(Debug, Clone, PartialEq, Eq)]

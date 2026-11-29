@@ -4,6 +4,7 @@
 pub mod classification;
 pub mod config;
 pub mod error;
+pub mod swarm;
 
 pub use classification::{ClassifiedError, FailoverReason, RawError, RecoveryAction, classify};
 pub use config::{Config, Requirement, Secret};

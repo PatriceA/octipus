@@ -6,22 +6,32 @@
 //! the child node's budget) and, through [`SpawnPolicy`], the call graph, the
 //! role registry, the result cache and the global/per-user caps.
 //! [`spawn_child_routed`] adds the attempt ladder (crash retry, lane backup,
-//! contract retries), receipts and scorer gates. Persistence and events stay
-//! with the items that own them.
+//! contract retries), receipts and scorer gates. [`SpawnPolicy::persist`]
+//! records each node (`swarm_nodes`, ledger) and publishes its events;
+//! [`DetachedChildren`], [`SwarmLedger`] and [`reap_orphaned_swarm_nodes`]
+//! carry the detach, restart and orphan lifecycle. Every node runs on an
+//! [`ActiveClock`] whose pauses (user waits, awaited/collected children) do
+//! not count against its wall-clock cap.
 
 mod attempts;
 mod budget;
 mod call_graph;
+mod clock;
+mod detached;
 mod errors;
+mod ledger;
 mod policy;
+mod reaper;
 mod receipt;
 mod scorers;
+mod store;
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 pub use attempts::{
@@ -36,15 +46,28 @@ pub use budget::{
 pub use call_graph::{
     BriefKey, CallGraph, CallGraphs, Duplicate, GraphNode, build_topic_path, task_fingerprint,
 };
+pub use clock::{ActiveClock, PauseGuard};
+pub use detached::{
+    DetachedChildren, PendingInfo, PendingSummary, SteerFn, format_collected_results,
+};
 pub use errors::{
     ChildError, classify_child_error, is_cancellation_error, is_provider_quota_error,
 };
+pub use ledger::{
+    RECONCILE_REASON, ReconcileAction, ReplayNode, ReplayState, SwarmLedger,
+    compute_reconciliation, replay_events,
+};
+pub use octipus_core::swarm::SwarmConfig;
 pub use policy::{
     AgentPermit, FILE_CHANGE_TOOLS, FanOutLimiter, RateDecision, RoleRegistry, RoleRule,
     RunningAgents, ScopeContext, SpaceRole, SpaceToolCall, SpawnCache, ToolAction, ToolScope,
     check_user_fan_out, child_tools, clamp_to_role_limits, commenter_may_run, concurrency_refusal,
     is_read_call, personal_only_reason, resolve_child_tools, spawn_refusal, strip_mutating_tools,
     unknown_role_message, without_personal_only_tools, writes_withheld,
+};
+pub use reaper::{
+    Activity, CHECK_INTERVAL, ReapResult, WEDGE_INACTIVITY, Workers, reap_orphaned_swarm_nodes,
+    start_periodic,
 };
 pub use receipt::{RECEIPT_NOT_CERTIFIED, SideEffectCounters, SwarmReceipt};
 pub use scorers::{
@@ -53,6 +76,10 @@ pub use scorers::{
     derive_code_diff_scorer, derive_schema_scorer, derive_tool_outage_scorer, effective_scorers,
     format_command_output, looks_catastrophic, render_contract_feedback, run_scorers,
     wants_file_evidence,
+};
+pub use store::{
+    LedgerEvent, LedgerRow, NewNode, NodeRow, NodeUpdate, PgSwarmStore, StoreError, SwarmStore,
+    TASK_BRIEF_PREVIEW_MAX, brief_preview, child_result_from_json, child_result_json,
 };
 
 use crate::{GuardAction, guard_input};
@@ -186,6 +213,7 @@ pub struct SwarmNode {
     own_spend: AtomicU64,
     cancel: CancellationToken,
     cancel_reason: OnceLock<String>,
+    clock: ActiveClock,
 }
 
 impl SwarmNode {
@@ -217,6 +245,7 @@ impl SwarmNode {
             own_spend: AtomicU64::new(0),
             cancel: CancellationToken::new(),
             cancel_reason: OnceLock::new(),
+            clock: ActiveClock::new(),
         })
     }
 
@@ -242,6 +271,13 @@ impl SwarmNode {
     #[must_use]
     pub fn own_spend(&self) -> u64 {
         self.own_spend.load(Ordering::Relaxed)
+    }
+
+    /// The node's active wall clock; its worker pauses it while it waits on
+    /// the user or on children.
+    #[must_use]
+    pub const fn clock(&self) -> &ActiveClock {
+        &self.clock
     }
 
     /// Stop this node and every descendant (`AgentManager.stop`, cascade).
@@ -297,6 +333,27 @@ pub struct SpawnBrief {
     pub input_artifacts: Vec<String>,
     pub fork: bool,
     pub expert_id: Option<String>,
+    /// `await` pauses the parent's clock for the child's run; `detach` runs
+    /// it through [`DetachedChildren`].
+    pub mode: SpawnMode,
+}
+
+/// `SpawnChildParams.mode` (`swarm_nodes.spawn_mode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SpawnMode {
+    #[default]
+    Await,
+    Detach,
+}
+
+impl SpawnMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Await => "await",
+            Self::Detach => "detach",
+        }
+    }
 }
 
 /// The per-user fan-out window to consult. Node ships the adapter
@@ -323,6 +380,41 @@ pub struct SpawnPolicy<'a> {
     /// The process's running agents and `agent.maxConcurrentAgents`.
     pub running: Option<(&'a RunningAgents, usize)>,
     pub user_fan_out: Option<UserFanOut<'a>>,
+    /// Record every child node (`swarm_nodes`, ledger) and publish its
+    /// events. `None`: in memory only.
+    pub persist: Option<Persist<'a>>,
+}
+
+/// A `swarm.*` event for the gateway hub (`hub.publishEvent`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SwarmEvent {
+    /// `swarm.node_spawned` / `swarm.node_completed`.
+    pub kind: &'static str,
+    /// `swarm:<parent id>`.
+    pub source: String,
+    pub user_id: Option<String>,
+    pub session_id: String,
+    pub payload: serde_json::Value,
+}
+
+/// Where swarm events go; publishing never fails a spawn.
+pub trait SwarmEvents: Send + Sync {
+    fn publish(&self, event: SwarmEvent);
+}
+
+/// Where and as whom the children of one turn are recorded.
+#[derive(Clone, Copy)]
+pub struct Persist<'a> {
+    pub store: &'a Arc<dyn SwarmStore>,
+    /// The turn's root session (a UUID): the ledger run and cache scope.
+    pub root_session_id: &'a str,
+    pub user_id: Option<&'a str>,
+    pub workspace_id: Option<&'a str>,
+    /// `swarm_nodes.model` of the child.
+    pub model: &'a str,
+    /// The brief carries an execution plan.
+    pub planned: bool,
+    pub events: Option<&'a dyn SwarmEvents>,
 }
 
 /// What Node throws out of `spawnChild` instead of returning a result: the
@@ -369,6 +461,7 @@ impl Slot<'_> {
             own_spend: AtomicU64::new(0),
             cancel: self.parent.cancel.child_token(),
             cancel_reason: OnceLock::new(),
+            clock: ActiveClock::new(),
         });
         self.retries
             .lock()
@@ -587,6 +680,7 @@ fn reserve<'a>(
         own_spend: AtomicU64::new(0),
         cancel: parent.cancel.child_token(),
         cancel_reason: OnceLock::new(),
+        clock: ActiveClock::new(),
     });
     Ok(Slot {
         parent,
@@ -637,6 +731,214 @@ struct Admitted<'a> {
     slot: Slot<'a>,
     registered: Option<Registered<'a>>,
     kind: ChildKind,
+    life: Option<Life<'a>>,
+}
+
+/// What a persisted attempt node is recorded with.
+struct Life<'a> {
+    persist: Persist<'a>,
+    brief_hash: String,
+    task_brief: String,
+    subtopic: Option<String>,
+    expert_id: Option<String>,
+    mode: SpawnMode,
+}
+
+impl Life<'_> {
+    fn emit(&self, parent: &SwarmNode, kind: &'static str, payload: serde_json::Value) {
+        if let Some(events) = self.persist.events {
+            let mut payload = payload;
+            payload["rootSessionId"] = json!(self.persist.root_session_id);
+            events.publish(SwarmEvent {
+                kind,
+                source: format!("swarm:{}", parent.id),
+                user_id: self.persist.user_id.map(str::to_owned),
+                session_id: self.persist.root_session_id.to_owned(),
+                payload,
+            });
+        }
+    }
+
+    /// The child's durable start: its row, then its ledger `spawn`. Either
+    /// failing means the child must not run (the row, if written, is
+    /// cancelled as `spawn_not_recorded`).
+    async fn start(
+        &self,
+        parent: &SwarmNode,
+        child: &SwarmNode,
+        kind: ChildKind,
+    ) -> Result<Settle, String> {
+        let p = self.persist;
+        let b = child.budget();
+        let node = NewNode {
+            id: child.id.clone(),
+            root_session_id: p.root_session_id.to_owned(),
+            user_id: p.user_id.map(str::to_owned),
+            workspace_id: p.workspace_id.map(str::to_owned),
+            parent_node_id: Some(parent.id.clone()),
+            depth: child.depth,
+            kind,
+            role: child.role.clone(),
+            expert_id: self.expert_id.clone(),
+            topic_path: child.topic_path.clone(),
+            subtopic: self.subtopic.clone(),
+            model: p.model.to_owned(),
+            token_cap: b.tokens_cap,
+            wall_clock_cap_ms: millis(b.wall_cap),
+            fan_out_cap: b.fan_out_cap,
+            brief_hash: self.brief_hash.clone(),
+            task_brief_preview: brief_preview(&self.task_brief),
+            spawn_mode: self.mode,
+            planned: p.planned,
+        };
+        let ledger = SwarmLedger::new(p.store.as_ref(), std::time::Duration::ZERO);
+        let recorded = match p.store.create_node(&node).await {
+            Ok(()) => ledger
+                .record_spawn(
+                    p.root_session_id,
+                    &child.id,
+                    Some(&parent.id),
+                    &child.topic_path,
+                    &child.role,
+                    child.depth,
+                )
+                .await
+                .map_err(|e| (e, true)),
+            Err(e) => Err((e, false)),
+        };
+        if let Err((msg, row_written)) = recorded {
+            tracing::error!(error = %msg, child_id = %child.id, parent_node_id = %parent.id, "Could not record the child spawn — aborting it rather than running it unrecorded");
+            if row_written
+                && let Err(e) = p
+                    .store
+                    .cancel_if_running(&child.id, "spawn_not_recorded")
+                    .await
+            {
+                tracing::error!(error = %e, child_id = %child.id, "Failed to cancel the unrecorded child node row");
+            }
+            return Err(msg);
+        }
+        self.emit(
+            parent,
+            "swarm.node_spawned",
+            json!({
+                "nodeId": child.id,
+                "parentNodeId": parent.id,
+                "kind": kind.as_str(),
+                "depth": child.depth,
+                "topicPath": child.topic_path,
+                "role": child.role,
+                "expertId": self.expert_id,
+                "model": p.model,
+                "budget": {
+                    "tokens": { "cap": b.tokens_cap, "used": 0 },
+                    "wallClockMs": { "cap": millis(b.wall_cap) },
+                    "fanOut": { "cap": b.fan_out_cap, "used": 0 },
+                },
+                "taskBriefPreview": node.task_brief_preview,
+            }),
+        );
+        Ok(Settle {
+            store: Arc::clone(p.store),
+            root: p.root_session_id.to_owned(),
+            node: child.id.clone(),
+            parent: parent.id.clone(),
+            topic_path: child.topic_path.clone(),
+            role: child.role.clone(),
+            depth: child.depth,
+            armed: true,
+        })
+    }
+
+    /// The child's terminal: row, ledger, `swarm.node_completed`.
+    async fn finish(&self, parent: &SwarmNode, mut settle: Settle, r: &ChildResult) {
+        settle.armed = false;
+        let status = r.status.node_status();
+        let error = (r.status != ChildStatus::Ok)
+            .then(|| r.notes.clone())
+            .flatten();
+        let update = NodeUpdate {
+            status,
+            tokens_used: r.used_tokens,
+            result: Some(child_result_json(r)),
+            error: error.clone(),
+        };
+        if let Err(e) = settle.store.update_status(&settle.node, &update).await {
+            tracing::error!(error = %e, child_id = %settle.node, "Failed to update swarm_node status");
+        }
+        SwarmLedger::new(settle.store.as_ref(), std::time::Duration::ZERO)
+            .record_terminal(&settle.root, &settle.node, Some(&settle.parent), status)
+            .await;
+        let output: Option<String> = r.output.as_deref().map(|o| {
+            let mut units = 0;
+            o.chars()
+                .take_while(|c| {
+                    units += c.len_utf16();
+                    units <= 400
+                })
+                .collect()
+        });
+        self.emit(
+            parent,
+            "swarm.node_completed",
+            json!({
+                "nodeId": settle.node,
+                "parentNodeId": parent.id,
+                "kind": r.kind.as_str(),
+                "depth": settle.depth,
+                "topicPath": settle.topic_path,
+                "role": settle.role,
+                "status": status,
+                "usedTokens": r.used_tokens,
+                "durationMs": r.duration_ms,
+                "output": output,
+                "error": error,
+            }),
+        );
+    }
+}
+
+/// A recorded node not yet settled. Dropped armed (the spawn future was
+/// dropped mid-run), it settles the row and the ledger as `cancelled` on the
+/// runtime, once.
+struct Settle {
+    store: Arc<dyn SwarmStore>,
+    root: String,
+    node: String,
+    parent: String,
+    topic_path: String,
+    role: String,
+    depth: u8,
+    armed: bool,
+}
+
+/// `error` of a node whose spawn future was dropped before it settled.
+pub const SPAWN_DROPPED: &str = "Spawn dropped before the child settled";
+
+impl Drop for Settle {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            tracing::error!(child_id = %self.node, "Swarm node dropped outside a runtime — left running for the reaper");
+            return;
+        };
+        let store = Arc::clone(&self.store);
+        let (root, node, parent) = (
+            std::mem::take(&mut self.root),
+            std::mem::take(&mut self.node),
+            std::mem::take(&mut self.parent),
+        );
+        rt.spawn(async move {
+            if let Err(e) = store.cancel_if_running(&node, SPAWN_DROPPED).await {
+                tracing::error!(error = %e, child_id = %node, "Failed to settle a dropped swarm node");
+            }
+            SwarmLedger::new(store.as_ref(), std::time::Duration::ZERO)
+                .record_terminal(&root, &node, Some(&parent), "cancelled")
+                .await;
+        });
+    }
 }
 
 impl Admitted<'_> {
@@ -720,6 +1022,25 @@ async fn admit<'a>(
         Ok(slot) => slot,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let brief_hash = reserved.as_ref().map_or_else(
+        || {
+            task_fingerprint(&BriefKey {
+                topic_path: &topic_path,
+                task_brief: &req.task_brief,
+                input_artifacts: &brief.input_artifacts,
+                fork: brief.fork,
+            })
+        },
+        |r| r.fingerprint.clone(),
+    );
+    let life = policy.persist.map(|persist| Life {
+        persist,
+        brief_hash,
+        task_brief: req.task_brief.clone(),
+        subtopic: (!brief.subtopic.is_empty()).then(|| brief.subtopic.clone()),
+        expert_id: brief.expert_id.clone(),
+        mode: brief.mode,
+    });
     let registered = reserved.map(|r| {
         r.register(GraphNode {
             id: req.id.clone(),
@@ -735,6 +1056,7 @@ async fn admit<'a>(
         slot,
         registered,
         kind,
+        life,
     }))
 }
 
@@ -761,15 +1083,23 @@ where
         Ok(a) => a,
         Err(refusal) => return Ok(refusal),
     };
-    let (result, _) = run_child(parent, &admitted.slot.child, admitted.kind, |n| {
-        let run = run(n);
-        async move {
-            AttemptOutcome {
-                result: run.await,
-                counters: None,
+    // The awaited child's run is not the parent's work (`onDelegationPause`).
+    let _paused = (brief.mode == SpawnMode::Await).then(|| parent.clock.pause());
+    let (result, _) = run_child(
+        parent,
+        &admitted.slot.child,
+        admitted.kind,
+        admitted.life.as_ref(),
+        |n| {
+            let run = run(n);
+            async move {
+                AttemptOutcome {
+                    result: run.await,
+                    counters: None,
+                }
             }
-        }
-    })
+        },
+    )
     .await;
     admitted.settle(&result);
     Ok(result)
@@ -835,6 +1165,7 @@ where
         Ok(a) => a,
         Err(refusal) => return Ok(refusal),
     };
+    let _paused = (brief.mode == SpawnMode::Await).then(|| parent.clock.pause());
     let budget = admitted.slot.child.budget();
     let plan = AttemptPlan {
         model: routing.model.clone(),
@@ -886,8 +1217,14 @@ where
             Arc::clone(&slot.child)
         };
         let run = &mut self.run;
-        let (mut result, counters) =
-            run_child(self.parent, &node, self.admitted.kind, |n| run(n, &attempt)).await;
+        let (mut result, counters) = run_child(
+            self.parent,
+            &node,
+            self.admitted.kind,
+            self.admitted.life.as_ref(),
+            |n| run(n, &attempt),
+        )
+        .await;
         let cap = node.budget().tokens_cap;
         result.receipt = Some(SwarmReceipt::build(
             &result.node_id,
@@ -945,6 +1282,41 @@ async fn run_child<F, Fut>(
     parent: &SwarmNode,
     child: &Arc<SwarmNode>,
     kind: ChildKind,
+    life: Option<&Life<'_>>,
+    run: F,
+) -> (ChildResult, Option<SideEffectCounters>)
+where
+    F: FnMut(Arc<SwarmNode>) -> Fut,
+    Fut: Future<Output = AttemptOutcome>,
+{
+    let Some(life) = life else {
+        return run_node(parent, child, kind, run).await;
+    };
+    let started = Instant::now();
+    let settle = match Box::pin(life.start(parent, child, kind)).await {
+        Ok(s) => s,
+        Err(msg) => {
+            // Empty id like every pre-run failure; `denied`, not
+            // `tool_error`, so no crash/backup attempt hits the same write.
+            let mut r = ChildResult::refused(
+                kind,
+                ChildStatus::Denied,
+                format!("Spawn could not be recorded: {msg}"),
+            );
+            r.duration_ms = millis(started.elapsed());
+            return (r, None);
+        }
+    };
+    let (result, counters) = run_node(parent, child, kind, run).await;
+    Box::pin(life.finish(parent, settle, &result)).await;
+    (result, counters)
+}
+
+/// [`run_child`] without persistence.
+async fn run_node<F, Fut>(
+    parent: &SwarmNode,
+    child: &Arc<SwarmNode>,
+    kind: ChildKind,
     mut run: F,
 ) -> (ChildResult, Option<SideEffectCounters>)
 where
@@ -971,11 +1343,14 @@ where
         let attempt = tokio::select! {
             biased;
             () = child.cancelled() => cascaded(),
-            r = tokio::time::timeout(wall_cap, run(Arc::clone(child))) => if let Ok(out) = r {
+            out = run(Arc::clone(child)) => {
                 counters = out.counters;
                 out.result
-            } else {
-                let elapsed_ms = millis(started.elapsed());
+            },
+            // Active time only: waits on the user or on children are paused.
+            // Cumulative over the same-node provider retry, as Node's clock.
+            () = child.clock.expired(wall_cap) => {
+                let elapsed_ms = millis(child.clock.active());
                 // The timeout aborts the child's own subtree too.
                 child.cancel(&format!("timeout:{elapsed_ms}ms"));
                 Err(ChildError::Timeout {

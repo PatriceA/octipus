@@ -335,6 +335,7 @@ async fn refusals_reserve_nothing() {
         cache: Some(&cache),
         running: Some((&running, 10)),
         user_fan_out: None,
+        persist: None,
     };
     let exhausted = Window::default();
     for _ in 0..5 {
@@ -1030,6 +1031,7 @@ async fn cache_hit_bypasses_rate_and_global_caps_but_not_role_rules() {
             user_id: "alice",
             per_minute: 0,
         }),
+        persist: None,
     };
     let denied = spawn_child_with(
         &root,
