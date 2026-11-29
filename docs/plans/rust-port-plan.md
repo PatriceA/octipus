@@ -9888,3 +9888,35 @@ CLI tool bridge HTTP server, 3i-3 owns full worker wiring, and 3i-4 owns remaini
 adapters and the shell guard. Launch/config parity plus the existing MCP client
 does not prove a full vendor-to-HTTP-bridge tool call. Full-stack web E2E and full
 backend differential comparisons were not rerun for this subprocess-only item.
+
+## Item #68 (3i) review fixes — 2026-11-29
+
+The read-only review of 866aff47 and 9c10d836 reproduced three lifecycle
+defects in `rust/crates/octipus-tools/src/cli_agent/run.rs`. All three are fixed,
+each with an independent regression test in
+`rust/crates/octipus-tools/tests/cli_agent_lifecycle.rs` that fails on 9c10d836
+and passes after the fix.
+
+- Stdin backpressure bypassed the timeout. The initial prompt write and the
+  permission-response write were awaited on the event loop, so a CLI that never
+  read stdin (prompt or answer larger than the pipe buffer) blocked the loop
+  forever. Stdin is now owned by a writer task fed through an unbounded channel;
+  end of input drops the sender (queued writes flush, then stdin closes) and
+  `stop()` aborts the task, closing stdin at once as Node's `stop()` does.
+  Tests: `timeout_applies_while_initial_prompt_write_is_blocked`,
+  `timeout_applies_while_permission_response_write_is_blocked`.
+- SIGTERM-resistant descendants survived a stop. When the leader exited on
+  SIGTERM and every pipe had closed (the descendant redirected its streams), the
+  loop ended before the pending SIGKILL fired. After the loop, a still-pending
+  escalation now polls the process group and sends SIGKILL to it at the end of
+  the grace period if any member remains. Runs whose group is already empty
+  return immediately. Test:
+  `stop_kills_sigterm_resistant_descendant_after_leader_and_pipes_close`.
+- Spawn errors (and every other early error return) skipped `cleanup_paths`.
+  Removal is now a drop guard taken before the spawn. Test:
+  `spawn_error_still_removes_runtime_paths`.
+
+The pipe-EOF timeout fix and private process-group signalling from 9c10d836 are
+kept. The group-wide SIGKILL escalation extends the recorded hardening deviation
+from Node's parent-PID-only termination. The 22-scenario parity fixture is
+unchanged. Follow-ups 3i-2, 3i-3 and 3i-4 remain open.

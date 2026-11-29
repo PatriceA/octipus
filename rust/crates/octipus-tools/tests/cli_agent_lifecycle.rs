@@ -293,3 +293,98 @@ fn antigravity_agent_definition_launches_native_mcp_without_node_arguments() {
     assert_eq!(definition["mcpServers"][0]["args"], serde_json::json!([]));
     assert_eq!(definition["tools"], serde_json::json!([]));
 }
+
+/// More than any pipe buffer, so a writer to a CLI that never reads blocks.
+fn oversized() -> String {
+    "x".repeat(4 * 1024 * 1024) + "\n"
+}
+
+#[tokio::test]
+async fn timeout_applies_while_initial_prompt_write_is_blocked() {
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = spec(root.path(), "exec sleep 600");
+    spec.built.stdin_prompt = Some(oversized());
+    spec.timeout = Some(Duration::from_millis(200));
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(3),
+        run_cli(&spec, &mut parser, None, |_| {}),
+    )
+    .await
+    .expect("a CLI that never reads its prompt must not bypass the timeout")
+    .unwrap();
+    assert!(matches!(outcome.result, RunResult::Stopped { .. }));
+    assert_eq!(outcome.signal.as_deref(), Some("SIGTERM"));
+}
+
+#[tokio::test]
+async fn timeout_applies_while_permission_response_write_is_blocked() {
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = spec(
+        root.path(),
+        r#"printf '%s\n' '{"type":"control_request","request_id":"qa-request","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'; exec sleep 600"#,
+    );
+    spec.built.keep_stdin_open = true;
+    spec.timeout = Some(Duration::from_millis(300));
+    let permission: octipus_tools::cli_agent::PermissionFn =
+        std::sync::Arc::new(|_| Box::pin(async { Ok(serde_json::Value::String(oversized())) }));
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(3),
+        run_cli(&spec, &mut parser, Some(permission), |_| {}),
+    )
+    .await
+    .expect("a CLI that never reads its permission answer must not bypass the timeout")
+    .unwrap();
+    assert!(matches!(outcome.result, RunResult::Stopped { .. }));
+    assert_eq!(outcome.signal.as_deref(), Some("SIGTERM"));
+}
+
+#[tokio::test]
+async fn stop_kills_sigterm_resistant_descendant_after_leader_and_pipes_close() {
+    let root = tempfile::tempdir().unwrap();
+    let _cleanup = GroupCleanup(root.path().join("group-pid"));
+    let mut spec = spec(
+        root.path(),
+        "echo $$ > group-pid; (trap '' TERM; exec sleep 600) </dev/null >/dev/null 2>&1 & echo $! > desc-pid; exec sleep 600",
+    );
+    spec.timeout = Some(Duration::from_millis(300));
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(9),
+        run_cli(&spec, &mut parser, None, |_| {}),
+    )
+    .await
+    .expect("run must end after SIGKILL escalation")
+    .unwrap();
+    assert!(matches!(outcome.result, RunResult::Stopped { .. }));
+    assert_eq!(outcome.signal.as_deref(), Some("SIGTERM"));
+    let desc = std::fs::read_to_string(root.path().join("desc-pid")).unwrap();
+    let proc_dir = std::path::Path::new("/proc").join(desc.trim());
+    // Reparented to init: give the reaper a moment.
+    for _ in 0..40 {
+        if !proc_dir.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let state = std::fs::read_to_string(proc_dir.join("stat")).unwrap_or_default();
+    panic!("SIGTERM-resistant descendant survived the stop: {state}");
+}
+
+#[tokio::test]
+async fn spawn_error_still_removes_runtime_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("isolated-runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    let mut spec = spec(root.path(), "");
+    spec.built.binary = root.path().join("missing-cli").display().to_string();
+    spec.built.cleanup_paths.push(runtime.clone());
+    let mut parser = CliOutputParser::new(root.path());
+    let error = run_cli(&spec, &mut parser, None, |_| {}).await.unwrap_err();
+    assert!(error.starts_with("Cannot start "), "{error}");
+    assert!(
+        !runtime.exists(),
+        "spawn failure left the runtime path behind"
+    );
+}

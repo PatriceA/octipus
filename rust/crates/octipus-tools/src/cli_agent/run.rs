@@ -16,10 +16,12 @@ use futures_util::StreamExt as _;
 use futures_util::future::BoxFuture;
 use futures_util::stream::FuturesUnordered;
 use octipus_models::js::utf16_len;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{ChildStdin, Command};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 
 use super::args::{BuiltCommand, agy_isolation_error};
@@ -203,11 +205,70 @@ impl<F: FnMut(CliSignal)> State<'_, F> {
     }
 }
 
-async fn write_line(stdin: &mut Option<ChildStdin>, data: &str) {
-    if let Some(s) = stdin.as_mut() {
-        // EPIPE: the CLI exited before reading; its exit status tells the story.
-        if s.write_all(data.as_bytes()).await.is_err() || s.flush().await.is_err() {
-            *stdin = None;
+/// Owns the CLI's stdin off the event loop, so a CLI that stops reading
+/// (full pipe) cannot stall timeout, stop or output handling.
+struct StdinWriter {
+    tx: Option<mpsc::UnboundedSender<String>>,
+    task: Option<JoinHandle<()>>,
+}
+
+impl StdinWriter {
+    fn new(stdin: Option<ChildStdin>) -> Self {
+        let Some(mut stdin) = stdin else {
+            return Self {
+                tx: None,
+                task: None,
+            };
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let task = tokio::spawn(async move {
+            while let Some(data) = rx.recv().await {
+                // EPIPE: the CLI exited before reading; its exit status tells the story.
+                if stdin.write_all(data.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            tx: Some(tx),
+            task: Some(task),
+        }
+    }
+
+    fn send(&self, data: String) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(data);
+        }
+    }
+
+    /// End of input: queued writes still go out, then stdin closes.
+    fn finish(&mut self) {
+        self.tx = None;
+    }
+
+    /// `stop()`: close stdin now, dropping writes still blocked on the pipe.
+    fn close(&mut self) {
+        self.tx = None;
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+impl Drop for StdinWriter {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Removes the adapter's runtime paths however the run ends.
+struct Cleanup<'a>(&'a [PathBuf]);
+
+impl Drop for Cleanup<'_> {
+    fn drop(&mut self) {
+        for path in self.0 {
+            // ponytail: best effort, as Node's scratch cleanup; a leftover temp home is swept with its directory.
+            let _ = std::fs::remove_dir_all(path);
         }
     }
 }
@@ -228,6 +289,7 @@ pub async fn run_cli(
     on_signal: impl FnMut(CliSignal),
 ) -> Result<RunOutcome, String> {
     let built = &spec.built;
+    let _cleanup = Cleanup(&built.cleanup_paths);
     let cwd = built
         .cwd
         .clone()
@@ -249,12 +311,12 @@ pub async fn run_cli(
         .id()
         .and_then(|id| i32::try_from(id).ok())
         .and_then(Pid::from_raw);
-    let mut stdin = child.stdin.take();
+    let mut stdin = StdinWriter::new(child.stdin.take());
     if let Some(prompt) = &built.stdin_prompt {
-        write_line(&mut stdin, prompt).await;
+        stdin.send(prompt.clone());
     }
     if !built.keep_stdin_open {
-        stdin = None;
+        stdin.finish();
     }
     let mut stdout = BufReader::new(child.stdout.take().ok_or("CLI stdout unavailable")?);
     let mut stderr_pipe = child.stderr.take().ok_or("CLI stderr unavailable")?;
@@ -285,7 +347,7 @@ pub async fn run_cli(
         if st.stopped.is_some() && kill_at.is_none() && !terminated {
             // `stop()`: close stdin, SIGTERM, SIGKILL after the grace period.
             terminated = true;
-            stdin = None;
+            stdin.close();
             if let Some(pid) = pid {
                 // ponytail: ESRCH means it already exited.
                 let _ = kill_process_group(pid, Signal::TERM);
@@ -360,7 +422,7 @@ pub async fn run_cli(
                 st.parse(&event, &spec.adapter);
                 if built.keep_stdin_open && kind == Some("result") {
                     // No live guidance queued here: the turn is over.
-                    stdin = None;
+                    stdin.finish();
                 }
             }
             read = stderr_pipe.read(&mut ebuf), if !stderr_done => {
@@ -379,7 +441,7 @@ pub async fn run_cli(
             Some(answer) = pending.next(), if !pending.is_empty() => {
                 if stopped_now { continue; }
                 match answer {
-                    Ok(response) => write_line(&mut stdin, &(serde_json::to_string(&response).unwrap_or_default() + "\n")).await,
+                    Ok(response) => stdin.send(serde_json::to_string(&response).unwrap_or_default() + "\n"),
                     Err(e) => {
                         let reason = format!("CLI permission protocol failed: {e}");
                         st.run_error.get_or_insert(reason.clone());
@@ -398,6 +460,17 @@ pub async fn run_cli(
         }
     }
     drop(stdin);
+    if let (Some(kill_at), Some(pid)) = (kill_at, pid) {
+        // The leader exited and the pipes closed inside the grace period, but
+        // SIGTERM-resistant descendants may still hold the group: escalate.
+        while test_kill_process_group(pid).is_ok() {
+            if Instant::now() >= kill_at {
+                let _ = kill_process_group(pid, Signal::KILL);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
     let status = status.ok_or("CLI exit status unavailable")?;
     let exit_code = status.code();
     let signal = std::os::unix::process::ExitStatusExt::signal(&status).map(signal_name);
@@ -477,10 +550,6 @@ pub async fn run_cli(
     } else {
         RunResult::Completed(st.text.clone())
     };
-    for path in &built.cleanup_paths {
-        // ponytail: best effort, as Node's scratch cleanup; a leftover temp home is swept with its directory.
-        let _ = std::fs::remove_dir_all(path);
-    }
     Ok(RunOutcome {
         result,
         exit_code,
