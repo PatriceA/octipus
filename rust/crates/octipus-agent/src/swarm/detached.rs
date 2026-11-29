@@ -273,8 +273,8 @@ impl DetachedChildren {
         }
     }
 
-    /// `collectAll`: every pending child, concurrently. The blocking wait is
-    /// credited to the parent's clock (`addPausedMs`).
+    /// `collectAll`: every pending child, concurrently. Pause the parent's
+    /// clock during the wait, including when the collection future is dropped.
     pub async fn collect_all(&self, timeout: Duration) -> Vec<ChildResult> {
         let ids: Vec<(String, u64)> = {
             let mut inner = self.lock();
@@ -290,11 +290,10 @@ impl DetachedChildren {
         if ids.is_empty() {
             return Vec::new();
         }
-        let wait = Instant::now();
+        let _pause = self.parent.clock().pause();
         let results =
             futures_util::future::join_all(ids.iter().map(|(id, _)| self.collect(id, timeout)))
                 .await;
-        self.parent.clock().add_paused(wait.elapsed());
         let mut inner = self.lock();
         inner.last_collected = ids
             .into_iter()

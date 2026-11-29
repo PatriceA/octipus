@@ -10417,3 +10417,41 @@ Unchanged (no route went native).
   periodic reaper, `Workers` over the agent manager, events into the hub and
   the tool registrations → `74afb27c`. Retry attempt nodes keep derived ids
   (`<child>-retry<n>`) until the gateway mints UUIDs.
+
+## Item #71 (3c-4) independent QA handoff — 2026-11-29
+
+QA found and fixed a high-severity active-time accounting bug in
+`DetachedChildren::collect_all`: retrospective pause credit allowed the
+parent's live wall-cap timer to expire during collection, and dropping the
+collection future lost the entire credit. Two paused-Tokio regressions failed
+on the implementation (exit 101). Collection now holds a pause guard throughout
+the wait; completion and future cancellation both release it.
+
+Added `rust/crates/octipus-agent/tests/swarm_collect_clock.rs`: live expiry
+across a collect/guidance interrupt, dropped waits, zero timeout/empty collect,
+overlapping approval pauses, and a fake worker through `spawn_child` that
+collects for 30 seconds under a 10-second active cap and then works 2 seconds.
+An explicit observational benchmark verifies 1,000 detach/collect cycles
+(35.398686 ms under workspace-test load, no latency pass threshold).
+
+Verified commands and actual process exits: `cargo fmt --all --check` 0;
+`cargo clippy --all-targets --all-features -- -D warnings` 0;
+`cargo deny check` 0; `cargo test --workspace --no-fail-fast` 0
+(944 passed, 0 failed, 23 ignored). Baseline lifecycle + Postgres tests passed
+10/10; the final added target with `--include-ignored --nocapture` passed 6/6.
+Conformance `npm test`, `npm run lint`, `npm run typecheck`, and
+`npm run coverage` each exited 0 (205 tests passed; native-group ratchet passed).
+HTTP coverage remains 212/796, WS 4/26 + 6/24, MCP 88/88. No instrumented Rust
+coverage percentage is claimed. Full evidence, development failures and scope
+limits: `rust/QA-swarm-lifecycle.md`.
+
+Proxy table and native-route registry unchanged; no route switched native,
+and no differential backend compare or full-stack web E2E was run for this
+library-only item. Persisted-state isolation across root sessions/workspaces
+is verified; filesystem/worktree isolation remains `09a2e3ac`. Tool and worker
+wiring, gateway events, and single-owner boot/reaper operation remain
+`74afb27c`; neither deployed integration nor simultaneous Node/Rust reaping is
+certified here. Other implementation deviations and their owners above remain
+unchanged. No new user decision, push, or GitHub action. All stage-created test
+containers were removed; only the 19 pre-existing labelled test containers
+remain, untouched, and no `octipus-arena-*` container was touched.
