@@ -7,6 +7,8 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+- **Rust CLI session compatibility:** Use the legacy clear marker when the
+  conversation generation is null, matching Node's session-reuse checks.
 - **Rust GitHub tools:** Create each space's temporary tool home with private
   `0700` permissions instead of default directory permissions. Credential files remain
   private and the home is removed after the command finishes.

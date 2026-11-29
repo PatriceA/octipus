@@ -10946,3 +10946,122 @@ Results:
 Proxy table and native-route registry are unchanged. Node reference
 directories and D1–D5 are unchanged. No containers were created. Nothing was
 pushed and no GitHub action was taken.
+
+## Item #74 independent QA: worker boundaries — 2026-11-29
+
+Added six differential scenarios (19 total): exact billable-token cap, one
+token below the cap, permission denial, exhausted prompt-too-long retry,
+tool-use/tool-result burst steering, and resume with a null conversation
+generation and a legacy clear marker. The fake CLI's `@burst` directive emits
+the next protocol lines together. Explicit outcome assertions prevent a
+shared failure on both sides from counting as successful boundary coverage.
+The original 13 scenarios are retained. The fixture was recorded
+from Node only, after the live comparison passed; normalization is unchanged.
+
+Four session tests cover valid reuse, mismatched and malformed records,
+strict clear-time boundaries, reentrant claims, per-session/per-key isolation,
+release ownership, and eight simultaneous claimants with exactly one winner.
+Tests use isolated temporary directories and unique claim names. No API route
+changed; integration coverage exercises worker/process/host communication.
+
+Found and fixed a medium-severity parity bug in `session_store.rs`:
+`conversationGeneration: null` suppressed the `clearedAt` fallback. Reproduce
+with `cargo test -p octipus-tools --test cli_agent_session_boundaries
+null_generation_falls_back_to_clear_marker_like_node -- --exact` from `rust/`.
+Before the fix this exited 101, `0 passed; 1 failed`, with `left: ""` versus
+`right: "2001-01-01T00:00:01Z"`. Filtering null before falling back restores
+Node's `sessionGeneration` behavior. The Node peer and Rust host now initialize
+turn generation from their canonical helpers; the peer's former hand-set
+empty generation could not exercise legacy resume. An intermediate QA
+assertion caught this fixture-setup error (combined target exited 101 with
+four session passes, three parity passes and one parity failure); corrected
+setup and the outcome assertion now pass, including a real `--resume` launch.
+
+### Commands and evidence
+
+All Cargo commands below run from `rust/`; npm commands run from
+`conformance/`. No test retries are enabled.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-tools --test cli_agent_worker_parity` (baseline) | 0 | 3 passed, 0 failed |
+| `RECORD_CLI_AGENT_WORKER_FIXTURE=1 cargo test -p octipus-tools --test cli_agent_worker_parity rust_worker_matches_node -- --exact` | 0 | 1 passed; live Node/Rust zero diff, fixture from Node |
+| `cargo test -p octipus-tools --test cli_agent_session_boundaries` | 0 | 4 passed, 0 failed |
+| `cargo test -p octipus-tools --test cli_agent_worker_parity --test cli_agent_session_boundaries` ×3 (final) | 0 each | 8 passed, 0 failed, 1 manual benchmark ignored; parent PATH variants `/home/patrice/.cargo/bin:/usr/bin:/bin`, `/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin`, and inherited PATH |
+| `cargo test -p octipus-tools --test cli_agent_worker_parity` ×3 (final) | 0 each | 4 passed, 0 failed, 1 manual benchmark ignored each; 19 scenarios zero diff |
+| `cargo test -p octipus-tools --test cli_agent_worker_parity permission_round_trip_benchmark -- --ignored --exact --nocapture` | 0 | 1 passed; 20 samples after warm-up; final p50 13.518463 ms, p95 14.933136 ms, max 16.220592 ms |
+| `cargo fmt --all` (format preparation) | 0 | |
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `npm test` | 0 | 205 passed, 0 failed |
+| `npm run lint` | 0 | Checked 53 files; no fixes applied |
+| `npm run typecheck` | 0 | |
+| `npm run coverage` | 0 | HTTP 212/796 (26.6%); WS 4/26 (15.4%) + 6/24 (25.0%); MCP 88/88 (100%) |
+| `bash -n rust/crates/octipus-tools/tests/fake-cli-worker.sh` (repository root) | 0 | shell syntax valid |
+| `node_modules/.bin/biome lint --write --stdin-file-path=src/worker-peer.test.ts --error-on-warnings < rust/crates/octipus-tools/tests/cli-agent-worker-peer.test.ts > rust/target/qa-item74-peer-lint.ts` (repository root) | 0 | root lint rules; `cmp` of input and output exits 0, no source changed |
+
+The benchmark includes fake-process spawn, permission relay and cleanup,
+with mocked services. It has no timing threshold and makes no live-provider
+or Node-relative performance claim. No instrumented Rust line coverage was
+collected. npm warns `Unknown env config "store-dir"`; commands still exit 0.
+The direct peer lint probe exited 1, `No files were processed in the specified
+paths.` (root configuration excludes `rust/`). A `--config-path=conformance`
+stdin probe exited 1, `The given configuration file
+(/home/patrice/Github Rep/octipus-rust/conformance) is not a root configuration.`
+The root stdin probe without `--write` exited 1, "The contents aren't fixed.
+Use the `--write` flag to fix them." The final stdin command above is the
+successful check; its output is byte-identical to the peer source.
+
+Full workspace verification and final cleanup evidence are recorded below.
+The first detached full-workspace invocation discarded output
+and exit status; it is not counted as passing evidence. A subsequent run
+captures both under ignored `rust/target/qa-item74-workspace.{log,exit}`.
+
+That captured `cargo test --workspace --no-fail-fast` run exited 101:
+978 passed, 2 failed, 28 ignored (sum of target summaries); the only failing
+target was `cli_agent_worker_parity`. It exposed a second, test-only defect: both worker
+fixture checks fail when a detached shell's inherited PATH lacks the operator
+Go-bin entries present while recording. The parsed expected/got diff contained
+only `spawns.0.env.4` and `spawns.1.env.4` (PATH); live Node/Rust equality still
+passed. Child PATH is now fixed to the scenario's fake bin, an isolated
+`runtime/bin` Node symlink, and `/usr/bin:/bin`. Runtime-home additions still
+compare exactly. Node discovery uses the installed runtime, including when it
+lives outside system directories. Re-recorded all 19 Node worker traces with
+that deterministic input; the original scenarios change only their PATH
+entries. No PATH normalizer was added. The final complete run uses separate
+`rust/target/qa-item74-workspace-final.{log,exit}` evidence.
+An independent parsed diff against `git show HEAD:rust/crates/octipus-tools/tests/fixtures/cli-agent-worker.json`
+confirmed exactly 16 changed fields across the original 13 scenarios, all
+spawn PATH entries; the remaining six scenarios are new.
+
+Proxy table and native-route registry are unchanged. No new route group went
+native, so no HTTP baseline was re-recorded or full-stack web E2E claimed.
+All deviations in the preceding implementation handoff remain, except that
+burst-output steering now has a differential regression. The 30 s interrupt
+timeout remains item 3i-6; outer `run()` integration remains item 3i-5. Do not
+reinterpret the worker-layer gate as completion of those deferred items.
+
+### Final workspace gate and cleanup
+
+`cargo test --workspace --no-fail-fast` from `rust/` exited **0** on the
+corrected tree: **980 passed, 0 failed, 28 ignored**, summed across 93 target
+summaries including doc-tests. The final worker target itself reports
+`4 passed; 0 failed; 1 ignored`; its manually invoked benchmark passed
+separately. The ignored exit-status file contains `0`. All four Rust gates
+and all four conformance gates passed before the local commit.
+
+Read-only cleanup check, repository root:
+`docker ps -a --filter label=octipus-rust-test=1 --format "{{.Names}}"`
+exited 0. Its final 23 names are exactly the pre-existing test containers;
+no container from this stage remains. Those existing containers were left
+untouched. Tool discovery exposed no dedicated Docker tool in this stage,
+so this listing used the registered shell. No `octipus-arena-*` container
+was touched. `git diff --check` exited 0. Changes are limited to the worker
+session helper, Rust-side tests/peer/fixture, this handoff and the changelog.
+Frozen `src/`, `mcp-server/`, `web/`, proxy/native registries, D1–D5 and all
+other checkouts are unchanged. Nothing was pushed; no GitHub action occurred.
+
+Next stage: review the null-generation compatibility fix and test PATH
+pinning, preserving exact live comparison. Continue outer worker wiring and
+the space/interrupt-timeout work only in their existing 3i-5/3i-6 items.

@@ -82,6 +82,7 @@ pub fn fingerprint_run(
 pub fn session_generation(context: &Value) -> String {
     context
         .get("conversationGeneration")
+        .filter(|v| !v.is_null())
         .or_else(|| context.get("clearedAt"))
         .filter(|v| !v.is_null())
         .and_then(Value::as_str)

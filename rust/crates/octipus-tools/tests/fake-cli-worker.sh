@@ -11,6 +11,7 @@
 #   @stderr <text>   to stderr              @exit <code>  drain stdin, exit
 #   @hang            sleep until killed     __CWD__       replaced by $PWD
 #   @quit <code>     exit without draining stdin (the worker may keep it open)
+#   @burst <count>   emit the next count protocol lines in one stdout write
 root="$(cd "$(dirname "$0")/.." && pwd)"
 if [ "$1 $2 $3" = "mcp list --json" ]; then cat "$root/codex-mcp.json"; exit 0; fi
 n=$(( $(cat "$root/count" 2>/dev/null || echo 0) + 1 ))
@@ -24,6 +25,12 @@ env | grep -E '^(HOME|PATH|TMPDIR|TMP|TEMP|OCTIPUS_AGENT_URL|OCTIPUS_AGENT_KEY|n
 field() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\\([^\"]*\\)\".*/\\1/p"; }
 while IFS= read -r line <&3 || [ -n "$line" ]; do
   case "$line" in
+    '@burst '*) burst=''
+      for ((i=0; i<${line#@burst }; i++)); do
+        IFS= read -r item <&3
+        burst+="${item//__CWD__/$PWD}"$'\n'
+      done
+      printf '%s' "$burst" ;;
     '@read') IFS= read -r input; printf '%s\n' "$input" >> "$out/stdin" ;;
     '@ack-interrupt') IFS= read -r input; printf '%s\n' "$input" >> "$out/stdin"
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s"}}\n' "$(field "$input" request_id)" ;;

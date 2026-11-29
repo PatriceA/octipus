@@ -140,6 +140,7 @@ vi.mock('../../../../src/security/permissions', () => ({ getPermissionManager: (
 import { CLIAgentWorker } from '../../../../src/core/cli-agent-worker';
 import { releaseCliSessions } from '../../../../src/core/cli-session-store';
 import { resolveCliMcpEntry } from '../../../../src/core/cli-adapters';
+import { sessionGeneration } from '../../../../src/db/schema/sessions';
 
 async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
   fx.s = s;
@@ -174,7 +175,7 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
   });
   w.systemMessages = [...(s.systemMessages ?? [])];
   w.messages = (s.systemMessages ?? []).map((content: string) => ({ role: 'system', content, timestamp: new Date() }));
-  w.generation = s.sessionContext?.conversationGeneration ?? '';
+  w.generation = sessionGeneration(fx.sessions.get(sessionId)?.context);
   if (s.connection) w.connection = { url: 'http://127.0.0.1:4555', key: 'cap-key', conversationId: sessionId, planMode: false, maxIterations: s.maxIterations ?? 10 };
   const turns: unknown[] = [];
   for (const turn of s.turns) {

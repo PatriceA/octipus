@@ -48,6 +48,9 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const INIT: &str =
     r#"{"type":"system","subtype":"init","session_id":"vendor-1","model":"claude-x"}"#;
 
+// Keep recorded launch environments independent of the invoking shell.
+const TEST_PATH: &str = "/usr/bin:/bin";
+
 fn ok_result(text: &str) -> String {
     json!({ "type": "result", "subtype": "success", "result": text, "num_turns": 1,
         "usage": { "input_tokens": 12, "output_tokens": 5, "cache_read_input_tokens": 3 } })
@@ -86,7 +89,7 @@ fn scenarios() -> Vec<Value> {
             "@exit 0"
         ])
     };
-    vec![
+    let mut cases = vec![
         // Two turns: the first records the minted vendor session with its
         // cursor, the second resumes it and sends only the delta.
         with(
@@ -207,7 +210,43 @@ fn scenarios() -> Vec<Value> {
                 r#"{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"Done."}}"#,
                 r#"{"type":"turn.completed","usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":7}}"#,
                 "@exit 0"]] }),
-    ]
+    ];
+    for (name, cap, finish) in [
+        ("claude-budget-exact", 17, "@hang"),
+        ("claude-budget-one-below", 18, "@exit 0"),
+    ] {
+        cases.push(with(
+            claude(name),
+            json!({ "maxTokenBudget": cap, "turns": [user("spend", "m-1", 1)],
+                "spawns": [["@read", INIT, assistant("b1", "At boundary."),
+                    if cap == 18 { ok_result("At boundary.") } else { String::new() }, finish]] }),
+        ));
+    }
+    let mut denied = cases[5].clone();
+    denied["name"] = json!("claude-permission-denied");
+    denied["permission"] = json!({ "behavior": "deny", "message": "Policy refused" });
+    cases.push(denied);
+
+    let mut exhausted = cases[2].clone();
+    exhausted["name"] = json!("claude-prompt-retry-exhausted");
+    exhausted["spawns"][1] = exhausted["spawns"][0].clone();
+    cases.push(exhausted);
+
+    // Tool-use and tool-result arrive in one atomic stdout write. Steering
+    // must still cross the boundary and be acknowledged exactly once.
+    let mut burst = cases[7].clone();
+    burst["name"] = json!("claude-steering-burst");
+    burst["spawns"][0]
+        .as_array_mut()
+        .unwrap()
+        .insert(2, json!("@burst 2"));
+    cases.push(burst);
+    let mut legacy = cases[0].clone();
+    legacy["name"] = json!("claude-null-generation-resume");
+    legacy["sessionContext"] = json!({ "conversationGeneration": null,
+        "clearedAt": "2001-01-01T00:00:00.000Z" });
+    cases.push(legacy);
+    cases
 }
 
 /// Lays out one scenario's fake CLI: bin/, spawns/N.txt, codex-mcp.json, work/.
@@ -264,9 +303,9 @@ fn process_env(root: &Path, scenario: &str) -> Vec<(String, String)> {
         (
             "PATH".into(),
             format!(
-                "{}:{}",
+                "{}:{}:{TEST_PATH}",
                 root.join(scenario).join("bin").display(),
-                std::env::var("PATH").unwrap_or_default()
+                root.join("runtime/bin").display()
             ),
         ),
         (
@@ -311,7 +350,10 @@ fn node_traces(root: &Path) -> Vec<Value> {
             cmd.env(k, v);
         }
     }
-    cmd.env("PATH", std::env::var("PATH").unwrap_or_default());
+    cmd.env(
+        "PATH",
+        format!("{}:{TEST_PATH}", root.join("runtime/bin").display()),
+    );
     let out = cmd
         .output()
         .expect("the repository's node_modules (vitest) is required");
@@ -413,12 +455,7 @@ impl WorkerHost for Host {
             json!({ "key": key, "record": record }),
         );
         let mut ctx = self.sessions.lock().unwrap();
-        let generation = ctx
-            .get("conversationGeneration")
-            .or_else(|| ctx.get("clearedAt"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let generation = octipus_tools::cli_agent::session_store::session_generation(&ctx);
         let accept = record
             .as_ref()
             .is_none_or(|r| r["generation"].as_str() == Some(generation.as_str()));
@@ -581,10 +618,15 @@ async fn rust_trace(root: &Path, s: &Value) -> Value {
     let name = s["name"].as_str().unwrap();
     let dir = root.join(name);
     let session_id = format!("session-{name}");
+    let mut context = json!({ "devMode": true, "projectPath": dir.join("work") });
+    if let Some(extra) = s["sessionContext"].as_object() {
+        context.as_object_mut().unwrap().extend(extra.clone());
+    }
+    let generation = octipus_tools::cli_agent::session_store::session_generation(&context);
     let host = Arc::new(Host {
         s: s.clone(),
         root: dir.clone(),
-        sessions: Mutex::new(json!({ "devMode": true, "projectPath": dir.join("work") })),
+        sessions: Mutex::new(context),
         log: Arc::default(),
         events: Mutex::default(),
         triggers: Mutex::new(s["triggers"].as_array().cloned().unwrap_or_default()),
@@ -635,6 +677,7 @@ async fn rust_trace(root: &Path, s: &Value) -> Value {
     worker.update_turn(|t| {
         *t = TurnState {
             system_messages: system,
+            generation,
             ..TurnState::default()
         }
     });
@@ -787,9 +830,24 @@ fn temp_root() -> (tempfile::TempDir, PathBuf) {
         .tempdir()
         .unwrap();
     let root = fs::canonicalize(guard.path()).unwrap();
-    for d in ["home", "tmp", "workspace"] {
+    for d in ["home", "tmp", "workspace", "runtime/bin"] {
         fs::create_dir_all(root.join(d)).unwrap();
     }
+    // Keep the installed Node runtime available without inheriting the
+    // caller's PATH in vendor launches or fixtures.
+    let node = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .unwrap();
+    assert!(
+        node.status.success(),
+        "Node runtime discovery failed: {node:?}"
+    );
+    std::os::unix::fs::symlink(
+        String::from_utf8(node.stdout).unwrap().trim(),
+        root.join("runtime/bin/node"),
+    )
+    .unwrap();
     (guard, root)
 }
 
@@ -881,4 +939,78 @@ fn worker_fixture_is_not_degenerate() {
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
+}
+
+#[test]
+fn boundary_scenarios_pin_outcomes() {
+    let traces = recorded();
+    let case = |name| traces.iter().find(|t| t["name"] == name).unwrap();
+    let exact = case("claude-budget-exact");
+    assert_eq!(exact["state"]["budgetExceeded"], true);
+    assert_eq!(exact["turns"][0]["error"]["name"], "BudgetExceededError");
+    assert_eq!(exact["spawns"].as_array().unwrap().len(), 1);
+    let below = case("claude-budget-one-below");
+    assert_eq!(below["state"]["billableTokens"], 17);
+    assert_eq!(below["state"]["budgetExceeded"], false);
+    assert_eq!(below["turns"][0]["result"], "At boundary.");
+    let denied = case("claude-permission-denied");
+    let stdin = denied["spawns"][0]["stdin"].as_str().unwrap();
+    let answer: Value = serde_json::from_str(stdin.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(answer["response"]["response"]["behavior"], "deny");
+    assert_eq!(answer["response"]["response"]["message"], "Policy refused");
+    let exhausted = case("claude-prompt-retry-exhausted");
+    assert_eq!(exhausted["spawns"].as_array().unwrap().len(), 2);
+    assert!(
+        exhausted["turns"][0]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Prompt is too long")
+    );
+    let burst = case("claude-steering-burst");
+    assert_eq!(burst["state"]["steeringQueue"], json!([]));
+    assert_eq!(burst["turns"][0]["result"], "Fixed and README updated.");
+    let input = burst["spawns"][0]["stdin"].as_str().unwrap();
+    assert_eq!(input.matches("Also update the README.").count(), 1);
+    assert_eq!(input.matches("\"subtype\":\"interrupt\"").count(), 1);
+    let legacy = case("claude-null-generation-resume");
+    assert!(
+        legacy["spawns"][1]["argv"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("--resume"))
+    );
+    assert_eq!(
+        legacy["cliSessions"]["Claude Code"]["generation"],
+        "2001-01-01T00:00:00.000Z"
+    );
+}
+
+/// Includes fake CLI spawn, permission stdin/stdout relay and teardown.
+/// Timing is diagnostic: host load must not turn this into a flaky gate.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "manual worker permission round-trip benchmark"]
+async fn permission_round_trip_benchmark() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    let scenario = scenarios()
+        .into_iter()
+        .find(|s| s["name"] == "claude-permission-relay")
+        .unwrap();
+    let mut samples = Vec::new();
+    for n in 0..21 {
+        prepare(&root, &scenario);
+        let start = std::time::Instant::now();
+        let trace = rust_trace(&root, &scenario).await;
+        let elapsed = start.elapsed();
+        assert_eq!(trace["turns"][0]["result"], "Listed.");
+        assert_eq!(trace["spawns"].as_array().unwrap().len(), 1);
+        if n > 0 {
+            samples.push(elapsed);
+        }
+    }
+    samples.sort_unstable();
+    println!(
+        "permission round-trip: 20 samples after warm-up; p50={:?}; p95={:?}; max={:?}",
+        samples[9], samples[18], samples[19]
+    );
 }

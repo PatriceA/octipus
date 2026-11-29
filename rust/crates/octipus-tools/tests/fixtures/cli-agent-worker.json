@@ -361,7 +361,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-resume/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -398,7 +398,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-resume/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
@@ -806,7 +806,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-dead-session/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-dead-session/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -843,7 +843,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-dead-session/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-dead-session/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
@@ -882,7 +882,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-dead-session/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-dead-session/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN3>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN3>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN3>/files",
@@ -1180,7 +1180,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-prompt-too-long/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-prompt-too-long/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -1219,7 +1219,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-prompt-too-long/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-prompt-too-long/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
@@ -1432,7 +1432,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-budget-kill/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-budget-kill/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -1660,7 +1660,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-child-turn-limit/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-child-turn-limit/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -1875,7 +1875,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-permission-relay/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-permission-relay/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -2038,7 +2038,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-permission-failure/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-permission-failure/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -2376,7 +2376,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-steering/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-steering/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -2611,7 +2611,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-user-stop/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-user-stop/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -2754,7 +2754,7 @@
           "MCP_TOOL_TIMEOUT=7200000",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/claude-quota/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-quota/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -2970,7 +2970,7 @@
         "cwd": "<ROOT>/claude-masked-estimate/work",
         "env": [
           "HOME=<ROOT>/home",
-          "PATH=<ROOT>/claude-masked-estimate/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/claude-masked-estimate/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
@@ -3199,13 +3199,1711 @@
           "HOME=<ROOT>/home",
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
-          "PATH=<ROOT>/codex-thread/bin:/home/patrice/Github Rep/octipus/node_modules/.bin:/home/patrice/.kimi-code/bin:/home/patrice/.local/bin:/home/patrice/.flutter/bin:/home/patrice/.bun/bin:/home/patrice/.npm-global/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:/home/patrice/.lmstudio/bin:/home/patrice/.local/go/bin:/home/patrice/go/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "PATH=<ROOT>/codex-thread/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
           "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "Codex agent.\n\n---\n\ndo it"
+      }
+    ]
+  },
+  {
+    "name": "claude-budget-exact",
+    "turns": [
+      {
+        "error": {
+          "name": "BudgetExceededError",
+          "message": "Token budget exceeded for agent-claude-budget-exact (53/17). This is a run or shared-turn budget, separate from the daily cap. An admin can change agent.maxTokenBudget in Settings → System → Advanced configuration → Agent and swarm.levelDefaults.*.tokens in Advanced configuration → Swarm. An explicit session, goal or pipeline cap may be lower; raise that cap before resuming. Saved worker caps may require a new turn or worker to use updated defaults."
+        }
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/claude-code",
+          "tool": "Claude Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "vendor-1"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "iteration_update",
+          "iteration": 1
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-claude-budget-exact_Claude-Code.md",
+          "body": "# Agent agent-claude-budget-exact\ntool: Claude Code\nmodel: cli/claude-code\ncwd: <ROOT>/claude-budget-exact/work\n\n## System Prompt\nYou are a test agent.\n\nRules.\n\n\n\nCURRENT DATE/TIME: 2026-11-29\n\n## User Prompt\nspend\n\n## stdinPrompt\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"spend\"}}\n\n\n## CLI args\n```\n<ROOT>/claude-budget-exact/bin/claude -p --verbose --output-format stream-json --session-id <UUID1> --permission-mode acceptEdits --append-system-prompt You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29 --strict-mcp-config --max-turns 10 --input-format stream-json --replay-user-messages --permission-prompt-tool stdio --mcp-config <ROOT>/tmp/octipus-cli/mcp-config-agent-claude-budget-exact.json --disallowedTools Task,Agent\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI initialization",
+            "at": "<TS>"
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI latest request input",
+            "at": "<TS>",
+            "usedTokens": 15
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        }
+      ],
+      "sessionWrites": [
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-claude-budget-exact",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/claude-code",
+            "usage": {
+              "inputTokens": 33,
+              "outputTokens": 3,
+              "totalTokens": 36,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": true
+        }
+      ]
+    },
+    "cliSessions": {
+      "Claude Code": {
+        "id": "<UUID1>",
+        "fingerprint": "<FP1>",
+        "lastUsedAt": "<TS>",
+        "generation": "",
+        "ownerAgentId": "agent-claude-budget-exact",
+        "acknowledged": {
+          "id": "m-1",
+          "createdAt": "2001-01-01T00:00:01.000Z"
+        },
+        "modelName": "cli-row"
+      }
+    },
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "spend"
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 1,
+      "maxIterations": 10,
+      "totalTokens": 56,
+      "billableTokens": 53,
+      "aborted": true,
+      "budgetExceeded": true,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Claude Code",
+          "resumed": false,
+          "model": "claude-x"
+        },
+        "cliContext": {
+          "model": "claude-x",
+          "source": "CLI latest request input",
+          "at": "<TS>",
+          "usedTokens": 15
+        }
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "claude-code",
+        "exitCode": null,
+        "signal": "SIGTERM"
+      }
+    },
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "spawns": [
+      {
+        "argv": [
+          "-p",
+          "--verbose",
+          "--output-format",
+          "stream-json",
+          "--session-id",
+          "<UUID1>",
+          "--permission-mode",
+          "acceptEdits",
+          "--append-system-prompt",
+          "You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29",
+          "--strict-mcp-config",
+          "--max-turns",
+          "10",
+          "--input-format",
+          "stream-json",
+          "--replay-user-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--mcp-config",
+          "<ROOT>/tmp/octipus-cli/mcp-config-agent-claude-budget-exact.json",
+          "--disallowedTools",
+          "Task,Agent"
+        ],
+        "cwd": "<ROOT>/claude-budget-exact/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "MCP_TOOL_TIMEOUT=7200000",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/claude-budget-exact/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"spend\"}}\n"
+      }
+    ]
+  },
+  {
+    "name": "claude-budget-one-below",
+    "turns": [
+      {
+        "result": "At boundary."
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/claude-code",
+          "tool": "Claude Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "vendor-1"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "iteration_update",
+          "iteration": 1
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 20,
+            "inputTokens": 12,
+            "outputTokens": 5,
+            "cacheRead": 3,
+            "cacheCreation": 0,
+            "numTurns": 1
+          }
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-claude-budget-one-below_Claude-Code.md",
+          "body": "# Agent agent-claude-budget-one-below\ntool: Claude Code\nmodel: cli/claude-code\ncwd: <ROOT>/claude-budget-one-below/work\n\n## System Prompt\nYou are a test agent.\n\nRules.\n\n\n\nCURRENT DATE/TIME: 2026-11-29\n\n## User Prompt\nspend\n\n## stdinPrompt\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"spend\"}}\n\n\n## CLI args\n```\n<ROOT>/claude-budget-one-below/bin/claude -p --verbose --output-format stream-json --session-id <UUID1> --permission-mode acceptEdits --append-system-prompt You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29 --strict-mcp-config --max-turns 10 --input-format stream-json --replay-user-messages --permission-prompt-tool stdio --mcp-config <ROOT>/tmp/octipus-cli/mcp-config-agent-claude-budget-one-below.json --disallowedTools Task,Agent\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI initialization",
+            "at": "<TS>"
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI latest request input",
+            "at": "<TS>",
+            "usedTokens": 15
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        }
+      ],
+      "sessionWrites": [
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-claude-budget-one-below",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-claude-budget-one-below",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/claude-code",
+            "usage": {
+              "inputTokens": 15,
+              "outputTokens": 5,
+              "totalTokens": 20,
+              "cacheReadTokens": 3,
+              "cacheCreationTokens": 0,
+              "available": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        }
+      ]
+    },
+    "cliSessions": {
+      "Claude Code": {
+        "id": "<UUID1>",
+        "fingerprint": "<FP1>",
+        "lastUsedAt": "<TS>",
+        "generation": "",
+        "ownerAgentId": "agent-claude-budget-one-below",
+        "acknowledged": {
+          "id": "m-1",
+          "createdAt": "2001-01-01T00:00:01.000Z"
+        },
+        "modelName": "cli-row"
+      }
+    },
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "spend"
+        },
+        {
+          "role": "assistant",
+          "content": "At boundary."
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 1,
+      "maxIterations": 10,
+      "totalTokens": 20,
+      "billableTokens": 17,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Claude Code",
+          "resumed": false,
+          "model": "claude-x"
+        },
+        "cliContext": {
+          "model": "claude-x",
+          "source": "CLI latest request input",
+          "at": "<TS>",
+          "usedTokens": 15
+        }
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "claude-code",
+        "exitCode": 0,
+        "signal": null
+      }
+    },
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "spawns": [
+      {
+        "argv": [
+          "-p",
+          "--verbose",
+          "--output-format",
+          "stream-json",
+          "--session-id",
+          "<UUID1>",
+          "--permission-mode",
+          "acceptEdits",
+          "--append-system-prompt",
+          "You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29",
+          "--strict-mcp-config",
+          "--max-turns",
+          "10",
+          "--input-format",
+          "stream-json",
+          "--replay-user-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--mcp-config",
+          "<ROOT>/tmp/octipus-cli/mcp-config-agent-claude-budget-one-below.json",
+          "--disallowedTools",
+          "Task,Agent"
+        ],
+        "cwd": "<ROOT>/claude-budget-one-below/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "MCP_TOOL_TIMEOUT=7200000",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/claude-budget-one-below/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"spend\"}}\n"
+      }
+    ]
+  },
+  {
+    "name": "claude-permission-denied",
+    "turns": [
+      {
+        "result": "Listed."
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/claude-code",
+          "tool": "Claude Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "vendor-1"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "iteration_update",
+          "iteration": 1
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 20,
+            "inputTokens": 12,
+            "outputTokens": 5,
+            "cacheRead": 3,
+            "cacheCreation": 0,
+            "numTurns": 1
+          }
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-claude-permission-denied_Claude-Code.md",
+          "body": "# Agent agent-claude-permission-denied\ntool: Claude Code\nmodel: cli/claude-code\ncwd: <ROOT>/claude-permission-denied/work\n\n## System Prompt\nYou are a test agent.\n\nRules.\n\n\n\nCURRENT DATE/TIME: 2026-11-29\n\n## User Prompt\nlist\n\n## stdinPrompt\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"list\"}}\n\n\n## CLI args\n```\n<ROOT>/claude-permission-denied/bin/claude -p --verbose --output-format stream-json --session-id <UUID1> --permission-mode acceptEdits --append-system-prompt You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29 --strict-mcp-config --max-turns 10 --input-format stream-json --replay-user-messages --permission-prompt-tool stdio --mcp-config <ROOT>/tmp/octipus-cli/mcp-config-agent-claude-permission-denied.json --disallowedTools Task,Agent\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI initialization",
+            "at": "<TS>"
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        }
+      ],
+      "sessionWrites": [
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-claude-permission-denied",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/claude-code",
+            "usage": {
+              "inputTokens": 15,
+              "outputTokens": 5,
+              "totalTokens": 20,
+              "cacheReadTokens": 3,
+              "cacheCreationTokens": 0,
+              "available": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        }
+      ]
+    },
+    "cliSessions": {
+      "Claude Code": {
+        "id": "<UUID1>",
+        "fingerprint": "<FP1>",
+        "lastUsedAt": "<TS>",
+        "generation": "",
+        "ownerAgentId": "agent-claude-permission-denied",
+        "acknowledged": {
+          "id": "m-1",
+          "createdAt": "2001-01-01T00:00:01.000Z"
+        },
+        "modelName": "cli-row"
+      }
+    },
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "list"
+        },
+        {
+          "role": "assistant",
+          "content": "Listed."
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 1,
+      "maxIterations": 10,
+      "totalTokens": 20,
+      "billableTokens": 17,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Claude Code",
+          "resumed": false,
+          "model": "claude-x"
+        },
+        "cliContext": {
+          "model": "claude-x",
+          "source": "CLI initialization",
+          "at": "<TS>"
+        }
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "claude-code",
+        "exitCode": 0,
+        "signal": null
+      }
+    },
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "spawns": [
+      {
+        "argv": [
+          "-p",
+          "--verbose",
+          "--output-format",
+          "stream-json",
+          "--session-id",
+          "<UUID1>",
+          "--permission-mode",
+          "acceptEdits",
+          "--append-system-prompt",
+          "You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29",
+          "--strict-mcp-config",
+          "--max-turns",
+          "10",
+          "--input-format",
+          "stream-json",
+          "--replay-user-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--mcp-config",
+          "<ROOT>/tmp/octipus-cli/mcp-config-agent-claude-permission-denied.json",
+          "--disallowedTools",
+          "Task,Agent"
+        ],
+        "cwd": "<ROOT>/claude-permission-denied/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "MCP_TOOL_TIMEOUT=7200000",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/claude-permission-denied/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"list\"}}\n{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"deny\",\"message\":\"Policy refused\"}}}\n"
+      }
+    ]
+  },
+  {
+    "name": "claude-prompt-retry-exhausted",
+    "turns": [
+      {
+        "error": {
+          "name": "Error",
+          "message": "Claude Code failed during execution: Prompt is too long",
+          "diagnostics": {
+            "exitCode": 1,
+            "signal": null,
+            "stderr": "",
+            "credentialSource": "operator_cli",
+            "credentialOwnerId": null,
+            "quotaProvider": "claude-code"
+          }
+        }
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/claude-code",
+          "tool": "Claude Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "vendor-1"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "failed",
+          "stats": {
+            "totalTokens": 0,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheRead": 0,
+            "cacheCreation": 0
+          }
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/claude-code",
+          "tool": "Claude Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "vendor-1"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "failed",
+          "stats": {
+            "totalTokens": 0,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheRead": 0,
+            "cacheCreation": 0
+          }
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-claude-prompt-retry-exhausted_Claude-Code.md",
+          "body": "# Agent agent-claude-prompt-retry-exhausted\ntool: Claude Code\nmodel: cli/claude-code\ncwd: <ROOT>/claude-prompt-retry-exhausted/work\n\n## System Prompt\nYou are a test agent.\n\nRules.\n\n\n\nCURRENT DATE/TIME: 2026-11-29\n\n## User Prompt\nbig\n\n## stdinPrompt\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"big\"}}\n\n\n## CLI args\n```\n<ROOT>/claude-prompt-retry-exhausted/bin/claude -p --verbose --output-format stream-json --session-id <UUID1> --permission-mode acceptEdits --append-system-prompt You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29 --strict-mcp-config --max-turns 10 --input-format stream-json --replay-user-messages --permission-prompt-tool stdio --mcp-config <ROOT>/tmp/octipus-cli/mcp-config-agent-claude-prompt-retry-exhausted.json --disallowedTools Task,Agent\n```"
+        },
+        {
+          "name": "<TS>_agent-claude-prompt-retry-exhausted_Claude-Code.md",
+          "body": "# Agent agent-claude-prompt-retry-exhausted\ntool: Claude Code\nmodel: cli/claude-code\ncwd: <ROOT>/claude-prompt-retry-exhausted/work\n\n## System Prompt\nYou are a test agent.\n\nRules.\n\n\n\nCURRENT DATE/TIME: 2026-11-29\n\n## User Prompt\nbig\n\n## stdinPrompt\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"big\"}}\n\n\n## CLI args\n```\n<ROOT>/claude-prompt-retry-exhausted/bin/claude -p --verbose --output-format stream-json --session-id <UUID2> --permission-mode acceptEdits --append-system-prompt You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29 --strict-mcp-config --max-turns 10 --input-format stream-json --replay-user-messages --permission-prompt-tool stdio --mcp-config <ROOT>/tmp/octipus-cli/mcp-config-agent-claude-prompt-retry-exhausted.json --disallowedTools Task,Agent\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI initialization",
+            "at": "<TS>"
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        },
+        {
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false
+          }
+        }
+      ],
+      "sessionWrites": [
+        {
+          "key": "Claude Code",
+          "record": null
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/claude-code",
+            "usage": {
+              "inputTokens": 32,
+              "outputTokens": 5,
+              "totalTokens": 37,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": true
+        },
+        {
+          "record": {
+            "model": "cli/claude-code",
+            "usage": {
+              "inputTokens": 32,
+              "outputTokens": 5,
+              "totalTokens": 37,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": true
+        }
+      ]
+    },
+    "cliSessions": {},
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "big"
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 0,
+      "maxIterations": 10,
+      "totalTokens": 74,
+      "billableTokens": 74,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": "Claude Code failed during execution: Prompt is too long",
+      "metadata": {
+        "cliRun": {
+          "adapter": "Claude Code",
+          "resumed": false
+        },
+        "cliContext": {
+          "model": "claude-x",
+          "source": "CLI initialization",
+          "at": "<TS>"
+        }
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "claude-code",
+        "exitCode": 1,
+        "signal": null
+      }
+    },
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "spawns": [
+      {
+        "argv": [
+          "-p",
+          "--verbose",
+          "--output-format",
+          "stream-json",
+          "--session-id",
+          "<UUID1>",
+          "--permission-mode",
+          "acceptEdits",
+          "--append-system-prompt",
+          "You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29",
+          "--strict-mcp-config",
+          "--max-turns",
+          "10",
+          "--input-format",
+          "stream-json",
+          "--replay-user-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--mcp-config",
+          "<ROOT>/tmp/octipus-cli/mcp-config-agent-claude-prompt-retry-exhausted.json",
+          "--disallowedTools",
+          "Task,Agent"
+        ],
+        "cwd": "<ROOT>/claude-prompt-retry-exhausted/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "MCP_TOOL_TIMEOUT=7200000",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/claude-prompt-retry-exhausted/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"big\"}}\n"
+      },
+      {
+        "argv": [
+          "-p",
+          "--verbose",
+          "--output-format",
+          "stream-json",
+          "--session-id",
+          "<UUID2>",
+          "--permission-mode",
+          "acceptEdits",
+          "--append-system-prompt",
+          "You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29",
+          "--strict-mcp-config",
+          "--max-turns",
+          "10",
+          "--input-format",
+          "stream-json",
+          "--replay-user-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--mcp-config",
+          "<ROOT>/tmp/octipus-cli/mcp-config-agent-claude-prompt-retry-exhausted.json",
+          "--disallowedTools",
+          "Task,Agent"
+        ],
+        "cwd": "<ROOT>/claude-prompt-retry-exhausted/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "MCP_TOOL_TIMEOUT=7200000",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/claude-prompt-retry-exhausted/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"big\"}}\n"
+      }
+    ]
+  },
+  {
+    "name": "claude-steering-burst",
+    "turns": [
+      {
+        "result": "Fixed and README updated."
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/claude-code",
+          "tool": "Claude Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "vendor-1"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "iteration_update",
+          "iteration": 1
+        }
+      },
+      {
+        "type": "action",
+        "data": {
+          "type": "cli_tool_use",
+          "id": "t1",
+          "toolName": "Bash",
+          "args": {
+            "command": "echo steer-marker"
+          }
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "steering_queued",
+          "delivery": "CLI input stream"
+        }
+      },
+      {
+        "type": "action",
+        "data": {
+          "type": "cli_tool_result",
+          "id": "t1",
+          "toolName": "Bash",
+          "output": "ok",
+          "isError": false
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "steering_wakeup",
+          "delivery": "CLI interrupt at tool boundary"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 0,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheRead": 0,
+            "cacheCreation": 0
+          }
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "steering_submitted",
+          "delivery": "CLI input stream",
+          "id": "<UUID1>",
+          "count": 1
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "steering_delivered",
+          "delivery": "CLI acknowledged input",
+          "id": "<UUID1>"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "iteration_update",
+          "iteration": 2
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 20,
+            "inputTokens": 12,
+            "outputTokens": 5,
+            "cacheRead": 3,
+            "cacheCreation": 0,
+            "numTurns": 1
+          }
+        }
+      }
+    ],
+    "log": {
+      "commentary": [
+        {
+          "text": "Checking the tests.",
+          "kind": "commentary",
+          "generation": ""
+        }
+      ],
+      "dumps": [
+        {
+          "name": "<TS>_agent-claude-steering-burst_Claude-Code.md",
+          "body": "# Agent agent-claude-steering-burst\ntool: Claude Code\nmodel: cli/claude-code\ncwd: <ROOT>/claude-steering-burst/work\n\n## System Prompt\nYou are a test agent.\n\nRules.\n\n\n\nCURRENT DATE/TIME: 2026-11-29\n\n## User Prompt\nfix it\n\n## stdinPrompt\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"fix it\"}}\n\n\n## CLI args\n```\n<ROOT>/claude-steering-burst/bin/claude -p --verbose --output-format stream-json --session-id <UUID2> --permission-mode acceptEdits --append-system-prompt You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29 --strict-mcp-config --max-turns 10 --input-format stream-json --replay-user-messages --permission-prompt-tool stdio --mcp-config <ROOT>/tmp/octipus-cli/mcp-config-agent-claude-steering-burst.json --disallowedTools Task,Agent\n```"
+        }
+      ],
+      "flow": [
+        {
+          "toolId": "cli-native:Bash",
+          "action": "Bash",
+          "args": {
+            "command": "echo steer-marker"
+          }
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI initialization",
+            "at": "<TS>"
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI latest request input",
+            "at": "<TS>",
+            "usedTokens": 15
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        }
+      ],
+      "sessionWrites": [
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID2>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-claude-steering-burst",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID2>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-claude-steering-burst",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/claude-code",
+            "usage": {
+              "inputTokens": 15,
+              "outputTokens": 5,
+              "totalTokens": 20,
+              "cacheReadTokens": 3,
+              "cacheCreationTokens": 0,
+              "available": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        }
+      ]
+    },
+    "cliSessions": {
+      "Claude Code": {
+        "id": "<UUID2>",
+        "fingerprint": "<FP1>",
+        "lastUsedAt": "<TS>",
+        "generation": "",
+        "ownerAgentId": "agent-claude-steering-burst",
+        "acknowledged": {
+          "id": "m-1",
+          "createdAt": "2001-01-01T00:00:01.000Z"
+        },
+        "modelName": "cli-row"
+      }
+    },
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "fix it"
+        },
+        {
+          "role": "user",
+          "content": "Also update the README."
+        },
+        {
+          "role": "assistant",
+          "content": "Fixed and README updated."
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 2,
+      "maxIterations": 11,
+      "totalTokens": 20,
+      "billableTokens": 17,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Claude Code",
+          "resumed": false,
+          "model": "claude-x"
+        },
+        "cliContext": {
+          "model": "claude-x",
+          "source": "CLI latest request input",
+          "at": "<TS>",
+          "usedTokens": 15
+        }
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "claude-code",
+        "exitCode": 0,
+        "signal": null
+      }
+    },
+    "counters": {
+      "toolCalls": 1,
+      "filesChanged": 0,
+      "commandsRun": 1,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {
+        "Bash": 1
+      }
+    },
+    "spawns": [
+      {
+        "argv": [
+          "-p",
+          "--verbose",
+          "--output-format",
+          "stream-json",
+          "--session-id",
+          "<UUID2>",
+          "--permission-mode",
+          "acceptEdits",
+          "--append-system-prompt",
+          "You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29",
+          "--strict-mcp-config",
+          "--max-turns",
+          "10",
+          "--input-format",
+          "stream-json",
+          "--replay-user-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--mcp-config",
+          "<ROOT>/tmp/octipus-cli/mcp-config-agent-claude-steering-burst.json",
+          "--disallowedTools",
+          "Task,Agent"
+        ],
+        "cwd": "<ROOT>/claude-steering-burst/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "MCP_TOOL_TIMEOUT=7200000",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/claude-steering-burst/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"fix it\"}}\n{\"type\":\"control_request\",\"request_id\":\"<UUID3>\",\"request\":{\"subtype\":\"interrupt\"}}\n{\"type\":\"user\",\"uuid\":\"<UUID1>\",\"message\":{\"role\":\"user\",\"content\":\"Also update the README.\"}}\n"
+      }
+    ]
+  },
+  {
+    "name": "claude-null-generation-resume",
+    "turns": [
+      {
+        "result": "First answer."
+      },
+      {
+        "result": "Second answer."
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/claude-code",
+          "tool": "Claude Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "vendor-1"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "iteration_update",
+          "iteration": 1
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 20,
+            "inputTokens": 12,
+            "outputTokens": 5,
+            "cacheRead": 3,
+            "cacheCreation": 0,
+            "numTurns": 1
+          }
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/claude-code",
+          "tool": "Claude Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "vendor-1"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "iteration_update",
+          "iteration": 2
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 20,
+            "inputTokens": 12,
+            "outputTokens": 5,
+            "cacheRead": 3,
+            "cacheCreation": 0,
+            "numTurns": 1
+          }
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-claude-null-generation-resume_Claude-Code.md",
+          "body": "# Agent agent-claude-null-generation-resume\ntool: Claude Code\nmodel: cli/claude-code\ncwd: <ROOT>/claude-null-generation-resume/work\n\n## System Prompt\nYou are a test agent.\n\nRules.\n\n\n\nCURRENT DATE/TIME: 2026-11-29\n\n## User Prompt\nhello\n\n## stdinPrompt\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n\n\n## CLI args\n```\n<ROOT>/claude-null-generation-resume/bin/claude -p --verbose --output-format stream-json --session-id <UUID1> --permission-mode acceptEdits --append-system-prompt You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29 --strict-mcp-config --max-turns 10 --input-format stream-json --replay-user-messages --permission-prompt-tool stdio --mcp-config <ROOT>/tmp/octipus-cli/mcp-config-agent-claude-null-generation-resume.json --disallowedTools Task,Agent\n```"
+        },
+        {
+          "name": "<TS>_agent-claude-null-generation-resume_Claude-Code.md",
+          "body": "# Agent agent-claude-null-generation-resume\ntool: Claude Code\nmodel: cli/claude-code\ncwd: <ROOT>/claude-null-generation-resume/work\n\n## System Prompt\nYou are a test agent.\n\nRules.\n\n\n\nCURRENT DATE/TIME: 2026-11-29\n\n## User Prompt\n[assistant] First answer.\n\nagain\n\n## stdinPrompt\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: 2026-11-29\\n\\n---\\n\\n[assistant] First answer.\\n\\nagain\"}}\n\n\n## CLI args\n```\n<ROOT>/claude-null-generation-resume/bin/claude -p --verbose --output-format stream-json --resume <UUID1> --permission-mode acceptEdits --strict-mcp-config --max-turns 9 --input-format stream-json --replay-user-messages --permission-prompt-tool stdio --mcp-config <ROOT>/tmp/octipus-cli/mcp-config-agent-claude-null-generation-resume.json --disallowedTools Task,Agent\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI initialization",
+            "at": "<TS>"
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI latest request input",
+            "at": "<TS>",
+            "usedTokens": 15
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": false,
+            "model": "claude-x"
+          }
+        },
+        {
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": true
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI initialization",
+            "at": "<TS>",
+            "usedTokens": 15
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": true,
+            "model": "claude-x"
+          }
+        },
+        {
+          "cliContext": {
+            "model": "claude-x",
+            "source": "CLI latest request input",
+            "at": "<TS>",
+            "usedTokens": 15
+          },
+          "cliRun": {
+            "adapter": "Claude Code",
+            "resumed": true,
+            "model": "claude-x"
+          }
+        }
+      ],
+      "sessionWrites": [
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "2001-01-01T00:00:00.000Z",
+            "ownerAgentId": "agent-claude-null-generation-resume",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "2001-01-01T00:00:00.000Z",
+            "ownerAgentId": "agent-claude-null-generation-resume",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "2001-01-01T00:00:00.000Z",
+            "ownerAgentId": "agent-claude-null-generation-resume",
+            "acknowledged": {
+              "id": "m-3",
+              "createdAt": "2001-01-01T00:00:03.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Claude Code",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "2001-01-01T00:00:00.000Z",
+            "ownerAgentId": "agent-claude-null-generation-resume",
+            "acknowledged": {
+              "id": "m-3",
+              "createdAt": "2001-01-01T00:00:03.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/claude-code",
+            "usage": {
+              "inputTokens": 15,
+              "outputTokens": 5,
+              "totalTokens": 20,
+              "cacheReadTokens": 3,
+              "cacheCreationTokens": 0,
+              "available": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        },
+        {
+          "record": {
+            "model": "cli/claude-code",
+            "usage": {
+              "inputTokens": 15,
+              "outputTokens": 5,
+              "totalTokens": 20,
+              "cacheReadTokens": 3,
+              "cacheCreationTokens": 0,
+              "available": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        }
+      ]
+    },
+    "cliSessions": {
+      "Claude Code": {
+        "id": "<UUID1>",
+        "fingerprint": "<FP1>",
+        "lastUsedAt": "<TS>",
+        "generation": "2001-01-01T00:00:00.000Z",
+        "ownerAgentId": "agent-claude-null-generation-resume",
+        "acknowledged": {
+          "id": "m-3",
+          "createdAt": "2001-01-01T00:00:03.000Z"
+        },
+        "modelName": "cli-row"
+      }
+    },
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        },
+        {
+          "role": "assistant",
+          "content": "First answer."
+        },
+        {
+          "role": "user",
+          "content": "again"
+        },
+        {
+          "role": "assistant",
+          "content": "Second answer."
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 2,
+      "maxIterations": 10,
+      "totalTokens": 40,
+      "billableTokens": 34,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Claude Code",
+          "resumed": true,
+          "model": "claude-x"
+        },
+        "cliContext": {
+          "model": "claude-x",
+          "source": "CLI latest request input",
+          "at": "<TS>",
+          "usedTokens": 15
+        }
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "claude-code",
+        "exitCode": 0,
+        "signal": null
+      }
+    },
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "spawns": [
+      {
+        "argv": [
+          "-p",
+          "--verbose",
+          "--output-format",
+          "stream-json",
+          "--session-id",
+          "<UUID1>",
+          "--permission-mode",
+          "acceptEdits",
+          "--append-system-prompt",
+          "You are a test agent.\nRules.\n\n\nCURRENT DATE/TIME: 2026-11-29",
+          "--strict-mcp-config",
+          "--max-turns",
+          "10",
+          "--input-format",
+          "stream-json",
+          "--replay-user-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--mcp-config",
+          "<ROOT>/tmp/octipus-cli/mcp-config-agent-claude-null-generation-resume.json",
+          "--disallowedTools",
+          "Task,Agent"
+        ],
+        "cwd": "<ROOT>/claude-null-generation-resume/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "MCP_TOOL_TIMEOUT=7200000",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/claude-null-generation-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n"
+      },
+      {
+        "argv": [
+          "-p",
+          "--verbose",
+          "--output-format",
+          "stream-json",
+          "--resume",
+          "<UUID1>",
+          "--permission-mode",
+          "acceptEdits",
+          "--strict-mcp-config",
+          "--max-turns",
+          "9",
+          "--input-format",
+          "stream-json",
+          "--replay-user-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--mcp-config",
+          "<ROOT>/tmp/octipus-cli/mcp-config-agent-claude-null-generation-resume.json",
+          "--disallowedTools",
+          "Task,Agent"
+        ],
+        "cwd": "<ROOT>/claude-null-generation-resume/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "MCP_TOOL_TIMEOUT=7200000",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/claude-null-generation-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: 2026-11-29\\n\\n---\\n\\n[assistant] First answer.\\n\\nagain\"}}\n"
       }
     ]
   }
