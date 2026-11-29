@@ -11593,3 +11593,59 @@ needs a second Node install as federation host) and native `/gateway`, event
 bus and replay buffer (item 3j-3 `1bcb2442`, depends on agent wiring, yrs
 DocHub, rooms, voice and the federation visitor). Proxy table and
 `native-routes.json` unchanged.
+
+## Item #76 independent QA of document-content fixes — 2026-11-30
+
+Verified HEAD `6b8c22e4` (including `9d43dadf` and the subsequent opaque-content
+fix). Added six deterministic tests in
+`conformance/test/doc-content-boundaries.test.ts`: nested scalar boundaries and
+array order through both doc.update and doc.sync; own __proto__ properties and
+ordinary object prototypes; multi-byte-length Unicode awareness and null removal;
+the exemption's scope, repeatability and input immutability; and an observational
+benchmark of the full canonicalWsFrames → normalize path. Each document is
+isolated and destroyed; awareness fixtures use lib0's varuint encoder.
+
+Baseline `npm test` exited 0 (223 passed, 0 failed). Initial added-test run
+exited 1 (226 passed, 2 failed): `Error: Unexpected content type` came from
+putting a constructor-bearing object into Yjs, and
+`AssertionError [ERR_ASSERTION]` came from assuming canonical frame order
+matched input order. Corrected the test fixtures: prototype-shaped JSON is
+tested through awareness; assertions select frames by type.
+
+The finalized six tests all fail against normalize.ts from `9d43dadf`
+(negative-control child runner exit 1, 0 passed, 6 failed); current implementation
+passes them. The probe used a disposable copy under conformance/ and removed it
+in finally without replacing the implementation under review. Exact child command
+and output are in `conformance/runs/item76-qa2-mutation.log`.
+
+| Command | Cwd | Exit | Observed result |
+|---|---|---|---|
+| `npm test > runs/item76-qa2-test.log 2>&1` | conformance/ | 0 | 229 passed, 0 failed; full-path 1,000-frame benchmark 75.85 ms, no timing threshold |
+| `npm run lint` | conformance/ | 0 | 57 files checked, no fixes |
+| `npm run typecheck` | conformance/ | 0 | No errors |
+| `npm run coverage` | conformance/ | 0 | HTTP 217/796; WS c2s 26/26, s2c 23/24; MCP 88/88; native-group ratchet green |
+| `CONFORMANCE_TARGET=node npm run compare` ×2 | conformance/ | 0, 0 | 41 recordings, no differences from baseline each run |
+| `CONFORMANCE_TARGET=rust npm run compare` ×2 | conformance/ | 0, 0 | 41 recordings, no differences from baseline each run |
+| `cargo fmt --all --check` | rust/ | 0 | Clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | rust/ | 0 | Clean |
+| `cargo deny check` | rust/ | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --workspace --no-fail-fast` | rust/ | 0 | 992 passed, 0 failed, 29 ignored (summed across 93 result summaries) |
+| `git diff --check` | repository root | 0 | Clean |
+
+Run logs: `conformance/runs/item76-qa2-{test,cargo-test,node-1,node-2,rust-1,rust-2}.log`.
+No instrumented line/branch coverage or backend performance comparison is claimed.
+Existing malformed-document and payload-type tests also passed in the full suite.
+
+No new implementation failure was found by these tests. Item #76's acceptance
+remains unmet: s2c `remote.link` is missing (3j-2, `e98d5184`), and
+`/gateway`, event bus and replay buffer remain proxied (3j-3, `1bcb2442`).
+These comparisons prove hybrid parity, not a native gateway implementation.
+Preserve MOVE-WITH-gateway boundaries and the existing dependency order.
+
+Proxy table, native-routes.json and baseline unchanged. No push, GitHub action,
+or edits to src/, mcp-server/, web/ or the user's main Octipus checkout.
+After gates, no octipus-conformance=1 containers remain. All remaining
+octipus-rust-test=1 containers predate this stage (newest 2026-11-29 17:31 CET).
+Harnesses removed this stage's containers; no arena container was touched.
+Container inspection used the authorized shell because no dedicated container
+listing integration was registered.
