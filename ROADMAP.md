@@ -75,6 +75,18 @@ Order:
    - Team policy file.
    - Guest links for sessions.
    - An optional hosted relay, after an owner decision.
+9. **Store plugins and core extensions**
+   ([plan](docs/plans/store-plugins-and-core-extensions-2026-11.md), from the
+   Hermes Agent plugin catalog).
+   - Ten plugins, built and tested on Octipus before going to the store: Home
+     Assistant, board views, video → notes, a Composio bridge, an SEO/AEO
+     audit, an audio studio, a search and crawl pack, Apify actors, a Snyk
+     scan, Spotify.
+   - The host API additions they need: connection writes with path
+     templates, binary documents, task graph fields.
+   - Core features: a secretary mode for business channels, terminal-output
+     compaction, signed tool-call receipts, recording a browser workflow as a
+     skill, a Langfuse recipe, live task status in chats.
 
 ---
 
