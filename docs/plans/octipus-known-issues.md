@@ -47,6 +47,8 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 
   Tests: a handoff whose `openQuestions` mention another decision item does not pause; asking a decision that was already answered resolves from the stored answer.
 
+- **Repeat, 2026-11-29 (pipeline `1b1a42d5`, item `42bdb916` #72, Testing):** the stage's handoff `openQuestions` listed "a74ffbe4 must reproduce and audit plan approval timeout/resume". The run paused at 10:08 UTC as `awaiting_approval`. Root reworded item `a74ffbe4` to "no user decision", the user declined, and a plain resume continued the saved Testing attempt, whose unchanged handoff re-raised the same question at once (paused 11:05 UTC, "Blocked on user decision a74ffbe4"). Rewording the referenced item does not help: the inference reads the stage output, not the item. Only resuming from the next stage (`fromStage: n3`) cleared it. The Rust requirement stands: never infer a user decision from free-text handoff notes; only an explicit decision request with options pauses the run, and it pauses only the item it concerns.
+
 ## 3. One pending decision pauses every item
 
 - **Symptom:** a question that belonged to one item, the plugin runtime or the soak database, stopped all 60+ unrelated items.
