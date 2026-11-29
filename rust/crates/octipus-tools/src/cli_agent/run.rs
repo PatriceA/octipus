@@ -16,7 +16,7 @@ use futures_util::StreamExt as _;
 use futures_util::future::BoxFuture;
 use futures_util::stream::FuturesUnordered;
 use octipus_models::js::utf16_len;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{ChildStdin, Command};
@@ -275,6 +275,7 @@ pub async fn run_cli(
     let deadline = spec.timeout.map(|t| Instant::now() + t);
     let mut kill_at: Option<Instant> = None;
     let (mut stdout_done, mut stderr_done, mut terminated) = (false, false, false);
+    let mut status = None;
     let mut line = Vec::new();
     let mut tail_line = String::new();
     let mut stderr = String::new();
@@ -287,15 +288,20 @@ pub async fn run_cli(
             stdin = None;
             if let Some(pid) = pid {
                 // ponytail: ESRCH means it already exited.
-                let _ = kill_process(pid, Signal::TERM);
+                let _ = kill_process_group(pid, Signal::TERM);
             }
             kill_at = Some(Instant::now() + KILL_GRACE);
         }
-        if stdout_done && stderr_done {
+        // Pipe EOF does not imply process exit: keep timeout/escalation live
+        // when a CLI closes its streams before hanging.
+        if stdout_done && stderr_done && status.is_some() {
             break;
         }
         let stopped_now = st.stopped.is_some();
         tokio::select! {
+            result = child.wait(), if status.is_none() => {
+                status = Some(result.map_err(|e| format!("CLI wait failed: {e}"))?);
+            }
             read = stdout.read_until(b'\n', &mut line), if !stdout_done => {
                 // A read cut short by another branch keeps its bytes in `line`,
                 // so EOF can return 0 with a partial line still buffered.
@@ -387,15 +393,12 @@ pub async fn run_cli(
             }
             () = async { if let Some(k) = kill_at { sleep_until(k).await } else { std::future::pending().await } } => {
                 kill_at = None;
-                if let Some(pid) = pid { let _ = kill_process(pid, Signal::KILL); }
+                if let Some(pid) = pid { let _ = kill_process_group(pid, Signal::KILL); }
             }
         }
     }
     drop(stdin);
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("CLI wait failed: {e}"))?;
+    let status = status.ok_or("CLI exit status unavailable")?;
     let exit_code = status.code();
     let signal = std::os::unix::process::ExitStatusExt::signal(&status).map(signal_name);
 

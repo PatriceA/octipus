@@ -1,0 +1,295 @@
+//! Process-boundary checks independent of the transcribed Node parity peer.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::time::Duration;
+
+use octipus_tools::cli_agent::{
+    BuildEnv, BuildRequest, BuiltCommand, CliConnection, CliOutputParser, CliSettings, McpLaunch,
+    RunResult, RunSpec, build, run_cli,
+};
+
+fn spec(root: &std::path::Path, script: &str) -> RunSpec {
+    RunSpec {
+        adapter: "Claude Code".into(),
+        display_name: "QA fake CLI".into(),
+        built: BuiltCommand {
+            binary: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            stdin_prompt: None,
+            keep_stdin_open: false,
+            env: vec![],
+            cwd: None,
+            cleanup_paths: vec![],
+        },
+        base_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        workspace_cwd: root.into(),
+        octipus_tools_only: false,
+        expected_conversation: None,
+        timeout: Some(Duration::from_millis(100)),
+    }
+}
+
+#[tokio::test]
+async fn timeout_still_applies_after_both_output_pipes_close() {
+    let root = tempfile::tempdir().unwrap();
+    let spec = spec(root.path(), "exec 1>&- 2>&-; exec sleep 600");
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(3),
+        run_cli(&spec, &mut parser, None, |_| {}),
+    )
+    .await
+    .expect("configured timeout must cover process lifetime, even after pipe EOF")
+    .unwrap();
+    assert!(matches!(outcome.result, RunResult::Stopped { .. }));
+    assert_eq!(outcome.signal.as_deref(), Some("SIGTERM"));
+}
+
+/// Keep failed regressions from leaving this test's private process group alive.
+struct GroupCleanup(std::path::PathBuf);
+
+impl Drop for GroupCleanup {
+    fn drop(&mut self) {
+        if let Ok(pid) = std::fs::read_to_string(&self.0)
+            && let Ok(pid) = pid.trim().parse::<i32>()
+            && let Some(pid) = rustix::process::Pid::from_raw(pid)
+        {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+#[tokio::test]
+async fn timeout_terminates_descendants_holding_output_pipes() {
+    let root = tempfile::tempdir().unwrap();
+    let _cleanup = GroupCleanup(root.path().join("group-pid"));
+    let mut spec = spec(root.path(), "echo $$ > group-pid; sleep 600 & wait");
+    spec.timeout = Some(Duration::from_secs(1));
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(4),
+        run_cli(&spec, &mut parser, None, |_| {}),
+    )
+    .await
+    .expect("descendant inherited pipes must close when the run is stopped")
+    .unwrap();
+    assert!(root.path().join("group-pid").exists());
+    assert!(matches!(outcome.result, RunResult::Stopped { .. }));
+    assert_eq!(outcome.signal.as_deref(), Some("SIGTERM"));
+}
+
+#[tokio::test]
+async fn timeout_escalates_when_cli_ignores_sigterm() {
+    let root = tempfile::tempdir().unwrap();
+    let _cleanup = GroupCleanup(root.path().join("group-pid"));
+    let mut spec = spec(
+        root.path(),
+        "trap '' TERM; echo $$ > group-pid; exec sleep 600",
+    );
+    spec.timeout = Some(Duration::from_secs(1));
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(9),
+        run_cli(&spec, &mut parser, None, |_| {}),
+    )
+    .await
+    .expect("SIGKILL must end a CLI that ignores SIGTERM")
+    .unwrap();
+    assert!(root.path().join("group-pid").exists());
+    assert!(matches!(outcome.result, RunResult::Stopped { .. }));
+    assert_eq!(outcome.signal.as_deref(), Some("SIGKILL"));
+}
+
+#[tokio::test]
+async fn missing_permission_handler_fails_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = spec(
+        root.path(),
+        r#"printf '%s\n' '{"type":"control_request","request_id":"qa-request","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'; exec sleep 600"#,
+    );
+    spec.timeout = None;
+    spec.built.keep_stdin_open = true;
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(3),
+        run_cli(&spec, &mut parser, None, |_| {}),
+    )
+    .await
+    .expect("missing approval handler must stop instead of waiting forever")
+    .unwrap();
+    let RunResult::Stopped { reason, .. } = outcome.result else {
+        panic!("unhandled permission request must stop the CLI");
+    };
+    assert_eq!(
+        reason,
+        "CLI permission protocol failed: no permission handler"
+    );
+}
+
+#[tokio::test]
+async fn no_output_success_is_explicit_and_cleans_runtime_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("isolated-runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    let mut spec = spec(root.path(), "exit 0");
+    spec.timeout = None;
+    spec.built.cleanup_paths.push(runtime.clone());
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = run_cli(&spec, &mut parser, None, |_| {}).await.unwrap();
+    assert_eq!(outcome.result, RunResult::Completed("(no response)".into()));
+    assert_eq!(outcome.exit_code, Some(0));
+    assert!(!runtime.exists());
+}
+
+#[tokio::test]
+async fn missing_executable_returns_start_error() {
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = spec(root.path(), "");
+    spec.built.binary = root.path().join("missing-cli").display().to_string();
+    let mut parser = CliOutputParser::new(root.path());
+    let error = run_cli(&spec, &mut parser, None, |_| {}).await.unwrap_err();
+    assert!(error.starts_with("Cannot start "), "{error}");
+    assert!(error.contains("missing-cli"), "{error}");
+}
+
+#[tokio::test]
+async fn trailing_json_without_newline_is_not_lost() {
+    let root = tempfile::tempdir().unwrap();
+    let spec = spec(
+        root.path(),
+        r#"printf '%s' '{"type":"result","subtype":"success","result":"EOF answer"}'"#,
+    );
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = run_cli(&spec, &mut parser, None, |_| {}).await.unwrap();
+    assert_eq!(outcome.result, RunResult::Completed("EOF answer".into()));
+}
+
+#[tokio::test]
+async fn stderr_tail_and_failure_diagnostic_have_separate_bounds() {
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = spec(
+        root.path(),
+        "printf 'old-prefix' >&2; head -c 9000 /dev/zero | tr '\\000' x >&2; printf 'END' >&2; exit 7",
+    );
+    spec.timeout = None;
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = run_cli(&spec, &mut parser, None, |_| {}).await.unwrap();
+    assert_eq!(outcome.stderr.len(), 8192);
+    assert_eq!(outcome.stderr, format!("{}END", "x".repeat(8189)));
+    let RunResult::Failed(message) = outcome.result else {
+        panic!("nonzero exit must fail");
+    };
+    assert_eq!(
+        message,
+        format!("CLI /bin/sh exited with code 7: {}END", "x".repeat(997))
+    );
+}
+
+#[test]
+fn benchmark_stream_parser_preserves_every_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let mut parser = CliOutputParser::new(root.path());
+    let event = serde_json::json!({
+        "type": "item.completed",
+        "item": { "id": "benchmark-message", "type": "agent_message", "text": "answer" }
+    });
+    let started = std::time::Instant::now();
+    for _ in 0..10_000 {
+        let answer = parser
+            .parse(std::hint::black_box(&event), "Codex CLI")
+            .expect("completed message returns text");
+        assert_eq!(answer.text, "answer");
+        let _ = parser.drain_signals();
+    }
+    eprintln!(
+        "CLI parser: 10000 completed messages in {:?}",
+        started.elapsed()
+    );
+}
+
+fn native_launch(root: &std::path::Path, adapter: &str) -> (BuiltCommand, String) {
+    let command = root.join("native bridge/octipus-mcp").display().to_string();
+    let no_var = |_: &str| None;
+    let env = BuildEnv {
+        tmp_dir: root.join("tmp"),
+        home: root.join("home"),
+        mcp: McpLaunch {
+            command: command.clone(),
+            args: vec![],
+        },
+        var: &no_var,
+    };
+    std::fs::create_dir_all(&env.home).unwrap();
+    let connection = CliConnection {
+        url: "http://127.0.0.1:1".into(),
+        working_directory: Some(root.display().to_string()),
+        codex_mcp_servers: Some(vec![]),
+        ..CliConnection::default()
+    };
+    let built = build(
+        &env,
+        BuildRequest {
+            tool_name: adapter,
+            prompt: "QA launch config".into(),
+            settings: &CliSettings::default(),
+            system_messages: &[],
+            system_prompt: None,
+            agent_id: Some("qa-native"),
+            connection: Some(&connection),
+            resume: None,
+        },
+    )
+    .unwrap();
+    (built, command)
+}
+
+#[test]
+fn claude_bridge_config_launches_native_mcp_without_node_arguments() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let (built, command) = native_launch(root.path(), "Claude Code");
+    let index = built.args.iter().position(|a| a == "--mcp-config").unwrap();
+    let path = &built.args[index + 1];
+    let config: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(config["mcpServers"]["octipus"]["command"], command);
+    assert_eq!(
+        config["mcpServers"]["octipus"]["args"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn codex_bridge_config_quotes_native_mcp_path_with_spaces() {
+    let root = tempfile::tempdir().unwrap();
+    let (built, command) = native_launch(root.path(), "Codex CLI");
+    let config = built
+        .args
+        .iter()
+        .find(|a| a.contains("tool_timeout_sec"))
+        .unwrap();
+    assert!(config.contains(&format!(
+        "command = {}",
+        serde_json::to_string(&command).unwrap()
+    )));
+    assert!(config.contains("args = []"));
+    assert!(config.contains("env_vars = [\"OCTIPUS_AGENT_URL\", \"OCTIPUS_AGENT_KEY\"]"));
+}
+
+#[test]
+fn antigravity_agent_definition_launches_native_mcp_without_node_arguments() {
+    let root = tempfile::tempdir().unwrap();
+    let (built, command) = native_launch(root.path(), "Antigravity");
+    let home = &built.cleanup_paths[0];
+    let text =
+        std::fs::read_to_string(home.join(".gemini/config/agents/octipus-managed.md")).unwrap();
+    let definition: serde_json::Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(definition["mcpServers"][0]["command"], command);
+    assert_eq!(definition["mcpServers"][0]["args"], serde_json::json!([]));
+    assert_eq!(definition["tools"], serde_json::json!([]));
+}

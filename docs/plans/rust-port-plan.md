@@ -9840,3 +9840,51 @@ result is zero diff in 10 of 10 consecutive runs of the target. The fixture
 
 Proxy table and native-route registry are unchanged. Node reference
 directories and D1–D5 are unchanged. The stage created no containers.
+
+## Item #68 (3i) independent QA handoff — 2026-11-29
+
+Reviewed implementation `866aff47` and added 12 independent lifecycle and native
+MCP launch-configuration checks in
+`rust/crates/octipus-tools/tests/cli_agent_lifecycle.rs`. They cover successful
+empty output and cleanup, startup failure, missing permission handling, JSON at
+EOF, stderr bounds, timeout after pipe EOF, descendant cleanup, SIGKILL
+escalation, a parser benchmark, and native `octipus-mcp` configurations for all
+three adapters, including executable paths with spaces and Claude's `0600` file
+mode. Exact commands, failed reproductions and limits are in
+`rust/QA-CLI-AGENT.md`.
+
+Two high-severity lifecycle bugs were reproduced and fixed in Rust: closing both
+output streams bypassed the configured timeout by entering an unbounded
+`child.wait()`, and PID-only termination left descendants holding pipes alive.
+The event loop now polls process exit alongside I/O and its timers, and signals
+the private process group. This latter change is an explicit hardening deviation
+from Node's POSIX parent-PID-only termination. The existing 22-scenario fixture
+does not exercise descendants; its contents are unchanged.
+
+Verification:
+
+- Baseline CLI parity target: exit 0, 4 passed. After the fixes, ten consecutive
+  target invocations exit 0, with zero diff across all 22 scenarios each time.
+- Final targeted lifecycle/config suite: exit 0, 12 passed. Parser benchmark:
+  10,000 messages in 21.843135 ms, observational with no timing threshold.
+- From `rust/`: `cargo fmt --all --check`,
+  `cargo clippy --all-targets --all-features -- -D warnings`, `cargo deny check`,
+  and `cargo test --workspace --no-fail-fast` all exit 0. Captured full workspace
+  run: 889 passed, 0 failed, 20 ignored in 659.00 s. The first detached full run
+  discarded output and returned no exit code, so it is excluded from the verdict.
+- From `conformance/`: `npm test` exits 0 (205 passed, 0 failed),
+  `npm run lint`, `npm run typecheck` and `npm run coverage` exit 0. Contract
+  coverage is unchanged: HTTP 212/796, WS 4/26 + 6/24, MCP 88/88; the native-group
+  coverage gate passes. No instrumented Rust coverage percentage was collected.
+
+Proxy table and native-route registry are unchanged. No Node reference code,
+conformance baseline, normalization or CLI parity fixture changed. No stage-owned
+container remains; the 19 pre-existing Rust-test container IDs are unchanged.
+`octipus-arena-*` was not modified. No branch was pushed and no GitHub action was
+taken. D1–D5 are unchanged.
+
+The title's full worker/bridge scope is not yet delivered: 3i-2 still owns the
+CLI tool bridge HTTP server, 3i-3 owns full worker wiring, and 3i-4 owns remaining
+adapters and the shell guard. Launch/config parity plus the existing MCP client
+does not prove a full vendor-to-HTTP-bridge tool call. Full-stack web E2E and full
+backend differential comparisons were not rerun for this subprocess-only item.
