@@ -216,6 +216,12 @@ fn watchdog(test: &str, deadline: Duration) -> bool {
         become_subreaper();
         return true;
     }
+    // Each test body runs in its own child process, so the lock that keeps
+    // Chromium runs (and the process-wide `leftover` scan) apart must be held
+    // here in the parent, around the whole supervised child.
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let run = supervise(test, deadline, &[]);
     let Supervised {
         status,
