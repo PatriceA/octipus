@@ -323,6 +323,15 @@ enum End {
     Failed { kind: &'static str, message: String },
 }
 
+/// Interrupts the VM when dropped (end of `execute` or of its future).
+struct InterruptOnDrop(Arc<AtomicBool>);
+
+impl Drop for InterruptOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 enum Finished {
     Tool {
         id: i32,
@@ -497,9 +506,11 @@ impl Codemode {
         let started = Instant::now();
         let (events_tx, mut events) = unbounded_channel();
         let (reply_tx, reply_rx) = std::sync::mpsc::channel::<Reply>();
-        let interrupt = Arc::new(AtomicBool::new(false));
+        // Set on every exit, including a dropped future: a detached VM thread
+        // in a CPU loop would otherwise spin forever.
+        let interrupt = InterruptOnDrop(Arc::new(AtomicBool::new(false)));
         let vm_thread = {
-            let interrupt = Arc::clone(&interrupt);
+            let interrupt = Arc::clone(&interrupt.0);
             std::thread::Builder::new()
                 .name("codemode".into())
                 .stack_size(vm::THREAD_STACK_SIZE)
@@ -624,7 +635,7 @@ impl Codemode {
 
         // Stop the VM: an interrupt for a running script, a closed reply
         // channel for one that waits.
-        interrupt.store(true, Ordering::Relaxed);
+        interrupt.0.store(true, Ordering::Relaxed);
         drop(reply);
         let late_calls = in_flight.len();
         // Calls still running are not cancelled (an approval wait, a slow
