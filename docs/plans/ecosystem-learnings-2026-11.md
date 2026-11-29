@@ -839,6 +839,12 @@ time is picked.
 
 Effort: low on top of C4.
 
+### G8. Hermes plugin catalog
+
+The catalog's top 50, the store plugins to build from it, and the core
+extensions they need are in their own plan:
+[store plugins and core extensions](store-plugins-and-core-extensions-2026-11.md).
+
 ### Not taken from Hermes
 
 - A catalog of thousands of community plugins: curated quality over count.
