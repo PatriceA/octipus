@@ -606,6 +606,140 @@ fn regex_failure(
     }
 }
 
+/// `JSON.parse` acceptance without recursion or a tree: Node has no nesting
+/// limit where `serde_json` stops at 128, and a recursive parse (or drop) of
+/// model output is a stack overflow waiting for deep enough input. `None`
+/// is invalid JSON; `Some(None)` valid but not an object; otherwise the
+/// top-level object's keys (lone-surrogate keys, which no Rust string can
+/// equal, are left out).
+#[expect(
+    clippy::option_option,
+    reason = "invalid / not an object / keys are three distinct answers"
+)]
+fn json_shape(text: &str) -> Option<Option<Vec<String>>> {
+    let b = text.as_bytes();
+    let mut i = skip_ws(b, 0);
+    let mut keys = (b.get(i) == Some(&b'{')).then(Vec::new);
+    let mut stack: Vec<u8> = Vec::new();
+    'value: loop {
+        i = skip_ws(b, i);
+        match *b.get(i)? {
+            open @ (b'{' | b'[') => {
+                let close = if open == b'{' { b'}' } else { b']' };
+                i = skip_ws(b, i + 1);
+                if b.get(i) == Some(&close) {
+                    i += 1;
+                } else {
+                    stack.push(open);
+                    if open == b'{' {
+                        i = json_key(text, i, stack.len() == 1, keys.as_mut())?;
+                    }
+                    continue 'value;
+                }
+            }
+            b'"' => i = json_string_end(b, i)?,
+            b't' | b'n'
+                if b.get(i..i + 4)
+                    .is_some_and(|w| w == b"true" || w == b"null") =>
+            {
+                i += 4;
+            }
+            b'f' if b.get(i..i + 5) == Some(b"false") => i += 5,
+            _ => i = json_number_end(b, i)?,
+        }
+        // After a value: close containers until a comma asks for the next one.
+        loop {
+            i = skip_ws(b, i);
+            let Some(&top) = stack.last() else {
+                return (i == b.len()).then_some(keys);
+            };
+            match *b.get(i)? {
+                b',' => {
+                    i += 1;
+                    if top == b'{' {
+                        i = json_key(text, i, stack.len() == 1, keys.as_mut())?;
+                    }
+                    continue 'value;
+                }
+                c if c == top + 2 => {
+                    // `{`+2 is `}`, `[`+2 is `]`.
+                    i += 1;
+                    stack.pop();
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while matches!(b.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        i += 1;
+    }
+    i
+}
+
+/// `"key" :` at `i`; returns the index after the colon.
+fn json_key(text: &str, i: usize, top: bool, keys: Option<&mut Vec<String>>) -> Option<usize> {
+    let b = text.as_bytes();
+    let start = skip_ws(b, i);
+    (b.get(start) == Some(&b'"')).then_some(())?;
+    let end = json_string_end(b, start)?;
+    if top
+        && let Some(keys) = keys
+        && let Ok(key) = serde_json::from_str::<String>(&text[start..end])
+    {
+        keys.push(key);
+    }
+    let colon = skip_ws(b, end);
+    (b.get(colon) == Some(&b':')).then_some(colon + 1)
+}
+
+fn json_string_end(b: &[u8], mut i: usize) -> Option<usize> {
+    i += 1;
+    loop {
+        match *b.get(i)? {
+            b'"' => return Some(i + 1),
+            b'\\' => match *b.get(i + 1)? {
+                b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => i += 2,
+                b'u' if b.get(i + 2..i + 6)?.iter().all(u8::is_ascii_hexdigit) => i += 6,
+                _ => return None,
+            },
+            c if c < 0x20 => return None,
+            _ => i += 1,
+        }
+    }
+}
+
+fn json_number_end(b: &[u8], mut i: usize) -> Option<usize> {
+    let digits = |mut i: usize| {
+        let start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        (i > start).then_some(i)
+    };
+    if b.get(i) == Some(&b'-') {
+        i += 1;
+    }
+    i = if b.get(i) == Some(&b'0') {
+        i + 1
+    } else {
+        digits(i)?
+    };
+    if b.get(i) == Some(&b'.') {
+        i = digits(i + 1)?;
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(b.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        i = digits(i)?;
+    }
+    Some(i)
+}
+
 fn json_failure(
     output: Option<&str>,
     required_keys: Option<&[String]>,
@@ -613,25 +747,24 @@ fn json_failure(
 ) -> Option<ScorerFailure> {
     let fail = |reason: &str| Some(ScorerFailure::new("json", reason));
     // A non-string output (absent) is judged as is: not an object.
-    let parsed = match output {
-        Some(raw) => match serde_json::from_str::<Value>(strip_json_fence(raw)) {
-            Ok(v) => Some(v),
-            Err(_) => return fail("output is not valid JSON"),
+    let keys = match output {
+        Some(raw) => match json_shape(strip_json_fence(raw)) {
+            Some(keys) => keys,
+            None => return fail("output is not valid JSON"),
         },
         None => None,
     };
-    let obj = parsed.as_ref().and_then(Value::as_object);
-    if object && obj.is_none() {
+    if object && keys.is_none() {
         return fail("output is not a JSON object");
     }
     let required = required_keys.unwrap_or_default();
     if !required.is_empty() {
-        let Some(obj) = obj else {
+        let Some(keys) = keys else {
             return fail("output is not a JSON object, so required keys cannot be present");
         };
         let missing: Vec<&str> = required
             .iter()
-            .filter(|k| !obj.contains_key(k.as_str()))
+            .filter(|k| !keys.contains(k))
             .map(String::as_str)
             .collect();
         if !missing.is_empty() {

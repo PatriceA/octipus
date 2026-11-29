@@ -66,6 +66,10 @@ fn rc(files: u64, commands: u64, errors: u64) -> Value {
     json!({"filesChanged": files, "commandsRun": commands, "toolErrors": errors})
 }
 
+fn nested(depth: usize) -> String {
+    format!("{}{}", "[".repeat(depth), "]".repeat(depth))
+}
+
 fn score(scorers: Value, result: Value) -> Value {
     json!({"fn": "score", "scorers": scorers, "result": result})
 }
@@ -198,6 +202,33 @@ fn ops() -> Vec<Value> {
             out("{\"a\":1}"),
         ),
         (json!([{"kind": "json", "requiredKeys": ["a"]}]), out("42")),
+        // Nesting at and past serde_json's 128 limit (Node has none), plus
+        // the grammar edges the non-recursive parser decides itself.
+        (json!([{"kind": "json"}]), out(&nested(127))),
+        (json!([{"kind": "json"}]), out(&nested(128))),
+        (json!([{"kind": "json"}]), out(&nested(200))),
+        (json!([{"kind": "json"}]), out(&format!("{}]", nested(200)))),
+        (
+            json!([{"kind": "json", "requiredKeys": ["a", "b", "\u{e9}"]}]),
+            out(&format!(
+                "{{\"a\":{},\"b\\u0000\":1,\"\\u00e9\":2}}",
+                nested(200)
+            )),
+        ),
+        (
+            json!([{"kind": "json", "requiredKeys": ["a"]}]),
+            out("{\"b\":{\"a\":1},\"\\ud800\":[]}"),
+        ),
+        (json!([{"kind": "json"}]), out("[1,]")),
+        (json!([{"kind": "json"}]), out("{\"a\":1,}")),
+        (json!([{"kind": "json"}]), out("01")),
+        (json!([{"kind": "json"}]), out("[-0.5e+3, 1E2, -0]")),
+        (json!([{"kind": "json"}]), out("1.")),
+        (json!([{"kind": "json"}]), out("\"\t\"")),
+        (json!([{"kind": "json"}]), out("\"\\x\"")),
+        (json!([{"kind": "json"}]), out("[tru]")),
+        (json!([{"kind": "json"}]), out("{} {}")),
+        (json!([{"kind": "json"}]), out("[{\"a\" 1}]")),
         (
             json!([{"kind": "json", "requiredKeys": ["a"]}]),
             out("  {\"a\":null}  "),
@@ -820,4 +851,26 @@ fn fixture_is_not_degenerate() {
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
+}
+
+#[test]
+fn json_scorer_survives_nesting_far_past_any_stack() {
+    // Too long for the Node peer's argv; the iterative parser has no depth
+    // bound, so a million levels must neither overflow nor be rejected.
+    let deep = format!("{{\"a\":{}}}", nested(1_000_000));
+    let op = score(
+        json!([{"kind": "json", "object": true, "requiredKeys": ["a"]}]),
+        json!({ "output": deep }),
+    );
+    assert_eq!(
+        rust(&op)["passed"],
+        json!(true),
+        "{}",
+        rust(&op)["failures"]
+    );
+    let broken = score(
+        json!([{"kind": "json"}]),
+        json!({ "output": nested(1_000_000) + "]" }),
+    );
+    assert_eq!(rust(&broken)["passed"], json!(false));
 }

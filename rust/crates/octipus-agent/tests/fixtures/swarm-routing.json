@@ -273,6 +273,146 @@
     "failures": []
   },
   {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "missing required keys: b"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "missing required keys: a"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "json",
+        "reason": "output is not valid JSON"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
     "passed": false,
     "ran": 1,
     "failures": [

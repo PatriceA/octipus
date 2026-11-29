@@ -10251,3 +10251,38 @@ owners above remain unchanged. Proxy table unchanged; no native route switch,
 Node reference edit, push or GitHub action. No stage-owned labelled container
 remains; 19 older Rust test containers were left untouched (creation dates
 predate this stage; existing cleanup item `3437be9a`).
+
+## Item #70 review fix: JSON scorer nesting depth — 2026-11-29
+
+Review of 546f0e36/71188fcf reproduced a parity defect: the `json` scorer
+parsed with `serde_json::from_str`, whose fixed recursion limit rejects
+valid output nested 128 levels deep, while Node's `JSON.parse` has no
+nesting limit. `scorers.rs` now decides JSON validity with a small
+iterative parser (`json_shape`): an explicit container stack, no tree and
+no recursion, so neither parsing nor dropping deep model output can
+overflow the stack. It returns the top-level object's keys for the
+`object`/`requiredKeys` checks; keys are decoded through
+`serde_json::from_str::<String>`. As a side effect it now also accepts
+lone-surrogate escapes (`"\ud800"`) as `JSON.parse` does; such keys are
+left out of the key list because no Rust `String` required key can equal
+them.
+
+Parity: 16 new `score` ops in `swarm_routing_parity.rs` (depths 127, 128,
+200, an over-closed depth-200 array, required keys beside depth-200
+nesting with escaped keys, a lone-surrogate key, trailing commas, leading
+zero, exponent forms, `1.`, raw tab in a string, bad escape, broken
+literal, two top-level values, missing colon). Fixture re-recorded from
+live Node with `RECORD_SWARM_FIXTURE=1` (113 → 129 answers); Rust equals
+Node on all 129. With the old `scorers.rs` the fixture test fails at the
+depth-128 op. A Rust-only test checks a 1,000,000-level object passes and
+an over-closed one fails (too long for the Node peer's argv).
+
+No new deviation; the JSON depth gap is closed. Proxy table unchanged; no
+native route switch, Node reference edit, push or GitHub action; no
+containers created.
+
+Gates, all exit 0: `cargo fmt --check`, `cargo clippy --all-targets
+--all-features -- -D warnings`, `cargo deny check`, `cargo test` (923
+passed, 0 failed, 22 ignored), conformance `npm test`, `npm run lint`,
+`npm run typecheck`, `npm run coverage` (native-group ratchet passes,
+contract coverage unchanged).
