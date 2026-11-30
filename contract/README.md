@@ -38,12 +38,12 @@ The block below is written by `scripts/capture.ts` from `counts.json` after ever
 - **WebSocket (`/gateway`):** 26 client→server message types, 24 server→client message types, 51 gateway event types and 29 shared definitions, with 0 types that could not be represented. **Federation (`/federation`):** 15 exported schemas or schema maps.
 - **MCP:** 88 tools in 24 groups (one group per `mcp-server/src/tools/*.ts` file). 27 tools are gated by a module or capability. The compact toolset exposes 3 tools.
 - **Database:** 214 migrations in the journal. In `public`: tables 145, views 1, indexes 482, functions 138 (the functions include pgvector's). Extensions: `plpgsql`, `uuid-ossp`, `vector`. Postgres 16.13 (Debian 16.13-1.pgdg12+1).
-- **Fixtures:** 12 files.
+- **Fixtures:** 13 files.
 <!-- counts:end -->
 
 How these compare with older figures: the plan estimated ~390 routes, but the live route table matches `docs/architecture/generated/CATALOG.md`. The plan said 206 migrations and the docs state 87 MCP tools; both are older than this capture. The table count follows from the migrations: they create 146 tables, drop one (`presets`) and rename two (`pipeline_stages` → `pipeline_nodes`, `swarm_ledger` → `run_events`). The dump also contains `drizzle.__drizzle_migrations`, which is outside `public` and not counted.
 
-Fixtures: `vault` (key_version 2 for scopes user, system, workspace and space, a trimmed plaintext, key_version 1 and 0), `password-hash`, `password-encryption`, `session-cookie`, `api-token`, `jwt-artifact-token`, `totp`, `passkey`, `saml` (25 login responses signed by a test IdP key with xml-crypto, each with samlify's verdict; the test keys are in `fixtures/saml-keys/` and protect nothing), and `plugin-manifests` (the shipped `reader` and `research` manifests plus variants).
+Fixtures: `vault` (key_version 2 for scopes user, system, workspace and space, a trimmed plaintext, key_version 1 and 0), `password-hash`, `password-encryption`, `session-cookie`, `api-token`, `jwt-artifact-token`, `totp`, `passkey`, `passkey-registration` (option JSON, the stored credential record and 25 `verifyRegistrationResponse` outcomes: fmt none, packed self and x5c attestation, refusals), `saml` (25 login responses signed by a test IdP key with xml-crypto, each with samlify's verdict; the test keys are in `fixtures/saml-keys/` and protect nothing), and `plugin-manifests` (the shipped `reader` and `research` manifests plus variants).
 
 ## Conventions in `openapi.json`
 

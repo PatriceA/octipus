@@ -1,0 +1,755 @@
+{
+  "checks": {
+    "cases": [
+      {
+        "expectedRpId": "localhost",
+        "name": "none",
+        "outcome": {
+          "registrationInfo": {
+            "aaguid": "f849c6e1-d5e6-0571-fbef-9493c47da16a",
+            "counter": 0,
+            "credentialBackedUp": false,
+            "credentialDeviceType": "singleDevice",
+            "credentialId": "lyRyS6qYyHnVaO8-VB3Xpg",
+            "fmt": "none",
+            "origin": "http://localhost:3000",
+            "publicKey": "pAEBAycgBiFYIHNeBG09dZp/zSGrer+dbkQzYHbT/Z+tFlxbJfDreH7n",
+            "rpID": "localhost",
+            "userVerified": true
+          },
+          "verified": true
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "none-backed-up",
+        "outcome": {
+          "registrationInfo": {
+            "aaguid": "f849c6e1-d5e6-0571-fbef-9493c47da16a",
+            "counter": 0,
+            "credentialBackedUp": true,
+            "credentialDeviceType": "multiDevice",
+            "credentialId": "lyRyS6qYyHnVaO8-VB3Xpg",
+            "fmt": "none",
+            "origin": "http://localhost:3000",
+            "publicKey": "pAEBAycgBiFYIHNeBG09dZp/zSGrer+dbkQzYHbT/Z+tFlxbJfDreH7n",
+            "rpID": "localhost",
+            "userVerified": true
+          },
+          "verified": true
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NdAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-self",
+        "outcome": {
+          "registrationInfo": {
+            "aaguid": "f849c6e1-d5e6-0571-fbef-9493c47da16a",
+            "counter": 0,
+            "credentialBackedUp": false,
+            "credentialDeviceType": "singleDevice",
+            "credentialId": "lyRyS6qYyHnVaO8-VB3Xpg",
+            "fmt": "packed",
+            "origin": "http://localhost:3000",
+            "publicKey": "pAEBAycgBiFYIHNeBG09dZp/zSGrer+dbkQzYHbT/Z+tFlxbJfDreH7n",
+            "rpID": "localhost",
+            "userVerified": true
+          },
+          "verified": true
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSiY2FsZydjc2lnWECyo2ba0ghBi120sstT9-PcLxY241Os_2f23Fyco2X-3Su1xxEIrfu0vis1ahgsrP6xicTK70XfOxwzxm2rNlELaGF1dGhEYXRhWHFJlg3liA6MaHQ0Fw9kdmBbj-SuuaKGMseZXPO6gx2XY0UAAAAA-EnG4dXmBXH775STxH2hagAQlyRyS6qYyHnVaO8-VB3XpqQBAQMnIAYhWCBzXgRtPXWaf80hq3q_nW5EM2B20_2frRZcWyXw63h-5w",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-self-bad-signature",
+        "outcome": {
+          "verified": false
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSiY2FsZydjc2lnWECyo2ba0ghBi120s8tT9-PcLxY241Os_2f23Fyco2X-3Su1xxEIrfu0vis1ahgsrP6xicTK70XfOxwzxm2rNlELaGF1dGhEYXRhWHFJlg3liA6MaHQ0Fw9kdmBbj-SuuaKGMseZXPO6gx2XY0UAAAAA-EnG4dXmBXH775STxH2hagAQlyRyS6qYyHnVaO8-VB3XpqQBAQMnIAYhWCBzXgRtPXWaf80hq3q_nW5EM2B20_2frRZcWyXw63h-5w",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-x5c",
+        "outcome": {
+          "registrationInfo": {
+            "aaguid": "f849c6e1-d5e6-0571-fbef-9493c47da16a",
+            "counter": 0,
+            "credentialBackedUp": false,
+            "credentialDeviceType": "singleDevice",
+            "credentialId": "lyRyS6qYyHnVaO8-VB3Xpg",
+            "fmt": "packed",
+            "origin": "http://localhost:3000",
+            "publicKey": "pAEBAycgBiFYIHNeBG09dZp/zSGrer+dbkQzYHbT/Z+tFlxbJfDreH7n",
+            "rpID": "localhost",
+            "userVerified": true
+          },
+          "verified": true
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNbg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA4swggOHMIICb6ADAgECAgEBMA0GCSqGSIb3DQEBCwUAMG0xCzAJBgNVBAYTAkRFMRkwFwYDVQQKExBPY3RpcHVzIENvbnRyYWN0MSIwIAYDVQQLExlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMR8wHQYDVQQDExZDb250cmFjdCBBdXRoZW50aWNhdG9yMCAXDTI2MDEwMTAwMDAwMFoYDzIxMjYwMTAxMDAwMDAwWjBtMQswCQYDVQQGEwJERTEZMBcGA1UEChMQT2N0aXB1cyBDb250cmFjdDEiMCAGA1UECxMZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEfMB0GA1UEAxMWQ29udHJhY3QgQXV0aGVudGljYXRvcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAOdV7MQ-rA3bxmOMVBok-TO_YsG2VgMYAGudGr3Sr-yjjHlzwadoirT6wsvjahpTdzeltFPfjYAZr2ht--sUpo2JlrgNdcOsY7KzR-6QvaXT4CuLmIdjFTnI-QGBmRRk79zdP7ffMCqDnBwHoJWODYTptE2Yi88yfY5ynd4S4KunEt4mOjVOG3SEMd5C-JVfFk7Q0zWiN56sNotz0Eo8z5fgckTve6H_S--2MU3KpBz66uAvFIK9iG55Bc1cPlENZKvBBPyjfCoVzCxReTZZXbGW87zzp4TB0Oqbi1rPOEPn5tY9sd21QBfA1-0OYyFM93yUeJGRQXpmlnCqpIPgn2sCAwEAAaMwMC4wCQYDVR0TBAIwADAhBgsrBgEEAYLlHAEBBAQSBBD4Scbh1eYFcfvvlJPEfaFqMA0GCSqGSIb3DQEBCwUAA4IBAQDRcg_rJbg8COrCce67vIRnSCEa1vFEBTkh8XRzB1vCUIbJ5BItcxBBGMt53tfAj4L9Wisnwvfuj_s_mETbf1k5G_JiOlBH_rvgN3dP6zwHb-1K0D_ZNQ-lBMMeg7VpkulvBGlarZm0diWaW8gKTH7RAYEdLbrXvAjqMJUT_e4a2xbBbS5wryyhU_W6ZMBPp4DT3AZEhavGOx0BUC-HXNaKVZT-8TpdRkoarpHmhJIWzbbmGVgERMnrQ-EP0Afxa0nFx4m1KUr6eSe8V0cygEe9hpBskgpUf-qdBGPLLRO95JgrzVkP202a2fYp4N6xiL9_7ypdlVjBYa8IYsYURAdwaGF1dGhEYXRhWHFJlg3liA6MaHQ0Fw9kdmBbj-SuuaKGMseZXPO6gx2XY0UAAAAA-EnG4dXmBXH775STxH2hagAQlyRyS6qYyHnVaO8-VB3XpqQBAQMnIAYhWCBzXgRtPXWaf80hq3q_nW5EM2B20_2frRZcWyXw63h-5w",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-x5c-bad-signature",
+        "outcome": {
+          "verified": false
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNLg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA4swggOHMIICb6ADAgECAgEBMA0GCSqGSIb3DQEBCwUAMG0xCzAJBgNVBAYTAkRFMRkwFwYDVQQKExBPY3RpcHVzIENvbnRyYWN0MSIwIAYDVQQLExlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMR8wHQYDVQQDExZDb250cmFjdCBBdXRoZW50aWNhdG9yMCAXDTI2MDEwMTAwMDAwMFoYDzIxMjYwMTAxMDAwMDAwWjBtMQswCQYDVQQGEwJERTEZMBcGA1UEChMQT2N0aXB1cyBDb250cmFjdDEiMCAGA1UECxMZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEfMB0GA1UEAxMWQ29udHJhY3QgQXV0aGVudGljYXRvcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAOdV7MQ-rA3bxmOMVBok-TO_YsG2VgMYAGudGr3Sr-yjjHlzwadoirT6wsvjahpTdzeltFPfjYAZr2ht--sUpo2JlrgNdcOsY7KzR-6QvaXT4CuLmIdjFTnI-QGBmRRk79zdP7ffMCqDnBwHoJWODYTptE2Yi88yfY5ynd4S4KunEt4mOjVOG3SEMd5C-JVfFk7Q0zWiN56sNotz0Eo8z5fgckTve6H_S--2MU3KpBz66uAvFIK9iG55Bc1cPlENZKvBBPyjfCoVzCxReTZZXbGW87zzp4TB0Oqbi1rPOEPn5tY9sd21QBfA1-0OYyFM93yUeJGRQXpmlnCqpIPgn2sCAwEAAaMwMC4wCQYDVR0TBAIwADAhBgsrBgEEAYLlHAEBBAQSBBD4Scbh1eYFcfvvlJPEfaFqMA0GCSqGSIb3DQEBCwUAA4IBAQDRcg_rJbg8COrCce67vIRnSCEa1vFEBTkh8XRzB1vCUIbJ5BItcxBBGMt53tfAj4L9Wisnwvfuj_s_mETbf1k5G_JiOlBH_rvgN3dP6zwHb-1K0D_ZNQ-lBMMeg7VpkulvBGlarZm0diWaW8gKTH7RAYEdLbrXvAjqMJUT_e4a2xbBbS5wryyhU_W6ZMBPp4DT3AZEhavGOx0BUC-HXNaKVZT-8TpdRkoarpHmhJIWzbbmGVgERMnrQ-EP0Afxa0nFx4m1KUr6eSe8V0cygEe9hpBskgpUf-qdBGPLLRO95JgrzVkP202a2fYp4N6xiL9_7ypdlVjBYa8IYsYURAdwaGF1dGhEYXRhWHFJlg3liA6MaHQ0Fw9kdmBbj-SuuaKGMseZXPO6gx2XY0UAAAAA-EnG4dXmBXH775STxH2hagAQlyRyS6qYyHnVaO8-VB3XpqQBAQMnIAYhWCBzXgRtPXWaf80hq3q_nW5EM2B20_2frRZcWyXw63h-5w",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-x5c-wrong-ou",
+        "outcome": {
+          "error": "Certificate OU was not \"Authenticator Attestation\" (Packed|Full)"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNbg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA20wggNpMIICUaADAgECAgEBMA0GCSqGSIb3DQEBCwUAMF4xCzAJBgNVBAYTAkRFMRkwFwYDVQQKExBPY3RpcHVzIENvbnRyYWN0MRMwEQYDVQQLEwpPdGhlciBVbml0MR8wHQYDVQQDExZDb250cmFjdCBBdXRoZW50aWNhdG9yMCAXDTI2MDEwMTAwMDAwMFoYDzIxMjYwMTAxMDAwMDAwWjBeMQswCQYDVQQGEwJERTEZMBcGA1UEChMQT2N0aXB1cyBDb250cmFjdDETMBEGA1UECxMKT3RoZXIgVW5pdDEfMB0GA1UEAxMWQ29udHJhY3QgQXV0aGVudGljYXRvcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAOdV7MQ-rA3bxmOMVBok-TO_YsG2VgMYAGudGr3Sr-yjjHlzwadoirT6wsvjahpTdzeltFPfjYAZr2ht--sUpo2JlrgNdcOsY7KzR-6QvaXT4CuLmIdjFTnI-QGBmRRk79zdP7ffMCqDnBwHoJWODYTptE2Yi88yfY5ynd4S4KunEt4mOjVOG3SEMd5C-JVfFk7Q0zWiN56sNotz0Eo8z5fgckTve6H_S--2MU3KpBz66uAvFIK9iG55Bc1cPlENZKvBBPyjfCoVzCxReTZZXbGW87zzp4TB0Oqbi1rPOEPn5tY9sd21QBfA1-0OYyFM93yUeJGRQXpmlnCqpIPgn2sCAwEAAaMwMC4wCQYDVR0TBAIwADAhBgsrBgEEAYLlHAEBBAQSBBD4Scbh1eYFcfvvlJPEfaFqMA0GCSqGSIb3DQEBCwUAA4IBAQDfyVPo5VTFp7LSyvTbmSw2OFL7cB_OJrn7pW5vjklECLLXc93xebf3zbjXAGMAKK2bbcPsUTdID2coeTRhzkfs_tSiyzpXWM_4bQJPSmbciPN3HVz1hrOhheU9vcgRphaFAx6H4Tb42O9VpV2phZH5QgfpybQn0YCU--vUcolPs6WdREMyIulg4Ydr6F-3oNMSM_dwFHGR_gOcvJwk_oBV9GDUlJNYv93qEY6luQm2exrNx-KTENlV6Ok5CK8CreslCU94epfYhKGyUDPNBFL5eU0Cdr6DFAOuiDq3GHycd8q7mDXZBkPYOoaDU_H2Ws_qI9UPdS2OFcAP70DVgObeaGF1dGhEYXRhWHFJlg3liA6MaHQ0Fw9kdmBbj-SuuaKGMseZXPO6gx2XY0UAAAAA-EnG4dXmBXH775STxH2hagAQlyRyS6qYyHnVaO8-VB3XpqQBAQMnIAYhWCBzXgRtPXWaf80hq3q_nW5EM2B20_2frRZcWyXw63h-5w",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-x5c-aaguid-mismatch",
+        "outcome": {
+          "error": "Certificate extension id-fido-gen-ce-aaguid (1.3.6.1.4.1.45724.1.1.4) value of \"07070707070707070707070707070707\" was present but not equal to attestation statement AAGUID value of \"f849c6e1d5e60571fbef9493c47da16a\" (Packed|Full)"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNbg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA4swggOHMIICb6ADAgECAgEBMA0GCSqGSIb3DQEBCwUAMG0xCzAJBgNVBAYTAkRFMRkwFwYDVQQKExBPY3RpcHVzIENvbnRyYWN0MSIwIAYDVQQLExlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMR8wHQYDVQQDExZDb250cmFjdCBBdXRoZW50aWNhdG9yMCAXDTI2MDEwMTAwMDAwMFoYDzIxMjYwMTAxMDAwMDAwWjBtMQswCQYDVQQGEwJERTEZMBcGA1UEChMQT2N0aXB1cyBDb250cmFjdDEiMCAGA1UECxMZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEfMB0GA1UEAxMWQ29udHJhY3QgQXV0aGVudGljYXRvcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAOdV7MQ-rA3bxmOMVBok-TO_YsG2VgMYAGudGr3Sr-yjjHlzwadoirT6wsvjahpTdzeltFPfjYAZr2ht--sUpo2JlrgNdcOsY7KzR-6QvaXT4CuLmIdjFTnI-QGBmRRk79zdP7ffMCqDnBwHoJWODYTptE2Yi88yfY5ynd4S4KunEt4mOjVOG3SEMd5C-JVfFk7Q0zWiN56sNotz0Eo8z5fgckTve6H_S--2MU3KpBz66uAvFIK9iG55Bc1cPlENZKvBBPyjfCoVzCxReTZZXbGW87zzp4TB0Oqbi1rPOEPn5tY9sd21QBfA1-0OYyFM93yUeJGRQXpmlnCqpIPgn2sCAwEAAaMwMC4wCQYDVR0TBAIwADAhBgsrBgEEAYLlHAEBBAQSBBAHBwcHBwcHBwcHBwcHBwcHMA0GCSqGSIb3DQEBCwUAA4IBAQCDrPGASmfW5ghnFCsUZFmRFph6JDUdwDwU75QOStqkKPg8xdzNMzP-ylN6RsyedRoFPuILWyir0Hm3RzWIV-BgcOM0yiWzdeoCyUYJSmCcLRtBu6peOoaEPD7FuTZbr4qGyRI08kp3A8is64QCkdyh2034dNhsTbDdRfvyC1Zg7ReFFCrYlKbsRKi_e6JjrGKH8_7NkBn6MPc60_uVKFdOMYp5HrQHUDB_QlrgOrufM219VAuVp3dGM2XG8T9xlwBqNWPmoJbgT5PRJzQ3hwb_f-Bh0hzO9VwIZKj7LHRFLMRN7ozG4ErfZRzi1ezmxlQTa2DNYJFW_FIu_5qUlWEFaGF1dGhEYXRhWHFJlg3liA6MaHQ0Fw9kdmBbj-SuuaKGMseZXPO6gx2XY0UAAAAA-EnG4dXmBXH775STxH2hagAQlyRyS6qYyHnVaO8-VB3XpqQBAQMnIAYhWCBzXgRtPXWaf80hq3q_nW5EM2B20_2frRZcWyXw63h-5w",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-x5c-expired",
+        "outcome": {
+          "error": "Certificate not good after \"Sun Mar 01 2026 00:00:00 GMT+0000 (Coordinated Universal Time)\" (Packed|Full)"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNbg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA4kwggOFMIICbaADAgECAgEBMA0GCSqGSIb3DQEBCwUAMG0xCzAJBgNVBAYTAkRFMRkwFwYDVQQKExBPY3RpcHVzIENvbnRyYWN0MSIwIAYDVQQLExlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMR8wHQYDVQQDExZDb250cmFjdCBBdXRoZW50aWNhdG9yMB4XDTI2MDEwMTAwMDAwMFoXDTI2MDMwMTAwMDAwMFowbTELMAkGA1UEBhMCREUxGTAXBgNVBAoTEE9jdGlwdXMgQ29udHJhY3QxIjAgBgNVBAsTGUF1dGhlbnRpY2F0b3IgQXR0ZXN0YXRpb24xHzAdBgNVBAMTFkNvbnRyYWN0IEF1dGhlbnRpY2F0b3IwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDnVezEPqwN28ZjjFQaJPkzv2LBtlYDGABrnRq90q_so4x5c8GnaIq0-sLL42oaU3c3pbRT342AGa9obfvrFKaNiZa4DXXDrGOys0fukL2l0-Ari5iHYxU5yPkBgZkUZO_c3T-33zAqg5wcB6CVjg2E6bRNmIvPMn2Ocp3eEuCrpxLeJjo1Tht0hDHeQviVXxZO0NM1ojeerDaLc9BKPM-X4HJE73uh_0vvtjFNyqQc-urgLxSCvYhueQXNXD5RDWSrwQT8o3wqFcwsUXk2WV2xlvO886eEwdDqm4tazzhD5-bWPbHdtUAXwNftDmMhTPd8lHiRkUF6ZpZwqqSD4J9rAgMBAAGjMDAuMAkGA1UdEwQCMAAwIQYLKwYBBAGC5RwBAQQEEgQQ-EnG4dXmBXH775STxH2hajANBgkqhkiG9w0BAQsFAAOCAQEAcSXy_zWAfDgTtcbRZVm5dYj_MsFSLdG_o7vN-5w1Wa9YEZ-MURYExf0TacaZemtEEaaxX8aDhvTeFFw4FbKIIu5rM3GOHAomI6qcGVLK4rP3lrqTGPsHcsgxTdhbO2fbFyizy2y4bxpIFVdH3e8DX_7eJ523hzyyF0Jj5__vT2jobvhjM1CiJi8FR-VdredsBvVHZzCOb6rhLujH_BLPsEpVjZbwT8RfuhNjMzgcNDdFxASsmX92MeqAupo0in9vobeYUVCkFCJGYd_BEk11r7GnBNGFCRE0_Fj94oMHgQEHAlQImTyBr2-Szyan9JnQnYYjFjuMntygrSQiJ3Zlq2hhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-missing-sig",
+        "outcome": {
+          "error": "No attestation signature provided in attestation statement (Packed)"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXShY2FsZydoYXV0aERhdGFYcUmWDeWIDoxodDQXD2R2YFuP5K65ooYyx5lc87qDHZdjRQAAAAD4Scbh1eYFcfvvlJPEfaFqABCXJHJLqpjIedVo7z5UHdempAEBAycgBiFYIHNeBG09dZp_zSGrer-dbkQzYHbT_Z-tFlxbJfDreH7n",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-missing-alg",
+        "outcome": {
+          "error": "Attestation statement did not contain alg (Packed)"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXShY3NpZ1hAsqNm2tIIQYtdtLLLU_fj3C8WNuNTrP9n9txcnKNl_t0rtccRCK37tL4rNWoYLKz-sYnEyu9F3zscM8ZtqzZRC2hhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-invalid-alg",
+        "outcome": {
+          "error": "Attestation statement contained invalid alg -1 (Packed)"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSiY2FsZyBjc2lnWECyo2ba0ghBi120sstT9-PcLxY241Os_2f23Fyco2X-3Su1xxEIrfu0vis1ahgsrP6xicTK70XfOxwzxm2rNlELaGF1dGhEYXRhWHFJlg3liA6MaHQ0Fw9kdmBbj-SuuaKGMseZXPO6gx2XY0UAAAAA-EnG4dXmBXH775STxH2hagAQlyRyS6qYyHnVaO8-VB3XpqQBAQMnIAYhWCBzXgRtPXWaf80hq3q_nW5EM2B20_2frRZcWyXw63h-5w",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "none-with-statement",
+        "outcome": {
+          "error": "None attestation had unexpected attestation statement"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oWNzaWdBAWhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "unknown-format",
+        "outcome": {
+          "error": "Unsupported Attestation Format: contract-format"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRvY29udHJhY3QtZm9ybWF0Z2F0dFN0bXSgaGF1dGhEYXRhWHFJlg3liA6MaHQ0Fw9kdmBbj-SuuaKGMseZXPO6gx2XY0UAAAAA-EnG4dXmBXH775STxH2hagAQlyRyS6qYyHnVaO8-VB3XpqQBAQMnIAYhWCBzXgRtPXWaf80hq3q_nW5EM2B20_2frRZcWyXw63h-5w",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "wrong-origin",
+        "outcome": {
+          "error": "Unexpected response origin \"https://evil.example\", expected one of: http://localhost:3000"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHBzOi8vZXZpbC5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "wrong-challenge",
+        "outcome": {
+          "error": "Unexpected registration response challenge \"b3RoZXItY2hhbGxlbmdl\", expected \"oI5WiWM8DNER5Em-rpk_eEmBQbnJLoiZXEkwWuSWy5o\""
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiYjNSb1pYSXRZMmhoYkd4bGJtZGwiLCJvcmlnaW4iOiJodHRwOi8vbG9jYWxob3N0OjMwMDAiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "wrong-type",
+        "outcome": {
+          "error": "Unexpected registration response type: webauthn.get"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "other.example",
+        "name": "wrong-rp-id",
+        "outcome": {
+          "error": "Unexpected RP ID hash"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "token-binding-status",
+        "outcome": {
+          "error": "Unexpected tokenBinding.status value of \"bogus\""
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZSwidG9rZW5CaW5kaW5nIjp7InN0YXR1cyI6ImJvZ3VzIn19",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "raw-id-mismatch",
+        "outcome": {
+          "error": "Credential ID was not base64url-encoded"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "AAAA",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "user-not-present",
+        "outcome": {
+          "error": "User presence was required, but user was not present"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NEAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "user-not-verified",
+        "outcome": {
+          "error": "User verification was required, but user could not be verified"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NBAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "no-attested-credential",
+        "outcome": {
+          "error": "No credential ID was provided by authenticator"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVglSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAA",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "backed-up-without-eligibility",
+        "outcome": {
+          "error": "Single-device credential indicated that it was backed up, which should be impossible."
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NVAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "unsupported-key-alg",
+        "outcome": {
+          "error": "Unexpected public key alg \"-35\", expected one of \"-48, -8, -7, -257\""
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVi1SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16alAQIDOCIgAiFYMAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBASJYMAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      }
+    ],
+    "verified": true
+  },
+  "description": "Passkey registration (src/security/auth/passkey.ts with @simplewebauthn/server 14.1): the option JSON PasskeyAuth.generateRegistrationOptions / generateAuthenticationOptions return (challenge = 32 random bytes; pubKeyCredParams = the library default on a runtime with ML-DSA-44 WebCrypto support), the credential record PasskeyAuth.verifyRegistration appends to users.passkey_credentials for a fmt \"none\" response (createdAt = the clock, held at registrationAt), and verifyRegistrationResponse outcomes for fmt none, packed self attestation, packed x5c (self-signed test certificate from fixtures/saml-keys/idp-key.pem; Node configures no packed root certificates) and refusals with the library's messages. Credential keys are Ed25519 so signatures are deterministic.",
+  "inputs": {
+    "aaguidHex": "f849c6e1d5e60571fbef9493c47da16a",
+    "deviceName": "Contract laptop",
+    "existingCredentials": [
+      {
+        "counter": 0,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "deviceName": "Contract key",
+        "id": "9dJu7GdAFdPosI91bVF6cw",
+        "publicKey": "pAEBAycgBiFYIMj7tfLsNaDSYpSjcxfV/5hpNFSoy+MSI4SB/gdZP0qK",
+        "transports": [
+          "internal",
+          "hybrid"
+        ]
+      },
+      {
+        "counter": 3,
+        "createdAt": "2026-02-01T00:00:00.000Z",
+        "id": "NJ-P1zDnJxvRuGygxqP7aA",
+        "publicKey": "pAEBAycgBiFYIMj7tfLsNaDSYpSjcxfV/5hpNFSoy+MSI4SB/gdZP0qK"
+      }
+    ],
+    "origin": "http://localhost:3000",
+    "privateKeySeedHex": "928d42084094f6411848992c94e6a5f806f52dc6c653b6d9fad6df6d5b49eb38",
+    "registrationAt": "2026-06-01T00:00:00.000Z",
+    "registrationAtMs": 1780272000000,
+    "rpId": "localhost",
+    "rpName": "Octipus",
+    "userId": "00000000-0000-4000-8000-000000000001",
+    "userName": "contract-user"
+  },
+  "outputs": {
+    "authenticationOptions": {
+      "anonymous": {
+        "challengeHex": "6623906e3b49ff78c52e7f7a58068d1df8a486b93bb41c94512fd493f88fe849",
+        "options": {
+          "challenge": "ZiOQbjtJ_3jFLn96WAaNHfikhrk7tByUUS_Uk_iP6Ek",
+          "rpId": "localhost",
+          "timeout": 60000,
+          "userVerification": "preferred"
+        }
+      },
+      "user": {
+        "challengeHex": "90bbecd7a10d0c31e390c7e4a2164782893da19ece4820da3e67f942f4752120",
+        "options": {
+          "allowCredentials": [
+            {
+              "id": "9dJu7GdAFdPosI91bVF6cw",
+              "transports": [
+                "internal",
+                "hybrid"
+              ],
+              "type": "public-key"
+            },
+            {
+              "id": "NJ-P1zDnJxvRuGygxqP7aA",
+              "type": "public-key"
+            }
+          ],
+          "challenge": "kLvs16ENDDHjkMfkohZHgok9oZ7OSCDaPmf5QvR1ISA",
+          "rpId": "localhost",
+          "timeout": 60000,
+          "userVerification": "preferred"
+        }
+      }
+    },
+    "credentialRecord": {
+      "counter": 0,
+      "createdAt": "2026-06-01T00:00:00.000Z",
+      "deviceName": "Contract laptop",
+      "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+      "publicKey": "pAEBAycgBiFYIHNeBG09dZp/zSGrer+dbkQzYHbT/Z+tFlxbJfDreH7n",
+      "transports": [
+        "internal",
+        "hybrid"
+      ]
+    },
+    "registrationChallengeHex": "a08e5689633c0cd111e449beae993f78498141b9c92e88995c49305ae496cb9a",
+    "registrationOptions": {
+      "attestation": "none",
+      "authenticatorSelection": {
+        "requireResidentKey": false,
+        "residentKey": "preferred",
+        "userVerification": "preferred"
+      },
+      "challenge": "oI5WiWM8DNER5Em-rpk_eEmBQbnJLoiZXEkwWuSWy5o",
+      "excludeCredentials": [
+        {
+          "id": "9dJu7GdAFdPosI91bVF6cw",
+          "transports": [
+            "internal",
+            "hybrid"
+          ],
+          "type": "public-key"
+        },
+        {
+          "id": "NJ-P1zDnJxvRuGygxqP7aA",
+          "type": "public-key"
+        }
+      ],
+      "extensions": {
+        "credProps": true
+      },
+      "hints": [],
+      "pubKeyCredParams": [
+        {
+          "alg": -48,
+          "type": "public-key"
+        },
+        {
+          "alg": -8,
+          "type": "public-key"
+        },
+        {
+          "alg": -7,
+          "type": "public-key"
+        },
+        {
+          "alg": -257,
+          "type": "public-key"
+        }
+      ],
+      "rp": {
+        "id": "localhost",
+        "name": "Octipus"
+      },
+      "timeout": 60000,
+      "user": {
+        "displayName": "contract-user",
+        "id": "MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAx",
+        "name": "contract-user"
+      }
+    },
+    "registrationResponse": {
+      "authenticatorAttachment": "platform",
+      "clientExtensionResults": {},
+      "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+      "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+      "response": {
+        "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+        "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+        "transports": [
+          "internal",
+          "hybrid"
+        ]
+      },
+      "type": "public-key"
+    }
+  }
+}
