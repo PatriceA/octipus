@@ -303,4 +303,19 @@ mod tests {
         assert!(is_real_user_id("11111111-1111-4111-8111-111111111111"));
         assert!(!is_real_user_id("system"));
     }
+
+    /// On POSIX a backslash is a name character. Node split on it and let a
+    /// link named `a\b` escape (upstream patch workspace-fs-posix-backslash).
+    #[test]
+    fn backslash_link_name_is_literal() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ws");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("a\\b")).unwrap();
+        std::os::unix::fs::symlink("a\\b/new-file", root.join("entry")).unwrap();
+        let fs = WorkspaceFs::with_root(&root.to_string_lossy(), &[]);
+        assert!(fs.resolve("entry").is_err());
+    }
 }

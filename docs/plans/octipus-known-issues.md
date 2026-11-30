@@ -24,6 +24,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 | 14 | Models: streamed Ollama reasoning is cut to its last piece | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
 | 23 | Profiles tool: any user's profile can be read and changed by id | fixed in Rust (3e-5, profiles tool) and in Node (#602, `922463d6`) | Phase 3 (3e-5, octipus-tools) |
 | 30 | Pipeline: resuming after an unanswered or rejected plan approval runs the items unsigned | fixed in Rust (#78, pipeline walker) | Phase 3 (pipelines) |
+| 33 | Workspace FS: a POSIX link name containing a backslash escapes the workspace | Rust not affected (regression test added); Node fix pending upstream decision | Phase 2 (octipus-tools workspace_fs) |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -311,3 +312,11 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Required Rust behaviour:** a pipeline records its repository explicitly (at creation, editable while paused); lanes, worktrees, evidence and snapshots all use it. Raising `maxParallelItems` validates the repository at that moment and refuses the change with a clear message instead of pausing the run later.
 - **Regression test:** create a run from a session whose project is a non-git folder, with the run's repository set to a temp git repo; raise `maxParallelItems` to 2 and run two independent fake items. Both run in worktrees of the temp repo and merge; no pause. With no repository set, the raise is refused and the run keeps going serially.
 - **Node fix:** upstream PR #613 (`fix/pipeline-lanes-run-repo`): runs take `repoPath` (explicit or from the permission profile), `update_pipeline_items` accepts `repoPath`, and raising `maxParallelItems` validates the repository instead of pausing later. Regression test fails on `main`, passes with the fix.
+
+## 33. A POSIX link name containing a backslash escapes the workspace
+
+- **Severity:** high. A workspace user who can create symlinks can make a write land outside the workspace.
+- **Evidence:** code review of `68cd53c7`, 2026-11-30. In a scratch workspace, a directory symlink named `a\b` pointing outside and a link `entry -> a\b/new-file` made `resolve('entry')` succeed; writing the returned path created `outside/new-file` (probe printed `{"allowed":true,"outsideWrite":true}`).
+- **Root cause:** `src/security/workspace-fs.ts` `followedPath` (line 741, introduced by #599, `0764e9a1`) splits paths and link targets on `/[\\/]+/` on every platform. On POSIX a backslash is an ordinary name character, so the walker looks up `a`, then `b`, instead of the link `a\b` the kernel follows, and checks a different path than the write uses.
+- **Rust behaviour:** `followed_path` in `rust/crates/octipus-tools/src/workspace_fs.rs` walks `Path::components`, which split on `/` only on Unix. Regression `backslash_link_name_is_literal` refuses the same layout.
+- **Node fix:** `docs/plans/upstream/workspace-fs-posix-backslash.patch` splits on backslashes only when `path.sep` is a backslash and adds the regression to `src/security/workspace-fs.test.ts`. Against upstream `main` `0e7894ef` the patch applies; the test exits 1 without the fix and 0 with it (50 passed). Not submitted: opening the upstream PR waits for the user's decision.
