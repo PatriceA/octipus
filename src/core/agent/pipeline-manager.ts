@@ -4319,12 +4319,17 @@ export class PipelineManager {
 
     // Nobody is watching and the template allows it: the plan is approved
     // without a prompt (recorded as automatic), and the loop starts.
-    if (node.requiresApproval && node.visits === 1 && autoApprove) {
-      if (await this.autoApproveNode(pipeline, node, `the plan (${items.length} item${items.length === 1 ? '' : 's'})`, context, args.independentAutoApprove)) return this.nextPlanItem(pipeline, node, claim);
+    if (node.requiresApproval && !node.approvedAt && autoApprove) {
+      if (await this.autoApproveNode(pipeline, node, `the plan (${items.length} item${items.length === 1 ? '' : 's'})`, context, args.independentAutoApprove)) {
+        node.approvedAt = new Date(); // the walker's cached row; later loop passes read it
+        return this.nextPlanItem(pipeline, node, claim);
+      }
     }
 
-    // First visit and the plan needs sign-off: show the whole list, once.
-    if (node.requiresApproval && node.visits === 1) {
+    // The plan needs sign-off and has none yet: show the whole list. Gated on the
+    // recorded approval, not the visit count, so a resume after an unanswered or
+    // rejected approval asks again instead of running every item unapproved.
+    if (node.requiresApproval && !node.approvedAt) {
       await this.updateNode(node.id, { status: 'awaiting_approval' });
       // The approval helper publishes the waiting state with its request id.
 
@@ -4365,7 +4370,8 @@ export class PipelineManager {
         };
       }
 
-      await this.updateNode(node.id, { status: 'approved', approvedAt: new Date(), approvedBy: context.userId });
+      node.approvedAt = new Date(); // the walker's cached row; later loop passes read it
+      await this.updateNode(node.id, { status: 'approved', approvedAt: node.approvedAt, approvedBy: context.userId });
       await this.updatePipeline(pipeline.id, { status: 'running', summary: `Approval granted for "${node.name}".`, ...await this.approveGates(pipeline.id, gates) });
       // Re-read: the user may have edited the plan while it sat for approval.
       return this.nextPlanItem(pipeline, node, claim);
