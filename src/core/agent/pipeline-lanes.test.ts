@@ -451,7 +451,9 @@ describe('review fixes: merge transaction, restart reconciliation, skips, resume
   test('restart after git merge but before mergeHead was saved: an unrecorded HEAD halts the run, nothing is reset (#2, B)', async () => {
     const run = new FakeRun([item('A', 0, { status: 'running', lane: { state: 'merging', mergeState: 'merging', passedOutput: 'A done', preMerge: 'c0', runBranch: 'main', worktree: wt('A') } })]);
     run.head = 'm9-A'; // the merge landed; the crash came before it was recorded
-    await expect(runLanes(run)).rejects.toThrow(/never confirmed green.*not at its recorded merge \(not recorded\); nothing was reset/);
+    await expect(runLanes(run)).rejects.toThrow('"A" has a merge that was never confirmed green, but the run branch main is at m9-A, not at its recorded merge (not recorded); '
+      + 'last green commit c0. Nothing was reset, and resuming alone will not clear this: preserve any work on the checkout, '
+      + 'then restore main to the last green commit c0 before resuming.');
     expect(run.rollbacks).toEqual([]);
     expect(run.head).toBe('m9-A');
   });
@@ -528,7 +530,9 @@ describe('re-review fixes: confirmed merges survive a restart, rollback only fro
   test('restart with the checkout advanced past the recorded merge: no reset, the run halts with the reason (B)', async () => {
     const run = new FakeRun([item('A', 0, { status: 'running', lane: gating('m9-A') })]);
     run.head = 'u1-user';
-    await expect(runLanes(run)).rejects.toThrow(/run branch is at u1-user, not at its recorded merge m9-A; nothing was reset/);
+    await expect(runLanes(run)).rejects.toThrow('the run branch main is at u1-user, not at its recorded merge m9-A; last green commit c0. Nothing was reset, '
+      + 'and resuming alone will not clear this: preserve any work on the checkout, then restore main to the last green commit c0 '
+      + '(or to the recorded merge m9-A) before resuming.');
     expect(run.rollbacks).toEqual([]);
     expect(run.head).toBe('u1-user');
   });
@@ -541,6 +545,25 @@ describe('re-review fixes: confirmed merges survive a restart, rollback only fro
     expect(run.head).toBe('x1-unrecorded');
     expect(run.events('lane_merges_halted')[0]?.payload.reason).toMatch(/without a recorded merge/);
     expect(run.get('A').lane).toMatchObject({ state: 'blocked', preMerge: 'c0' });
+  });
+
+  test('a failed confirmation save rolls back and leaves nothing marked merged: resume merges again (1)', async () => {
+    const run = new FakeRun([item('A', 0)]);
+    const saveLane = run.saveLane.bind(run);
+    let failed = false;
+    run.saveLane = async (id, lane, status) => {
+      if (!failed && lane?.mergeState === 'merged') { failed = true; throw new Error('db down'); }
+      return saveLane(id, lane, status);
+    };
+    expect((await runLanes(run)).kind).toBe('stalled');
+    expect(run.rollbacks).toEqual([['m1-A', 'c0']]);
+    expect(run.head).toBe('c0');
+    expect(run.get('A')).toMatchObject({ status: 'pending', lane: { state: 'blocked', mergeState: 'none' } });
+    run.get('A').lane!.resumeRequested = true;
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.head).toBe('m2-A');
+    expect(run.mergedOnto.A).toBe('c0');
+    expect(run.get('A').status).toBe('done');
   });
 
   test('restart with the checkout switched to another branch at the same commit: no reset, the run halts (B)', async () => {

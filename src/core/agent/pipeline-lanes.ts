@@ -254,8 +254,11 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
     if (!lane?.preMerge || lane.state === 'done') continue;
     if (green !== lane.preMerge) {
       if (!lane.mergeHead || !lane.runBranch || green !== lane.mergeHead) {
-        throw new Error(`"${item.title}" has a merge that was never confirmed green, but the run branch is at ${green.slice(0, 12)}, `
-          + `not at its recorded merge ${lane.mergeHead?.slice(0, 12) ?? '(not recorded)'}; nothing was reset. Check the project checkout, then resume.`);
+        const branch = lane.runBranch ?? '(not recorded)';
+        throw new Error(`"${item.title}" has a merge that was never confirmed green, but the run branch ${branch} is at ${green.slice(0, 12)}, `
+          + `not at its recorded merge ${lane.mergeHead?.slice(0, 12) ?? '(not recorded)'}; last green commit ${lane.preMerge.slice(0, 12)}. `
+          + `Nothing was reset, and resuming alone will not clear this: preserve any work on the checkout, then restore ${branch} `
+          + `to the last green commit ${lane.preMerge.slice(0, 12)}${lane.mergeHead ? ` (or to the recorded merge ${lane.mergeHead.slice(0, 12)})` : ''} before resuming.`);
       }
       await ports.rollback(lane.mergeHead, lane.preMerge, lane.runBranch);
       ports.record('lane_merge_rolled_back', { itemId: item.id, title: item.title, from: green, to: lane.preMerge,
@@ -277,10 +280,12 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
   /** Set when a merge could not be rolled back: no further merge or start until a restart reconciles the run branch. */
   let mergeHalt: string | null = null;
 
-  const save = (item: LaneItem, lane: LaneState | null, status?: 'pending' | 'running' | 'done' | 'failed') => {
+  // Persist first: local state (e.g. mergeState 'merged') only moves once it is durable, so a failed save
+  // cannot leave a merge looking confirmed after its rollback.
+  const save = async (item: LaneItem, lane: LaneState | null, status?: 'pending' | 'running' | 'done' | 'failed') => {
+    await ports.saveLane(item.id, lane ? { ...lane, updatedAt: new Date().toISOString() } : null, status);
     item.lane = lane;
     if (status) item.status = status;
-    return ports.saveLane(item.id, lane ? { ...lane, updatedAt: new Date().toISOString() } : null, status);
   };
   const fresh = async (id: string) => (await ports.loadItems()).find(item => item.id === id);
   const skipped = async (id: string) => (await fresh(id))?.status === 'skipped';

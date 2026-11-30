@@ -383,6 +383,35 @@ describe('pipeline lanes: branch identity', () => {
     expect(git(repo, 'rev-parse', h.branch).trim()).toBe(h.baseSha);
   });
 
+  it('commitWorktree never moves an existing <branch>-unexpected ref: repeated off-branch HEADs all stay reachable', async () => {
+    const h = await createWorktree(repo, 'repeat-off', { root });
+    git(h.path, 'checkout', '-q', '--detach');
+    writeFileSync(join(h.path, 'a.txt'), 'a\n');
+    commitAll(h.path, 'first off-branch');
+    const first = head(h.path);
+    await expect(commitWorktree(h, 'x')).rejects.toThrow(`kept as ${h.branch}-unexpected`);
+    // Same HEAD again: the existing pin is accepted, no new ref.
+    await expect(commitWorktree(h, 'x')).rejects.toThrow(new RegExp(`kept as ${h.branch}-unexpected$`));
+    git(h.path, 'reset', '-q', '--hard', h.baseSha);
+    writeFileSync(join(h.path, 'b.txt'), 'b\n');
+    commitAll(h.path, 'second off-branch');
+    const second = head(h.path);
+    await expect(commitWorktree(h, 'x')).rejects.toThrow(`kept as ${h.branch}-unexpected-${second.slice(0, 12)}`);
+    expect(git(repo, 'rev-parse', `${h.branch}-unexpected`).trim()).toBe(first);
+    expect(git(repo, 'rev-parse', `${h.branch}-unexpected-${second.slice(0, 12)}`).trim()).toBe(second);
+  });
+
+  it('commitWorktree leaves a pre-existing branch named <branch>-unexpected untouched', async () => {
+    const h = await createWorktree(repo, 'preexisting-off', { root });
+    git(repo, 'branch', `${h.branch}-unexpected`, h.baseSha);
+    git(h.path, 'checkout', '-q', '--detach');
+    writeFileSync(join(h.path, 'c.txt'), 'c\n');
+    commitAll(h.path, 'off-branch');
+    const sha = head(h.path);
+    await expect(commitWorktree(h, 'x')).rejects.toThrow(`kept as ${h.branch}-unexpected-${sha.slice(0, 12)}`);
+    expect(git(repo, 'rev-parse', `${h.branch}-unexpected`).trim()).toBe(h.baseSha);
+  });
+
   it('mergeWorktree with the captured commit refuses a branch that no longer holds it, and undoes nothing it did not do', async () => {
     const h = await createWorktree(repo, 'lost', { root });
     writeFileSync(join(h.path, 'work.txt'), 'w\n');
