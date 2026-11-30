@@ -834,7 +834,7 @@ Imports between top-level `src/` modules, with the number of import sites on eac
 | `api` | `capabilities` | 9 |
 | `api` | `channels` | 22 |
 | `api` | `config` | 30 |
-| `api` | `core` | 274 |
+| `api` | `core` | 275 |
 | `api` | `db` | 157 |
 | `api` | `extensions` | 1 |
 | `api` | `hooks` | 9 |
@@ -843,7 +843,7 @@ Imports between top-level `src/` modules, with the number of import sites on eac
 | `api` | `plugins` | 70 |
 | `api` | `security` | 193 |
 | `api` | `services` | 5 |
-| `api` | `shared` | 33 |
+| `api` | `shared` | 34 |
 | `api` | `skills` | 10 |
 | `api` | `tools` | 6 |
 | `api` | `utils` | 81 |
@@ -883,10 +883,10 @@ Imports between top-level `src/` modules, with the number of import sites on eac
 | `core` | `security` | 261 |
 | `core` | `services` | 5 |
 | `core` | `setup` | 1 |
-| `core` | `shared` | 96 |
+| `core` | `shared` | 97 |
 | `core` | `skills` | 20 |
 | `core` | `tools` | 39 |
-| `core` | `utils` | 283 |
+| `core` | `utils` | 284 |
 | `core` | `voice` | 3 |
 | `db` | `config` | 4 |
 | `db` | `core` | 28 |
@@ -894,7 +894,7 @@ Imports between top-level `src/` modules, with the number of import sites on eac
 | `db` | `plugins` | 1 |
 | `db` | `security` | 27 |
 | `db` | `services` | 1 |
-| `db` | `shared` | 10 |
+| `db` | `shared` | 11 |
 | `db` | `utils` | 22 |
 | `eval` | `config` | 4 |
 | `eval` | `core` | 7 |
@@ -984,7 +984,7 @@ Imports between top-level `src/` modules, with the number of import sites on eac
 | `tools` | `plugins` | 9 |
 | `tools` | `security` | 105 |
 | `tools` | `services` | 1 |
-| `tools` | `shared` | 10 |
+| `tools` | `shared` | 11 |
 | `tools` | `skills` | 7 |
 | `tools` | `utils` | 46 |
 | `tools` | `visual` | 2 |

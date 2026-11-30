@@ -1,5 +1,6 @@
 'use client';
 
+import type { LaneState } from '../../../../src/shared/pipeline-lanes';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft, Activity, Loader2, Pause, Play, Square, Trash2,
@@ -57,6 +58,7 @@ interface PipelineDetail {
     title: string;
     detail?: string | null;
     status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+    lane?: LaneState | null;
   }>;
 }
 

@@ -3,6 +3,7 @@
 import { CheckCircle, Clock, Loader2, Repeat, Shield, SkipForward, XCircle, } from 'lucide-react';
 import { Fragment } from 'react';
 import { cn } from '@/lib/utils';
+import type { LaneState } from '../../src/shared/pipeline-lanes';
 
 interface PipelineNode {
   id: string;
@@ -24,6 +25,18 @@ interface PlanItem {
   status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
   /** Why the item did not run (e.g. the loop's item limit). */
   error?: string | null;
+  /** Its lane, when the run works on items in parallel. */
+  lane?: LaneState | null;
+}
+
+/** One line per scheduled item: stage, queue reason or block, merge state, worktree (R7). */
+function laneLine(lane: LaneState): string {
+  const parts: string[] = [lane.state];
+  if (lane.stage && lane.state !== 'done') parts.push(`at ${lane.stage}`);
+  if (lane.queueReason && lane.state === 'queued') parts.push(`waiting: ${lane.queueReason}`);
+  if (lane.block) parts.push(lane.block.reason.split('\n')[0].slice(0, 160));
+  if (lane.mergeState && lane.mergeState !== 'none') parts.push(`merge ${lane.mergeState.replace('_', ' ')}`);
+  return parts.join(' · ');
 }
 
 interface PipelineViewProps {
@@ -195,6 +208,12 @@ export function PipelineView({ nodes, currentNodeKey, plan, onApprove, className
               </span>
               {item.status === 'skipped' && item.error && (
                 <span className="text-[10px] text-on-surface-variant">({item.error})</span>
+              )}
+              {item.lane && item.lane.state !== 'done' && (
+                <span className={cn('text-[10px]', item.lane.state === 'blocked' ? 'text-error' : 'text-on-surface-variant')}
+                  title={item.lane.worktree?.path}>
+                  [lane: {laneLine(item.lane)}]
+                </span>
               )}
             </li>
           ))}
