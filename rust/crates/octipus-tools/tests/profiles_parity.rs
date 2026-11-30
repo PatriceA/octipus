@@ -647,6 +647,75 @@ async fn null_facts_support_owned_round_trip_and_reject_foreign_name_search() {
     assert_eq!(unrelated(&before), unrelated(&after));
 }
 
+/// A foreign id must behave exactly like an absent id, even when the caller
+/// supplies an owned name as a fallback. Repeated denials must preserve every
+/// column, including timestamps, facts and knowledge-link targets.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn foreign_and_absent_ids_deny_name_fallback_without_any_writes() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let exact_rows = |db: PgPool| async move {
+        sqlx::query_scalar::<_, String>(
+            r"SELECT jsonb_build_object(
+                'profiles', (SELECT jsonb_agg(p ORDER BY p.id) FROM profiles p),
+                'links', (SELECT jsonb_agg(k ORDER BY k.id) FROM knowledge_links k))::text",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap()
+    };
+    let node_before = exact_rows(node_db.clone()).await;
+    let rust_before = exact_rows(rust_db.clone()).await;
+    assert_eq!(node_before, rust_before);
+
+    let mut calls = Vec::new();
+    for (user, foreign, owned_name) in [
+        (U1, P3, "Patrice"),
+        (U2, P1, "Alan Kay"),
+        (U3, P1, "Patrice"),
+    ] {
+        for id in [foreign, ABSENT] {
+            for (tool, args) in [
+                ("get_profile", json!({ "id": id, "name": owned_name })),
+                ("update_profile", json!({ "id": id, "name": owned_name })),
+                (
+                    "add_fact",
+                    json!({ "id": id, "key": "city", "value": "changed" }),
+                ),
+                ("remove_fact", json!({ "id": id, "key": "city" })),
+                ("delete_profile", json!({ "id": id })),
+            ] {
+                calls.push(op(user, tool, args));
+            }
+        }
+    }
+    // Retry the same rejected writes to catch delayed or partial mutation.
+    calls.extend(calls.clone());
+    let expected = vec![json!({ "result": { "error": "Profile not found." } }); calls.len()];
+    assert_eq!(node(&node_url, &calls), expected, "Node denial contract");
+    assert_eq!(
+        rust(&rust_db, &calls).await,
+        expected,
+        "Rust denial contract"
+    );
+    assert_eq!(exact_rows(node_db.clone()).await, node_before);
+    assert_eq!(exact_rows(rust_db.clone()).await, rust_before);
+
+    // Ownership still permits reads after the denied operations, including a
+    // Node-era profile whose facts column is SQL NULL.
+    let owned = [
+        op(U1, "get_profile", json!({ "id": P1 })),
+        op(U2, "get_profile", json!({ "id": P3 })),
+    ];
+    let node_owned = node(&node_url, &owned);
+    let rust_owned = rust(&rust_db, &owned).await;
+    assert_eq!(rust_owned, node_owned);
+    assert_eq!(rust_owned[0]["result"]["id"], P1);
+    assert_eq!(rust_owned[1]["result"]["id"], P3);
+}
+
 /// Opt-in timing with correctness assertions, isolated data and no flaky
 /// machine-dependent latency threshold. Includes blocking-pool dispatch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
