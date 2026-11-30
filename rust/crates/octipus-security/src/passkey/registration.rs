@@ -512,6 +512,11 @@ fn der_int(bytes: &[u8]) -> Option<i64> {
 /// (`YYYYMMDDHHMMSSZ`) as epoch milliseconds.
 // ponytail: whole seconds in UTC only, which is what DER requires.
 fn der_time(tag: u8, text: &[u8]) -> Option<i64> {
+    // DER time uses ASCII digits. Reject invalid scalars before slicing
+    // year fields at byte offsets supplied by an untrusted certificate.
+    if !text.is_ascii() {
+        return None;
+    }
     let text = std::str::from_utf8(text).ok()?.strip_suffix('Z')?;
     let (year, rest) = match (tag, text.len()) {
         (0x17, 12) => {
