@@ -25,7 +25,7 @@ import { getConfig } from '@/config';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { isConcurrencyLimitError } from '@/core/errors/concurrency-limit';
-import { adoptWorktree, commitWorktree, createWorktree, gitTopLevelOf, headOf, inheritedTreeMetadata, mergeBaseIntoWorktree, mergeWorktree, removeWorktree, rollbackProject } from '@/core/swarm/worktree';
+import { adoptWorktree, branchOf, commitWorktree, createWorktree, gitTopLevelOf, headOf, inheritedTreeMetadata, mergeBaseIntoWorktree, mergeWorktree, removeWorktree, rollbackProject } from '@/core/swarm/worktree';
 import type { LaneState, LaneWorktree } from '@/shared/pipeline-lanes';
 import { type BodyOutcome, heavyGateFor, type LaneItem, type LanesResult, releaseHeavyGate, runLanes, Semaphore } from './pipeline-lanes';
 import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
@@ -4126,6 +4126,11 @@ export class PipelineManager {
           if (!head) throw new Error(`Repository ${repo} has no commit to start lanes from.`);
           return head;
         },
+        projectBranch: async () => {
+          const branch = await branchOf(repo);
+          if (!branch) throw new Error(`Repository ${repo} is not on a branch; lanes merge only into a branch.`);
+          return branch;
+        },
         createWorktree: async (item, baseSha) => {
           const created = await createWorktree(repo, `lane-${item.id.slice(0, 8)}-${randomUUID().slice(0, 8)}`,
             { baseRef: baseSha, linkNodeModules: getConfig().swarm.worktreeLinkNodeModules !== false });
@@ -4146,8 +4151,9 @@ export class PipelineManager {
           return { kind: 'blocked', reason: scope.block ?? walked.result };
         },
         merge: async (item, worktree) => {
-          await commitWorktree(worktree, `octipus: plan item "${item.title.slice(0, 200)}"`);
-          const merged = await mergeWorktree(handle(worktree));
+          // Refuses when the lane left its branch; the merge then checks the run branch holds this commit.
+          const captured = await commitWorktree(worktree, `octipus: plan item "${item.title.slice(0, 200)}"`);
+          const merged = await mergeWorktree(handle(worktree), captured);
           if (merged.outcome === 'merged' || merged.outcome === 'no_changes') {
             const head = await headOf(repo);
             if (!head) throw new Error(`Repository ${repo} lost its HEAD after a merge.`);
@@ -4174,7 +4180,7 @@ export class PipelineManager {
           }
           return { ok: true, detail: 'green' };
         },
-        rollback: (mergeHead, toSha) => rollbackProject(repo, mergeHead, toSha),
+        rollback: (mergeHead, toSha, branch) => rollbackProject(repo, mergeHead, toSha, branch),
         removeWorktree: async (worktree, merged) => {
           // Unmerged work (a skipped item) is committed first: the directory
           // goes, the work stays reachable on the lane's branch.

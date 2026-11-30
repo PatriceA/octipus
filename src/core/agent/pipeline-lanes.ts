@@ -198,6 +198,8 @@ export interface LanePorts {
   runHalted(): Promise<boolean>;
   /** The project's current run-branch commit (the base when the run starts). */
   projectHead(): Promise<string>;
+  /** The branch the project has checked out (the run branch); throws when HEAD is detached. */
+  projectBranch(): Promise<string>;
   createWorktree(item: LaneItem, baseSha: string): Promise<LaneWorktree>;
   /** Take a saved worktree back after a restart; false when it is gone. */
   adoptWorktree(worktree: LaneWorktree): Promise<boolean>;
@@ -212,7 +214,8 @@ export interface LanePorts {
   syncWorktree(worktree: LaneWorktree, greenSha: string): Promise<string[]>;
   /** The required gates on the merged tree. Called under the heavy-gate semaphore. */
   postMergeGates(item: LaneItem): Promise<{ ok: boolean; detail: string }>;
-  rollback(mergeHead: string, toSha: string): Promise<void>;
+  /** Reset the run branch to `toSha`; refuses unless the checkout is on `branch` at `mergeHead`. */
+  rollback(mergeHead: string, toSha: string, branch: string): Promise<void>;
   removeWorktree(worktree: LaneWorktree, merged: boolean): Promise<void>;
   saveLane(itemId: string, lane: LaneState | null, status?: 'pending' | 'running' | 'done' | 'failed'): Promise<void>;
   finishItem(item: LaneItem, output: string): Promise<void>;
@@ -239,21 +242,28 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
   const lastReason = new Map<string, string>();
   let green = await ports.projectHead();
   // Reconcile before scheduling. `preMerge` is the merge intent and the last
-  // green commit, saved before `git merge` runs: a lane that still carries it
-  // (merging, gating, or blocked by a rollback that failed) never had its merge
-  // confirmed green, whether or not its merge commit was recorded. The run
-  // branch goes back to it. Skipped items too: a skip does not undo a merge.
+  // green commit, saved before `git merge` runs and cleared, before the merge
+  // lane is released, once the gates confirm green: a lane that still carries
+  // it never had its merge confirmed. The run branch goes back to it, but only
+  // from that merge's recorded commit on the recorded branch; anything else
+  // (the user switched or moved the checkout, or the crash came before the
+  // merge commit was recorded) halts the run instead of resetting.
+  // Skipped items too: a skip does not undo a merge.
   for (const item of await ports.loadItems()) {
     const lane = item.lane;
     if (!lane?.preMerge || lane.state === 'done') continue;
     if (green !== lane.preMerge) {
-      await ports.rollback(green, lane.preMerge);
+      if (!lane.mergeHead || !lane.runBranch || green !== lane.mergeHead) {
+        throw new Error(`"${item.title}" has a merge that was never confirmed green, but the run branch is at ${green.slice(0, 12)}, `
+          + `not at its recorded merge ${lane.mergeHead?.slice(0, 12) ?? '(not recorded)'}; nothing was reset. Check the project checkout, then resume.`);
+      }
+      await ports.rollback(lane.mergeHead, lane.preMerge, lane.runBranch);
       ports.record('lane_merge_rolled_back', { itemId: item.id, title: item.title, from: green, to: lane.preMerge,
         reason: 'restart before the merge was confirmed green' });
       green = lane.preMerge;
     }
     const reconciled: LaneState = { ...lane, state: lane.state === 'merging' || lane.state === 'gating' ? 'running' : lane.state,
-      mergeState: 'none', mergeHead: undefined, preMerge: undefined };
+      mergeState: 'none', mergeHead: undefined, preMerge: undefined, runBranch: undefined };
     await ports.saveLane(item.id, reconciled);
     item.lane = reconciled;
   }
@@ -280,6 +290,8 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
     /** The merge intent not yet reconciled: set while the run branch may hold an unconfirmed merge. */
     let unreconciled: string | null = null;
     try {
+      // Merged and confirmed green before a restart: only the bookkeeping is left.
+      if (item.lane?.mergeState === 'merged' && item.lane.passedOutput !== undefined) return await complete(item, worktree, item.lane.passedOutput);
       if (worktree && !(await ports.adoptWorktree(worktree))) worktree = undefined;
       if (!worktree) {
         // Always the last GREEN commit, never a merge still waiting for its gate.
@@ -318,10 +330,12 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
           if (await skipped(item.id)) return 'skipped' as const;
           const preMerge = green;
           let mergedHead: string | null = null;
+          let runBranch = '';
           // Intent first: a crash from here on is reconciled at restart (above).
           unreconciled = preMerge;
           try {
-            await save(item, { ...item.lane!, state: 'merging', mergeState: 'merging', passedOutput: body.output, preMerge });
+            runBranch = await ports.projectBranch();
+            await save(item, { ...item.lane!, state: 'merging', mergeState: 'merging', passedOutput: body.output, preMerge, runBranch });
             const merged = await ports.merge(item, worktree!);
             if (!merged.ok) {
               unreconciled = null;
@@ -331,23 +345,30 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
             await save(item, { ...item.lane!, state: 'gating', mergeState: 'gating', mergeHead: mergedHead });
             const gates = await ports.heavyGate.run(() => ports.postMergeGates(item));
             if (!gates.ok) {
-              await ports.rollback(mergedHead, preMerge);
+              await ports.rollback(mergedHead, preMerge, runBranch);
               unreconciled = null;
               return { requeue: `post-merge gate failed: ${gates.detail}`, conflict: false };
             }
             // Re-read before done: a skip that landed during the gate rolls the merge back.
             if (await skipped(item.id)) {
-              await ports.rollback(mergedHead, preMerge);
+              await ports.rollback(mergedHead, preMerge, runBranch);
               unreconciled = null;
               return 'skipped' as const;
             }
+            // Confirmed green, durably, before the merge lane is released: a restart
+            // must never roll back a merge a sibling has since built on.
+            await save(item, { ...item.lane!, mergeState: 'merged', preMerge: undefined, runBranch: undefined });
             green = mergedHead;
             unreconciled = null;
             return 'merged' as const;
           } catch (err) {
             try {
               const head = mergedHead ?? await ports.projectHead();
-              if (head !== preMerge) await ports.rollback(head, preMerge);
+              if (head !== preMerge) {
+                // Only a merge this lane recorded is undone; an unexplained HEAD halts the merges.
+                if (!mergedHead) throw new Error(`the run branch moved to ${head.slice(0, 12)} without a recorded merge`);
+                await ports.rollback(mergedHead, preMerge, runBranch);
+              }
               unreconciled = null;
             } catch (rollbackErr) {
               mergeHalt = `rolling back "${item.title}" failed: ${(rollbackErr as Error)?.message ?? String(rollbackErr)}`;
@@ -359,13 +380,7 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
         });
 
         if (outcome === 'skipped') return await dropSkipped(item, worktree);
-        if (outcome === 'merged') {
-          await ports.finishItem(item, body.output);
-          await save(item, { ...item.lane!, state: 'done', mergeState: 'merged', walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined }, 'done');
-          ports.record('lane_merged', { itemId: item.id, title: item.title, head: green });
-          await ports.removeWorktree(worktree, true);
-          return;
-        }
+        if (outcome === 'merged') return await complete(item, worktree, body.output);
         if ('halt' in outcome) {
           // Its body passed; it merges without running again once the run branch is reconciled.
           await save(item, { ...item.lane!, state: 'blocked', passedOutput: body.output,
@@ -376,14 +391,14 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
         const requeues = (item.lane!.requeues ?? 0) + 1;
         if (requeues > MAX_LANE_REQUEUES) {
           // A merge that keeps failing needs a person, not another paid pass.
-          await save(item, { ...item.lane!, state: 'blocked', passedOutput: undefined, preMerge: undefined, mergeHead: undefined, requeues,
+          await save(item, { ...item.lane!, state: 'blocked', passedOutput: undefined, preMerge: undefined, mergeHead: undefined, runBranch: undefined, requeues,
             mergeState: outcome.conflict ? 'conflict' : 'gate_failed', evidence: outcome.requeue,
             block: { kind: 'failed', reason: `merge failed ${requeues} times: ${outcome.requeue}`, at: new Date().toISOString() } }, 'pending');
           ports.record('lane_blocked', { itemId: item.id, title: item.title, reason: outcome.requeue, requeues });
           return;
         }
         // R4: back into its loop, alone, on top of the new tip, with the evidence.
-        await save(item, { ...item.lane!, state: 'queued', serial: true, walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined, requeues,
+        await save(item, { ...item.lane!, state: 'queued', serial: true, walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined, runBranch: undefined, requeues,
           mergeState: outcome.conflict ? 'conflict' : 'gate_failed', evidence: outcome.requeue,
           queueReason: 'requeued to run alone after a failed merge' }, 'pending');
         ports.record('lane_requeued_serial', { itemId: item.id, title: item.title, reason: outcome.requeue,
@@ -395,11 +410,22 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
       coreLogger.error({ err, itemId: item.id }, 'Pipeline lane failed');
       // A merge the lane could not roll back keeps its intent (`preMerge`): the restart reconciles it.
       await save(item, { ...item.lane, state: 'blocked', worktree,
-        ...(unreconciled ? {} : { preMerge: undefined, mergeHead: undefined, mergeState: 'none' as const }),
+        // A merge confirmed green stays merged: resuming only finishes the bookkeeping.
+        ...(unreconciled ? {} : { preMerge: undefined, mergeHead: undefined, runBranch: undefined,
+          mergeState: item.lane?.mergeState === 'merged' ? 'merged' as const : 'none' as const }),
         block: { kind: 'failed', reason, at: new Date().toISOString() } }, 'pending')
         .catch(saveErr => coreLogger.error({ err: saveErr, itemId: item.id }, 'Could not record the failed lane'));
       ports.record('lane_failed', { itemId: item.id, title: item.title, reason });
     }
+  }
+
+  /** After the merge was confirmed green: mark the item done and release its worktree. */
+  async function complete(item: LaneItem, worktree: LaneWorktree | undefined, output: string): Promise<void> {
+    const head = item.lane?.mergeHead ?? green;
+    await ports.finishItem(item, output);
+    await save(item, { ...item.lane!, state: 'done', mergeState: 'merged', walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined }, 'done');
+    ports.record('lane_merged', { itemId: item.id, title: item.title, head });
+    if (worktree) await ports.removeWorktree(worktree, true);
   }
 
   /** A skipped item gives up its lane: its work is kept on its branch, its worktree and footprint are released. */
@@ -408,7 +434,7 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
       await ports.removeWorktree(worktree, false).catch(err =>
         coreLogger.error({ err, itemId: item.id }, 'Could not remove a skipped lane worktree; the orphan reaper takes it'));
     }
-    item.lane = { ...item.lane!, state: 'done', worktree: undefined, walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined };
+    item.lane = { ...item.lane!, state: 'done', worktree: undefined, walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined, runBranch: undefined };
     await ports.saveLane(item.id, item.lane);
     ports.record('lane_skipped', { itemId: item.id, title: item.title });
   }

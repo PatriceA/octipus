@@ -385,11 +385,11 @@ export async function finishWorktree(
   // The child may have moved its worktree onto another ref. Its work is then
   // not where the report and the merge would look: say so, change nothing, and
   // let `removeWorktree` pin that HEAD before any clean-up.
-  const onBranch = (await git(h.path, ['symbolic-ref', '-q', 'HEAD'])).stdout.trim();
-  if (onBranch !== `refs/heads/${h.branch}`) {
+  const off = await offBranch(h);
+  if (off) {
     report.headSha = (await revParse(h.path, 'HEAD')) ?? h.baseSha;
     report.merge = 'failed';
-    report.mergeDetail = `worktree HEAD is no longer on ${h.branch} (${onBranch || 'detached'})`;
+    report.mergeDetail = `worktree HEAD is no longer on ${h.branch} (${off})`;
     return report;
   }
 
@@ -431,6 +431,12 @@ export async function finishWorktree(
   return report;
 }
 
+/** Where the worktree HEAD points when it is no longer on its own branch (`detached` or the ref), else null. */
+async function offBranch(h: Pick<WorktreeHandle, 'path' | 'branch'>): Promise<string | null> {
+  const onBranch = (await git(h.path, ['symbolic-ref', '-q', 'HEAD'])).stdout.trim();
+  return onBranch === `refs/heads/${h.branch}` ? null : onBranch || 'detached';
+}
+
 async function abortIfMerging(repo: string): Promise<string | null> {
   if (!(await git(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).ok) return null;
   const abort = await git(repo, ['merge', '--abort'], 'mutate');
@@ -439,7 +445,7 @@ async function abortIfMerging(repo: string): Promise<string | null> {
   return `abort FAILED: ${abort.stderr.trim()}`;
 }
 
-async function mergeInto(h: WorktreeHandle): Promise<{ outcome: WorktreeMergeOutcome; detail?: string }> {
+async function mergeInto(h: WorktreeHandle, expectSha?: string): Promise<{ outcome: WorktreeMergeOutcome; detail?: string }> {
   const repo = h.repoRoot;
   const head = await git(repo, ['symbolic-ref', '-q', '--short', 'HEAD']);
   const target = head.stdout.trim();
@@ -453,7 +459,13 @@ async function mergeInto(h: WorktreeHandle): Promise<{ outcome: WorktreeMergeOut
   if (!(await isAncestor(repo, h.baseSha, 'HEAD'))) {
     return { outcome: 'skipped_moved', detail: `${target} no longer contains the base ${h.baseSha.slice(0, 12)}` };
   }
+  const before = await revParse(repo, 'HEAD');
   const r = await git(repo, ['merge', '--no-ff', '--no-edit', h.branch], 'mutate');
+  if (r.ok && expectSha && before && !(await isAncestor(repo, expectSha, 'HEAD'))) {
+    // The branch no longer holds the commit the caller captured: an unchanged branch merged "successfully".
+    await mustGit(repo, ['reset', '--keep', before], 'mutate');
+    return { outcome: 'failed', detail: `${h.branch} does not contain the captured commit ${expectSha.slice(0, 12)}; merge undone` };
+  }
   if (r.ok) return { outcome: 'merged', detail: target };
   const aborted = await abortIfMerging(repo);
   if (aborted) {
@@ -506,8 +518,18 @@ export function adoptWorktree(id: string, path: string, root: string = worktrees
   return true;
 }
 
-/** Commit whatever the worktree holds uncommitted; returns its HEAD. */
-export async function commitWorktree(h: Pick<WorktreeHandle, 'path'>, message: string): Promise<string> {
+/**
+ * Commit whatever the worktree holds uncommitted; returns its HEAD. Refuses
+ * when the worktree left its own branch: the work is not where the merge looks.
+ * The unexpected HEAD is pinned as `<branch>-unexpected` and nothing is staged.
+ */
+export async function commitWorktree(h: Pick<WorktreeHandle, 'path' | 'branch' | 'repoRoot'>, message: string): Promise<string> {
+  const off = await offBranch(h);
+  if (off) {
+    const sha = await revParse(h.path, 'HEAD');
+    const kept = sha && (await git(h.repoRoot, ['update-ref', `refs/heads/${h.branch}-unexpected`, sha], 'mutate')).ok;
+    throw new Error(`worktree HEAD is no longer on ${h.branch} (${off}); nothing committed${kept ? `, HEAD ${sha.slice(0, 12)} kept as ${h.branch}-unexpected` : ''}`);
+  }
   if (await hasUncommitted(h.path)) {
     await mustGit(h.path, ['add', '-A'], 'mutate');
     if (!(await git(h.path, ['diff', '--cached', '--quiet'])).ok) {
@@ -517,9 +539,12 @@ export async function commitWorktree(h: Pick<WorktreeHandle, 'path'>, message: s
   return (await mustGit(h.path, ['rev-parse', 'HEAD'])).trim();
 }
 
-/** Merge the worktree's branch into the project (one merge per repo at a time). */
-export function mergeWorktree(h: WorktreeHandle): Promise<{ outcome: WorktreeMergeOutcome; detail?: string }> {
-  return withRepoLock(h.repoRoot, () => mergeInto(h));
+/**
+ * Merge the worktree's branch into the project (one merge per repo at a time).
+ * With `expectSha`, a merge whose result does not contain that commit is undone and reported `failed`.
+ */
+export function mergeWorktree(h: WorktreeHandle, expectSha?: string): Promise<{ outcome: WorktreeMergeOutcome; detail?: string }> {
+  return withRepoLock(h.repoRoot, () => mergeInto(h, expectSha));
 }
 
 /**
@@ -540,13 +565,21 @@ export function headOf(repo: string): Promise<string | null> {
   return revParse(repo, 'HEAD');
 }
 
+/** The branch the project has checked out, or null when HEAD is detached. */
+export async function branchOf(repo: string): Promise<string | null> {
+  const r = await git(repo, ['symbolic-ref', '-q', '--short', 'HEAD']);
+  return r.ok ? r.stdout.trim() || null : null;
+}
+
 /**
  * Roll the project back to `to` after a merge whose post-merge gate failed.
- * Only when HEAD is still `expectedHead` (the merge just made), with
- * `reset --keep`, which refuses rather than drop a local change.
+ * Only when the checkout is still on `branch` and HEAD is still `expectedHead`
+ * (the merge made), with `reset --keep`, which refuses rather than drop a local change.
  */
-export function rollbackProject(repo: string, expectedHead: string, to: string): Promise<void> {
+export function rollbackProject(repo: string, expectedHead: string, to: string, branch: string): Promise<void> {
   return withRepoLock(repo, async () => {
+    const on = await branchOf(repo);
+    if (on !== branch) throw new Error(`cannot roll back ${repo}: the checkout is on ${on ?? 'a detached HEAD'}, not the run branch ${branch}`);
     const head = await revParse(repo, 'HEAD');
     if (head !== expectedHead) throw new Error(`cannot roll back ${repo}: HEAD moved to ${head?.slice(0, 12) ?? '?'} (expected ${expectedHead.slice(0, 12)})`);
     await mustGit(repo, ['reset', '--keep', to], 'mutate');

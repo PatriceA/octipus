@@ -325,6 +325,48 @@ describe('R8: maxParallelItems 1 is the serial walker', () => {
   });
 });
 
+describe('a lane worker that leaves its branch (re-review C)', () => {
+  test('switched branch and detached HEAD: nothing merges, both lanes block, the unexpected HEAD is kept', async () => {
+    work = async (stage, item, cwd) => {
+      if (stage !== 'Implement') return undefined;
+      writeFileSync(join(cwd, `${item}.txt`), `${item}\n`);
+      if (item === 'alpha') git(cwd, 'checkout', '-q', '-b', 'alpha-elsewhere');
+      else { git(cwd, 'checkout', '-q', '--detach'); git(cwd, 'add', '-A'); git(cwd, 'commit', '-q', '-m', 'detached beta'); }
+      return undefined;
+    };
+    const base = git(repo, 'rev-parse', 'HEAD');
+    const { pipelineId } = await run();
+    expect(await status(pipelineId)).toBe('paused');
+    const after = await items(pipelineId);
+    expect(after.map(item => [item.status, item.lane?.state])).toEqual([['pending', 'blocked'], ['pending', 'blocked']]);
+    expect(after[0].lane?.block?.reason).toMatch(/no longer on .* \(refs\/heads\/alpha-elsewhere\); nothing committed/);
+    expect(after[1].lane?.block?.reason).toMatch(/no longer on .* \(detached\); nothing committed, HEAD .* kept as /);
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(base);
+    expect(git(repo, 'rev-parse', 'alpha-elsewhere')).toBe(base);
+    expect(git(repo, 'log', '-1', '--format=%s', `${after[1].lane!.worktree!.branch}-unexpected`)).toBe('detached beta');
+  });
+
+  test('a skipped lane on a switched branch: its cleanup commits nothing onto that branch and keeps the worktree', async () => {
+    work = async (stage, item, cwd) => {
+      if (stage !== 'Implement') return undefined;
+      writeFileSync(join(cwd, `${item}.txt`), `${item}\n`);
+      if (item === 'beta') {
+        git(cwd, 'checkout', '-q', '-b', 'beta-elsewhere');
+        await executeRaw(`UPDATE plan_items SET status = 'skipped' WHERE lane->'worktree'->>'path' = '${cwd}'`);
+      }
+      return undefined;
+    };
+    const base = git(repo, 'rev-parse', 'HEAD');
+    const { pipelineId } = await run();
+    expect(await status(pipelineId)).toBe('completed');
+    expect((await items(pipelineId)).map(item => item.status)).toEqual(['done', 'skipped']);
+    expect(git(repo, 'rev-parse', 'beta-elsewhere')).toBe(base);
+    const betaCwd = calls.find(call => call.item === 'beta')!.cwd;
+    expect(existsSync(betaCwd)).toBe(true);
+    expect(git(betaCwd, 'status', '--porcelain')).toContain('beta.txt');
+  });
+});
+
 describe('user skips and run settings', () => {
   test('a skip is re-read before every lane stage: the lane stops at once, nothing merges, its worktree goes', async () => {
     work = async (stage, item, cwd) => {

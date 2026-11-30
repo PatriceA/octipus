@@ -4,13 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  commitWorktree,
   createWorktree,
   finishWorktree,
   isValidWorktreeId,
   isWorktreeLive,
   reapStaleWorktrees,
   releaseWorktree,
+  mergeWorktree,
   removeWorktree,
+  rollbackProject,
 } from './worktree';
 
 /**
@@ -354,6 +357,56 @@ describe('merge safety', () => {
     // Control: the hooks are live for an ordinary git call, so the test proves something.
     git(repo, 'checkout', '-q', '-b', 'control');
     expect(existsSync(join(base, 'hook-post-checkout'))).toBe(true);
+  });
+});
+
+describe('pipeline lanes: branch identity', () => {
+  it('commitWorktree refuses a lane switched to another branch: nothing staged, nothing committed there', async () => {
+    const h = await createWorktree(repo, 'switched', { root });
+    writeFileSync(join(h.path, 'work.txt'), 'w\n');
+    git(h.path, 'checkout', '-q', '-b', 'elsewhere');
+    await expect(commitWorktree(h, 'lane work')).rejects.toThrow(`no longer on ${h.branch} (refs/heads/elsewhere); nothing committed`);
+    expect(head(h.path)).toBe(h.baseSha);
+    expect(git(h.path, 'status', '--porcelain')).toContain('work.txt');
+    // The unchanged lane branch is what a merge would have taken.
+    expect(git(repo, 'rev-parse', h.branch).trim()).toBe(h.baseSha);
+  });
+
+  it('commitWorktree refuses a detached lane and pins its HEAD as <branch>-unexpected', async () => {
+    const h = await createWorktree(repo, 'detached-lane', { root });
+    git(h.path, 'checkout', '-q', '--detach');
+    writeFileSync(join(h.path, 'work.txt'), 'w\n');
+    commitAll(h.path, 'detached work');
+    const sha = head(h.path);
+    await expect(commitWorktree(h, 'lane work')).rejects.toThrow(`no longer on ${h.branch} (detached)`);
+    expect(git(repo, 'rev-parse', `${h.branch}-unexpected`).trim()).toBe(sha);
+    expect(git(repo, 'rev-parse', h.branch).trim()).toBe(h.baseSha);
+  });
+
+  it('mergeWorktree with the captured commit refuses a branch that no longer holds it, and undoes nothing it did not do', async () => {
+    const h = await createWorktree(repo, 'lost', { root });
+    writeFileSync(join(h.path, 'work.txt'), 'w\n');
+    const captured = await commitWorktree(h, 'lane work');
+    expect(captured).not.toBe(h.baseSha);
+    git(h.path, 'reset', '-q', '--hard', h.baseSha); // the branch moved after the commit was captured
+    const before = head(repo);
+    const merged = await mergeWorktree(h, captured);
+    expect(merged.outcome).toBe('failed');
+    expect(merged.detail).toMatch(/does not contain the captured commit/);
+    expect(head(repo)).toBe(before);
+  });
+
+  it('rollbackProject refuses when the checkout is on another branch at the expected commit', async () => {
+    const init = head(repo);
+    writeFileSync(join(repo, 'merged.txt'), 'm\n');
+    commitAll(repo, 'merge');
+    const mergeHead = head(repo);
+    git(repo, 'checkout', '-q', '-b', 'topic');
+    await expect(rollbackProject(repo, mergeHead, init, 'main')).rejects.toThrow(/on topic, not the run branch main/);
+    expect(head(repo)).toBe(mergeHead);
+    git(repo, 'checkout', '-q', 'main');
+    await rollbackProject(repo, mergeHead, init, 'main');
+    expect(head(repo)).toBe(init);
   });
 });
 

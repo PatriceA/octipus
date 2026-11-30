@@ -26,9 +26,14 @@ export interface LaneState {
   block?: { kind: 'paused' | 'failed'; reason: string; at: string };
   /** The body passed QA; a restart during merge or gate merges it again without re-running it. */
   passedOutput?: string;
-  /** Run-branch commit before this lane's merge, and the merge commit: a restart mid-gate rolls back to it. */
+  /**
+   * The merge intent: run-branch commit before this lane's merge, the merge commit and the run branch.
+   * A restart rolls back only when the checkout is on `runBranch` at `mergeHead`. Cleared once the
+   * post-merge gates confirm green; `mergeHead` then stays as the new green commit until the item is done.
+   */
   preMerge?: string;
   mergeHead?: string;
+  runBranch?: string;
   /** Set by the user (`update_pipeline_items` resumeLanes): continue this blocked lane. */
   resumeRequested?: boolean;
   updatedAt?: string;
