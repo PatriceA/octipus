@@ -43,7 +43,7 @@ use crate::pipeline::{
     EdgeCondition, GraphNode, NodeKind, NodeOutcome, PipelineGraph, Stage,
     compile_template_to_graph, is_retry_exhausted, route_exhausted, select_edge, validate_graph,
 };
-use crate::pipeline_lanes::{GitLanes, LaneSpec, wait_reason};
+use crate::pipeline_lanes::{GitLanes, LaneSpec, Parallel, wait_reason};
 
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
@@ -2799,7 +2799,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         if !resumable && lane_limit(run, head, &meta) <= 1 {
             return Ok(None);
         }
-        let lanes = item_lanes(&meta);
+        let lanes = Box::pin(load_item_lanes(&self.db, &run.id)).await?;
         let declared = open().any(|i| lanes.get(&i.id).is_some_and(|l| l.touches.is_some()));
         Ok((resumable || declared).then_some(git))
     }
@@ -2917,7 +2917,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 let halting = ctx.halt.load(Ordering::Relaxed);
                 let meta = p.map(|p| p.metadata).unwrap_or_default();
                 let items = get_plan_items(db, id).await?;
-                let lanes = item_lanes(&meta);
+                let lanes = Box::pin(load_item_lanes(db, id)).await?;
                 let settled: HashSet<String> = items
                     .iter()
                     .filter(|i| matches!(i.status.as_str(), "done" | "skipped"))
@@ -3101,8 +3101,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             }
                             LaneEnd::Requeue(why) => {
                                 update_item(db, &item.id, "pending", None, None, false).await?;
-                                patch_meta(db, id, "itemLanes", &item.id, json!({ "parallel": "serial" })).await?;
-                                patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "merge": "requeued", "worktree": null, "checkpoint": null, "evidence": why })).await?;
+                                patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "merge": "requeued", "serial": true, "worktree": null, "checkpoint": null, "evidence": why })).await?;
                                 lane_event(db, id, "requeued_serially", &item, Some(&format!("the touches declaration was wrong: {why}"))).await?;
                                 evidence.insert(item.id.clone(), why);
                             }
@@ -3848,15 +3847,68 @@ fn lane_limit(run: &Run<'_>, head: &str, meta: &Value) -> usize {
         .max(1)
 }
 
-/// `metadata.itemLanes`: each item's `dependsOn` / `touches` / `parallel`.
-fn item_lanes(meta: &Value) -> HashMap<String, LaneSpec> {
-    obj(meta.get("itemLanes"))
-        .filter_map(|(k, v)| {
-            serde_json::from_value(v.clone())
-                .ok()
-                .map(|l| (k.clone(), l))
+/// Each item's `dependsOn` / `touches` / `parallel` from the `plan_items`
+/// columns (Node migration `0213_parallel_plan_items`). A lane requeued
+/// after a bad merge (`metadata.lanes[id].serial`) runs alone, as Node's
+/// `LaneState.serial`. Runs started before 0213 kept the fields in
+/// `metadata.itemLanes`; they are copied into the columns once and the key
+/// is dropped.
+///
+/// # Errors
+/// The database refuses the read or the one-time copy.
+pub async fn load_item_lanes(db: &PgPool, pipeline_id: &str) -> Result<HashMap<String, LaneSpec>> {
+    let mut tx = db.begin().await?;
+    let legacy = sqlx::query(
+        "UPDATE plan_items p SET depends_on = COALESCE(l->'dependsOn', '[]'::jsonb),
+                touches = NULLIF(l->'touches', 'null'::jsonb), parallel = COALESCE(l->>'parallel', 'auto')
+           FROM pipelines pl, jsonb_each(CASE WHEN jsonb_typeof(pl.metadata->'itemLanes') = 'object'
+                THEN pl.metadata->'itemLanes' ELSE '{}'::jsonb END) AS e(k, l)
+          WHERE pl.id = $1::uuid AND p.pipeline_id = pl.id AND p.id::text = e.k
+            AND jsonb_typeof(l) = 'object'",
+    )
+    .bind(pipeline_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE pipelines SET metadata = metadata - 'itemLanes' WHERE id = $1::uuid AND metadata ? 'itemLanes'")
+        .bind(pipeline_id)
+        .execute(&mut *tx)
+        .await?;
+    let rows = sqlx::query(
+        "SELECT p.id::text, p.depends_on::text, p.touches::text, p.parallel,
+                COALESCE(pl.metadata->'lanes'->(p.id::text)->'serial' = 'true'::jsonb, false)
+           FROM plan_items p JOIN pipelines pl ON pl.id = p.pipeline_id WHERE p.pipeline_id = $1::uuid",
+    )
+    .bind(pipeline_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if legacy.rows_affected() > 0 {
+        tracing::info!(
+            pipeline_id,
+            items = legacy.rows_affected(),
+            "Copied legacy metadata.itemLanes into plan_items"
+        );
+    }
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let parse = |i: usize| {
+                r.get::<Option<String>, _>(i)
+                    .and_then(|t| serde_json::from_str(&t).ok())
+            };
+            let serial = r.get::<String, _>(3) == "serial" || r.get::<bool, _>(4);
+            let spec = LaneSpec {
+                depends_on: parse(1).unwrap_or_default(),
+                touches: parse(2),
+                parallel: if serial {
+                    Parallel::Serial
+                } else {
+                    Parallel::Auto
+                },
+            };
+            (r.get(0), spec)
         })
-        .collect()
+        .collect())
 }
 
 async fn spent_tokens(db: &PgPool, id: &str) -> Result<i64> {

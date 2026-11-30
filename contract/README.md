@@ -34,10 +34,10 @@ The capture is deterministic. Keys are sorted, no timestamps are written, the fi
 The block below is written by `scripts/capture.ts` from `counts.json` after every full run; do not edit it by hand.
 
 <!-- counts:start -->
-- **HTTP:** 796 operations on 639 paths. 568 operations have a validator and 228 are marked `x-unvalidated: true`. By auth: 714 need a session, 73 are public and 9 are outside the `/api`/`/v1` guard (`x-auth: unguarded`). 198 operations carry the `x-admin-check` heuristic. 4 fields are file uploads.
+- **HTTP:** 797 operations on 640 paths. 569 operations have a validator and 228 are marked `x-unvalidated: true`. By auth: 715 need a session, 73 are public and 9 are outside the `/api`/`/v1` guard (`x-auth: unguarded`). 198 operations carry the `x-admin-check` heuristic. 4 fields are file uploads.
 - **WebSocket (`/gateway`):** 26 client→server message types, 24 server→client message types, 51 gateway event types and 29 shared definitions, with 0 types that could not be represented. **Federation (`/federation`):** 15 exported schemas or schema maps.
 - **MCP:** 88 tools in 24 groups (one group per `mcp-server/src/tools/*.ts` file). 27 tools are gated by a module or capability. The compact toolset exposes 3 tools.
-- **Database:** 213 migrations in the journal. In `public`: tables 145, views 1, indexes 482, functions 138 (the functions include pgvector's). Extensions: `plpgsql`, `uuid-ossp`, `vector`. Postgres 16.13 (Debian 16.13-1.pgdg12+1).
+- **Database:** 214 migrations in the journal. In `public`: tables 145, views 1, indexes 482, functions 138 (the functions include pgvector's). Extensions: `plpgsql`, `uuid-ossp`, `vector`. Postgres 16.13 (Debian 16.13-1.pgdg12+1).
 - **Fixtures:** 12 files.
 <!-- counts:end -->
 

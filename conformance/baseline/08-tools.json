@@ -10116,7 +10116,7 @@
          "type": "string"
         },
         "items": {
-         "description": "Items to append. Each is `{ \"title\": string, \"detail\"?: string, \"acceptance\"?: string[] }`. `acceptance` lists what \"done\" means for the item, one checkable statement each — the QA stage must report every one as met or not met, with evidence. A plain string is accepted and read as the title.",
+         "description": "Items to append. Each is `{ \"title\": string, \"detail\"?: string, \"acceptance\"?: string[], \"dependsOn\"?: string[], \"touches\"?: string[], \"parallel\"?: \"auto\"|\"serial\" }`. `acceptance` lists what \"done\" means for the item, one checkable statement each — the QA stage must report every one as met or not met, with evidence. `dependsOn` names the items that must be merged first (an existing item id, or the exact title of an item in this batch). `touches` lists what the item changes: repository-relative paths or globs (`*` within a path segment, `**` across segments) and named shared resources (`db-schema`, `CHANGELOG`). Omitting `touches` means \"touches everything\": the item never runs beside another one. A plain string is accepted and read as the title.",
          "items": {
           "type": "object"
          },

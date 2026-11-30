@@ -342,7 +342,8 @@ CREATE TYPE public.run_event_type AS ENUM (
     'item_finished',
     'tool_call',
     'node_tokens',
-    'budget_exhausted'
+    'budget_exhausted',
+    'lane'
 );
 
 
@@ -2710,7 +2711,8 @@ CREATE TABLE public.pipelines (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_at timestamp with time zone,
     workspace_id uuid,
-    current_node_key text
+    current_node_key text,
+    max_parallel_items integer DEFAULT 1 NOT NULL
 );
 
 ALTER TABLE ONLY public.pipelines FORCE ROW LEVEL SECURITY;
@@ -2734,7 +2736,11 @@ CREATE TABLE public.plan_items (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_at timestamp with time zone,
-    acceptance jsonb
+    acceptance jsonb,
+    depends_on jsonb DEFAULT '[]'::jsonb NOT NULL,
+    touches jsonb,
+    parallel text DEFAULT 'auto'::text NOT NULL,
+    lane jsonb
 );
 
 ALTER TABLE ONLY public.plan_items FORCE ROW LEVEL SECURITY;

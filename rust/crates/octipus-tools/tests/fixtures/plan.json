@@ -26,6 +26,8 @@
             "acceptance": [
               "equal answers"
             ],
+            "touches": null,
+            "parallel": "auto",
             "status": "done"
           },
           {
@@ -33,6 +35,8 @@
             "ordinal": 1,
             "title": "Port task state",
             "detail": null,
+            "touches": null,
+            "parallel": "auto",
             "status": "running"
           },
           {
@@ -41,6 +45,8 @@
             "title": "Gate",
             "detail": null,
             "acceptance": "x",
+            "touches": null,
+            "parallel": "auto",
             "status": "failed"
           },
           {
@@ -48,6 +54,8 @@
             "ordinal": 3,
             "title": "Write   Docs",
             "detail": "docs",
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           }
         ]
@@ -190,6 +198,8 @@
             "acceptance": [
               "equal answers"
             ],
+            "touches": null,
+            "parallel": "auto",
             "status": "done"
           },
           {
@@ -197,6 +207,8 @@
             "ordinal": 1,
             "title": "Prerequisite one",
             "detail": null,
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           },
           {
@@ -204,6 +216,8 @@
             "ordinal": 2,
             "title": "Prerequisite two",
             "detail": null,
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           },
           {
@@ -211,6 +225,8 @@
             "ordinal": 3,
             "title": "Port task state",
             "detail": "",
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           },
           {
@@ -219,6 +235,8 @@
             "title": "Gate",
             "detail": null,
             "acceptance": "x",
+            "touches": null,
+            "parallel": "auto",
             "status": "failed"
           },
           {
@@ -226,6 +244,8 @@
             "ordinal": 5,
             "title": "Docs",
             "detail": "docs",
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           },
           {
@@ -233,6 +253,8 @@
             "ordinal": 6,
             "title": "New string item",
             "detail": null,
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           },
           {
@@ -243,6 +265,8 @@
             "acceptance": [
               "passes"
             ],
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           },
           {
@@ -253,6 +277,8 @@
             "acceptance": [
               "one criterion"
             ],
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           },
           {
@@ -260,6 +286,8 @@
             "ordinal": 9,
             "title": "Number before is ignored",
             "detail": null,
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           }
         ]
@@ -321,6 +349,8 @@
             "ordinal": 0,
             "title": "Blocked env",
             "detail": null,
+            "touches": null,
+            "parallel": "auto",
             "status": "skipped"
           },
           {
@@ -328,6 +358,8 @@
             "ordinal": 1,
             "title": "Queued skip",
             "detail": null,
+            "touches": null,
+            "parallel": "auto",
             "status": "pending"
           }
         ]
@@ -717,10 +749,172 @@
       },
       {
         "result": {
-          "added": 1,
+          "added": 3,
           "items": [
             {
               "id": "<new 11>",
+              "ordinal": 1,
+              "title": "Lane A"
+            },
+            {
+              "id": "<new 12>",
+              "ordinal": 2,
+              "title": "Lane B"
+            },
+            {
+              "id": "<new 13>",
+              "ordinal": 3,
+              "title": "Lane C"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "error": "Unknown dependsOn reference \"nope\" on item \"Lane D\": name an existing item id or a title in this batch"
+        }
+      },
+      {
+        "result": {
+          "error": "touches must be an array of paths, globs or resource names"
+        }
+      },
+      {
+        "result": {
+          "error": "parallel must be 'auto' or 'serial', not \"sometimes\""
+        }
+      },
+      {
+        "result": {
+          "error": "dependsOn must be an array of item ids or titles"
+        }
+      },
+      {
+        "result": {
+          "error": "touches entry escapes the repository: ../x"
+        }
+      },
+      {
+        "result": {
+          "error": "touches entry must be repository-relative: ~/x"
+        }
+      },
+      {
+        "result": {
+          "error": "touches entries must be strings"
+        }
+      },
+      {
+        "result": {
+          "error": "touches must be an array of paths, globs or resource names"
+        }
+      },
+      {
+        "result": {
+          "error": "dependsOn must be an array of item ids or titles"
+        }
+      },
+      {
+        "result": {
+          "error": "dependsOn cycle: <new 14> → <new 15> → <new 14>"
+        }
+      },
+      {
+        "result": {
+          "error": "Plan item \"Lane Self\" cannot depend on itself"
+        }
+      },
+      {
+        "result": {
+          "added": 1,
+          "items": [
+            {
+              "id": "<new 16>",
+              "ordinal": 4,
+              "title": "Lane L"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "error": "Unknown dependsOn reference \"77777777-7777-4777-8777-7777777777a4\" on item \"Lane M\": name an existing item id or a title in this batch"
+        }
+      },
+      {
+        "result": {
+          "error": "Nothing to update."
+        }
+      },
+      {
+        "result": [
+          {
+            "id": "<new 7>",
+            "ordinal": 0,
+            "title": "In plan mode",
+            "detail": null,
+            "touches": null,
+            "parallel": "auto",
+            "status": "pending"
+          },
+          {
+            "id": "<new 11>",
+            "ordinal": 1,
+            "title": "Lane A",
+            "detail": null,
+            "touches": [
+              "src/a.rs",
+              "**"
+            ],
+            "parallel": "auto",
+            "status": "pending"
+          },
+          {
+            "id": "<new 12>",
+            "ordinal": 2,
+            "title": "Lane B",
+            "detail": null,
+            "dependsOn": [
+              "<new 11>"
+            ],
+            "touches": [
+              "src/b/**"
+            ],
+            "parallel": "serial",
+            "status": "pending"
+          },
+          {
+            "id": "<new 13>",
+            "ordinal": 3,
+            "title": "Lane C",
+            "detail": null,
+            "touches": null,
+            "parallel": "auto",
+            "status": "pending"
+          },
+          {
+            "id": "<new 16>",
+            "ordinal": 4,
+            "title": "Lane L",
+            "detail": null,
+            "dependsOn": [
+              "<new 11>",
+              "<new 12>"
+            ],
+            "touches": [
+              "db-schema"
+            ],
+            "parallel": "auto",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "result": {
+          "added": 1,
+          "items": [
+            {
+              "id": "<new 17>",
               "ordinal": 10,
               "title": "Empty before appends"
             }
@@ -730,45 +924,49 @@
     ],
     "rows": {
       "plan_items": [
-        "77777777-7777-4777-8777-777777000000 | 66666666-6666-4666-8666-666666666660 | 0 | Item 0 | - | null | done | - | f | f",
-        "77777777-7777-4777-8777-777777000001 | 66666666-6666-4666-8666-666666666660 | 1 | Item 1 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000002 | 66666666-6666-4666-8666-666666666660 | 2 | Item 2 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000003 | 66666666-6666-4666-8666-666666666660 | 3 | Item 3 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000004 | 66666666-6666-4666-8666-666666666660 | 4 | Item 4 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000005 | 66666666-6666-4666-8666-666666666660 | 5 | Item 5 | - | null | skipped | - | t | f",
-        "77777777-7777-4777-8777-777777000006 | 66666666-6666-4666-8666-666666666660 | 6 | Item 6 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000007 | 66666666-6666-4666-8666-666666666660 | 7 | Item 7 | - | null | done | - | f | f",
-        "77777777-7777-4777-8777-777777000008 | 66666666-6666-4666-8666-666666666660 | 8 | Item 8 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000009 | 66666666-6666-4666-8666-666666666660 | 9 | Item 9 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000010 | 66666666-6666-4666-8666-666666666660 | 10 | Item 10 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000011 | 66666666-6666-4666-8666-666666666660 | 11 | Item 11 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000012 | 66666666-6666-4666-8666-666666666660 | 12 | Item 12 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000013 | 66666666-6666-4666-8666-666666666660 | 13 | Item 13 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000014 | 66666666-6666-4666-8666-666666666660 | 14 | Item 14 | - | null | done | - | f | f",
-        "77777777-7777-4777-8777-777777000015 | 66666666-6666-4666-8666-666666666660 | 15 | Item 15 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000016 | 66666666-6666-4666-8666-666666666660 | 16 | Item 16 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000017 | 66666666-6666-4666-8666-666666666660 | 17 | Item 17 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000018 | 66666666-6666-4666-8666-666666666660 | 18 | Item 18 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000019 | 66666666-6666-4666-8666-666666666660 | 19 | Item 19 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000020 | 66666666-6666-4666-8666-666666666660 | 20 | Item 20 | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-777777000021 | 66666666-6666-4666-8666-666666666660 | 21 | Item 21 | - | null | done | - | f | f",
-        "77777777-7777-4777-8777-7777777777b1 | 66666666-6666-4666-8666-666666666661 | 0 | Blocked env | - | null | skipped | - | t | f",
-        "77777777-7777-4777-8777-7777777777b2 | 66666666-6666-4666-8666-666666666661 | 1 | Queued skip | - | null | pending | - | f | f",
-        "77777777-7777-4777-8777-7777777777a1 | 66666666-6666-4666-8666-66666666666a | 0 | Port plan tool | the plan group | [\"equal answers\"] | done | - | f | f",
-        "<new 4> | 66666666-6666-4666-8666-66666666666a | 1 | Prerequisite one | - | null | pending | planner | t | t",
-        "<new 5> | 66666666-6666-4666-8666-66666666666a | 2 | Prerequisite two | - | null | pending | planner | t | t",
-        "77777777-7777-4777-8777-7777777777a2 | 66666666-6666-4666-8666-66666666666a | 3 | Port task state |  | [] | pending | - | t | f",
-        "77777777-7777-4777-8777-7777777777a3 | 66666666-6666-4666-8666-66666666666a | 4 | Gate | - | \"x\" | failed | - | f | f",
-        "77777777-7777-4777-8777-7777777777a4 | 66666666-6666-4666-8666-66666666666a | 5 | Docs | docs | null | pending | - | t | f",
-        "<new 1> | 66666666-6666-4666-8666-66666666666a | 6 | New string item | - | null | pending | planner | t | t",
-        "<new 2> | 66666666-6666-4666-8666-66666666666a | 7 | Object item | 42 | [\"passes\"] | pending | planner | t | t",
-        "<new 3> | 66666666-6666-4666-8666-66666666666a | 8 | 12 | - | [\"one criterion\"] | pending | planner | t | t",
-        "<new 6> | 66666666-6666-4666-8666-66666666666a | 9 | Number before is ignored | - | null | pending | planner | t | t",
-        "<new 11> | 66666666-6666-4666-8666-66666666666a | 10 | Empty before appends | - | null | pending | planner | t | t",
-        "<new 7> | 66666666-6666-4666-8666-66666666666b | 0 | In plan mode | - | null | pending | planner | t | t",
-        "77777777-7777-4777-8777-7777777777c1 | 66666666-6666-4666-8666-66666666666c | 0 | Step one | - | null | pending | - | f | f",
-        "<new 8> | 66666666-6666-4666-8666-66666666666c | 1 | Second linked | - | null | pending | planner | t | t",
-        "<new 9> | 66666666-6666-4666-8666-66666666666d | 0 | Intruding item | - | null | pending | planner | t | t"
+        "77777777-7777-4777-8777-777777000000 | 66666666-6666-4666-8666-666666666660 | 0 | Item 0 | - | null | [] | null | auto | done | - | f | f",
+        "77777777-7777-4777-8777-777777000001 | 66666666-6666-4666-8666-666666666660 | 1 | Item 1 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000002 | 66666666-6666-4666-8666-666666666660 | 2 | Item 2 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000003 | 66666666-6666-4666-8666-666666666660 | 3 | Item 3 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000004 | 66666666-6666-4666-8666-666666666660 | 4 | Item 4 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000005 | 66666666-6666-4666-8666-666666666660 | 5 | Item 5 | - | null | [] | null | auto | skipped | - | t | f",
+        "77777777-7777-4777-8777-777777000006 | 66666666-6666-4666-8666-666666666660 | 6 | Item 6 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000007 | 66666666-6666-4666-8666-666666666660 | 7 | Item 7 | - | null | [] | null | auto | done | - | f | f",
+        "77777777-7777-4777-8777-777777000008 | 66666666-6666-4666-8666-666666666660 | 8 | Item 8 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000009 | 66666666-6666-4666-8666-666666666660 | 9 | Item 9 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000010 | 66666666-6666-4666-8666-666666666660 | 10 | Item 10 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000011 | 66666666-6666-4666-8666-666666666660 | 11 | Item 11 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000012 | 66666666-6666-4666-8666-666666666660 | 12 | Item 12 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000013 | 66666666-6666-4666-8666-666666666660 | 13 | Item 13 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000014 | 66666666-6666-4666-8666-666666666660 | 14 | Item 14 | - | null | [] | null | auto | done | - | f | f",
+        "77777777-7777-4777-8777-777777000015 | 66666666-6666-4666-8666-666666666660 | 15 | Item 15 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000016 | 66666666-6666-4666-8666-666666666660 | 16 | Item 16 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000017 | 66666666-6666-4666-8666-666666666660 | 17 | Item 17 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000018 | 66666666-6666-4666-8666-666666666660 | 18 | Item 18 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000019 | 66666666-6666-4666-8666-666666666660 | 19 | Item 19 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000020 | 66666666-6666-4666-8666-666666666660 | 20 | Item 20 | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-777777000021 | 66666666-6666-4666-8666-666666666660 | 21 | Item 21 | - | null | [] | null | auto | done | - | f | f",
+        "77777777-7777-4777-8777-7777777777b1 | 66666666-6666-4666-8666-666666666661 | 0 | Blocked env | - | null | [] | null | auto | skipped | - | t | f",
+        "77777777-7777-4777-8777-7777777777b2 | 66666666-6666-4666-8666-666666666661 | 1 | Queued skip | - | null | [] | null | auto | pending | - | f | f",
+        "77777777-7777-4777-8777-7777777777a1 | 66666666-6666-4666-8666-66666666666a | 0 | Port plan tool | the plan group | [\"equal answers\"] | [] | null | auto | done | - | f | f",
+        "<new 4> | 66666666-6666-4666-8666-66666666666a | 1 | Prerequisite one | - | null | [] | null | auto | pending | planner | t | t",
+        "<new 5> | 66666666-6666-4666-8666-66666666666a | 2 | Prerequisite two | - | null | [] | null | auto | pending | planner | t | t",
+        "77777777-7777-4777-8777-7777777777a2 | 66666666-6666-4666-8666-66666666666a | 3 | Port task state |  | [] | [] | null | auto | pending | - | t | f",
+        "77777777-7777-4777-8777-7777777777a3 | 66666666-6666-4666-8666-66666666666a | 4 | Gate | - | \"x\" | [] | null | auto | failed | - | f | f",
+        "77777777-7777-4777-8777-7777777777a4 | 66666666-6666-4666-8666-66666666666a | 5 | Docs | docs | null | [] | null | auto | pending | - | t | f",
+        "<new 1> | 66666666-6666-4666-8666-66666666666a | 6 | New string item | - | null | [] | null | auto | pending | planner | t | t",
+        "<new 2> | 66666666-6666-4666-8666-66666666666a | 7 | Object item | 42 | [\"passes\"] | [] | null | auto | pending | planner | t | t",
+        "<new 3> | 66666666-6666-4666-8666-66666666666a | 8 | 12 | - | [\"one criterion\"] | [] | null | auto | pending | planner | t | t",
+        "<new 6> | 66666666-6666-4666-8666-66666666666a | 9 | Number before is ignored | - | null | [] | null | auto | pending | planner | t | t",
+        "<new 17> | 66666666-6666-4666-8666-66666666666a | 10 | Empty before appends | - | null | [] | null | auto | pending | planner | t | t",
+        "<new 7> | 66666666-6666-4666-8666-66666666666b | 0 | In plan mode | - | null | [] | null | auto | pending | planner | t | t",
+        "<new 11> | 66666666-6666-4666-8666-66666666666b | 1 | Lane A | - | null | [] | [\"src/a.rs\", \"**\"] | auto | pending | planner | t | t",
+        "<new 12> | 66666666-6666-4666-8666-66666666666b | 2 | Lane B | - | null | [\"<new 11>\"] | [\"src/b/**\"] | serial | pending | planner | t | t",
+        "<new 13> | 66666666-6666-4666-8666-66666666666b | 3 | Lane C | - | null | [] | null | auto | pending | planner | t | t",
+        "<new 16> | 66666666-6666-4666-8666-66666666666b | 4 | Lane L | - | null | [\"<new 11>\", \"<new 12>\"] | [\"db-schema\"] | auto | pending | planner | t | t",
+        "77777777-7777-4777-8777-7777777777c1 | 66666666-6666-4666-8666-66666666666c | 0 | Step one | - | null | [] | null | auto | pending | - | f | f",
+        "<new 8> | 66666666-6666-4666-8666-66666666666c | 1 | Second linked | - | null | [] | null | auto | pending | planner | t | t",
+        "<new 9> | 66666666-6666-4666-8666-66666666666d | 0 | Intruding item | - | null | [] | null | auto | pending | planner | t | t"
       ],
       "pipelines": [
         "66666666-6666-4666-8666-666666666660 | {}",
@@ -801,7 +999,7 @@
             },
             "items": {
               "type": "array",
-              "description": "Items to append. Each is `{ \"title\": string, \"detail\"?: string, \"acceptance\"?: string[] }`. `acceptance` lists what \"done\" means for the item, one checkable statement each — the QA stage must report every one as met or not met, with evidence. A plain string is accepted and read as the title.",
+              "description": "Items to append. Each is `{ \"title\": string, \"detail\"?: string, \"acceptance\"?: string[], \"dependsOn\"?: string[], \"touches\"?: string[], \"parallel\"?: \"auto\"|\"serial\" }`. `acceptance` lists what \"done\" means for the item, one checkable statement each — the QA stage must report every one as met or not met, with evidence. `dependsOn` names the items that must be merged first (an existing item id, or the exact title of an item in this batch). `touches` lists what the item changes: repository-relative paths or globs (`*` within a path segment, `**` across segments) and named shared resources (`db-schema`, `CHANGELOG`). Omitting `touches` means \"touches everything\": the item never runs beside another one. A plain string is accepted and read as the title.",
               "items": {
                 "type": "object"
               }

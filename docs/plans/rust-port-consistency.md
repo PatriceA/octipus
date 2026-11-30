@@ -138,7 +138,7 @@ Evidence is `file:line`. Paths are relative to `src/`, and route files are in `a
 | `orgs` | 1 | orgs.ts | none | none | none | NATIVE-SAFE (scan) | orgs.ts:268 |
 | `permissions` | 2 | permission-requests.ts | AG (resolves an in-process waiter) | pending permission map | none | MOVE-WITH-3a | permission-requests.ts:11; core/gateway/event-bridge.ts:20-28 (`getPermissionManager`) |
 | `persona` | 10 | persona.ts | none | preset registry (static YAML) | none | NATIVE-SAFE | persona.ts:4-7; core/personas/registry.ts:11; core/personas/resolver.ts:31 (DB read per call; consumers core/agent/service.ts:674-675) |
-| `pipelines` | 21 | pipelines.ts | AG | none | none | MOVE-WITH-3k | pipelines.ts:258, :354 (`getAgentService()`) |
+| `pipelines` | 22 | pipelines.ts | AG | none | none | MOVE-WITH-3k | pipelines.ts:258, :354 (`getAgentService()`); :484 `PATCH /:id/settings` writes `max_parallel_items` and a `lane` run event (upstream 8d5b391c) |
 | `plugin-host` | 35 | plugin-host.ts | NTF, AG | session level | channel delivery | MOVE-WITH-P3 | plugin-host.ts:901-902, :568 → plugins/packages/host-agent.ts:200 |
 | `plugin-packages` | 42 | plugin-packages.ts, plugin-setup.ts, plugin-protection.ts, plugin-ui.ts | AG | plugin registry cache | none | MOVE-WITH-P3 | plugin-packages.ts:252 (`clearRegistryCache()`), :441 |
 | `plugins` | 5 | plugins.ts, plugin-protection.ts | none | loaded plugins | none | MOVE-WITH-P3 | plugins.ts:84 (`reloadPlugin`) |

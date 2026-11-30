@@ -10,9 +10,9 @@
 
 use std::sync::LazyLock;
 
-use std::collections::{HashMap, HashSet};
-
-use octipus_agent::pipeline_lanes::{LaneSpec, parse_lane_spec, validate_depends};
+use octipus_agent::pipeline_lanes::{
+    DependencyNode, Parallel, check_dependencies, normalize_parallel, normalize_touches,
+};
 use octipus_agent::work_plan::{PipelineView, PlanItemView, WorkPlanState, project_pipeline_plan};
 use regress::Regex;
 use serde_json::{Map, Value, json};
@@ -44,7 +44,8 @@ const MAX_ACCEPTANCE: usize = 12;
 
 const ITEM_ROW: &str =
     "json_build_object('id', id, 'ordinal', ordinal, 'title', title, 'detail', detail,
-    'acceptance', acceptance, 'status', status, 'result', result)::text";
+    'acceptance', acceptance, 'dependsOn', depends_on, 'touches', touches, 'parallel', parallel,
+    'status', status, 'result', result)::text";
 
 fn static_re(pattern: &str) -> Regex {
     Regex::with_flags(pattern, "i").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
@@ -128,21 +129,40 @@ struct NewItem {
     title: String,
     detail: Option<String>,
     acceptance: Option<Vec<String>>,
-    /// `dependsOn` / `touches` / `parallel` (parallel lanes, R1).
-    lane: Option<LaneSpec>,
+    /// Parallel lanes (R1): titles or ids until resolved.
+    depends_on: Vec<String>,
+    touches: Option<Vec<String>>,
+    parallel: Parallel,
 }
 
-fn parse_items(raw: &[Value]) -> Vec<NewItem> {
-    raw.iter()
-        .map(|item| match item {
+/// `add_items`' parse: every item is read (and may refuse the call) before
+/// untitled ones are dropped, as Node's `map` then `filter`.
+fn parse_items(raw: &[Value]) -> Result<Vec<NewItem>, String> {
+    let mut out = Vec::new();
+    for item in raw {
+        let parsed = match item {
             Value::String(s) => NewItem {
                 title: octipus_models::js::trim(s).to_owned(),
                 detail: None,
                 acceptance: None,
-                lane: None,
+                depends_on: Vec::new(),
+                touches: None,
+                parallel: Parallel::Auto,
             },
             other => {
                 let field = |k: &str| other.get(k).filter(|v| !v.is_null());
+                // `rec.dependsOn !== undefined`: an explicit null is refused too.
+                let depends_on = match other.get("dependsOn") {
+                    None => Vec::new(),
+                    Some(Value::Array(a)) if a.iter().all(Value::is_string) => a
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                    Some(_) => {
+                        return Err("dependsOn must be an array of item ids or titles".into());
+                    }
+                };
                 NewItem {
                     title: octipus_models::js::trim(
                         &field("title").map(js_string).unwrap_or_default(),
@@ -150,12 +170,17 @@ fn parse_items(raw: &[Value]) -> Vec<NewItem> {
                     .to_owned(),
                     detail: field("detail").map(js_string),
                     acceptance: normalize_acceptance(field("acceptance")),
-                    lane: parse_lane_spec(other).ok().flatten(),
+                    depends_on,
+                    touches: normalize_touches(other.get("touches"))?,
+                    parallel: normalize_parallel(other.get("parallel"))?,
                 }
             }
-        })
-        .filter(|i| !i.title.is_empty())
-        .collect()
+        };
+        if !parsed.title.is_empty() {
+            out.push(parsed);
+        }
+    }
+    Ok(out)
 }
 
 fn failed(e: &sqlx::Error) -> ToolError {
@@ -288,6 +313,78 @@ async fn sync_work_plan(conn: &mut PgConnection, pipeline_id: &str) -> Result<()
     Ok(())
 }
 
+/// `add_items`' `dependsOn` resolution: a reference is an existing item's
+/// id, else the exact title of the first item of this batch, else of an
+/// existing item; then `checkDependencies` over the plan with the new rows.
+fn resolve_depends(
+    existing: &[Value],
+    fresh: &[NewItem],
+    ids: &[String],
+) -> Result<Vec<Vec<String>>, String> {
+    let str_of = |i: &Value, k: &str| i[k].as_str().unwrap_or_default().to_owned();
+    let resolve = |r: &str| -> Option<String> {
+        existing
+            .iter()
+            .find(|i| i["id"].as_str() == Some(r))
+            .map(|i| str_of(i, "id"))
+            .or_else(|| {
+                fresh
+                    .iter()
+                    .position(|i| i.title == r)
+                    .map(|n| ids[n].clone())
+            })
+            .or_else(|| {
+                existing
+                    .iter()
+                    .find(|i| i["title"].as_str() == Some(r))
+                    .map(|i| str_of(i, "id"))
+            })
+    };
+    let depends = fresh
+        .iter()
+        .map(|item| {
+            item.depends_on
+                .iter()
+                .map(|r| {
+                    resolve(r).ok_or_else(|| {
+                        format!(
+                            "Unknown dependsOn reference \"{r}\" on item \"{}\": name an existing item id or a title in this batch",
+                            item.title
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let old: Vec<(String, String, Vec<String>)> = existing
+        .iter()
+        .map(|i| {
+            let deps = i["dependsOn"]
+                .as_array()
+                .map(|d| {
+                    d.iter()
+                        .filter_map(|x| x.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (str_of(i, "id"), str_of(i, "title"), deps)
+        })
+        .collect();
+    let nodes: Vec<DependencyNode<'_>> = old
+        .iter()
+        .map(|(id, title, d)| (id.as_str(), title.as_str(), d.as_slice()))
+        .chain(
+            fresh
+                .iter()
+                .zip(ids)
+                .zip(&depends)
+                .map(|((i, id), d)| (id.as_str(), i.title.as_str(), d.as_slice())),
+        )
+        .collect();
+    check_dependencies(&nodes)?;
+    Ok(depends)
+}
+
 pub struct Plan {
     db: PgPool,
     handlers: Vec<Handler>,
@@ -307,10 +404,15 @@ impl Plan {
             (
                 "items",
                 "array",
-                "Items to append. Each is `{ \"title\": string, \"detail\"?: string, \"acceptance\"?: string[] }`. \
+                "Items to append. Each is `{ \"title\": string, \"detail\"?: string, \"acceptance\"?: string[], \
+                 \"dependsOn\"?: string[], \"touches\"?: string[], \"parallel\"?: \"auto\"|\"serial\" }`. \
                  `acceptance` lists what \"done\" means for the item, one checkable statement each — the QA \
-                 stage must report every one as met or not met, with evidence. A plain string is accepted \
-                 and read as the title.",
+                 stage must report every one as met or not met, with evidence. `dependsOn` names the items \
+                 that must be merged first (an existing item id, or the exact title of an item in this \
+                 batch). `touches` lists what the item changes: repository-relative paths or globs (`*` \
+                 within a path segment, `**` across segments) and named shared resources (`db-schema`, \
+                 `CHANGELOG`). Omitting `touches` means \"touches everything\": the item never runs beside \
+                 another one. A plain string is accepted and read as the title.",
                 true,
                 None,
             ),
@@ -370,10 +472,10 @@ impl Plan {
             .get("items")
             .and_then(Value::as_array)
             .map_or(&[], Vec::as_slice);
-        if let Some(e) = raw.iter().find_map(|i| parse_lane_spec(i).err()) {
-            return Ok(json!({ "error": e }));
-        }
-        let parsed = parse_items(raw);
+        let parsed = match parse_items(raw) {
+            Ok(p) => p,
+            Err(e) => return Ok(json!({ "error": e })),
+        };
         if parsed.is_empty() {
             return Ok(json!({ "error": "No items with a title were provided." }));
         }
@@ -409,8 +511,13 @@ impl Plan {
         if fresh.is_empty() {
             return Ok(json!({ "added": 0, "duplicates": duplicates, "items": [] }));
         }
-        let lanes = match self.resolve_lanes(pipeline, &existing, &fresh).await? {
-            Ok(l) => l,
+        // R1: ids are assigned here so an item can depend on another of the same batch by title.
+        let ids: Vec<String> = fresh
+            .iter()
+            .map(|_| uuid::Uuid::new_v4().to_string())
+            .collect();
+        let depends = match resolve_depends(&existing, &fresh, &ids) {
+            Ok(d) => d,
             Err(e) => return Ok(json!({ "error": e })),
         };
         // `nextPlanOrdinal` reads the plan again.
@@ -425,9 +532,11 @@ impl Plan {
         let rows: Vec<Value> = fresh
             .iter()
             .zip(start..)
-            .map(|(i, ordinal)| {
-                json!({ "pipelineId": pipeline, "ordinal": ordinal, "title": i.title,
-                    "detail": i.detail, "acceptance": i.acceptance, "createdByNodeKey": ctx.node_key })
+            .zip(ids.iter().zip(&depends))
+            .map(|((i, ordinal), (id, depends_on))| {
+                json!({ "id": id, "pipelineId": pipeline, "ordinal": ordinal, "title": i.title,
+                    "detail": i.detail, "acceptance": i.acceptance, "dependsOn": depends_on,
+                    "touches": i.touches, "parallel": i.parallel, "createdByNodeKey": ctx.node_key })
             })
             .collect();
         // `assertNoCredentialTemplates` on the rows (the node key comes from
@@ -440,7 +549,7 @@ impl Plan {
             .get("beforeItemId")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
-        let created = self.insert(pipeline, &rows, before, &lanes).await?;
+        let created = self.insert(pipeline, &rows, before).await?;
         tracing::info!(pipeline, added = created.len(), "Plan items appended");
         let mut out = json!({ "added": created.len() });
         if duplicates > 0 {
@@ -450,74 +559,12 @@ impl Plan {
         Ok(out)
     }
 
-    /// Resolve each new item's `dependsOn` (an existing item's id or title,
-    /// or the title of another item in this call) and refuse unknown ids and
-    /// cycles. Returns `(index in fresh, spec)`; a new item's reference is
-    /// kept as `new:<index>` until the rows exist.
-    async fn resolve_lanes(
-        &self,
-        pipeline: &str,
-        existing: &[Value],
-        fresh: &[NewItem],
-    ) -> Result<Result<Vec<(usize, LaneSpec)>, String>, ToolError> {
-        if fresh.iter().all(|i| i.lane.is_none()) {
-            return Ok(Ok(Vec::new()));
-        }
-        let mut by_ref: HashMap<String, String> = HashMap::new();
-        for i in existing {
-            if let Some(id) = i["id"].as_str() {
-                by_ref.insert(id.to_owned(), id.to_owned());
-                by_ref.insert(norm(i["title"].as_str().unwrap_or_default()), id.to_owned());
-            }
-        }
-        for (n, i) in fresh.iter().enumerate() {
-            by_ref.insert(norm(&i.title), format!("new:{n}"));
-        }
-        let mut specs = self.item_lanes(pipeline).await?;
-        let mut out = Vec::new();
-        for (n, i) in fresh.iter().enumerate() {
-            let Some(mut spec) = i.lane.clone() else {
-                continue;
-            };
-            for d in &mut spec.depends_on {
-                match by_ref.get(d.as_str()).or_else(|| by_ref.get(&norm(d))) {
-                    Some(id) => d.clone_from(id),
-                    None => return Ok(Err(format!("Unknown dependsOn item id: {d}"))),
-                }
-            }
-            specs.insert(format!("new:{n}"), spec.clone());
-            out.push((n, spec));
-        }
-        let known: HashSet<String> = by_ref.into_values().collect();
-        Ok(validate_depends(&specs, &known).map(|()| out))
-    }
-
-    /// `pipelines.metadata.itemLanes`.
-    async fn item_lanes(&self, pipeline: &str) -> Result<HashMap<String, LaneSpec>, ToolError> {
-        let lanes: Option<String> = sqlx::query_scalar(
-            "SELECT (metadata->'itemLanes')::text FROM pipelines WHERE id = $1::uuid",
-        )
-        .bind(pipeline)
-        .fetch_optional(&self.db)
-        .await
-        .map_err(|e| failed(&e))?
-        .flatten();
-        Ok(lanes
-            .as_deref()
-            .and_then(|l| serde_json::from_str::<HashMap<String, Value>>(l).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(k, v)| serde_json::from_value(v).ok().map(|l| (k, l)))
-            .collect())
-    }
-
     /// `addPlanItems`: insert, renumber around `before` when given, sync.
     async fn insert(
         &self,
         pipeline: &str,
         rows: &[Value],
         before: Option<&str>,
-        lanes: &[(usize, LaneSpec)],
     ) -> Result<Vec<Value>, ToolError> {
         let mut tx = self.db.begin().await.map_err(|e| failed(&e))?;
         let mut existing = Vec::new();
@@ -541,9 +588,11 @@ impl Plan {
             }
         }
         let created: Vec<String> = sqlx::query_scalar(
-            "INSERT INTO plan_items (pipeline_id, ordinal, title, detail, acceptance, created_by_node_key)
-             SELECT (r->>'pipelineId')::uuid, (r->>'ordinal')::int, r->>'title', r->>'detail',
-                    nullif(r->'acceptance', 'null'::jsonb), r->>'createdByNodeKey'
+            "INSERT INTO plan_items (id, pipeline_id, ordinal, title, detail, acceptance, depends_on, touches,
+                    parallel, created_by_node_key)
+             SELECT (r->>'id')::uuid, (r->>'pipelineId')::uuid, (r->>'ordinal')::int, r->>'title', r->>'detail',
+                    nullif(r->'acceptance', 'null'::jsonb), r->'dependsOn', nullif(r->'touches', 'null'::jsonb),
+                    r->>'parallel', r->>'createdByNodeKey'
              FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS t(r, n) ORDER BY n
              RETURNING json_build_object('id', id, 'ordinal', ordinal, 'title', title)::text",
         )
@@ -578,36 +627,6 @@ impl Plan {
                 c["ordinal"] = json!(existing.iter().position(|e| e == id));
             }
         }
-        if !lanes.is_empty() {
-            let id_of = |r: &str| {
-                r.strip_prefix("new:")
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .and_then(|n| created.get(n))
-                    .and_then(|c| c["id"].as_str())
-                    .map_or_else(|| r.to_owned(), str::to_owned)
-            };
-            let entries: Map<String, Value> = lanes
-                .iter()
-                .filter_map(|(n, spec)| {
-                    let mut spec = spec.clone();
-                    for d in &mut spec.depends_on {
-                        *d = id_of(d);
-                    }
-                    let id = created.get(*n)?["id"].as_str()?.to_owned();
-                    Some((id, serde_json::to_value(spec).ok()?))
-                })
-                .collect();
-            sqlx::query(
-                "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{itemLanes}',
-                    COALESCE(metadata->'itemLanes', '{}'::jsonb) || $2::jsonb)
-                  WHERE id = $1::uuid",
-            )
-            .bind(pipeline)
-            .bind(Value::Object(entries).to_string())
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| failed(&e))?;
-        }
         sync_work_plan(&mut tx, pipeline).await?;
         tx.commit().await.map_err(|e| failed(&e))?;
         Ok(created)
@@ -630,49 +649,16 @@ impl Plan {
                     if listed {
                         out["acceptance"] = i["acceptance"].clone();
                     }
+                    if i["dependsOn"].as_array().is_some_and(|d| !d.is_empty()) {
+                        out["dependsOn"] = i["dependsOn"].clone();
+                    }
+                    out["touches"] = i["touches"].clone();
+                    out["parallel"] = i["parallel"].clone();
                     out["status"] = i["status"].clone();
                     out
                 })
                 .collect(),
         ))
-    }
-
-    /// `update_item`'s lane fields: only the ones given change; the merged
-    /// dependencies must name items of this plan and stay acyclic.
-    async fn lane_patch(
-        &self,
-        pipeline: &str,
-        id: &str,
-        args: &Map<String, Value>,
-        items: &[Value],
-    ) -> Result<Result<Option<Value>, String>, ToolError> {
-        let spec = match parse_lane_spec(&Value::Object(args.clone())) {
-            Ok(Some(spec)) => spec,
-            Ok(None) => return Ok(Ok(None)),
-            Err(e) => return Ok(Err(e)),
-        };
-        let given = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
-        let mut specs = self.item_lanes(pipeline).await?;
-        let mut merged = specs.get(id).cloned().unwrap_or_default();
-        let mut patch = Map::new();
-        if given("dependsOn") {
-            merged.depends_on.clone_from(&spec.depends_on);
-            patch.insert("dependsOn".into(), json!(spec.depends_on));
-        }
-        if given("touches") {
-            merged.touches.clone_from(&spec.touches);
-            patch.insert("touches".into(), json!(spec.touches));
-        }
-        if given("parallel") {
-            merged.parallel = spec.parallel;
-            patch.insert("parallel".into(), json!(spec.parallel));
-        }
-        specs.insert(id.to_owned(), merged);
-        let known: HashSet<String> = items
-            .iter()
-            .filter_map(|i| i["id"].as_str().map(str::to_owned))
-            .collect();
-        Ok(validate_depends(&specs, &known).map(|()| Some(Value::Object(patch))))
     }
 
     async fn update_item(
@@ -704,11 +690,7 @@ impl Plan {
             .get("status")
             .and_then(Value::as_str)
             .filter(|s| matches!(*s, "pending" | "skipped"));
-        let lane_patch = match self.lane_patch(pipeline, &id, args, &items).await? {
-            Ok(p) => p,
-            Err(e) => return Ok(json!({ "error": e })),
-        };
-        if title.is_none() && detail.is_none() && status.is_none() && lane_patch.is_none() {
+        if title.is_none() && detail.is_none() && status.is_none() {
             return Ok(json!({ "error": "Nothing to update." }));
         }
         if credential_template(&json!({ "title": title, "detail": detail })) {
@@ -734,20 +716,6 @@ impl Plan {
             return Ok(json!({ "error": "Update failed." }));
         };
         let pipeline_of = row["pipelineId"].as_str().unwrap_or(pipeline);
-        if let Some(patch) = lane_patch {
-            sqlx::query(
-                "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{itemLanes}',
-                    COALESCE(metadata->'itemLanes', '{}'::jsonb) || jsonb_build_object($2::text,
-                      COALESCE(metadata->'itemLanes'->$2::text, '{}'::jsonb) || $3::jsonb))
-                  WHERE id = $1::uuid",
-            )
-            .bind(pipeline_of)
-            .bind(&id)
-            .bind(patch.to_string())
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| failed(&e))?;
-        }
         if matches!(row["status"].as_str(), Some("done" | "skipped")) {
             // `clearSettledEnvironmentBlock`.
             sqlx::query(
@@ -845,7 +813,8 @@ mod tests {
             json!({ "title": {} }),
             json!({ "title": "   " }),
             json!(7),
-        ]);
+        ])
+        .unwrap();
         let titles: Vec<_> = items.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles, ["a", "5", "p,,2", "[object Object]"]);
         assert_eq!(items[1].detail.as_deref(), Some("1"));

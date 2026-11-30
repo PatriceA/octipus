@@ -22,10 +22,10 @@ use std::time::{Duration, Instant};
 
 use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
-use octipus_agent::pipeline_lanes::GitLanes;
+use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
 use octipus_agent::pipeline_walk::{
     Answer, Ask, HumanField, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult,
-    StageRun, StageSpec, Verdict,
+    StageRun, StageSpec, Verdict, load_item_lanes,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -100,7 +100,8 @@ fn specs(body: &[&str]) -> Vec<StageSpec> {
 #[derive(Clone, Default)]
 struct Item {
     title: &'static str,
-    /// `itemLanes` entry; `None` = no lane data. `dependsOn` names titles.
+    /// `dependsOn` / `touches` / `parallel` written to the `plan_items`
+    /// columns; `None` = column defaults. `dependsOn` names titles.
     lane: Option<Value>,
     /// Implement writes (or appends to) this file in its worktree.
     file: Option<&'static str>,
@@ -206,7 +207,6 @@ impl Fx {
             .unwrap();
             ids.insert(i.title, id);
         }
-        let mut lanes = serde_json::Map::new();
         let mut tokens = serde_json::Map::new();
         for i in &self.items {
             if let Some(mut lane) = i.lane.clone() {
@@ -215,14 +215,22 @@ impl Fx {
                         *d = json!(ids[d.as_str().unwrap()]);
                     }
                 }
-                lanes.insert(ids[i.title].clone(), lane);
+                sqlx::query(
+                    "UPDATE plan_items SET depends_on = COALESCE($2::jsonb->'dependsOn', '[]'::jsonb),
+                        touches = NULLIF($2::jsonb->'touches', 'null'::jsonb),
+                        parallel = COALESCE($2::jsonb->>'parallel', 'auto') WHERE id = $1::uuid",
+                )
+                .bind(&ids[i.title])
+                .bind(lane.to_string())
+                .execute(&self.pool)
+                .await
+                .unwrap();
             }
             if let Some(t) = i.done_tokens {
                 tokens.insert(ids[i.title].clone(), json!(t));
             }
         }
         let mut meta = self.meta.clone();
-        meta["itemLanes"] = Value::Object(lanes);
         meta["tokensByItem"] = Value::Object(tokens);
         sqlx::query("UPDATE pipelines SET metadata = metadata || $2::jsonb WHERE id = $1::uuid")
             .bind(pipeline)
@@ -899,7 +907,7 @@ async fn r4_conflicting_merge_is_requeued_serially_and_finishes_green() {
         .find(|(_, l)| l["title"] == "B")
         .map(|(k, _)| k.clone())
         .unwrap();
-    assert_eq!(o.meta["itemLanes"][&b_id]["parallel"], "serial");
+    assert_eq!(o.meta["lanes"][&b_id]["serial"], true);
     assert!(o.items.values().all(|s| s == "done"));
     assert_eq!(
         std::fs::read_to_string(repo_dir.join("shared.txt")).unwrap(),
@@ -1623,4 +1631,84 @@ async fn failed_rollback_stops_queued_merges() {
         !repo_dir.join("b.txt").exists(),
         "B merged onto the unvalidated tip"
     );
+}
+
+/// Runs started before migration 0213 kept lane data in
+/// `metadata.itemLanes`: it is copied into the `plan_items` columns once and
+/// the key is dropped; a requeued lane's `serial` mark pins it serial.
+#[tokio::test]
+async fn legacy_item_lanes_metadata_moves_to_plan_item_columns() {
+    let (_pg, pool) = migrated().await;
+    let pipeline: String = sqlx::query_scalar(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, title, type, status, metadata)
+         VALUES ('r', $1::uuid, $2::uuid, 'legacy', 'lanes', 'running', '{}') RETURNING id::text",
+    )
+    .bind(SESSION)
+    .bind(USER)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut ids = Vec::new();
+    for (n, title) in ["A", "B", "C"].iter().enumerate() {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO plan_items (pipeline_id, ordinal, title) VALUES ($1::uuid, $2, $3) RETURNING id::text",
+        )
+        .bind(&pipeline)
+        .bind(i32::try_from(n).unwrap())
+        .bind(title)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    let meta = json!({
+        "keep": 1,
+        "itemLanes": {
+            &ids[0]: { "dependsOn": [], "touches": ["src/a.rs"], "parallel": "auto" },
+            &ids[1]: { "dependsOn": [&ids[0]], "touches": null, "parallel": "serial" },
+        },
+        "lanes": { &ids[2]: { "serial": true } },
+    });
+    sqlx::query("UPDATE pipelines SET metadata = $2::jsonb WHERE id = $1::uuid")
+        .bind(&pipeline)
+        .bind(meta.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let lanes = load_item_lanes(&pool, &pipeline).await.unwrap();
+    assert_eq!(lanes[&ids[0]].touches, Some(vec!["src/a.rs".to_owned()]));
+    assert_eq!(lanes[&ids[0]].parallel, Parallel::Auto);
+    assert_eq!(lanes[&ids[1]].depends_on, vec![ids[0].clone()]);
+    assert_eq!(lanes[&ids[1]].touches, None);
+    assert_eq!(lanes[&ids[1]].parallel, Parallel::Serial);
+    assert_eq!(lanes[&ids[2]].parallel, Parallel::Serial, "requeued lane");
+
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' | ', title, depends_on::text, coalesce(touches::text, 'null'), parallel)
+           FROM plan_items WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+    )
+    .bind(&pipeline)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            r#"A | [] | ["src/a.rs"] | auto"#.to_owned(),
+            format!(r#"B | ["{}"] | null | serial"#, ids[0]),
+            "C | [] | null | auto".to_owned(),
+        ]
+    );
+    let left: String =
+        sqlx::query_scalar("SELECT metadata::text FROM pipelines WHERE id = $1::uuid")
+            .bind(&pipeline)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let left: Value = serde_json::from_str(&left).unwrap();
+    assert!(left.get("itemLanes").is_none(), "{left}");
+    assert_eq!(left["keep"], 1);
+    // Second read: nothing left to copy, columns unchanged.
+    assert_eq!(load_item_lanes(&pool, &pipeline).await.unwrap(), lanes);
 }
