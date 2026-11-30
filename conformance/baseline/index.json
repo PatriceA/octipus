@@ -240,6 +240,12 @@
    "tests": 15,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "remote-link",
+   "tests": 5,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

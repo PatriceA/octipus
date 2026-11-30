@@ -107,9 +107,16 @@ recordings at the same time.
   leases, a room and the federation refusal. Live-document frames carry Yjs
   bytes with random client ids and a random `epoch`; `canonicalDocFrames` in
   `src/normalize.ts` decodes them, so content still diffs. Each socket ends with
-  a ping/pong barrier. `remote.link` is not reachable without a linked
-  federation host, and Node never sends `events_dropped` (the suite asserts its
+  a ping/pong barrier. Node never sends `events_dropped` (the suite asserts its
   absence).
+- `remote-link` (conformance-owned, `src/remote-link-scenario.ts`) runs last and
+  covers `remote.link`. It starts a second install as federation host
+  (`startStack(…, peer = true)`: always Node, own database, `host` mode on
+  `127.0.0.1/32`), joins a space there from the backend under test, subscribes
+  to it with `remote.frame`, then stops the host: the socket gets
+  `remote.link { state: 'down' }`. The host's origin, instance id, fingerprint,
+  badge, invite token and this install's handle label vary by run and go into
+  `peerReplace`.
 
 Provider scripts live in `scenarios/<name>.json` (`default.json` unless the
 scenario names another).

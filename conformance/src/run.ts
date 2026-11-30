@@ -26,9 +26,11 @@ const HERE = resolve(import.meta.dirname, '..');
 const REPO = resolve(HERE, '..');
 const target = process.env.CONFORMANCE_TARGET ?? 'node';
 
+const NODE_START = `"${REPO}/node_modules/.bin/tsx" --import "${REPO}/scripts/md-loader.mjs" "${REPO}/src/index.ts"`;
+
 function startCommand(): string {
   if (process.env.CONFORMANCE_START_CMD) return process.env.CONFORMANCE_START_CMD;
-  if (target === 'node') return `"${REPO}/node_modules/.bin/tsx" --import "${REPO}/scripts/md-loader.mjs" "${REPO}/src/index.ts"`;
+  if (target === 'node') return NODE_START;
   if (target === 'rust') {
     // The backend PATH holds no cargo, so the front is built here, with the caller's environment.
     execFileSync('cargo', ['build', '--release', '--bin', 'octipus'], { cwd: join(REPO, 'rust'), stdio: 'inherit' });
@@ -58,8 +60,8 @@ const FIXED_SECRET = (label: string) => Buffer.from(`conformance-${label}`.padEn
 
 interface Backend { proc: ChildProcess; origin: string; stop(): Promise<void> }
 
-async function startBackend(env: Record<string, string>, logPath: string, port: number): Promise<Backend> {
-  const proc = spawn('sh', ['-c', startCommand()], { cwd: REPO, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+async function startBackend(env: Record<string, string>, logPath: string, port: number, command: string): Promise<Backend> {
+  const proc = spawn('sh', ['-c', command], { cwd: REPO, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const log = createWriteStream(logPath);
   proc.stdout?.pipe(log);
   proc.stderr?.pipe(log);
@@ -119,12 +121,23 @@ export interface Stack {
 }
 
 /**
+ * Literal per-run values of peer installs a scenario starts (a federation host's origin, instance id, key),
+ * added to the run's replacements from the scenario that pushed them on.
+ */
+export const peerReplace: Array<[string, string]> = [];
+
+/**
  * Start the backend under test (`target`) against a throwaway Postgres and the fake provider, with the fixed,
  * workstation-independent environment every recording uses. Shared by `record` and the full-stack web E2E
- * runner (`fullstack.ts`). `extraEnv` is merged last.
+ * runner (`fullstack.ts`). `extraEnv` is merged last; as a function it gets the backend's port.
+ *
+ * `peer`: a second install a scenario needs beside the backend under test (the federation host of
+ * `remote-link`). It always runs Node, whatever `target` is, and leaves the labelled containers of the
+ * running stack alone.
  */
-export async function startStack(label: string, extraEnv: Record<string, string> = {}): Promise<Stack> {
-  const work = join(tmpdir(), `octipus-${label}-${target}`);
+export async function startStack(label: string, extraEnv: Record<string, string> | ((port: number) => Record<string, string>) = {}, peer = false): Promise<Stack> {
+  const command = peer ? NODE_START : startCommand();
+  const work = join(tmpdir(), `octipus-${label}-${peer ? 'peer' : target}`);
   rmSync(work, { recursive: true, force: true });
   for (const d of ['home', 'workspace', 'data', 'documents', 'bin']) mkdirSync(join(work, d), { recursive: true });
   // PATH holds node and the system dirs only: agent CLIs installed for the user (claude, codex, …) would
@@ -133,7 +146,7 @@ export async function startStack(label: string, extraEnv: Record<string, string>
   writeFileSync(join(work, 'empty.env'), '');
 
   // A run killed before its cleanup (SIGKILL, crash in startup) leaves its labelled database behind.
-  removeStrayContainers();
+  if (!peer) removeStrayContainers();
   const provider = await startFakeProvider(loadScript('default'));
   let db: Database | undefined;
   let backend: Backend | undefined;
@@ -144,7 +157,7 @@ export async function startStack(label: string, extraEnv: Record<string, string>
     if (!process.env.CONFORMANCE_KEEP) rmSync(work, { recursive: true, force: true });
   };
   try {
-    db = await startDatabase(`octipus-${label}-${target}-${process.pid}`);
+    db = await startDatabase(`octipus-${label}-${peer ? 'peer' : target}-${process.pid}`);
     const port = await freePort();
     const env: Record<string, string> = {
       PATH: `${join(work, 'bin')}:/usr/local/bin:/usr/bin:/bin`,
@@ -179,16 +192,16 @@ export async function startStack(label: string, extraEnv: Record<string, string>
       // The Rust front's own /metrics token (scripts/start-rust-front.sh hands it to the front only), read by
       // `frontRouteKinds` at the end of a Rust run. Unknown to Node.
       FRONT_METRICS_TOKEN: FIXED_SECRET('front-metrics'),
-      ...extraEnv,
+      ...(typeof extraEnv === 'function' ? extraEnv(port) : extraEnv),
     };
     mkdirSync(join(HERE, 'runs'), { recursive: true });
-    const logPath = join(HERE, 'runs', `backend-${label === 'conformance' ? '' : `${label}-`}${target}.log`);
-    backend = await startBackend(env, logPath, port);
+    const logPath = join(HERE, 'runs', `backend-${label === 'conformance' ? '' : `${label}-`}${peer ? 'peer' : target}.log`);
+    backend = await startBackend(env, logPath, port, command);
     const stack: Stack = {
       work, provider, db, backend, port, cleanup,
       async restartBackend() {
         await stack.backend.stop();
-        backend = await startBackend(env, logPath, port);
+        backend = await startBackend(env, logPath, port, command);
         stack.backend = backend;
       },
     };
@@ -245,7 +258,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
       // (numbering follows first appearance), each WS stream is compared as a sorted multiset of frames and only the
       // RULES.unorderedArrays response arrays are sorted. DB ids stay numbered: normalizeTables orders them canonically.
       afterConcurrent ||= Boolean(sc.concurrent);
-      const ctx: NormalizeContext = { ids: sc.concurrent ? undefined : new Map(), replace, afterConcurrent };
+      const ctx: NormalizeContext = { ids: sc.concurrent ? undefined : new Map(), replace: [...peerReplace, ...replace], afterConcurrent };
       const dbSnap = await settle(db, ctx, provider, previous, provider.log.length ? 6000 : 1500);
       previous = dbSnap;
       endRecording();

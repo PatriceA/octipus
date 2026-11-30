@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 796,
-  "covered": 217,
+  "covered": 218,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -498,7 +498,6 @@
    "POST /api/record-types",
    "POST /api/record-types/{id}/form-links",
    "POST /api/records",
-   "POST /api/remote-spaces/join",
    "POST /api/remote-spaces/{id}/notes/{noteId}/proposals",
    "POST /api/remote-spaces/{id}/rooms/{roomId}/agent",
    "POST /api/remote-spaces/{id}/rooms/{roomId}/messages",
@@ -754,6 +753,7 @@
    "POST /api/pipelines/{id}/stop",
    "POST /api/plugins/{name}/reload",
    "POST /api/recurring-tasks",
+   "POST /api/remote-spaces/join",
    "POST /api/sessions",
    "POST /api/sessions/{id}/complete",
    "POST /api/settings/companion-maintenance/test",
@@ -838,10 +838,8 @@
  },
  "wsServerToClient": {
   "total": 24,
-  "covered": 23,
-  "uncovered": [
-   "remote.link"
-  ],
+  "covered": 24,
+  "uncovered": [],
   "coveredItems": [
    "auth_error",
    "auth_ok",
@@ -862,6 +860,7 @@
    "permission.pending",
    "pong",
    "remote.event",
+   "remote.link",
    "replay",
    "room.catchup",
    "room.posted",
@@ -1214,7 +1213,7 @@
   },
   "spaces": {
    "total": 47,
-   "covered": 4
+   "covered": 5
   },
   "spend-budgets": {
    "total": 1,

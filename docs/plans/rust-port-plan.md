@@ -11649,3 +11649,85 @@ octipus-rust-test=1 containers predate this stage (newest 2026-11-29 17:31 CET).
 Harnesses removed this stage's containers; no arena container was touched.
 Container inspection used the authorized shell because no dedicated container
 listing integration was registered.
+
+### Item #76 — `remote.link` coverage (3j-2 scope) delivered, stage 2026-11-30
+
+This stage closed the WS coverage gap that kept item #76 at s2c 23/24. It did
+the work of plan item 3j-2 (`e98d5184`) inside #76, because "24/24" is one of
+#76's acceptance criteria. The native `/gateway` flip (3j-3, `1bcb2442`) is
+still not done.
+
+**What changed.**
+
+- `conformance/src/run.ts`: `startStack(label, extraEnv, peer)`. `extraEnv`
+  may now be a function of the backend port, so a peer can set `PUBLIC_URL`
+  to its own origin. With `peer = true`, the stack always runs Node, whatever
+  `CONFORMANCE_TARGET` is. It also gets its own work dir, database container
+  and log (`backend-<label>-peer.log`), and it leaves the running stack's
+  labelled containers alone. `peerReplace` holds the peer's per-run literals.
+  The recorder adds them in front of the run's replacements.
+- `conformance/src/remote-link-scenario.ts`, new scenario `remote-link`
+  (`41-remote-link.json`, last). First it deletes vault-native's undecryptable
+  `federation.identity` stand-in, so that joining can generate this install's
+  real identity. It then starts a peer Node host (`FEDERATION_MODE=host`,
+  `FEDERATION_LAN_CIDRS=127.0.0.1/32`). Outside the recording, the host's admin
+  creates a space and an editor invite. The backend under test turns visiting
+  on through `PUT /settings/batch` and joins with the federated link. A gateway
+  socket then sends `remote.frame space.subscribe` and receives the wrapped
+  `subscribed`. The host is then stopped. The socket receives `remote.event`
+  `SERVER_SHUTDOWN`, followed by `remote.link { state: 'down' }`. Finally the
+  socket closes and visiting goes off again, so no redial outlives the
+  scenario.
+- These values vary per run and are replaced:
+  - the host origin and address;
+  - the invite token;
+  - the host instance id, plus its grouped fingerprint, 12-character badge and
+    8-character prefix;
+  - this install's 8-character label in the member handle.
+
+  The host key is already masked as `<b64>`.
+- `conformance/test/qa.test.ts`: `remote-link` is added to the conformance-owned
+  scenario list. `conformance/README.md` describes the new scenario.
+
+**Baseline.** `npm run baseline` exited 0. It added `41-remote-link.json` and
+updated `index.json`. Recordings 00–40 are byte-identical to HEAD. A first
+attempt was discarded. It was recorded across the UTC midnight boundary, and
+the date-named trajectory file reset `jsonl_line` in recordings 26–40. Its join
+also failed on the seeded identity row, which the scenario now deletes. The set
+of scenarios that fail their assertions is unchanged from the committed
+baseline.
+
+**Gates (this stage).**
+
+| Command | cwd | Exit | Result |
+|---|---|---:|---|
+| `npm test` | conformance/ | 0 | 229 passed, 0 failed |
+| `npm run lint` | conformance/ | 0 | 58 files, no fixes |
+| `npm run typecheck` | conformance/ | 0 | No errors |
+| `npm run coverage` | conformance/ | 0 | HTTP 218/796; WS c2s 26/26, **s2c 24/24**; MCP 88/88 |
+| `npm run compare` ×2 (Node) | conformance/ | 0, 0 | No differences from the baseline |
+| `CONFORMANCE_TARGET=rust npm run compare` ×2 | conformance/ | 0, 0 | No differences from the baseline |
+| `cargo fmt --all --check` | rust/ | 0 | Clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | rust/ | 0 | Clean |
+| `cargo deny check` | rust/ | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace --no-fail-fast` | rust/ | 0 | 992 passed, 0 failed, 29 ignored (93 summaries) |
+
+Run logs are under `conformance/runs/item76-rl-*.log`. No `octipus-conformance=1`
+containers remain.
+
+**Still open for #76.** `/gateway`, the event bus and the replay buffer are
+still proxied to Node. The Rust compares prove hybrid parity, with the Rust
+front proxying `/gateway`; they do not prove a native gateway. The flip stays
+in 3j-3 (`1bcb2442`), which depends on these items, all still pending:
+
+- the gateway wiring (`74afb27c`);
+- 3i-5 (`29b45833`);
+- 4e yrs (`e26b8cb8`);
+- 4f-3 rooms (`8e0fd770`);
+- 4d voice (`53a1d536`);
+- the federation visitor.
+
+The `remote-link` scenario now pins the visitor-side `remote.*` behaviour that
+a native gateway must reproduce. Item 3j-2's scope is delivered here, so the
+coordinator can close 3j-2 against this stage's evidence. The proxy table and
+native-routes.json are unchanged.

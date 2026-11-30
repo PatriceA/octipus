@@ -122,4 +122,7 @@ export const SCENARIOS: Scenario[] = [
     // declared by the contract and never sent by Node: the suite asserts its absence over every frame it received.
     covers: ['ws:ping', 'ws:pong', 'ws:events_dropped'],
   },
+  // Conformance-owned: `remote.link` from a federation link to a second (Node) install that hosts a space, closed by
+  // stopping that host (src/remote-link-scenario.ts). After gateway-native; last, so no earlier recording changes.
+  { name: 'remote-link', load: async () => [(await import('./remote-link-scenario.ts')).testRemoteLink] },
 ];
