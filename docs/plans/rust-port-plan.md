@@ -12099,3 +12099,28 @@ compare in full. Node reference unchanged; no upstream patch written.
 Conformance gates were not rerun: `conformance/` is unchanged by this item.
 Containers: the parity fixtures removed their own; the 31 pre-existing
 Rust-test-labelled containers (newest 2026-11-30 00:21 CET) are untouched.
+
+## Item #77 follow-up QA: lane metadata boundary — 2026-11-30
+
+Test-only verification at `6631bb8b`, preserving the later #78 changes and
+D1–D5. Added complete `Ask::Human` payload capture and one lane integration
+regression in `tests/pipeline_lanes.rs`: no fields, single Unicode-labelled
+choice, multiple fields with absent/empty options; lane A times out while B
+finishes, then resume repeats A's exact payload without rerunning Implement.
+No runtime changes. Existing serial metadata and stop provenance parity passed
+(2 ignored integration tests; 39 scenarios, including #78's five explicit
+known-issue-#30 deviations). No new deviations found.
+
+All required gates exit 0: fmt, pedantic workspace clippy, deny, full workspace
+tests (1016 passed, 0 failed, 29 ignored), conformance test (236 passed), lint,
+typecheck and coverage. HTTP coverage remains 218/796 (27.4%); WS 26/26 +
+24/24; MCP 88/88. Full command evidence, wrapper-timeout recovery, benchmark
+limits and cleanup: `rust/QA-item77-lanes.md`. Cargo's saved exit sidecar is 0;
+the wrapper's 300000 ms timeout did not indicate a failed test process.
+
+Proxy table and native-route registry unchanged; pipeline routes still proxied.
+Approval-adapter, native stop caller, template builder, gateway emission and
+watchdog/replay cancellation limitations remain as above. No production
+approval-wiring or load-performance claim. Pre/post Docker inventories match
+(33 pre-existing labelled containers); all containers created here removed.
+No push, GitHub operation, or change to frozen reference directories.

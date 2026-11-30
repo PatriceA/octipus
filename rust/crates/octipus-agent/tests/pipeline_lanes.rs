@@ -24,8 +24,8 @@ use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_lanes::GitLanes;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
-    StageSpec, Verdict,
+    Answer, Ask, HumanField, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult,
+    StageRun, StageSpec, Verdict,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -142,6 +142,8 @@ struct Log {
     /// `Stage:title` for every stage that ran.
     runs: Vec<String>,
     step_asks: HashMap<String, usize>,
+    /// Complete approval-boundary payloads, including repeated lane questions.
+    human_questions: Vec<Value>,
     /// Stage workers holding an agent slot now / at most.
     slots: usize,
     slot_peak: usize,
@@ -388,7 +390,19 @@ impl PipelineEffects for Fx {
                 .unwrap()
         };
         let question = match ask {
-            Ask::Human { question, .. } => question,
+            Ask::Human {
+                node,
+                title,
+                question,
+                options,
+                fields,
+            } => {
+                self.log.lock().unwrap().human_questions.push(json!({
+                    "node": node, "title": title, "question": question,
+                    "options": options, "fields": fields,
+                }));
+                question
+            }
             Ask::Step { summary, .. } => {
                 let title = title_in(&summary);
                 *self
@@ -1166,6 +1180,77 @@ async fn expired_decision_resumes_only_its_lane_from_its_stage() {
     }
     assert_eq!(log.asks["A"], 2);
     assert_eq!((log.asks["B"], log.asks["C"]), (1, 1));
+}
+
+/// Item #77: lane decisions expose the same metadata as serial decisions,
+/// including after timeout/resume; sibling decisions must not share payloads.
+#[tokio::test]
+async fn human_metadata_survives_lane_timeout_and_resume() {
+    let (_pg, pool) = migrated().await;
+    let choice = json!({ "key": "go", "label": "Ship 🦀", "options": ["Yes", "No"] });
+    for (raw, options, suffix) in [
+        (json!([]), Value::Null, ""),
+        (
+            json!([choice.clone()]),
+            json!(["Yes", "No"]),
+            "\n\nAnswer with one line per field:\n- Ship 🦀 (Yes / No)",
+        ),
+        (
+            json!([choice, { "key": "memo", "label": "Notes", "options": [] },
+                { "key": "size", "label": "Größe" }]),
+            Value::Null,
+            "\n\nAnswer with one line per field:\n- Ship 🦀 (Yes / No)\n- Notes\n- Größe",
+        ),
+    ] {
+        let (_dir, git) = repo();
+        let fx = Fx {
+            expire: Some("A"),
+            ..Fx::new(
+                &pool,
+                git,
+                vec![item("A", lane(&["a"])), item("B", lane(&["b"]))],
+                json!({ "maxParallelItems": 2 }),
+            )
+        };
+        let manager = PipelineManager::new(pool.clone(), fx);
+        let mut stages = specs(&["Implement", "Decide", "QA"]);
+        stages[2].human_fields = serde_json::from_value::<Vec<HumanField>>(raw.clone()).unwrap();
+        let (id, _) = manager
+            .create_and_run(&config(), &stages, |_| {})
+            .await
+            .unwrap();
+        let paused = outcome(&pool, &id).await;
+        assert_eq!(paused.status, "paused", "{}", paused.summary);
+        assert_eq!(paused.items["A"], "pending");
+        assert_eq!(paused.items["B"], "done");
+        manager
+            .resume(&config(), &id, &stages, None, false)
+            .await
+            .unwrap();
+        let done = outcome(&pool, &id).await;
+        assert_eq!(done.status, "completed", "{}", done.summary);
+        assert!(done.items.values().all(|status| status == "done"));
+        let log = manager.effects().log.lock().unwrap();
+        assert_eq!(log.human_questions.len(), 3);
+        for (item, count) in [("A", 2), ("B", 1)] {
+            let question = format!("Decide: implemented {item}");
+            let expected = json!({
+                "node": "Decide",
+                "title": format!("Pipeline \"lanes\" — Decide{suffix}"),
+                "question": question, "options": options, "fields": raw,
+            });
+            assert_eq!(
+                log.human_questions
+                    .iter()
+                    .filter(|q| **q == expected)
+                    .count(),
+                count,
+                "{item}: {:?}",
+                log.human_questions
+            );
+            assert_eq!(log.implement_inputs[item].len(), 1);
+        }
+    }
 }
 
 /// Known issue #30 with lanes: the plan sign-off expires twice. Neither the
