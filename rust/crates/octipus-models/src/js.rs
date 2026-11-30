@@ -117,6 +117,18 @@ pub fn number(n: f64) -> serde_json::Value {
     serde_json::Number::from_f64(n).map_or(serde_json::Value::Null, serde_json::Value::Number)
 }
 
+/// JavaScript truthiness of a JSON value.
+#[must_use]
+pub fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
 /// JavaScript's `JSON.stringify(v)`, for JSON the Node providers embed as a
 /// string (tool-call arguments): numbers print as JavaScript numbers (`1`, not
 /// `1.0`; `1e+21`) and object keys that are array indices come first in

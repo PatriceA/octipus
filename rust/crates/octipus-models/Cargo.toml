@@ -10,7 +10,11 @@ publish.workspace = true
 [dependencies]
 # Image answers and references travel as base64.
 base64.workspace = true
+# `Retry-After` HTTP dates; local calendar days of `getDailyUsage`.
+chrono.workspace = true
 octipus-core.workspace = true
+# Node's shared row cache (`kv_store`), invalidated after registry writes.
+octipus-db.workspace = true
 regex = "1"
 # Shortest digits with round-half-even ties, as ECMAScript Number::toString.
 ryu = "1"
@@ -22,6 +26,7 @@ serde.workspace = true
 # cached prompt prefixes must serialise byte-for-byte the same.
 serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
 sha2.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

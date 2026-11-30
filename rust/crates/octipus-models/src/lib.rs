@@ -17,12 +17,15 @@ mod breaker;
 mod capabilities;
 mod client;
 mod cost;
+mod failover;
 pub mod image_lane;
 pub mod images;
 pub mod js;
 mod leak;
 pub mod media;
 mod prompt_cache;
+mod provider_settings;
+pub mod registry;
 pub mod ssrf;
 mod thinking;
 mod tokens;
@@ -45,6 +48,7 @@ pub use cost::{
     CostEntry, Funding, PricingModel, UsageOptions, billable_tokens, cost_entry, estimate_cost,
     pick_pricing_model,
 };
+pub use failover::{complete_guarded, is_rate_limit, is_transport_failure, stream_guarded};
 pub use leak::{
     coerce_deepseek_tool_choice, is_deepseek_reasoning_model, is_deepseek_template_leak,
     parse_dsml_tool_calls, strip_json_thinking_leak,
@@ -53,6 +57,10 @@ pub use octipus_core::{ClassifiedError, FailoverReason, RecoveryAction};
 pub use prompt_cache::{
     CacheKeyPartitioner, CachePacing, CachePolicy, REQUESTS_PER_MINUTE_PER_KEY, cache_affinity_key,
     is_anthropic_family, prompt_cache_key, scope_kind,
+};
+pub use provider_settings::{
+    ProviderControls, ProviderSettings, apply_provider_settings, provider_controls, strict_schema,
+    supports_claude_structured_output, uses_prompt_cache_options,
 };
 pub use thinking::{
     ThinkingBudget, ThinkingLevel, adjust_max_tokens_for_thinking, supports_thinking,
