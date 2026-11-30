@@ -365,6 +365,29 @@ describe('plan approval when nobody is watching', () => {
     expect(rows[0].status).toBe('paused');
     expect(String(rows[0].summary)).toContain('Nobody answered the plan approval');
   });
+
+  test('a resume after an unanswered or rejected plan approval asks again before any item runs', async () => {
+    replies = { QA: [QA_PASS, QA_PASS] };
+    approvalAnswer = { approved: false, reason: 'Approval timed out' };
+    const { pipelineId } = await run('do the thing', 'loop-auto-approve');
+    const { actionRecovery } = await import('@/core/action-recovery');
+    const recovery = vi.spyOn(actionRecovery, 'reviewPipeline').mockResolvedValue();
+    try {
+      // Still unanswered, then rejected: each resume asks again and runs nothing.
+      await manager.resume(pipelineId);
+      approvalAnswer = { approved: false, response: 'Stop Pipeline' };
+      await manager.resume(pipelineId);
+      expect(approvalsAsked).toBe(3);
+      expect(calls.some(call => call.stageName === 'Implement')).toBe(false);
+      const { rows } = await queryRaw(`SELECT status FROM pipelines WHERE id = '${pipelineId}'`);
+      expect(rows[0].status).toBe('paused');
+      // Approved: the loop runs, and later passes do not ask again.
+      approvalAnswer = { approved: true, response: 'Approve' };
+      await manager.resume(pipelineId);
+      expect(approvalsAsked).toBe(4);
+      expect(await planItemStatuses(pipelineId)).toEqual(['done', 'done']);
+    } finally { recovery.mockRestore(); }
+  });
 });
 
 describe('stage skills reach the worker', () => {

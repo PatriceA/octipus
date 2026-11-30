@@ -55,6 +55,9 @@ export const runEventTypeEnum = pgEnum('run_event_type', [
   // stopping because the pool is gone.
   'node_tokens',
   'budget_exhausted',
+  // Parallel plan-item lanes: one row per scheduling decision (started, queued
+  // and why, resumed, blocked, merged, requeued to run alone and why).
+  'lane',
 ]);
 
 export const runEvents = pgTable(

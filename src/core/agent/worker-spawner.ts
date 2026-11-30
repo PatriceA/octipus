@@ -1091,6 +1091,8 @@ If a repo has no AGENTS.md and you have mapped it out, you may create one at its
     attended: context.attended ?? false,
     sessionId: context.sessionId,
     userId: context.userId,
+    // A parallel pipeline lane's stage never takes the last slot (kept for chat).
+    ...(typeof context.metadata?.pipelineLane === 'string' ? { keepChatSlot: true } : {}),
     // Workspace, space, trigger and funding: the parent's, unchanged.
     ...inheritScope(context),
     topic: lane,

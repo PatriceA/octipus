@@ -76,6 +76,8 @@ export interface StageTemplate {
   producesPlan?: boolean;
   /** Cap on plan items its loop runs — see PipelineStepConfig. */
   maxPlanItems?: number;
+  /** Template default for parallel plan items — see PipelineStepConfig. */
+  maxParallelItems?: number;
   /** Skills loaded in full into the stage worker — see PipelineStepConfig. */
   skillIds?: string[];
   /** Let the decision model add skills for the task — see PipelineStepConfig. */
@@ -122,6 +124,7 @@ export function stepConfigToStageTemplate(step: PipelineStepConfig): StageTempla
     loopOverPlan: step.loopOverPlan,
     producesPlan: step.producesPlan,
     maxPlanItems: step.maxPlanItems,
+    maxParallelItems: step.maxParallelItems,
     skillIds: step.skillIds,
     autoSkills: step.autoSkills,
     autoApproveUnattended: step.autoApproveUnattended,
@@ -402,6 +405,7 @@ export function buildStagesFromTemplate(
       loopOverPlan: stage.loopOverPlan,
       producesPlan: stage.producesPlan,
       maxPlanItems: stage.maxPlanItems,
+      maxParallelItems: stage.maxParallelItems,
       skillIds: stage.skillIds?.length ? stage.skillIds : undefined,
       autoSkills: stage.autoSkills,
       autoApproveUnattended: stage.autoApproveUnattended,

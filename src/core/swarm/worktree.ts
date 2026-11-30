@@ -267,7 +267,7 @@ function assertInside(root: string, p: string): void {
 export async function createWorktree(
   repoRoot: string,
   id: string,
-  opts: { root?: string; linkNodeModules?: boolean } = {},
+  opts: { root?: string; linkNodeModules?: boolean; baseRef?: string } = {},
 ): Promise<WorktreeHandle> {
   if (!isValidWorktreeId(id)) throw new Error(`invalid worktree id: ${JSON.stringify(id)}`);
   const top = await gitTopLevelOf(repoRoot);
@@ -279,8 +279,10 @@ export async function createWorktree(
   mkdirSync(root, { recursive: true });
 
   const branch = `${WORKTREE_BRANCH_PREFIX}${id}`;
-  const baseSha = await revParse(top, 'HEAD');
-  if (!baseSha) throw new Error(`repository has no HEAD commit: ${top}`);
+  // A pipeline lane starts from the last GREEN run-branch commit, which is not
+  // HEAD while a merge waits for its post-merge gate (`pipeline-lanes.ts`).
+  const baseSha = await revParse(top, opts.baseRef ? `${opts.baseRef}^{commit}` : 'HEAD');
+  if (!baseSha) throw new Error(`repository has no ${opts.baseRef ? `commit ${opts.baseRef}` : 'HEAD commit'}: ${top}`);
   // Owned BEFORE git creates it so no reaper can see a half-born worktree as
   // abandoned.
   live.set(id, root);
@@ -383,11 +385,11 @@ export async function finishWorktree(
   // The child may have moved its worktree onto another ref. Its work is then
   // not where the report and the merge would look: say so, change nothing, and
   // let `removeWorktree` pin that HEAD before any clean-up.
-  const onBranch = (await git(h.path, ['symbolic-ref', '-q', 'HEAD'])).stdout.trim();
-  if (onBranch !== `refs/heads/${h.branch}`) {
+  const off = await offBranch(h);
+  if (off) {
     report.headSha = (await revParse(h.path, 'HEAD')) ?? h.baseSha;
     report.merge = 'failed';
-    report.mergeDetail = `worktree HEAD is no longer on ${h.branch} (${onBranch || 'detached'})`;
+    report.mergeDetail = `worktree HEAD is no longer on ${h.branch} (${off})`;
     return report;
   }
 
@@ -429,6 +431,12 @@ export async function finishWorktree(
   return report;
 }
 
+/** Where the worktree HEAD points when it is no longer on its own branch (`detached` or the ref), else null. */
+async function offBranch(h: Pick<WorktreeHandle, 'path' | 'branch'>): Promise<string | null> {
+  const onBranch = (await git(h.path, ['symbolic-ref', '-q', 'HEAD'])).stdout.trim();
+  return onBranch === `refs/heads/${h.branch}` ? null : onBranch || 'detached';
+}
+
 async function abortIfMerging(repo: string): Promise<string | null> {
   if (!(await git(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).ok) return null;
   const abort = await git(repo, ['merge', '--abort'], 'mutate');
@@ -437,7 +445,7 @@ async function abortIfMerging(repo: string): Promise<string | null> {
   return `abort FAILED: ${abort.stderr.trim()}`;
 }
 
-async function mergeInto(h: WorktreeHandle): Promise<{ outcome: WorktreeMergeOutcome; detail?: string }> {
+async function mergeInto(h: WorktreeHandle, expectSha?: string): Promise<{ outcome: WorktreeMergeOutcome; detail?: string }> {
   const repo = h.repoRoot;
   const head = await git(repo, ['symbolic-ref', '-q', '--short', 'HEAD']);
   const target = head.stdout.trim();
@@ -451,7 +459,13 @@ async function mergeInto(h: WorktreeHandle): Promise<{ outcome: WorktreeMergeOut
   if (!(await isAncestor(repo, h.baseSha, 'HEAD'))) {
     return { outcome: 'skipped_moved', detail: `${target} no longer contains the base ${h.baseSha.slice(0, 12)}` };
   }
+  const before = await revParse(repo, 'HEAD');
   const r = await git(repo, ['merge', '--no-ff', '--no-edit', h.branch], 'mutate');
+  if (r.ok && expectSha && before && !(await isAncestor(repo, expectSha, 'HEAD'))) {
+    // The branch no longer holds the commit the caller captured: an unchanged branch merged "successfully".
+    await mustGit(repo, ['reset', '--keep', before], 'mutate');
+    return { outcome: 'failed', detail: `${h.branch} does not contain the captured commit ${expectSha.slice(0, 12)}; merge undone` };
+  }
   if (r.ok) return { outcome: 'merged', detail: target };
   const aborted = await abortIfMerging(repo);
   if (aborted) {
@@ -491,6 +505,95 @@ async function protectHead(
   }
   if ((await revParse(h.repoRoot, `refs/heads/${keep}`)) === sha) return { ok: true, keptRef: keep };
   return { ok: false, reason: `worktree HEAD ${sha.slice(0, 12)} is on no branch and could not be pinned` };
+}
+
+/**
+ * Own an existing worktree again after a restart (a pipeline lane resumed from
+ * its saved state), so no reaper judges it abandoned. False when it is gone.
+ */
+export function adoptWorktree(id: string, path: string, root: string = worktreesRoot()): boolean {
+  if (!isValidWorktreeId(id) || !existsSync(path)) return false;
+  live.set(id, resolve(root));
+  writeFileSync(pidFile(resolve(root), id), String(process.pid));
+  return true;
+}
+
+/**
+ * Commit whatever the worktree holds uncommitted; returns its HEAD. Refuses
+ * when the worktree left its own branch: the work is not where the merge looks.
+ * The unexpected HEAD is pinned as `<branch>-unexpected` and nothing is staged.
+ */
+export async function commitWorktree(h: Pick<WorktreeHandle, 'path' | 'branch' | 'repoRoot'>, message: string): Promise<string> {
+  const off = await offBranch(h);
+  if (off) {
+    const sha = await revParse(h.path, 'HEAD');
+    // Never move an existing ref: create only (empty old value); a name already holding another commit gets the SHA
+    // suffix, then a time suffix.
+    let kept: string | undefined;
+    const base = `${h.branch}-unexpected`;
+    for (const name of sha ? [base, `${base}-${sha.slice(0, 12)}`, `${base}-${sha.slice(0, 12)}-${Date.now().toString(36)}`] : []) {
+      if ((await git(h.repoRoot, ['update-ref', `refs/heads/${name}`, sha!, ''], 'mutate')).ok
+        || (await revParse(h.repoRoot, `refs/heads/${name}`)) === sha) { kept = name; break; }
+    }
+    if (kept) throw new Error(`worktree HEAD is no longer on ${h.branch} (${off}); nothing committed, HEAD ${sha!.slice(0, 12)} kept as ${kept}`);
+    throw new Error(`worktree HEAD is no longer on ${h.branch} (${off}); nothing committed, and HEAD ${sha ?? '(unreadable)'} is NOT pinned `
+      + `by any branch, so git gc may drop it. Do not remove the worktree ${h.path}; recover it first with `
+      + `\`git -C ${h.repoRoot} branch <new-name> ${sha ?? 'HEAD'}\`${sha ? '' : ` (run in ${h.path})`}.`);
+  }
+  if (await hasUncommitted(h.path)) {
+    await mustGit(h.path, ['add', '-A'], 'mutate');
+    if (!(await git(h.path, ['diff', '--cached', '--quiet'])).ok) {
+      await mustGit(h.path, ['commit', '--no-verify', '-m', message], 'mutate');
+    }
+  }
+  return (await mustGit(h.path, ['rev-parse', 'HEAD'])).trim();
+}
+
+/**
+ * Merge the worktree's branch into the project (one merge per repo at a time).
+ * With `expectSha`, a merge whose result does not contain that commit is undone and reported `failed`.
+ */
+export function mergeWorktree(h: WorktreeHandle, expectSha?: string): Promise<{ outcome: WorktreeMergeOutcome; detail?: string }> {
+  return withRepoLock(h.repoRoot, () => mergeInto(h, expectSha));
+}
+
+/**
+ * Bring `sha` (the new run-branch tip) into the worktree's branch, so a lane
+ * requeued after a conflict fixes its work on top of it. A conflict is left in
+ * the tree for the stage to resolve; the conflicted paths are returned.
+ */
+export async function mergeBaseIntoWorktree(h: Pick<WorktreeHandle, 'path'>, sha: string): Promise<string[]> {
+  const r = await git(h.path, ['merge', '--no-ff', '--no-edit', sha], 'mutate');
+  if (r.ok) return [];
+  const conflicted = (await git(h.path, ['diff', '--name-only', '--diff-filter=U'])).stdout.split('\n').filter(Boolean);
+  if (!conflicted.length) throw new Error(`git merge ${sha.slice(0, 12)} failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
+  return conflicted;
+}
+
+/** The project's HEAD commit, or null. */
+export function headOf(repo: string): Promise<string | null> {
+  return revParse(repo, 'HEAD');
+}
+
+/** The branch the project has checked out, or null when HEAD is detached. */
+export async function branchOf(repo: string): Promise<string | null> {
+  const r = await git(repo, ['symbolic-ref', '-q', '--short', 'HEAD']);
+  return r.ok ? r.stdout.trim() || null : null;
+}
+
+/**
+ * Roll the project back to `to` after a merge whose post-merge gate failed.
+ * Only when the checkout is still on `branch` and HEAD is still `expectedHead`
+ * (the merge made), with `reset --keep`, which refuses rather than drop a local change.
+ */
+export function rollbackProject(repo: string, expectedHead: string, to: string, branch: string): Promise<void> {
+  return withRepoLock(repo, async () => {
+    const on = await branchOf(repo);
+    if (on !== branch) throw new Error(`cannot roll back ${repo}: the checkout is on ${on ?? 'a detached HEAD'}, not the run branch ${branch}`);
+    const head = await revParse(repo, 'HEAD');
+    if (head !== expectedHead) throw new Error(`cannot roll back ${repo}: HEAD moved to ${head?.slice(0, 12) ?? '?'} (expected ${expectedHead.slice(0, 12)})`);
+    await mustGit(repo, ['reset', '--keep', to], 'mutate');
+  });
 }
 
 /**
@@ -562,6 +665,17 @@ export function inheritedTreeMetadata(worktreePath: string): Record<string, stri
   return { worktreePath, projectPath: worktreePath };
 }
 
+/** A pipeline lane's worktree (`pipeline-manager.ts` names them `lane-<item>-<n>`). */
+export function isLaneWorktreeId(id: string): boolean {
+  return id.startsWith('lane-');
+}
+
+/** Whether any pipeline-lane worktree sits under the root. */
+export function hasLaneWorktrees(root: string = worktreesRoot()): boolean {
+  const dir = resolve(root);
+  return existsSync(dir) && readdirSync(dir).some(isLaneWorktreeId);
+}
+
 export interface StaleWorktreeResult {
   pruned: string[];
   reported: Array<{ id: string; path: string; reason: string }>;
@@ -574,7 +688,7 @@ export interface StaleWorktreeResult {
  * merged there. Everything else is REPORTED, never deleted.
  */
 export async function reapStaleWorktrees(
-  opts: { root?: string; minAgeMs?: number; now?: number } = {},
+  opts: { root?: string; minAgeMs?: number; now?: number; only?: (id: string) => boolean } = {},
 ): Promise<StaleWorktreeResult> {
   const root = resolve(opts.root ?? worktreesRoot());
   const minAgeMs = opts.minAgeMs ?? 60 * 60_000;
@@ -583,7 +697,7 @@ export async function reapStaleWorktrees(
   if (!existsSync(root)) return out;
 
   for (const ent of readdirSync(root, { withFileTypes: true })) {
-    if (!ent.isDirectory() || !isValidWorktreeId(ent.name)) continue;
+    if (!ent.isDirectory() || !isValidWorktreeId(ent.name) || (opts.only && !opts.only(ent.name))) continue;
     if (ownedByLiveProcess(root, ent.name)) continue;
     const path = join(root, ent.name);
     const report = (reason: string) => out.reported.push({ id: ent.name, path, reason });

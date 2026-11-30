@@ -1631,6 +1631,7 @@ export class AgentService {
       maxRetries?: number;
       permissionProfile?: unknown;
       params?: Record<string, unknown>;
+      maxParallelItems?: number;
       onCreated?: (pipelineId: string) => void;
     },
   ): Promise<unknown> {
