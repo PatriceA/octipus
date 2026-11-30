@@ -27,7 +27,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isConcurrencyLimitError } from '@/core/errors/concurrency-limit';
 import { adoptWorktree, branchOf, commitWorktree, createWorktree, gitTopLevelOf, headOf, inheritedTreeMetadata, mergeBaseIntoWorktree, mergeWorktree, removeWorktree, rollbackProject } from '@/core/swarm/worktree';
 import type { LaneState, LaneWorktree } from '@/shared/pipeline-lanes';
-import { type BodyOutcome, heavyGateFor, type LaneItem, type LanesResult, releaseHeavyGate, runLanes, Semaphore } from './pipeline-lanes';
+import { type BodyOutcome, heavyGateFor, type LaneItem, type LanesResult, releaseHeavyGate, runLanes, runRepoPath, Semaphore } from './pipeline-lanes';
 import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { getNotificationService } from '@/core/notification-service';
 import { recordRunEvent } from '@/core/run-log';
@@ -1374,7 +1374,7 @@ export class PipelineManager {
     const registry = getModelRegistry();
     const nodes = new Map((await pipelineRepository.getNodes(pipeline.id)).map((r) => [r.nodeKey, r]));
     const byKey = new Map(graph.nodes.map((n) => [n.key, n]));
-    const workspaceRoot = lane ? lane.worktree.path : await this.resolveWorkspaceRoot(sessionId, context);
+    const workspaceRoot = lane ? lane.worktree.path : (runRepoPath(pipeline.metadata) ?? await this.resolveWorkspaceRoot(sessionId, context));
     // Evidence hooks judge work, so a run that declares no artifact stage has
     // nothing for them to judge, and an auditor stage is where a deliverable
     // is accepted (`runStageEvidence`).
@@ -4080,10 +4080,12 @@ export class PipelineManager {
       await this.updatePipeline(pipeline.id, { status: 'paused', summary });
       return { stopped: { pipelineId: pipeline.id, result: summary } };
     };
-    const repo = a.workspaceRoot ? await gitTopLevelOf(a.workspaceRoot) : null;
+    // Re-read: the run's repository can be set while it runs (update_pipeline_items repoPath, known issue #32).
+    const root = runRepoPath((await this.getPipeline(pipeline.id))?.metadata) ?? a.workspaceRoot;
+    const repo = root ? await gitTopLevelOf(root) : null;
     if (!repo) {
-      return pause('Parallel plan items run each item in its own git worktree, so the workspace must be the root of a git repository. ' +
-        'Open the run on a repository root, or set maxParallelItems to 1, then resume.');
+      return pause('Parallel plan items run each item in its own git worktree, so the run needs a git repository root. ' +
+        'Set the run\'s repoPath (update_pipeline_items) or set maxParallelItems to 1, then resume.');
     }
     const firstBody = graph.edges.find(edge => edge.from === a.head && edge.condition === 'loop_body')?.to;
     if (!firstBody) throw new Error(`Loop "${a.head}" has no body to run in lanes.`);
