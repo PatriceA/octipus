@@ -37,7 +37,7 @@ export interface TelegramMessageLike {
 
 export interface BotIdentity {
   id: number;
-  username: string;
+  username?: string;
 }
 
 export function isGroupChat(chat: { type: string } | undefined): boolean {
@@ -68,7 +68,7 @@ export function toTelegramGroupInbound<Raw>(msg: TelegramMessageLike, me: BotIde
   if (!isGroupChat(msg.chat) || !msg.from || msg.from.is_bot) return null;
   const source = msg.text ?? msg.caption ?? '';
   const entities = msg.text !== undefined ? msg.entities ?? [] : msg.caption_entities ?? [];
-  const botName = `@${me.username}`.toLowerCase();
+  const botName = me.username ? `@${me.username}`.toLowerCase() : undefined;
 
   // Remove the bot's mentions, from the end so earlier offsets stay valid.
   let text = source;

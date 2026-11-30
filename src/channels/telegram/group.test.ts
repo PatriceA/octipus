@@ -14,6 +14,15 @@ const message = (over: Partial<TelegramMessageLike> = {}): TelegramMessageLike =
 });
 
 describe('Telegram group mapping', () => {
+  test('a bot without a username accepts ID mentions but never matches @undefined', () => {
+    const anonymous = { id: me.id };
+    expect(toTelegramGroupInbound(message({ text: '@undefined hello', entities: [{ type: 'mention', offset: 0, length: 10 }] }), anonymous))
+      .toMatchObject({ mentioned: false, text: '@undefined hello' });
+    expect(toTelegramGroupInbound(message({ text: 'Bot hello', entities: [{ type: 'text_mention', offset: 0, length: 3, user: { id: me.id } }] }), anonymous))
+      .toMatchObject({ mentioned: true, text: 'hello' });
+    expect(toTelegramGroupInbound(message({ text: '/join@undefined', entities: [{ type: 'bot_command', offset: 0, length: 15 }] }), anonymous))
+      .toMatchObject({ mentioned: false, text: '/join@undefined' });
+  });
   test('a mention addresses the bot and is removed from the text', () => {
     expect(toTelegramGroupInbound(message(), me)).toEqual({
       user: '7', channelId: '-1001', messageId: '50', replyThread: MAIN_THREAD, text: 'when do we ship?',
