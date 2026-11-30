@@ -114,8 +114,23 @@ try {
       ...(s.attended === undefined ? {} : { attended: s.attended }) };
     const { pipelineId } = await manager.createAndRun('orch-parity', input.sessionId, input.userId, s.name, s.template, `parity ${s.name}`,
       context as never);
-    for (let i = 0; i < (s.resumes ?? 0); i++) await manager.resume(pipelineId);
-    out.push({ name: s.name, pipelineId, calls, asks, questions });
+    // What each run (the first and every resume) left saved, before the next.
+    const snapshots: unknown[] = [];
+    const snapshot = async () => {
+      const p = await manager.getPipeline(pipelineId);
+      const nodes = (await pipelineRepository.getNodes(pipelineId)).sort((a, b) => a.ordinal - b.ordinal);
+      const items = (await pipelineRepository.getPlanItems(pipelineId)).sort((a, b) => a.ordinal - b.ordinal);
+      snapshots.push({
+        status: p?.status, summaryHead: (p?.summary ?? '').split('\n')[0], asks: asks.length, calls: calls.length,
+        nodes: nodes.map(n => [n.name, n.visits, n.status]), items: items.map(i => [i.title, i.status]),
+      });
+    };
+    await snapshot();
+    for (let i = 0; i < (s.resumes ?? 0); i++) {
+      await manager.resume(pipelineId);
+      await snapshot();
+    }
+    out.push({ name: s.name, pipelineId, calls, asks, questions, snapshots });
   }
   console.log(JSON.stringify(out));
 } finally {

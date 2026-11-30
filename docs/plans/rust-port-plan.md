@@ -11945,6 +11945,7 @@ Branch `feature/parallel-pipeline-items` (based on `rust-port` `dba537d1`), not 
 | `skip_during_work_stops_the_lane_without_merging` | R5 | an item skipped during Implement runs no QA, is not merged, stays `skipped`, and its worktree is removed; the other item merges |
 | `pause_while_queued_for_merge_keeps_the_lane_for_resume` | R4, R5 | B waits for the merge lane while A's post-merge gates run and the user pauses; A merges green, B does not merge and keeps its worktree and checkpoint; resume merges B without running its body again |
 | `failed_rollback_stops_queued_merges` | R4 | A's gate is red and the rollback fails (read-only directory) while B waits for the merge lane; the run fails and B is not merged |
+| `unapproved_plan_starts_no_lane_until_signed_off_on_resume` | R5, known issue #30 | the plan sign-off expires on the first run and the first resume; neither starts a lane or runs a body; the resume that gets the sign-off runs both items in lanes (lane peak 2). Reverting the head gate to `visits == 1` fails it |
 | `lane_error_and_qa_abort_do_not_stop_sibling_lanes` | R5 | an injected database error in one lane and a QA escalation without an answer in another fail only their own items; the other two merge; no worktree is left |
 
 Unit tests in `pipeline_lanes.rs` cover overlap, wait reasons and lane-spec parsing and validation. `octipus-tools/tests/plan_parity.rs::r1_plan_tools_accept_and_validate_lane_fields` covers the tool side. A mutation check passed and was reverted: removing the overlap check fails r1, and removing the lane limit fails r2. After the review fixes, each of these mutations was applied alone, failed its test, and was reverted: removing the lane approval gate, removing the worktree for blocked lanes, counting capacity retries as steps, spawning with `keep_free_slots = 0`, basing worktrees on `HEAD`, removing the per-stage skip check, returning lane errors to the scheduler, escalating QA failures as in the serial walker, and dropping path normalization. For the re-review findings, each of these mutations was applied alone, failed its tests, and was reverted: removing the halt recheck under the merge lock fails `pause_while_queued_for_merge_keeps_the_lane_for_resume` and `failed_rollback_stops_queued_merges`, and ignoring lane checkpoints at limit 1 fails `expired_decision_resumes_only_its_lane_from_its_stage`.
@@ -11996,3 +11997,105 @@ To run the Node peers, the worktree needed `npm ci --ignore-scripts` at the root
 - **Heavy gates.** A stage's heavy commands are limited only if the effect acquires `StageRun.heavy_gate`. No production effect exists yet.
 - **Failure semantics.** A lane whose audit repairs are exhausted, which has no route left, or whose QA escalation is aborted or not answered, fails its item instead of stopping the run at once. The run ends `failed` once nothing else can progress.
 - **Provider limits.** Provider rate-limit backoff per lane is not modelled; it belongs to the stage effect.
+
+## Item #77 independent QA — 2026-11-30
+
+Test-only QA of `dba537d1`, on `rust-port`. The existing ignored walker
+integration target first passed unchanged (2 tests, 26 differential scenarios).
+Expanded `pipeline_walk_parity.rs` with two unit tests for the `HumanField`
+wire shape and malformed inputs, and eight additional differential scenarios:
+one text field with absent options, empty options, one Unicode option, explicit
+empty fields, a choice timeout followed by resume, a rejected choice, an
+explicit actor stop followed by resume, and empty actor/event strings.
+
+The expanded target passed (4 tests, 34 Node/Rust scenarios). Assertions also
+pin the interruption checkpoint and confirm resume retains the complete human
+question metadata and explicit-stop provenance. Each integration test uses its
+own throwaway migrated Postgres; no live database is used. No runtime changes
+were needed.
+
+Approval-adapter limitations remain as documented above: no production mapping
+of `Ask::Human` to approvals/gateway events, no native stop-route actor caller,
+no template-to-`StageSpec` builder, and no Rust watchdog/replay cancellation
+counterpart. These tests prove the walker boundary, not that future adapters
+are wired. Pipeline routes remain proxied; `native-routes.json` and the proxy
+table are unchanged. Frozen `src/`, `mcp-server/`, and `web/` are unchanged.
+
+Verification performed from `rust/` unless noted:
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-agent --test pipeline_walk_parity -- --ignored` (baseline) | 0 | 2 passed, 26 scenarios |
+| `cargo test -p octipus-agent --test pipeline_walk_parity -- --include-ignored` | 0 | 4 passed, 34 scenarios, 48.42 s |
+| `cargo fmt --all --check` | 0 | No differences |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 0 | No warnings |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| conformance `npm test` | 0 | 236 passed, 0 failed |
+| conformance `npm run lint` | 0 | 59 files checked |
+| conformance `npm run typecheck` | 0 | No errors |
+| conformance `npm run coverage` | 0 | HTTP 218/796 (27.4%), WS 26/26 + 24/24, MCP 88/88 |
+
+Coverage above measures contract operations, not Rust line coverage. Conformance
+also ran its existing observational benchmarks without timing thresholds. No
+production approval-flow performance claim is made. npm emitted its existing
+`Unknown env config "store-dir"` warning; Node emitted its localStorage
+experimental warning. Negative-case conformance fixtures printed expected
+failure messages while their assertions passed.
+
+Full workspace gate: `cargo test --workspace --no-fail-fast` exited 0, with
+994 passed, 0 failed and 29 ignored across 93 test/doc-test targets. Evidence:
+`conformance/runs/item77-qa-cargo-test.log` and its `.exit` sidecar. The ignored
+walker integrations were run separately by the command in the table above.
+Cleanup verified only the 31 pre-existing Rust-test-labelled containers remain
+(latest creation 2026-11-30 00:21 CET, before this stage); all containers this
+stage created were removed by their test fixtures. Arena containers untouched.
+No push, GitHub operation, or main-checkout change occurred.
+
+## Item #78: foreach plan approval after a timeout and resume — 2026-11-30
+
+### Finding
+
+Node's `runForeachNode` (`src/core/agent/pipeline-manager.ts:4044`, `:4049`)
+asks for plan sign-off only when the loop head's `visits === 1`. A resume
+re-enters the head at visit 2, so after an unanswered ("Nobody answered the
+plan approval in time. Resume the pipeline to be asked again.") or rejected
+("Plan rejected by user.") plan approval, the resume runs every item body
+without asking and never records an approval. The Rust walker had ported the
+same check. Recorded as known issue #30.
+
+### Change
+
+- `rust/crates/octipus-agent/src/pipeline_walk.rs` `run_foreach`: plan sign-off
+  is gated on the loop head's `approved_at`, read from the database (the walker
+  caches node rows for the whole walk), instead of its visit count. Automatic
+  approval for unattended runs uses the same gate.
+- `rust/crates/octipus-agent/tests/pipeline-walk-peer.ts` and
+  `pipeline_walk_parity.rs`: both backends now record a snapshot after the first
+  run and after each resume (pipeline status, summary head, question and worker
+  call counts, node visits and status, plan-item status). Five new scenarios:
+  `plan_wait_resume`, `plan_wait_twice`, `plan_wait_then_reject`,
+  `plan_reject_resume`, `plan_wait_resume_unanswered`.
+
+### Deliberate deviation (known issue #30)
+
+The five scenarios must equal Node up to the first pause (snapshot 0). After
+the resume Rust asks again: an unanswered or rejected answer pauses the run
+again with no item body started and no approval recorded; an approval records
+`approved_by` and runs the items. The test also asserts Node's defective trace
+(one question, run completed, no approval recorded), so a future upstream fix
+fails the test and forces a re-baseline. All other 34 walker scenarios still
+compare in full. Node reference unchanged; no upstream patch written.
+
+### Verification (exit codes)
+
+| Command | Exit | Result |
+|---|---:|---|
+| `cargo test -p octipus-agent --test pipeline_walk_parity -- --ignored` | 0 | 2 passed, 39 scenarios |
+| `cargo fmt --all --check` | 0 | No differences |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | No warnings |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace --no-fail-fast` | 0 | 994 passed, 0 failed, 29 ignored, 93 targets |
+
+Conformance gates were not rerun: `conformance/` is unchanged by this item.
+Containers: the parity fixtures removed their own; the 31 pre-existing
+Rust-test-labelled containers (newest 2026-11-30 00:21 CET) are untouched.

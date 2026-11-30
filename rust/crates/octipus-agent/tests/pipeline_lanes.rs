@@ -135,6 +135,8 @@ struct Log {
     /// Files each item saw in its worktree during Testing.
     seen: HashMap<String, Vec<String>>,
     asks: HashMap<String, usize>,
+    /// Plan sign-off asks so far; the first `planExpires` (meta) expire.
+    plan_asks: usize,
     implement_inputs: HashMap<String, Vec<String>>,
     capacity_refused: HashSet<String>,
     /// `Stage:title` for every stage that ran.
@@ -402,7 +404,23 @@ impl PipelineEffects for Fx {
                     reason: None,
                 };
             }
-            _ => return Answer::default(),
+            Ask::Plan { .. } => {
+                let mut l = self.log.lock().unwrap();
+                l.plan_asks += 1;
+                if l.plan_asks as u64 <= self.meta["planExpires"].as_u64().unwrap_or(0) {
+                    return Answer {
+                        approved: false,
+                        response: None,
+                        reason: Some("Approval expired".into()),
+                    };
+                }
+                return Answer {
+                    approved: true,
+                    response: None,
+                    reason: None,
+                };
+            }
+            Ask::QaEscalation { .. } => return Answer::default(),
         };
         let title = title_in(&question);
         let asked = {
@@ -1148,6 +1166,49 @@ async fn expired_decision_resumes_only_its_lane_from_its_stage() {
     }
     assert_eq!(log.asks["A"], 2);
     assert_eq!((log.asks["B"], log.asks["C"]), (1, 1));
+}
+
+/// Known issue #30 with lanes: the plan sign-off expires twice. Neither the
+/// first run nor the first resume starts a lane; only the resume that gets
+/// the sign-off runs the items, in lanes.
+#[tokio::test]
+async fn unapproved_plan_starts_no_lane_until_signed_off_on_resume() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    // The first body stage's `requiresApproval` gates the loop head (plan sign-off).
+    let mut specs = specs(&["Implement", "QA"]);
+    specs[1].requires_approval = true;
+    let items = vec![item("A", lane(&["a.rs"])), item("B", lane(&["b.rs"]))];
+    let meta = json!({ "maxParallelItems": 2, "planExpires": 2 });
+    let manager = Arc::new(PipelineManager::new(
+        pool.clone(),
+        Fx::new(&pool, git, items, meta),
+    ));
+    let (id, _) = manager
+        .create_and_run(&config(), &specs, |_| {})
+        .await
+        .unwrap();
+    for resumes in 0..2 {
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "{}", o.summary);
+        assert!(o.summary.contains("plan approval"), "{}", o.summary);
+        assert!(o.history.is_empty(), "{:?}", o.history);
+        assert!(o.items.values().all(|s| s == "pending"));
+        {
+            let log = manager.effects().log.lock().unwrap();
+            assert_eq!(log.plan_asks, resumes + 1);
+            assert!(log.implement_inputs.is_empty(), "a body ran unsigned");
+        }
+        manager
+            .resume(&config(), &id, &specs, None, false)
+            .await
+            .unwrap();
+    }
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.items.values().all(|s| s == "done"));
+    assert_eq!(lane_peak(&o.history), 2, "{:?}", o.history);
+    assert_eq!(manager.effects().log.lock().unwrap().plan_asks, 3);
 }
 
 /// Findings 5, 6, 11: every spawn is refused for 2.5 s (outside load),
