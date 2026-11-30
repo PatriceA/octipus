@@ -69,7 +69,7 @@
     "@electric-sql/pglite-pgvector": "0.0.5",
     "@hono/node-server": "2.1.9",
     "@opentelemetry/api": "1.9.1",
-    "@opentelemetry/context-async-hooks": "2.12.0",
+    "@opentelemetry/context-async-hooks": "3.1.1",
     "@opentelemetry/core": "2.12.0",
     "@opentelemetry/exporter-trace-otlp-http": "0.223.0",
     "@opentelemetry/resources": "2.12.0",
