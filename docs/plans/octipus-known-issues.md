@@ -22,7 +22,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 | 12 | Pipeline: a model provider's safety refusal fails the whole run | open | Phase 3 (pipelines, model routing) |
 | 13 | Models: a streamed zero-argument Claude tool call throws | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
 | 14 | Models: streamed Ollama reasoning is cut to its last piece | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
-| 23 | Profiles tool: any user's profile can be read and changed by id | fixed in Rust (3e-5, profiles tool) | Phase 3 (3e-5, octipus-tools) |
+| 23 | Profiles tool: any user's profile can be read and changed by id | fixed in Rust (3e-5, profiles tool) and in Node (#602, `922463d6`) | Phase 3 (3e-5, octipus-tools) |
 | 30 | Pipeline: resuming after an unanswered or rejected plan approval runs the items unsigned | fixed in Rust (#78, pipeline walker) | Phase 3 (pipelines) |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
@@ -219,7 +219,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Evidence:** item #53 QA, 2026-11-27, `git_parity` world prefix `octipus git 'qa `. Live Node and Rust agreed on successful pushes to `bad.git` and raw `file://.../bad.git` even though that repository sets `core.gitProxy`; the ordinary-path Node fixture refuses both. The isolated Rust regression `quoted_local_receivers_are_hardened_or_refused` failed with exit 101 before the fix, then passed with exit 0.
 - **Root cause:** `localReceivePack` filters receivers with the conservative egress parser. That parser marks whitespace unjudgeable, although git accepts whitespace in local paths. Skipping that receiver also skips its guards.
 - **Rust fix:** classify local push destinations using git's colon/slash rule and the file scheme, independently of the policy parser. Keep egress refusals unchanged. The regression checks safe push, two config refusals, and absence of program markers in a private directory containing spaces and an apostrophe.
-- **Node status:** frozen reference unchanged. Proposed fix and regression saved in `docs/plans/upstream/git-local-receiver-whitespace.patch`; `git apply --check` exits 0, but the patch has not been applied or its Node test executed. Formal decision item `0f600298-4dae-4f39-baa6-3e72538781bf` controls any upstream action. Git API routes remain proxied, so this Node defect remains reachable there.
+- **Node status:** fixed upstream in PR #600 (`78e82e23`), merged into `rust-port` on 2026-11-30. Node and Rust both keep the receiving-repository guards for local push targets with spaces; the saved `docs/plans/upstream/git-local-receiver-whitespace.patch` is superseded.
 
 ## 23. The profiles tool reads and changes any user's profile by id
 
@@ -229,7 +229,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Root cause:** `src/db/repositories/profile-repository.ts` `findById`, `update`, `addFact`, `removeFact` and `delete` filter on `profiles.id` only, and `src/tools/profiles/index.ts` calls them without the caller's user id (only `list_profiles`, `get_profile` by name, `create_profile` and `search_profiles` pass it).
 - **Required in Rust:** every by-id profile call is limited to the caller's own profiles (`user_id` = the real caller id, `requireRealUserId` first); another user's or a malformed id answers `Profile not found.` and writes nothing; database errors never reach the answer. `rust/crates/octipus-tools/src/profiles.rs` does this.
 - **Test:** `profiles_parity.rs::rust_fixes_node_defects` (cross-user get, update, add/remove fact, delete and two malformed ids answer `Profile not found.`; both tables unchanged).
-- **Node status:** upstream fix PR #602 (`fix/profile-tools-owner-scope`, opened 2026-11-27): the by-id repository methods match on `user_id` and `id`, and the tool passes the caller's real id. Its integration test shows Node's `get_profile` returning another user's profile without the fix.
+- **Node status:** fixed upstream in PR #602 (`922463d6`), merged into `rust-port` on 2026-11-30: the by-id repository methods match on `user_id` and `id`, and the tool passes the caller's real id. `profiles_parity.rs::rust_matches_node` now asserts that Node answers the cross-user calls with `Profile not found.` and writes nothing, like Rust. Known issue 10 (the leaked query for a malformed id) remains in Node.
 
 ## 24. Every plan-item write bumps the visible work plan's revision, even when nothing changed
 

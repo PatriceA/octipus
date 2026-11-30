@@ -239,7 +239,7 @@ export async function testTasksNative(runner: TestRunner, _client: APIClient): P
   await step('GET /tasks?view=next', 'GET', '/tasks?view=next', undefined, ok200);
   await step('GET /tasks?view=next&limit=1', 'GET', '/tasks?view=next&limit=1', undefined, ok200);
   // Node answers 500 here (recorded as it is; see the plan's item 2-g4 handoff).
-  await step('GET /tasks?due=today', 'GET', '/tasks?due=today', undefined, (s) => s === 200 || s === 500);
+  await step('GET /tasks?due=today', 'GET', '/tasks?due=today', undefined, (s) => s === 200);
   await step('GET /tasks?tz=UTC', 'GET', '/tasks?tz=UTC', undefined, ok200);
   await step('GET /tasks in the default workspace by header', 'GET', '/tasks', undefined, ok200, { 'X-Octipus-Workspace': 'default' });
   await step('GET /tasks in another personal workspace', 'GET', '/tasks', undefined, ok200, { 'X-Octipus-Workspace': OTHER_WS });

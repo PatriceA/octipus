@@ -11,7 +11,8 @@
 //!
 //! The deliberate fixes (known issues #23 caller scoping, #10 no SQL in
 //! errors) are checked by `rust_fixes_node_defects`; the live test also
-//! asserts that Node still shows the defect.
+//! asserts that Node scopes by owner too (upstream #602) and still leaks the
+//! query for a malformed id (#10).
 //!
 //! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
 //! comparison also needs the repository's `node_modules`.
@@ -367,12 +368,14 @@ async fn rust_matches_node() {
     assert_backfill_targets_created_profile(&got);
     assert_backfill_targets_created_profile(&rust_got);
 
-    // Node still has the defects Rust fixes (#23 reads/writes any user's
-    // profile by id, #10 leaks the query).
-    let (defects, _): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
+    // #23 is fixed in Node too (upstream #602): another user's profile by id
+    // answers "Profile not found." on both backends and nothing is written.
+    // Node still has #10 (a malformed id leaks the query).
+    let (defects, expected): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
+    let before = rows(&node_db).await;
     let node_defects = node(&node_url, &defects);
-    assert_eq!(node_defects[0]["result"]["id"], P1, "{}", node_defects[0]);
-    assert_eq!(node_defects[1]["result"]["updated"], true);
+    assert_eq!(node_defects[..5], expected[..5], "Node owner scoping");
+    assert_eq!(rows(&node_db).await, before, "Node wrote on a refused call");
     assert!(
         node_defects[5]["error"]
             .as_str()

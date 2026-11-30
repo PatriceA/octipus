@@ -5809,12 +5809,11 @@ tests that fail on the previous code (exit 101) and pass now.
   which is what libuv's copyfile does (checked: Node `copyFileSync` onto the
   same path, a hard link and from a symlink leaves the bytes intact).
 
-New deviation (open, stricter than Node): Node's `WorkspaceFS` has the same
-dangling-link escape. Rust refuses those paths; Node accepts them. `src/` is
-frozen, so the Node fix is not made here; an upstream patch needs a formal
-decision before any outward action. Deleting a dangling link that points
-outside the workspace is also refused in Rust, consistent with Node refusing
-a live link that points outside.
+Deviation closed (2026-11-30): Node's `WorkspaceFS` had the same
+dangling-link escape (#598). Upstream PR #599 (`0764e9a1`) fixed it and is
+merged into `rust-port`; both backends refuse those paths. Deleting a
+dangling link that points outside the workspace is refused, consistent with
+refusing a live link that points outside.
 
 Evidence: `cargo fmt --check`, `cargo clippy --all-targets --all-features --
 -D warnings`, `cargo test` (600 passed, 0 failed, 9 ignored), `cargo deny
@@ -5829,7 +5828,7 @@ The pipeline's Code Review stage for item #50 was refused twice by the provider 
 
 **Fix (`b1911184`):** `followed_path` now resolves the path one component at a time, as the kernel does: a symlink is replaced by its target's components, and `..` removes the last component of the real path resolved so far. Missing components are appended as-is. On a symlink loop or an unreadable link it fails closed with `/`, so the path is refused instead of falling back to the lexical path. The regression test `dangling_link_targets_resolve_dotdot_physically` covers the `inner/..` escape, a two-link loop, and a dangling link inside the workspace that stays allowed. It fails on the previous follower.
 
-**Node:** the same weakness exists in Node's `followedPath` (#598). The fix is on upstream PR #599, which also carries the 32-level cap fix.
+**Node:** Node's `followedPath` had the same weakness (#598). Upstream PR #599 (`0764e9a1`, with the 32-level cap fix) fixed it and is merged into `rust-port` (2026-11-30).
 
 **Review of the remaining scope:** the path `resolve` returns is unchanged and still matches Node, so delete and move act on the link itself. Writes go to that returned path; a dangling link anywhere in it is now checked by the component walk. A file being replaced between the check and the write (check-then-use race) remains possible, as in Node, and is out of scope for this item.
 
@@ -6487,18 +6486,16 @@ remains; no `octipus-arena-*` container was touched.
 
 The implementation handoff's execution-environment/tool-home, older-git,
 non-string, malformed-file-URL and egress-evaluator limitations remain.
-New explicit deviation: Rust safely handles quoted local receivers where
-the frozen Node reference skips their guards (known issue 22). Do not undo
-the Rust protection to reproduce that Node defect. Resolve decision item
-`0f600298-4dae-4f39-baa6-3e72538781bf` before any outward patch action; the
-current task's no-push/no-GitHub rule remains binding. Coordinator should
+Closed 2026-11-30: quoted local receivers (known issue 22) are guarded in
+Node too since upstream PR #600 (`78e82e23`) was merged into `rust-port`;
+decision item `0f600298-4dae-4f39-baa6-3e72538781bf` no longer applies. Coordinator should
 still order existing evaluator item `6345a944` before shell item `a53b156f`.
 
 ### Item #53: code review by the root coordinator (2026-11-27)
 
 The pipeline's Code Review stage for item #53 (git tool group) was refused by the provider ("flagged for possible cybersecurity risk", known issue #12). The stage's saved progress showed only that the Rust checks were green and recorded no findings. The root coordinator did the review.
 
-**Finding (blocking, fixed in `1ef25932`):** the repository configuration was read with `git config --list --show-scope` and parsed line by line. git prints values raw, so a value containing a newline (`[foo] bar = "x\nglobal\tgpg.program=…"`) adds a forged line that looks like operator configuration. `neutralizing_args` resets the repository's own program settings and then restores the operator's values, so the forged program would be passed as `-c gpg.program=…` (or `credential.helper`, `core.sshcommand`, …) and run. Confirmed with real git: the forged `global credential.helper=…` line appears in the listing. `repo_config` now uses `-z`, and `parse_config_listing` reads NUL-separated records. Bare keys are kept with an empty value instead of being dropped (stricter than Node before the upstream fix). The regression test `newline_in_a_repo_value_cannot_forge_operator_config` (real git) fails on the old parser. Node has the same flaw; the fix is upstream PR #601, whose regression test shows the forged program running without the fix.
+**Finding (blocking, fixed in `1ef25932`):** the repository configuration was read with `git config --list --show-scope` and parsed line by line. git prints values raw, so a value containing a newline (`[foo] bar = "x\nglobal\tgpg.program=…"`) adds a forged line that looks like operator configuration. `neutralizing_args` resets the repository's own program settings and then restores the operator's values, so the forged program would be passed as `-c gpg.program=…` (or `credential.helper`, `core.sshcommand`, …) and run. Confirmed with real git: the forged `global credential.helper=…` line appears in the listing. `repo_config` now uses `-z`, and `parse_config_listing` reads NUL-separated records. Bare keys are kept with an empty value instead of being dropped. The regression test `newline_in_a_repo_value_cannot_forge_operator_config` (real git) fails on the old parser. Node had the same flaw; upstream PR #601 (`43737818`) fixed it and is merged into `rust-port` (2026-11-30).
 
 **Checked, no finding:**
 - Every run passes `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `core.pager=cat`, `core.editor=true`, `sequence.editor=true` and `protocol.ext.allow=never`.
@@ -6507,7 +6504,7 @@ The pipeline's Code Review stage for item #53 (git tool group) was refused by th
 - `GIT_CONFIG_*` is stripped from the environment.
 - Keys that cannot be switched off (`core.gitproxy`, `core.alternaterefscommand`, `remote.*.vcs|uploadpack|receivepack`, `gpg.ssh.defaultkeycommand`, `hook.*.command|event`) are refused.
 - Credential helpers, filter drivers, `core.sshcommand`, `core.askpass`, the `gpg.*` programs, `merge.*.driver`, the submodule settings and interactive `pull.rebase` are neutralised.
-- Local push receivers are vetted, including paths with spaces (`8bafd282`, upstream PR #600).
+- Local push receivers are vetted, including paths with spaces (`8bafd282`; Node fixed by upstream PR #600, `78e82e23`, merged 2026-11-30).
 
 **Open (already tracked):** the egress policy evaluator is not ported (item 3e-4b), so git routes stay proxied to Node. SSH and sandbox execution environments, and git older than 2.26, are not supported.
 
@@ -6545,8 +6542,9 @@ criteria.
   left alone; a failure is logged, not answered). Handlers block on the
   runtime from the blocking pool, as `middleware::run_handler` calls them.
   `octipus-rag` is a new path dependency (for `slugify`).
-- Known issue 23 (new): Node's by-id profile calls act on any user's
-  profile. Rust scopes them to the caller. Known issue 10 applied here too:
+- Known issue 23 (new): Node's by-id profile calls acted on any user's
+  profile. Rust scopes them to the caller; Node does too since upstream
+  PR #602 (`922463d6`, merged into `rust-port` 2026-11-30). Known issue 10 applied here too:
   a malformed id answers `Profile not found.`, and a database error answers
   `Profile query failed.` instead of Drizzle's `Failed query: …`.
 
