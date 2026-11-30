@@ -329,6 +329,8 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Required Rust behaviour:** the read-only check measures changes to tracked and untracked-not-ignored files only (`git status --porcelain` / `git diff` against the stage's starting commit, plus new commits on the branch). Gitignored build output never counts. A violation names the changed paths in its message.
 - **Regression test:** a git repo with `target/` in `.gitignore`; a fake read-only stage writes 600 files under `target/` and nothing else → stage passes. A second fake stage edits one tracked file → violation naming that file. A third commits a change → violation.
 - **Workaround used:** resumed the run from Address Review (`fromStage: n4`), keeping the retained review report.
+- **Repeat:** 30 Nov 2026 21:52 UTC, Code Review of lane `63e9f04f` (pull #611–#615): "changed 289 file(s)". Lane worktree clean at `f971d0c7`; files touched were gitignored output under `rust/target`, `data/artifacts`, `conformance/runs`. Resumed with `resumeLanes`. Every lane review and QA that runs the D10 gates can trip this.
+- **Node fix:** upstream PR #616 (`fix/snapshot-skip-gitignored`): snapshots record git-ignored paths; read-only and other non-producing stages skip changes there. Regression tests fail on `main`, pass with the fix.
 
 ## 35. `resume_pipeline fromStage` re-enters the legacy serial checkpoint, not the blocked lane
 
