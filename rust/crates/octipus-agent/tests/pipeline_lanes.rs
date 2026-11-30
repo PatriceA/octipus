@@ -15,7 +15,7 @@
 mod common;
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -1406,6 +1406,24 @@ async fn pause_while_queued_for_merge_keeps_the_lane_for_resume() {
     );
 }
 
+/// Puts a path's original permissions back when dropped.
+struct RestorePerms(PathBuf, std::fs::Permissions);
+
+impl RestorePerms {
+    fn new(path: PathBuf) -> Self {
+        let perms = std::fs::metadata(&path).unwrap().permissions();
+        Self(path, perms)
+    }
+}
+
+impl Drop for RestorePerms {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::set_permissions(&self.0, self.1.clone()) {
+            eprintln!("restoring permissions on {}: {e}", self.0.display());
+        }
+    }
+}
+
 /// N1: A's post-merge gate is red and rolling the run branch back fails
 /// while B waits for the merge lane. The run fails and B never merges
 /// onto the unvalidated tip.
@@ -1418,6 +1436,8 @@ async fn failed_rollback_stops_queued_merges() {
     std::fs::write(repo_dir.join("ro/a.txt"), "base\n").unwrap();
     sh(&repo_dir, &["add", "-A"]);
     sh(&repo_dir, &["commit", "-q", "-m", "ro"]);
+    // Restores `ro` on drop (before `_dir`), so a panic still leaves a deletable tree.
+    let _ro = RestorePerms::new(repo_dir.join("ro"));
     let items = vec![
         Item {
             file: Some("ro/a.txt"),
@@ -1440,11 +1460,6 @@ async fn failed_rollback_stops_queued_merges() {
         &["Implement", "QA"],
     )
     .await;
-    std::fs::set_permissions(
-        repo_dir.join("ro"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
     let o = outcome(&pool, &id).await;
     assert_eq!(o.status, "failed", "{}", o.summary);
     assert!(
