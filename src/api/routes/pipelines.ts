@@ -4,6 +4,7 @@ import { desc, eq, isNull, or } from 'drizzle-orm';
 import { type AgentScope, buildAgentContext, resolveAgentScope, withAgentUsage } from '@/core/agent/context';
 import { can, SpaceError, spaceErrorStatus } from '@/security/space-access';
 import { normalizeAcceptance } from '@/tools/plan';
+import { checkDependencies, normalizeTouches } from '@/shared/pipeline-lanes';
 import { Elysia, t } from '@/api/http';
 import { apiContext } from '@/api/context';
 import { idempotent } from '@/api/idempotency';
@@ -28,6 +29,7 @@ import { contentRepos } from '@/db/repositories/content';
 import { type PipelineStepConfig, pipelineTemplates } from '@/db/schema/pipeline-templates';
 import { isAuthenticated } from '@/security/principal';
 import { coreLogger } from '@/utils/logger';
+import { recordRunEvent } from '@/core/run-log';
 import { proposedPipelinePermissionProfileSchema } from '@/shared/pipeline-permissions';
 import { WorkspaceFS } from '@/security/workspace-fs';
 import { sessionRepository } from '@/db/repositories/session-repository';
@@ -431,11 +433,29 @@ export const pipelineRoutes = new Elysia({ prefix: '/pipelines' })
       const items = await pipelineRepository.getPlanItems(params.id);
       if (!items.some((i) => i.id === params.itemId)) return { error: 'Plan item not found' };
 
-      const { acceptance, ...rest } = body;
+      const { acceptance, touches, dependsOn, ...rest } = body;
+      // User overrides for parallel lanes (R1, §3.2): pin serial, force apart
+      // with a dependency, or narrow the footprint. Checked like the plan tools.
+      const lane: { touches?: string[] | null; dependsOn?: string[] } = {};
+      try {
+        if (touches !== undefined) lane.touches = normalizeTouches(touches);
+        if (dependsOn !== undefined) {
+          checkDependencies(items.map(item => item.id === params.itemId ? { ...item, dependsOn } : item));
+          lane.dependsOn = dependsOn;
+        }
+      } catch (err) {
+        return { error: (err as Error).message };
+      }
       const updated = await pipelineRepository.updatePlanItem(params.itemId, {
         ...rest,
+        ...lane,
         ...(acceptance !== undefined ? { acceptance: normalizeAcceptance(acceptance) ?? null } : {}),
       });
+      if (lane.touches !== undefined || lane.dependsOn !== undefined || rest.parallel !== undefined) {
+        // Recorded in the run history (R7), like every scheduling decision.
+        recordRunEvent({ runId: pipeline.sessionId, subject: 'plan_item', subjectId: params.itemId, event: 'lane',
+          payload: { pipelineId: params.id, itemId: params.itemId, decision: 'user_override', by: user.id, ...lane, parallel: rest.parallel ?? null } });
+      }
       return { item: updated };
     },
     {
@@ -448,6 +468,9 @@ export const pipelineRoutes = new Elysia({ prefix: '/pipelines' })
         status: t.Optional(
           t.Union([t.Literal('pending'), t.Literal('skipped')]),
         ),
+        parallel: t.Optional(t.Union([t.Literal('auto'), t.Literal('serial')])),
+        dependsOn: t.Optional(t.Array(t.String())),
+        touches: t.Optional(t.Union([t.Array(t.String()), t.Null()])),
       }),
       detail: { tags: ['pipelines'] },
     },
