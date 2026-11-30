@@ -2898,6 +2898,7 @@ export class PipelineManager {
     // under different rules cannot be compared at all.
     const filesTouched = countChangedFiles(args.before ?? null, after, {
       countPackages: declared.producesArtifacts === true,
+      countIgnored: declared.producesArtifacts === true,
     });
     args.onObserved?.(filesTouched !== null);
 

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { mkdtemp, mkdir, rm, writeFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { SPILL_DIR } from '@/core/tool-output-spill';
 import { countChangedFiles, snapshotWorkspace } from './workspace-snapshot';
 
@@ -280,5 +281,48 @@ describe('countChangedFiles', () => {
     expect(countChangedFiles(snap, null)).toBeNull();
     expect(countChangedFiles({ files: new Map(), truncated: true }, snap)).toBeNull();
     expect(countChangedFiles(snap, { files: new Map(), truncated: true })).toBeNull();
+  });
+});
+
+describe('gitignored output', () => {
+  const gitRepo = async () => {
+    execFileSync('git', ['init', '-q', root]);
+    await writeFile(join(root, '.gitignore'), 'target/\n');
+    await writeFile(join(root, 'lib.rs'), 'fn main() {}');
+  };
+
+  test('a read-only stage that only builds into an ignored dir changed nothing', async () => {
+    await gitRepo();
+    await mkdir(join(root, 'target'));
+    await writeFile(join(root, 'target', 'old.o.d'), 'x');
+    const before = await snapshotWorkspace(root);
+    for (let i = 0; i < 600; i++) await writeFile(join(root, 'target', `f${i}.rlib`), 'x');
+    await rm(join(root, 'target', 'old.o.d'));
+    const after = await snapshotWorkspace(root);
+
+    expect(countChangedFiles(before, after)).toBe(0);
+    // A stage that declared it produces artifacts still sees its build output.
+    expect(countChangedFiles(before, after, { countIgnored: true })).toBe(601);
+  });
+
+  test('a tracked edit beside ignored output still counts', async () => {
+    await gitRepo();
+    const before = await snapshotWorkspace(root);
+    await mkdir(join(root, 'target'));
+    await writeFile(join(root, 'target', 'a.rlib'), 'x');
+    await writeFile(join(root, 'lib.rs'), 'fn main() { edited() }');
+    await touchLater(join(root, 'lib.rs'));
+    const after = await snapshotWorkspace(root);
+
+    expect(countChangedFiles(before, after)).toBe(1);
+  });
+
+  test('outside a git work tree nothing is exempted', async () => {
+    const before = await snapshotWorkspace(root);
+    await mkdir(join(root, 'target'));
+    await writeFile(join(root, 'target', 'a.rlib'), 'x');
+    const after = await snapshotWorkspace(root);
+
+    expect(countChangedFiles(before, after)).toBe(1);
   });
 });

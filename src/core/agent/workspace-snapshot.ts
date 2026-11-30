@@ -1,6 +1,8 @@
 import type { AgentContext } from '@/core/types';
 import { executionEnvironmentFor } from '@/security/execution-environments';
+import { execFile } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { join, relative, sep } from 'node:path';
 import { SPILL_DIR } from '@/core/tool-output-spill';
 import { coreLogger } from '@/utils/logger';
@@ -141,6 +143,13 @@ export interface DiffOptions {
    * that already existed and changed always counts — see `countChangedFiles`.
    */
   countPackages?: boolean;
+  /**
+   * Count changes to paths git ignores (`rust/target/`, `dist/`, test output).
+   * Set for a stage that DECLARED it produces artifacts, where a build directory
+   * may be the deliverable; left false for every other stage, where ignored
+   * output is the by-product of running the checks it was asked to run.
+   */
+  countIgnored?: boolean;
 }
 
 /**
@@ -184,6 +193,11 @@ export interface WorkspaceSnapshot {
    * it as "no filesystem evidence available" and fall back to the counters.
    */
   truncated: boolean;
+  /**
+   * Paths git ignores, as git reports them: a directory ends with `/` and covers
+   * everything beneath it. Empty when the root is not a git work tree.
+   */
+  ignored?: string[];
 }
 
 /** How one snapshot is taken. */
@@ -275,7 +289,32 @@ export async function snapshotWorkspace(
   }
 
   await walk(root);
-  return { files, truncated };
+  return { files, truncated, ignored: await gitIgnoredPaths(root) };
+}
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * What git ignores under `root`. Not a git work tree (or no git) → `[]`, so
+ * nothing is exempted. `--directory` reports a wholly ignored directory once
+ * (`rust/target/`) instead of listing its tens of thousands of files.
+ */
+async function gitIgnoredPaths(root: string): Promise<string[]> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-C', root, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'],
+      { maxBuffer: 64 * 1024 * 1024 },
+    );
+    return stdout.split('\0').filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function isIgnored(path: string, ignored: string[]): boolean {
+  const rel = path.split(sep).join('/');
+  return ignored.some((p) => (p.endsWith('/') ? rel.startsWith(p) : rel === p));
 }
 
 /**
@@ -291,11 +330,16 @@ export function countChangedFiles(
   opts: DiffOptions = {},
 ): number | null {
   if (!before || !after || before.truncated || after.truncated) return null;
-  const { countPackages = false } = opts;
+  const { countPackages = false, countIgnored = false } = opts;
+  // Either side's list: a file can become ignored only by being created under
+  // an ignored directory, which `after` sees; one deleted from an ignored
+  // directory is in `before`'s.
+  const ignored = countIgnored ? [] : [...(before.ignored ?? []), ...(after.ignored ?? [])];
 
   let changed = 0;
   for (const [path, stamp] of after.files) {
     if (before.files.get(path) === stamp) continue;
+    if (ignored.length > 0 && isIgnored(path, ignored)) continue;
     // A package the stage CREATED is exempt for a non-producing stage; one that
     // already existed and changed is not. The distinction is the whole point:
     // a verification stage builds a new wheel on its way to an isolated
@@ -304,7 +348,7 @@ export function countChangedFiles(
     changed++;
   }
   for (const path of before.files.keys()) {
-    if (!after.files.has(path)) changed++;
+    if (!after.files.has(path) && !(ignored.length > 0 && isIgnored(path, ignored))) changed++;
   }
   return changed;
 }
