@@ -319,10 +319,11 @@ export class PipelineRepository {
    * #6): written in place, never through a stale metadata copy, so the walker
    * picks it up at its next scheduling round without a pause.
    */
-  async setRunSettings(id: string, settings: { maxParallelItems?: number; tokenBudget?: number }): Promise<void> {
+  async setRunSettings(id: string, settings: { maxParallelItems?: number; tokenBudget?: number; repoPath?: string }): Promise<void> {
     await this.db.update(pipelines).set({
       ...(settings.maxParallelItems !== undefined ? { maxParallelItems: settings.maxParallelItems } : {}),
       ...(settings.tokenBudget !== undefined ? { metadata: sql`(COALESCE(${pipelines.metadata}, '{}'::jsonb) - 'budgetWarning') || jsonb_build_object('tokenBudget', ${settings.tokenBudget}::bigint)` } : {}),
+      ...(settings.repoPath !== undefined ? { metadata: sql`COALESCE(${pipelines.metadata}, '{}'::jsonb) || jsonb_build_object('repoPath', ${settings.repoPath}::text)` } : {}),
       updatedAt: new Date(),
     }).where(eq(pipelines.id, id));
   }

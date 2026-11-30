@@ -18,6 +18,7 @@ import { stripPipelineControlBlocks } from './handoff';
 import type { PendingStageApproval, WalkState } from './pipeline-manager';
 import { compactPipelineStatus, pipelineSummary, pipelineStageHistory, pipelineStageRuns, pipelineDenialHistory } from './pipeline-status';
 import { replyAnswer } from './approval-manager';
+import { runRepoPath } from './pipeline-lanes';
 
 const pendingOf = (pipeline: Pipeline) =>
   (pipeline.metadata as { pendingApproval?: PendingStageApproval } | null)?.pendingApproval;
@@ -73,6 +74,7 @@ export function createPipelineRecoveryTools(trackPipeline?: (id: string, complet
         add: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, beforeItemId: { type: 'string', description: 'Place prerequisite before this existing item.' }, detail: { type: 'string' }, acceptance: { type: 'array', items: { type: 'string' } }, dependsOn: { type: 'array', items: { type: 'string' }, description: 'Item ids that must be merged before this item starts.' }, touches: { type: ['array', 'null'], items: { type: 'string' }, description: 'Repository-relative paths/globs and named resources the item changes; null = everything.' }, parallel: { type: 'string', enum: ['auto', 'serial'], description: 'serial pins the item to run alone.' } }, required: ['title'] } },
         resumeLanes: { type: 'array', items: { type: 'string' }, description: 'Blocked lane item ids to continue from their saved stage (only those lanes; the run keeps going).' },
         maxParallelItems: { type: 'integer', minimum: 1, maximum: 32, description: 'How many plan items may run at once. Applies at the next scheduling round, no pause.' },
+        repoPath: { type: 'string', description: 'Absolute path of the git repository root this run works in. Parallel lanes branch worktrees from it; defaults to the session project folder.' },
         tokenBudget: { type: 'integer', minimum: 1, description: 'Raise the run token pool while it runs (must exceed spend). Asks the user; no pause.' },
         order: { type: 'array', items: { type: 'string' } },
         evidence: { type: 'string', description: 'Why the plan is changing: user decision or verification evidence' },
@@ -96,13 +98,29 @@ export function createPipelineRecoveryTools(trackPipeline?: (id: string, complet
         return { id: pipeline.id, stopped, status: stopped ? 'stopped' : pipeline.status, resumable: stopped };
       }
       if (name === 'update_pipeline_items') {
-        const { resumeLanes, maxParallelItems, tokenBudget, ...rest } = args;
+        const { resumeLanes, maxParallelItems, tokenBudget, repoPath, ...rest } = args;
         const edit = pipelineItemEditSchema.parse(rest);
         if (maxParallelItems !== undefined && (!Number.isSafeInteger(maxParallelItems) || (maxParallelItems as number) < 1 || (maxParallelItems as number) > 32)) {
           throw new Error('maxParallelItems must be an integer from 1 to 32');
         }
         if (resumeLanes !== undefined && (!Array.isArray(resumeLanes) || resumeLanes.some(id => typeof id !== 'string'))) throw new Error('resumeLanes must be plan item ids');
         const settings: Record<string, unknown> = {};
+        if (repoPath !== undefined && typeof repoPath !== 'string') throw new Error('repoPath must be an absolute path');
+        // Lanes need a git root; refuse the setting now instead of pausing the run later (#32).
+        if (repoPath !== undefined || (typeof maxParallelItems === 'number' && maxParallelItems > 1)) {
+          const session = await sessionRepository.findById(pipeline.sessionId);
+          if (!session) throw new Error('Pipeline session not found');
+          const fs = WorkspaceFS.forSession(session, { space: context.space ?? null }, { extraAllowedPrefixes: getConfig().workspace.additionalPaths });
+          const { gitTopLevelOf } = await import('@/core/swarm/worktree');
+          const root = fs.resolve((repoPath as string | undefined) ?? runRepoPath(pipeline.metadata) ?? fs.root);
+          if (!(await gitTopLevelOf(root))) {
+            throw new Error(`${root} is not a git repository root. ${repoPath === undefined ? 'Set repoPath to the repository this run works in, then raise maxParallelItems.' : 'Point repoPath at the repository root.'}`);
+          }
+          if (repoPath !== undefined) {
+            await pipelineRepository.setRunSettings(pipeline.id, { repoPath: root });
+            settings.repoPath = root;
+          }
+        }
         // Run settings and lane resumes apply now, also while the run goes (R6, R5).
         if (maxParallelItems !== undefined) {
           await pipelineRepository.setRunSettings(pipeline.id, { maxParallelItems: maxParallelItems as number });
