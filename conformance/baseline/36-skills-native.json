@@ -24557,7 +24557,7 @@
   },
   "skills": {
    "count": 28,
-   "sha": "dfa0e4497147acfd",
+   "sha": "4a2969ee9e89f2b9",
    "rows": [
     {
      "always_inject": false,
@@ -25455,7 +25455,7 @@
      ],
      "id": "data-structures",
      "is_system": true,
-     "last_used_at": null,
+     "last_used_at": "<time>",
      "name": "Data Structures & Algorithms",
      "org_id": null,
      "owner_edited_at": null,
@@ -25468,7 +25468,7 @@
      ],
      "triggers": [],
      "updated_at": "<time>",
-     "usage_count": 0,
+     "usage_count": 1,
      "user_id": null
     },
     {
@@ -25540,7 +25540,7 @@
      ],
      "id": "conf-skill-admin",
      "is_system": false,
-     "last_used_at": null,
+     "last_used_at": "<time>",
      "name": "Admin skill",
      "org_id": null,
      "owner_edited_at": null,
@@ -25550,7 +25550,7 @@
      ],
      "triggers": [],
      "updated_at": "<time>",
-     "usage_count": 0,
+     "usage_count": 1,
      "user_id": "<uuid:130>"
     },
     {
@@ -25654,14 +25654,14 @@
      "frameworks": [],
      "id": "conf-skill-org",
      "is_system": false,
-     "last_used_at": null,
+     "last_used_at": "<time>",
      "name": "Org skill",
      "org_id": "<uuid:1203>",
      "owner_edited_at": null,
      "principles": [],
      "triggers": [],
      "updated_at": "<time>",
-     "usage_count": 0,
+     "usage_count": 1,
      "user_id": null
     },
     {
