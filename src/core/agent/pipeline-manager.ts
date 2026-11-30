@@ -22,7 +22,12 @@ import type { AgentTrigger } from '@/core/types';
 import { actionRecovery } from '@/core/action-recovery';
 import { channelCanPrompt } from '@/security/approval-policy';
 import { getConfig } from '@/config';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
+import { isConcurrencyLimitError } from '@/core/errors/concurrency-limit';
+import { adoptWorktree, commitWorktree, createWorktree, gitTopLevelOf, headOf, inheritedTreeMetadata, mergeBaseIntoWorktree, mergeWorktree, removeWorktree, rollbackProject } from '@/core/swarm/worktree';
+import type { LaneState, LaneWorktree } from '@/shared/pipeline-lanes';
+import { type BodyOutcome, heavyGateFor, type LaneItem, type LanesResult, releaseHeavyGate, runLanes, Semaphore } from './pipeline-lanes';
 import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { getNotificationService } from '@/core/notification-service';
 import { recordRunEvent } from '@/core/run-log';
@@ -395,7 +400,9 @@ export function approvedResumeNote(subject: string | null): string {
  */
 export async function runStageVerifyCommand(
   command: string,
-  ctx: Pick<AgentContext, 'sessionId' | 'workspaceId' | 'space'> & { userId?: string; role: string; toolIds?: string[]; hostServices?: boolean },
+  ctx: Pick<AgentContext, 'sessionId' | 'workspaceId' | 'space'> & { userId?: string; role: string; toolIds?: string[]; hostServices?: boolean;
+    /** Run in this tree instead of the session workspace: a pipeline lane's own worktree, or the run branch after a merge. */
+    cwd?: string },
 ): Promise<string> {
   const canRunCommands = (ctx.toolIds ?? []).includes('shell');
   if (!canRunCommands) {
@@ -411,7 +418,8 @@ export async function runStageVerifyCommand(
     if (scope.refused) {
       return `VERIFY COMMAND (run by the pipeline, not by you): \`${command}\`\nRESULT: FAILED.\n${scope.refused}\n\nThat is the ground truth for this stage. Do not re-run it to check; explain it.`;
     }
-    const outcome = await runScorers([{ kind: 'command_exit_zero', command }], { output: '', notes: '' }, scope.scorer);
+    const outcome = await runScorers([{ kind: 'command_exit_zero', command }], { output: '', notes: '' },
+      ctx.cwd ? { ...scope.scorer, cwd: ctx.cwd, workspaceRoot: ctx.cwd } : scope.scorer);
     const failure = outcome.failures[0];
     if (failure && stageEnvironmentReason(failure.reason)) return `ENVIRONMENT BLOCKED: ${failure.reason}`;
     return failure
@@ -946,6 +954,30 @@ function isStagePartial(value: unknown): value is StagePartial {
     && (p.itemId === null || typeof p.itemId === 'string') && typeof p.at === 'string';
 }
 
+/**
+ * The plan item a lane walk is running (`runItemLanes`). Inside it, a write
+ * that would pause or fail the whole run (`updatePipeline` with status
+ * `paused`/`failed`) is recorded as this lane's block instead (R5), and the
+ * run's status, summary and current node stay the run's.
+ */
+interface LaneScope {
+  pipelineId: string;
+  itemId: string;
+  worktree: LaneWorktree;
+  /** What stopped this lane: the summary its pause or failure would have written. */
+  block?: string;
+  /** Set when the body reached the loop head again: the item passed. */
+  passed?: { output: string };
+  /** This lane is the one holding the run's approval prompt (`laneApprovalTurn`). */
+  holdsApproval: boolean;
+  progress: (patch: Partial<Pick<LaneState, 'stage' | 'walk' | 'queueReason'>>) => Promise<void>;
+}
+const laneScope = new AsyncLocalStorage<LaneScope>();
+/** One approval prompt per run at a time: lanes queue for it, and only the asking lane waits. */
+const laneApprovals = new Map<string, Semaphore>();
+/** How often the lane loop re-reads the plan and the run settings when nothing else wakes it. */
+const LANE_POLL_MS = 1_000;
+
 export class PipelineManager {
   private get db() { return getDb(); }
 
@@ -975,6 +1007,8 @@ export class PipelineManager {
       maxRetries?: number;
       permissionProfile?: unknown;
       params?: Record<string, unknown>;
+      /** Plan items that may run at once (parallel lanes). Default: the template's, else 1 (serial). */
+      maxParallelItems?: number;
       /**
        * Called once the graph and initial checkpoint exist, before any stage runs.
        *
@@ -994,6 +1028,9 @@ export class PipelineManager {
     // Scoped to the caller: a bare template NAME must resolve to the same row
     // the caller was authorized against (see `getPipelineTemplate`).
     const template = await getPipelineTemplate(type, userId);
+    if (options?.maxParallelItems !== undefined && (!Number.isInteger(options.maxParallelItems) || options.maxParallelItems < 1 || options.maxParallelItems > 32)) {
+      throw new Error('maxParallelItems must be an integer between 1 and 32');
+    }
     if (options?.maxRetries !== undefined && (!Number.isInteger(options.maxRetries) || options.maxRetries < 0 || options.maxRetries > 10)) {
       throw new Error('maxRetries must be an integer between 0 and 10');
     }
@@ -1043,6 +1080,9 @@ export class PipelineManager {
       description,
       status: 'running',
       currentNodeKey: graph.entryKey,
+      // The user's value wins; a template may set a default; else serial (R8).
+      maxParallelItems: options?.maxParallelItems
+        ?? template.stages.find(stage => stage.loopOverPlan && typeof stage.maxParallelItems === 'number')?.maxParallelItems ?? 1,
       // Kept so a resume in another process can rebuild the same prompts. The
       // template is re-read by `type`; the params were only ever in memory.
       metadata: {
@@ -1251,6 +1291,8 @@ export class PipelineManager {
     sessionId: string;
     /** Set when continuing an interrupted, paused, or rewound run. */
     resumeState?: WalkState;
+    /** Set for one plan item's loop body running in its own lane (`runItemLanes`). */
+    lane?: LaneScope;
   }): Promise<{ pipelineId: string; result: string }> {
     const { pipeline } = args;
     const previousDenialCount = Array.isArray(pipeline.metadata?.deniedRequests) ? pipeline.metadata.deniedRequests.length : 0;
@@ -1316,7 +1358,11 @@ export class PipelineManager {
 
   /** The walk itself. `runGraph` owns the one-walker-per-pipeline lease. */
   private async walk(args: Parameters<PipelineManager['runGraph']>[0]): Promise<{ pipelineId: string; result: string }> {
-    const { pipeline, graph, built, template, paramVars, description, title, context, sessionId } = args;
+    const { pipeline, graph, built, template, paramVars, description, title, sessionId, lane } = args;
+    // A lane's stages work in the item's worktree: CLI cwd and tool paths (`inheritedTreeMetadata`).
+    const context: AgentContext = lane
+      ? { ...args.context, metadata: { ...(args.context.metadata ?? {}), ...inheritedTreeMetadata(lane.worktree.path), pipelineLane: lane.itemId } }
+      : args.context;
     const rootAgent = getAgentService();
     const gates = pipelineGateCommands(
       graph.nodes.filter(n => n.templateIndex >= 0).map(n => ({ ...template.stages[n.templateIndex], nodeKey: n.key })),
@@ -1325,7 +1371,7 @@ export class PipelineManager {
     const registry = getModelRegistry();
     const nodes = new Map((await pipelineRepository.getNodes(pipeline.id)).map((r) => [r.nodeKey, r]));
     const byKey = new Map(graph.nodes.map((n) => [n.key, n]));
-    const workspaceRoot = await this.resolveWorkspaceRoot(sessionId, context);
+    const workspaceRoot = lane ? lane.worktree.path : await this.resolveWorkspaceRoot(sessionId, context);
     // Evidence hooks judge work, so a run that declares no artifact stage has
     // nothing for them to judge, and an auditor stage is where a deliverable
     // is accepted (`runStageEvidence`).
@@ -1480,6 +1526,16 @@ export class PipelineManager {
     while (cursor) {
       let persisted = await this.getPipeline(pipeline.id);
       if (persisted && ['paused', 'stopped'].includes(persisted.status)) return { pipelineId: pipeline.id, result: persisted.summary ?? 'Pipeline paused.' };
+      if (lane) {
+        // A lane re-reads its item before every stage: a user skip ends it here.
+        const own = (await pipelineRepository.getPlanItems(pipeline.id)).find(item => item.id === lane.itemId);
+        if (!own || own.status === 'skipped') return { pipelineId: pipeline.id, result: 'Plan item skipped.' };
+        // Back at the loop head: the body passed QA. The lane loop merges it.
+        if (byKey.get(cursor)?.kind === 'foreach') {
+          lane.passed = { output: previousOutput };
+          return { pipelineId: pipeline.id, result: previousOutput };
+        }
+      }
       if (persisted?.metadata?.pendingItemEdits) {
         await pipelineRepository.applyItemEdits(pipeline.id);
         persisted = await this.getPipeline(pipeline.id);
@@ -1519,7 +1575,8 @@ export class PipelineManager {
         attemptId,
         ...(partial ? { partial } : {}),
       };
-      if (currentItem) {
+      // Ordinal prerequisites are the serial loop's; lanes order by `dependsOn`.
+      if (currentItem && !lane) {
         const ordered = await pipelineRepository.getPlanItems(pipeline.id);
         const active = ordered.find(item => item.id === currentItem!.id);
         const prerequisite = active && ordered.find(item => item.status === 'pending' && item.ordinal < active.ordinal);
@@ -1537,7 +1594,10 @@ export class PipelineManager {
           continue;
         }
       }
-      const checkpoint = await pipelineRepository.saveCheckpoint({
+      // A lane's checkpoint is its own (`plan_items.lane.walk`): the run's
+      // checkpoint stays at the loop head, so a run resume re-enters the lanes.
+      if (lane) await lane.progress({ stage: byKey.get(cursor)?.name ?? cursor, walk: serializeWalk(snapshot) });
+      const checkpoint = lane ? null : await pipelineRepository.saveCheckpoint({
         pipelineId: pipeline.id,
         nodeKey: cursor,
         state: serializeWalk(snapshot),
@@ -1700,7 +1760,11 @@ export class PipelineManager {
         const maxItems = body
           .map((n) => built[n.templateIndex]?.maxPlanItems)
           .find((v): v is number => typeof v === 'number') ?? null;
+        // R8: with maxParallelItems 1 (the default) the serial loop below is unchanged.
+        // ponytail: a loop capped by maxPlanItems stays serial; lanes have no per-run item cap yet.
+        const inLanes = maxItems === null && ((await this.getPipeline(pipeline.id))?.maxParallelItems ?? 1) > 1;
         const stepResult = await this.traceStage(pipeline.id, cursor, 'foreach', undefined, () => this.runForeachNode({
+          claim: !inLanes,
           pipeline,
           node,
           currentItem,
@@ -1716,6 +1780,18 @@ export class PipelineManager {
         if (stepResult.stopped) return stepResult.stopped;
         currentItem = stepResult.item;
         outcome = stepResult.outcome;
+
+        if (inLanes && outcome === 'loop_next') {
+          const loopEntry = loopMarks.has(cursor) ? loopMarks.get(cursor) as number : handoffChain.length;
+          const lanes = await this.runItemLanes({ walkArgs: args, context, head: cursor, previousOutput,
+            handoffChain: handoffChain.slice(0, loopEntry), gates, workspaceRoot });
+          if (lanes.stopped) return lanes.stopped;
+          await this.updateNode(node.id, { status: 'completed', completedAt: new Date() });
+          outcome = 'loop_done';
+          currentItem = null;
+          // The lanes changed the merged tree: the end-of-run hooks judge it.
+          evidenceState = 'stale';
+        }
 
         if (outcome === 'loop_next' && currentItem) {
           const latest = await this.getPipeline(pipeline.id);
@@ -1777,6 +1853,14 @@ export class PipelineManager {
           ...paramVars,
         });
 
+        // R1: only a run the user made parallel asks the planner for footprints;
+        // the serial run's prompts stay as they were (R8).
+        if (b.producesPlan && (persisted?.maxParallelItems ?? 1) > 1) {
+          input += '\n\nThis run works on independent plan items in parallel. For every item you add with plan__add_items, ' +
+            'give `dependsOn` (the items that must be finished and merged first, by id or by the title of an item in the same batch) ' +
+            'and `touches` (repository-relative paths or globs it changes, plus named shared resources such as `db-schema` or ' +
+            '`CHANGELOG`). Be precise: an item without `touches` never runs beside another, and a wrong declaration shows up as a merge conflict.';
+        }
         if (b.producesPlan) {
           const existing = await pipelineRepository.getPlanItems(pipeline.id);
           if (existing.length) {
@@ -1815,7 +1899,9 @@ export class PipelineManager {
         const correcting = isQa && !!pendingRejection && !!rejectedReport;
         const reportUnderCorrection = correcting ? (rejectedReport as string) : undefined;
         // Nothing below runs, and nothing is read, on an install with no hooks.
-        const hooksDeclared = isQa && (getConfig().agent.evidenceHooks?.length ?? 0) > 0;
+        // Not in a lane: hooks judge the project's root, not the lane's worktree.
+        // The end-of-run check runs them on the merged tree.
+        const hooksDeclared = isQa && !lane && (getConfig().agent.evidenceHooks?.length ?? 0) > 0;
         // A project-wide command judges the whole deliverable, so inside a plan
         // loop it runs on the LAST item only: `npm test` against item 1 of 10
         // legitimately fails for the nine nobody has written yet, and would
@@ -1918,7 +2004,7 @@ export class PipelineManager {
           }
           // One project-wide command, run once, on the LAST plan item (above).
           if (command && !unresolved && lastItem) {
-            const evidence = await runStageVerifyCommand(command, {
+            const verify = () => runStageVerifyCommand(command, {
               userId: context.userId,
               sessionId,
               workspaceId: context.workspaceId,
@@ -1926,7 +2012,10 @@ export class PipelineManager {
               role: b.role,
               toolIds: b.toolIds,
               hostServices: b.hostServices,
+              ...(lane ? { cwd: lane.worktree.path } : {}),
             });
+            // In a lane, under the run's heavy-gate semaphore: N lanes never run N suites at once.
+            const evidence = lane ? await heavyGateFor(pipeline.id).run(verify) : await verify();
             const environment = evidence.startsWith('ENVIRONMENT BLOCKED:') || evidence.includes('\nENVIRONMENT BLOCKED:') ? evidence : undefined;
             if (environment) return this.pauseForEnvironment(pipeline, node, environment, attemptId, currentItem?.id ?? null);
             input = `${evidence}\n\n---\n\n${input}`;
@@ -1999,7 +2088,7 @@ export class PipelineManager {
           itemTitle: currentItem?.title ?? null,
           startReason: contractFeedback ? `contract_retry: ${contractFeedback}` : correcting ? `verdict_repair ${verdictRepairs.get(retryKey) ?? 0}/${VERDICT_REPAIR_LIMIT}: ${pendingRejection}` : feedback ? `qa_rework: ${feedback.feedback}` : isResumedAttempt ? 'resume' : graph.edges.some(edge => edge.condition === 'qa_fail' && (traversals.get(edgeId(edge)) ?? 0) > 0) ? 'qa_rework' : 'item_stage',
           itemId: currentItem?.id ?? null,
-          checkpoint: { seq: checkpoint.seq, state: checkpoint.state as Record<string, unknown> },
+          ...(checkpoint ? { checkpoint: { seq: checkpoint.seq, state: checkpoint.state as Record<string, unknown> } } : {}),
           partial,
         }));
         // A stage that may have changed files makes earlier evidence stale. A
@@ -2201,6 +2290,12 @@ export class PipelineManager {
       }
 
       cursor = edge.to;
+    }
+
+    // A lane ends here when its body stopped short: that is its own block, never the run's end.
+    if (lane) {
+      if (stoppedShort) lane.block ??= `Stopped at "${stoppedShort.node}" (${stoppedShort.outcome})${stoppedShort.detail ? `: ${stoppedShort.detail}` : ''}`;
+      return { pipelineId: pipeline.id, result: lane.block ?? 'The lane ended without passing its loop body.' };
     }
 
     // The backstop. Every route to `completed` passes here: a skipped auditor,
@@ -2416,6 +2511,13 @@ export class PipelineManager {
     const meta = (pipeline?.metadata ?? {}) as Record<string, unknown>;
     if (!meta.pauseRequested) return false;
     const { pauseRequested: _drop, ...rest } = meta;
+    // A user pause is the run's, not one lane's: the lane that sees it first
+    // pauses the run, and every lane stops at its next stage boundary.
+    if (laneScope.getStore()?.pipelineId === pipelineId) {
+      await pipelineRepository.updatePipeline(pipelineId, { status: 'paused', summary: 'Paused on request; lanes keep their saved stage. Resume to continue them.', metadata: rest },
+        { keepStored: ['tokenBudget', 'tokensByItem'] });
+      return true;
+    }
     await this.updatePipeline(pipelineId, { metadata: rest });
     return true;
   }
@@ -3461,7 +3563,7 @@ export class PipelineManager {
       const before = await this.snapshotStage(declared, workspaceRoot, context);
 
       let counters: SideEffectCounters | null = null;
-      const result = await rootAgent.spawnWorker(
+      const result = await this.spawnWaitingForSlot(pipeline.id, () => rootAgent.spawnWorker(
         node.role,
         input,
         stageContext,
@@ -3520,7 +3622,7 @@ export class PipelineManager {
             }).catch((err: unknown) => coreLogger.error({ err }, 'background task failed in pipeline-manager'));
           },
         },
-      );
+      ));
 
       // Worker failures must never become a successful "[object Object]" handoff.
       if ((result != null && typeof result !== 'string') || result === '[object Object]') {
@@ -3833,12 +3935,9 @@ export class PipelineManager {
       // bounds a loop whose item count is not known when the run starts. The
       // in-memory row is updated too: the walker sums it without re-reading.
       if (spentTokens > 0) {
-        const current = await this.getPipeline(pipeline.id);
-        const byItem = current?.metadata?.tokensByItem as Record<string, number> ?? {};
-        if (itemId) await this.updatePipeline(pipeline.id, { metadata: { ...current?.metadata,
-          tokensByItem: { ...byItem, [itemId]: (byItem[itemId] ?? 0) + spentTokens } } });
-        node.tokensUsed += spentTokens;
-        await this.updateNode(node.id, { tokensUsed: node.tokensUsed });
+        // Atomic: parallel lanes charge the same node row and the same run metadata.
+        if (itemId) await pipelineRepository.addItemTokens(pipeline.id, itemId, spentTokens);
+        node.tokensUsed = await pipelineRepository.addNodeTokens(node.id, spentTokens);
         recordRunEvent({
           runId: sessionId,
           subject: 'pipeline_node',
@@ -3905,6 +4004,8 @@ export class PipelineManager {
     const signal = this.signals.get(pipeline.id);
     const permissions = getPermissionManager();
     const approvalFlowConsent = flowConsentOf(pipeline.sessionId);
+    // From a lane: one prompt on the run at a time, and only this lane waits.
+    const turn = await this.laneApprovalTurn(pipeline.id, async () => {
     const requestId = await permissions.requestApproval(pipeline.userId, agentId, asked?.toolId ?? 'pipeline',
       asked?.action ?? 'resume_stage', toolArgs, pipeline.sessionId,
       `Pipeline stage "${node.name}": ${asked?.context?.toolName ?? 'continue'}`, signal, pipeline.workspaceId);
@@ -3932,19 +4033,174 @@ export class PipelineManager {
     if (approved && current?.status === 'awaiting_approval') {
       const call = asked && asked.toolId !== 'action_recovery' ? approvedCallOf({ toolId: asked.toolId, toolName, action: asked.action, args: toolArgs }, { nodeKey: node.nodeKey, attemptId, hostServices }, pendingApproval.flowConsent) : undefined;
       await this.updatePipeline(pipeline.id, { status: 'running', summary: `Approval granted at "${node.name}"; continuing the stage.`, metadata: call ? withApprovedCalls(metadata, [call]) : metadata });
-      // Same attempt, same `resumeKey`: a resumable CLI continues the conversation
-      // it stopped in (#20); a cold one gets what it had said so far.
-      const partial = blocked.partialText
-        ? { attemptId, itemId: args.itemId, text: blocked.partialText, at: new Date().toISOString() }
-        : args.partial;
-      return this.runStepNode({ ...args, partial, startReason: 'approval_resume', input: `${approvedResumeNote(pendingApproval.subject)}\n\n${args.input}` });
+      return { granted: true as const, subject: pendingApproval.subject };
     }
     await this.updateNode(node.id, { status: 'pending' });
     await this.updatePipeline(pipeline.id, current && ['paused', 'stopped'].includes(current.status) ? { metadata } : {
       status: 'paused', metadata,
       summary: `Approval at "${node.name}" was not granted. Resume to re-run this stage.`,
     });
+    return { granted: false as const, subject: pendingApproval.subject };
+    });
+    if (turn.granted) {
+      // Same attempt, same `resumeKey`: a resumable CLI continues the conversation
+      // it stopped in (#20); a cold one gets what it had said so far.
+      const partial = blocked.partialText
+        ? { attemptId, itemId: args.itemId, text: blocked.partialText, at: new Date().toISOString() }
+        : args.partial;
+      return this.runStepNode({ ...args, partial, startReason: 'approval_resume', input: `${approvedResumeNote(turn.subject)}\n\n${args.input}` });
+    }
     return { output: '', raw: '', stopped: { pipelineId: pipeline.id, result: `Pipeline paused at "${node.name}": the approval was not granted. Resume to re-run this stage.` } };
+  }
+
+  /**
+   * Run the plan's pending items in parallel lanes (`pipeline-lanes.ts`): each
+   * item walks the whole loop body in its own git worktree through this same
+   * walker (`walk` with `lane`), so every gate of the serial path — stage
+   * approvals, QA retries and their escalation, evidence, contracts — applies
+   * unchanged, and whatever would pause or fail the run stops only that lane.
+   */
+  private async runItemLanes(a: {
+    walkArgs: Parameters<PipelineManager['walk']>[0];
+    context: AgentContext;
+    head: string;
+    previousOutput: string;
+    handoffChain: HandoffContext[];
+    gates: PipelineGate[];
+    workspaceRoot: string | null;
+  }): Promise<{ stopped?: { pipelineId: string; result: string } }> {
+    const { pipeline, graph } = a.walkArgs;
+    const pause = async (summary: string) => {
+      await this.updatePipeline(pipeline.id, { status: 'paused', summary });
+      return { stopped: { pipelineId: pipeline.id, result: summary } };
+    };
+    const repo = a.workspaceRoot ? await gitTopLevelOf(a.workspaceRoot) : null;
+    if (!repo) {
+      return pause('Parallel plan items run each item in its own git worktree, so the workspace must be the root of a git repository. ' +
+        'Open the run on a repository root, or set maxParallelItems to 1, then resume.');
+    }
+    const firstBody = graph.edges.find(edge => edge.from === a.head && edge.condition === 'loop_body')?.to;
+    if (!firstBody) throw new Error(`Loop "${a.head}" has no body to run in lanes.`);
+    // Resuming the run resumes its blocked lanes too, each from its saved stage.
+    for (const row of await pipelineRepository.getPlanItems(pipeline.id)) {
+      if (row.lane?.state === 'blocked' && row.status !== 'skipped') await pipelineRepository.updatePlanItem(row.id, { lane: { ...row.lane, resumeRequested: true } });
+    }
+    const bodyKeys = new Set(graph.nodes.filter(node => node.parentKey === a.head).map(node => node.key));
+    // Post-merge gates: the loop body's verify commands, on the merged run branch.
+    const postMergeGates = a.gates.filter(gate => bodyKeys.has(gate.nodeKey));
+    const handle = (worktree: LaneWorktree) => ({ id: worktree.id, repoRoot: worktree.repoRoot, path: worktree.path, branch: worktree.branch, baseSha: worktree.baseSha });
+    const toLane = (row: PlanItemRow): LaneItem => ({ id: row.id, ordinal: row.ordinal, title: row.title, status: row.status,
+      dependsOn: row.dependsOn ?? [], touches: row.touches ?? null, parallel: row.parallel === 'serial' ? 'serial' : 'auto', lane: row.lane ?? null });
+    const halted = async () => !!this.signals.get(pipeline.id)?.aborted
+      || ['paused', 'stopped'].includes((await this.getPipeline(pipeline.id))?.status ?? '');
+    const record = (event: string, payload: Record<string, unknown>) => recordRunEvent({ runId: pipeline.sessionId, subject: 'plan_item',
+      subjectId: String(payload.itemId ?? pipeline.id), event: 'lane', payload: { pipelineId: pipeline.id, decision: event, ...payload } });
+    const heavyGate = heavyGateFor(pipeline.id);
+
+    let result: LanesResult;
+    try {
+      result = await runLanes({
+        heavyGate,
+        loadItems: async () => (await pipelineRepository.getPlanItems(pipeline.id)).map(toLane),
+        limits: async () => {
+          const current = await this.getPipeline(pipeline.id);
+          const items = await pipelineRepository.getPlanItems(pipeline.id);
+          const budget = pipelineBudget(current ?? pipeline, await pipelineRepository.getNodes(pipeline.id), items, getConfig().agent.pipelineTokenBudget);
+          const done = items.filter(item => item.status === 'done' && typeof budget.byItem[item.id] === 'number');
+          return {
+            maxParallelItems: current?.maxParallelItems ?? 1,
+            freeAgentSlots: getAgentManager().freeLaneSlots(),
+            budget: { pool: budget.pool, spent: budget.spent, spentByItem: budget.byItem,
+              perItem: done.length ? Math.ceil(done.reduce((sum, item) => sum + budget.byItem[item.id], 0) / done.length) : null },
+          };
+        },
+        runHalted: halted,
+        projectHead: async () => {
+          const head = await headOf(repo);
+          if (!head) throw new Error(`Repository ${repo} has no commit to start lanes from.`);
+          return head;
+        },
+        createWorktree: async (item, baseSha) => {
+          const created = await createWorktree(repo, `lane-${item.id.slice(0, 8)}-${randomUUID().slice(0, 8)}`,
+            { baseRef: baseSha, linkNodeModules: getConfig().swarm.worktreeLinkNodeModules !== false });
+          return { id: created.id, path: created.path, branch: created.branch, baseSha: created.baseSha, repoRoot: created.repoRoot };
+        },
+        adoptWorktree: async worktree => adoptWorktree(worktree.id, worktree.path),
+        runBody: async (item, laneState, progress) => {
+          const scope: LaneScope = { pipelineId: pipeline.id, itemId: item.id, worktree: laneState.worktree!, holdsApproval: false, progress };
+          const saved = laneState.walk ? hydrateWalk(laneState.walk) : null;
+          const evidence = laneState.evidence && !saved
+            ? `\n\nMERGE FEEDBACK: this item's earlier pass passed QA but could not join the run branch. ${laneState.evidence}\nFix it on top of the current run branch (already brought into your worktree).`
+            : '';
+          const start: WalkState = saved ?? { cursor: firstBody, previousOutput: `${a.previousOutput}${evidence}`, handoffChain: a.handoffChain,
+            pipelineSources: [], traversals: {}, loopMarks: {}, pendingFeedback: {}, judgedContext: {}, currentItemId: item.id, steps: 0 };
+          const walked = await laneScope.run(scope, () => this.walk({ ...a.walkArgs, context: a.walkArgs.context, resumeState: start, lane: scope }));
+          if (await halted()) return { kind: 'stopped' } satisfies BodyOutcome;
+          if (scope.passed) return { kind: 'passed', output: scope.passed.output };
+          return { kind: 'blocked', reason: scope.block ?? walked.result };
+        },
+        merge: async (item, worktree) => {
+          await commitWorktree(worktree, `octipus: plan item "${item.title.slice(0, 200)}"`);
+          const merged = await mergeWorktree(handle(worktree));
+          if (merged.outcome === 'merged' || merged.outcome === 'no_changes') {
+            const head = await headOf(repo);
+            if (!head) throw new Error(`Repository ${repo} lost its HEAD after a merge.`);
+            return { ok: true, head };
+          }
+          if (merged.outcome === 'conflict') return { ok: false, conflict: true, detail: merged.detail ?? 'merge conflict' };
+          // Dirty project, detached HEAD, moved branch: not this item's fault; only its lane waits.
+          throw new Error(`Could not merge "${item.title}" into the run branch (${merged.outcome}): ${merged.detail ?? ''}`);
+        },
+        syncWorktree: (worktree, greenSha) => mergeBaseIntoWorktree(worktree, greenSha),
+        postMergeGates: async item => {
+          // Project-wide commands, like the serial loop's: they judge the whole
+          // deliverable, so they run once the last item merges (`isFinalPlanItem`).
+          const rows = await pipelineRepository.getPlanItems(pipeline.id);
+          const others = rows.filter(row => row.id !== item.id && !['done', 'skipped'].includes(row.status));
+          if (!postMergeGates.length || others.length) return { ok: true, detail: postMergeGates.length ? 'deferred to the final item' : 'no gates declared' };
+          for (const gate of postMergeGates) {
+            const stage = a.walkArgs.built[graph.nodes.find(node => node.key === gate.nodeKey)!.templateIndex];
+            const out = await runStageVerifyCommand(gate.command, { userId: a.context.userId, sessionId: pipeline.sessionId,
+              workspaceId: a.context.workspaceId, space: a.context.space, role: stage.role, toolIds: stage.toolIds, hostServices: gate.hostServices, cwd: repo });
+            if (out.includes('ENVIRONMENT BLOCKED')) throw new Error(out);
+            if (!/RESULT: exit 0/.test(out)) return { ok: false, detail: out.slice(0, 4000) };
+          }
+          return { ok: true, detail: 'green' };
+        },
+        rollback: (mergeHead, toSha) => rollbackProject(repo, mergeHead, toSha),
+        removeWorktree: async (worktree, merged) => {
+          // Unmerged work (a skipped item) is committed first: the directory
+          // goes, the work stays reachable on the lane's branch.
+          if (!merged) await commitWorktree(worktree, 'octipus: unmerged work of a skipped plan item');
+          const removed = await removeWorktree(handle(worktree), { merged });
+          if (!removed.removed) coreLogger.warn({ pipelineId: pipeline.id, worktree: worktree.path, reason: removed.reason }, 'Lane worktree kept');
+        },
+        saveLane: async (itemId, laneState, status) => {
+          await pipelineRepository.updatePlanItem(itemId, { lane: laneState, ...(status ? { status } : {}) });
+        },
+        finishItem: async (item, output) => {
+          await pipelineRepository.updatePlanItem(item.id, { status: 'done', result: output.slice(0, 4000), completedAt: new Date() });
+          recordRunEvent({ runId: pipeline.sessionId, subject: 'plan_item', subjectId: item.id, event: 'item_finished',
+            payload: { pipelineId: pipeline.id, title: item.title, ordinal: item.ordinal, lane: true } });
+        },
+        record,
+        wake: () => new Promise(resolve => setTimeout(resolve, LANE_POLL_MS)),
+      });
+    } catch (err) {
+      return pause(`Parallel plan items stopped: ${(err as Error).message}`);
+    }
+    if (result.kind === 'done') {
+      releaseHeavyGate(pipeline.id);
+      return {};
+    }
+    const current = await this.getPipeline(pipeline.id);
+    if (result.kind === 'halted') {
+      return { stopped: { pipelineId: pipeline.id, result: current?.summary ?? 'Pipeline paused; lanes keep their saved stage.' } };
+    }
+    const items = await pipelineRepository.getPlanItems(pipeline.id);
+    const why = Object.entries(result.reasons).map(([id, reason]) => `"${items.find(item => item.id === id)?.title ?? id}": ${reason}`).join('; ');
+    return pause(`No plan item can make progress without you: ${why}. Answer or fix the blocked item, then resume its lane ` +
+      '(update_pipeline_items resumeLanes) or resume the pipeline.');
   }
 
   /**
@@ -3969,12 +4225,15 @@ export class PipelineManager {
     /** Sign the plan off without asking: nobody is watching and the step allows it. */
     autoApprove?: boolean;
     independentAutoApprove?: boolean;
+    /** False when the items run in lanes: report `loop_next` without claiming an item. */
+    claim?: boolean;
   }): Promise<{
     outcome: NodeOutcome;
     item: PlanItemRow | null;
     stopped?: { pipelineId: string; result: string };
   }> {
     const { pipeline, node, currentItem, lastOutput, context, title, gates, maxItems, autoApprove } = args;
+    const claim = args.claim !== false;
     const rootAgent = getAgentService();
 
     // Skipped while it ran (`resume_pipeline` skipItems): the skip and its evidence stand.
@@ -3997,7 +4256,8 @@ export class PipelineManager {
 
     if ((await this.getPipeline(pipeline.id))?.metadata?.pendingItemEdits) await pipelineRepository.applyItemEdits(pipeline.id);
     const items = await pipelineRepository.getPlanItems(pipeline.id);
-    const pending = items.filter((i) => i.status === 'pending');
+    // In lanes, an item still `running` after a restart is an in-flight lane to continue.
+    const pending = items.filter((i) => i.status === 'pending' || (!claim && i.status === 'running'));
     if (pending.length) {
       const current = await this.getPipeline(pipeline.id);
       const budget = pipelineBudget(current ?? pipeline, await pipelineRepository.getNodes(pipeline.id), items, getConfig().agent.pipelineTokenBudget);
@@ -4042,7 +4302,7 @@ export class PipelineManager {
     // Nobody is watching and the template allows it: the plan is approved
     // without a prompt (recorded as automatic), and the loop starts.
     if (node.requiresApproval && node.visits === 1 && autoApprove) {
-      if (await this.autoApproveNode(pipeline, node, `the plan (${items.length} item${items.length === 1 ? '' : 's'})`, context, args.independentAutoApprove)) return this.nextPlanItem(pipeline, node);
+      if (await this.autoApproveNode(pipeline, node, `the plan (${items.length} item${items.length === 1 ? '' : 's'})`, context, args.independentAutoApprove)) return this.nextPlanItem(pipeline, node, claim);
     }
 
     // First visit and the plan needs sign-off: show the whole list, once.
@@ -4090,7 +4350,7 @@ export class PipelineManager {
       await this.updateNode(node.id, { status: 'approved', approvedAt: new Date(), approvedBy: context.userId });
       await this.updatePipeline(pipeline.id, { status: 'running', summary: `Approval granted for "${node.name}".`, ...await this.approveGates(pipeline.id, gates) });
       // Re-read: the user may have edited the plan while it sat for approval.
-      return this.nextPlanItem(pipeline, node);
+      return this.nextPlanItem(pipeline, node, claim);
     }
 
     if (pending.length === 0) {
@@ -4106,7 +4366,7 @@ export class PipelineManager {
         return { outcome: 'loop_done', item: null };
       }
     }
-    return this.nextPlanItem(pipeline, node);
+    return this.nextPlanItem(pipeline, node, claim);
   }
 
   /**
@@ -4141,13 +4401,15 @@ export class PipelineManager {
   private async nextPlanItem(
     pipeline: Pipeline,
     node: PipelineNodeRow,
+    claim = true,
   ): Promise<{ outcome: NodeOutcome; item: PlanItemRow | null }> {
     const items = await pipelineRepository.getPlanItems(pipeline.id);
-    const next = items.find((i) => i.status === 'pending');
+    const next = items.find((i) => i.status === 'pending' || (!claim && i.status === 'running'));
     if (!next) {
       await this.updateNode(node.id, { status: 'completed', completedAt: new Date() });
       return { outcome: 'loop_done', item: null };
     }
+    if (!claim) return { outcome: 'loop_next', item: null };
     const claimed = await pipelineRepository.updatePlanItem(next.id, { status: 'running' });
     recordRunEvent({
       runId: pipeline.sessionId,
@@ -4354,6 +4616,13 @@ export class PipelineManager {
     pipeline: Pipeline, node: PipelineNodeRow, service: ReturnType<typeof getAgentService>,
     summary: string, question: string, context: AgentContext, options?: string[], kind?: 'gate' | 'question',
   ): Promise<unknown> {
+    return this.laneApprovalTurn(pipeline.id, () => this.requestPipelineApprovalNow(pipeline, node, service, summary, question, context, options, kind));
+  }
+
+  private async requestPipelineApprovalNow(
+    pipeline: Pipeline, node: PipelineNodeRow, service: ReturnType<typeof getAgentService>,
+    summary: string, question: string, context: AgentContext, options?: string[], kind?: 'gate' | 'question',
+  ): Promise<unknown> {
     let publishedId: string | undefined;
     try {
       return await service.requestApproval(summary, question, context, options, kind, async requestId => {
@@ -4493,8 +4762,66 @@ export class PipelineManager {
     return null;
   }
 
+  /**
+   * A refused spawn (`ConcurrencyLimitError`, the global agent cap) inside a
+   * lane is a wait, not a failure: no step, retry or budget is spent and the
+   * run does not pause; the lane shows why it waits. Outside lanes unchanged.
+   */
+  private async spawnWaitingForSlot<T>(pipelineId: string, spawn: () => Promise<T>): Promise<T> {
+    const lane = laneScope.getStore();
+    if (!lane || lane.pipelineId !== pipelineId) return spawn();
+    for (let waited = false; ; waited = true) {
+      try {
+        const result = await spawn();
+        if (waited) await lane.progress({ queueReason: undefined });
+        return result;
+      } catch (err) {
+        if (!isConcurrencyLimitError(err) || this.signals.get(pipelineId)?.aborted) throw err;
+        if (!waited) await lane.progress({ queueReason: 'waiting for a free agent slot' });
+        await new Promise(resolve => setTimeout(resolve, LANE_POLL_MS));
+      }
+    }
+  }
+
   private async updatePipeline(id: string, data: Partial<NewPipeline>) {
-    await pipelineRepository.updatePipeline(id, data);
+    const lane = laneScope.getStore();
+    if (lane && lane.pipelineId === id) {
+      // A lane never pauses, fails or re-labels the run (R5). Its pause or
+      // failure is its own block; a user stop (`stopped`) stays run-wide; the
+      // waiting state of the approval it holds is the run's to show.
+      const { status, summary, currentNodeKey: _node, completedAt: _done, ...rest } = data;
+      if (status === 'paused' || status === 'failed') lane.block ??= summary ?? `Lane ${status}`;
+      const keep: Partial<NewPipeline> = { ...rest };
+      if (status === 'stopped' || (lane.holdsApproval && (status === 'awaiting_approval' || status === 'running'))) {
+        keep.status = status;
+        if (summary !== undefined) keep.summary = summary;
+      }
+      if (!Object.keys(keep).length) return;
+      data = keep;
+    }
+    // The walker writes back metadata it read earlier: the token pool (raised
+    // while running, R6) and the per-item token counts are the stored ones.
+    await pipelineRepository.updatePipeline(id, data, { keepStored: ['tokenBudget', 'tokensByItem'] });
+  }
+
+  /**
+   * Run `fn` (one approval prompt and its wait) as the run's only open prompt
+   * when called from a lane: the prompt slot on the run is single, so lanes
+   * take turns, and a lane waiting for its turn or its answer blocks no other.
+   */
+  private async laneApprovalTurn<T>(pipelineId: string, fn: () => Promise<T>): Promise<T> {
+    const lane = laneScope.getStore();
+    if (!lane || lane.pipelineId !== pipelineId) return fn();
+    let turn = laneApprovals.get(pipelineId);
+    if (!turn) laneApprovals.set(pipelineId, turn = new Semaphore(1));
+    return turn.run(async () => {
+      lane.holdsApproval = true;
+      try {
+        return await fn();
+      } finally {
+        lane.holdsApproval = false;
+      }
+    });
   }
 
   private async updateNode(id: string, data: Partial<NewPipelineNode>) {
