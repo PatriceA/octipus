@@ -11843,3 +11843,64 @@ Cleanup verified zero conformance containers and zero stage-created Rust test
 containers. The 31 remaining Rust-test-labelled containers were all created
 before this stage (latest 2026-11-29 23:21 UTC); they were left untouched.
 Evidence: `conformance/runs/item76-rlqa-cleanup.log`. Arena containers untouched.
+
+## Item #77 (3c-5d): human-input field metadata and stop-event provenance — 2026-11-30
+
+Closes the two source-review gaps item #72 QA tracked under
+`9927d5b6-1cdb-498e-95cb-8a5e312b4f36`.
+
+### Completed scope
+
+- `StageSpec.human_fields: Vec<HumanField>` carries `StageTemplate.humanFields`
+  (`key`, `label`, optional `options`). `Ask::Human` now carries what Node's
+  `runHumanNode` hands the approval channel and the `human_input_required`
+  event: the approval title `Pipeline "<title>" — <node>` with the
+  "Answer with one line per field" block, the button `options` (only when a
+  single field with non-empty options is the answer), and the `fields` form
+  metadata.
+- `PipelineManager::stop` takes `Option<&StopActor>` (`user_id`, `event`),
+  mirroring Node's `stop(pipelineId, actor?: { userId, event })`. An explicit
+  stop records `reason: explicit_user_stop`, the actor's user id and its event;
+  a system stop keeps `pipeline_stop` / `system_or_unknown` / `pipeline_stop`.
+- The walker differential (`rust/crates/octipus-agent/tests/pipeline_walk_parity.rs`
+  with `pipeline-walk-peer.ts`) adds three scenarios: `human_choice` (one
+  choice field), `human_form` (three fields: with options, without, with an
+  empty option list) and `stop_actor` (explicit stop with event
+  `chat_stop_command`). Every scenario now also compares each human question's
+  title, question, options and fields (Node side: the `requestApproval` stub plus
+  the emitted `human_input_required` event) and the persisted
+  `metadata.interruption` (reason, actor, event, checkpoint; `at` by presence).
+  The no-field case is covered by the existing `human_*` scenarios.
+
+Observed in both backends: after a stop the aborted walk rewrites the
+pipeline summary to the generic stopped text, so "stopped by user" does not
+survive in `summary`; provenance survives in `metadata.interruption`. Not a
+deviation (both agree).
+
+### Remaining approval-adapter limitations
+
+Rust still has no production approval adapter or gateway emission: nothing
+maps `Ask::Human` to `requestApproval` (title, options, `kind: question`) or
+publishes `pipeline_event` / `human_input_required` with `fields`; that stays
+with the gateway integration and pipeline-route items. No caller passes a
+`StopActor` yet; the pipeline stop route must pass the user id and its event
+when it goes native. Node's `stop` also clears the resume watchdog and aborts
+a replay in progress; those have no Rust counterpart yet (resume replay review
+is not ported, see item #72 handoff). No template-to-`StageSpec` builder
+exists in Rust yet; it must copy `humanFields` when added.
+
+### Verification (exit codes)
+
+- `cargo test -p octipus-agent --test pipeline_walk_parity -- --ignored`: 0
+  (2 passed, all 26 scenarios Node = Rust)
+- `cargo fmt --check` 0, `cargo clippy --workspace --all-targets --all-features -- -D warnings` 0,
+  `cargo deny check` 0, `cargo test --workspace --no-fail-fast` 0 (992 passed,
+  0 failed, 29 ignored)
+- conformance `npm test` 0, `lint` 0, `typecheck` 0, `coverage` 0
+  (HTTP 218/796, WS 26/26 + 24/24, MCP 88/88)
+
+Proxy table and `native-routes.json` unchanged; pipeline routes remain proxied.
+No frozen reference file (`src/`, `mcp-server/`, `web/`) changed. Logs:
+`conformance/runs/item77-*.log`. All Rust-test containers this stage created were
+removed; the remaining labelled ones predate the stage and were left untouched.
+Arena containers untouched. No push or GitHub action.

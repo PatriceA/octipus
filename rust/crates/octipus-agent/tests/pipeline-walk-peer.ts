@@ -5,7 +5,8 @@
  * src/core/agent/pipeline-loop.test.ts: the stage worker (`spawnWorker`),
  * the approval channel (`requestApproval`) and the replay review on resume
  * (`actionRecovery.reviewPipeline`). Prints one JSON line: per scenario the
- * pipeline id, the worker calls and the questions asked. The Rust test reads
+ * pipeline id, the worker calls, the questions asked and each human
+ * question's approval title, options and form fields. The Rust test reads
  * every persisted effect (rows, checkpoints, edges) from the database itself.
  *
  *   pipeline-walk-peer.ts '<json {userId, sessionId, templates, scenarios}>'
@@ -24,6 +25,8 @@ interface Scenario {
   contractFail?: Record<string, number[]>;
   /** Stage name → call index at which the worker stops the pipeline. */
   stopAt?: Record<string, number>;
+  /** Who stops at `stopAt`; absent = a system stop. */
+  stopActor?: { userId: string; event: string };
   /** Stage name → call index at which the worker requests a pause. */
   pauseAt?: Record<string, number>;
   answers: Answer[];
@@ -51,10 +54,19 @@ try {
   let scenario: Scenario;
   let calls: Call[];
   let asks: string[];
+  let questions: unknown[];
+  let fields: unknown;
   let answers: Answer[];
   const perStage = new Map<string, number>();
 
-  service.requestApproval = async (_summary: string, _question: string, _ctx: unknown, options?: string[], kind?: string) => {
+  // `human_input_required` carries the form fields; pass every event through.
+  const emit = (service.emit as (e: { type: string; data?: { event?: string; fields?: unknown } }) => void).bind(service);
+  service.emit = (e: { type: string; data?: { event?: string; fields?: unknown } }) => {
+    if (e.type === 'pipeline_event' && e.data?.event === 'human_input_required') fields = e.data.fields;
+    return emit(e);
+  };
+  service.requestApproval = async (summary: string, question: string, _ctx: unknown, options?: string[], kind?: string) => {
+    if (kind === 'question') questions.push({ title: summary, question, options: options ?? null, fields });
     asks.push(kind === 'question' ? 'human' : options?.includes('Continue Anyway') ? 'qa_escalation'
       : options?.includes('Skip') ? 'step' : 'plan');
     return answers.shift() ?? { approved: false, response: 'Abort Pipeline' };
@@ -72,7 +84,7 @@ try {
       contract: text.includes('Previous attempt failed its stage contract'),
       repair: text.includes('Your audit REPORT below was rejected'),
     });
-    if (scenario.stopAt?.[stage] === n) await manager.stop(pipelineId);
+    if (scenario.stopAt?.[stage] === n) await manager.stop(pipelineId, scenario.stopActor);
     if (scenario.pauseAt?.[stage] === n) await manager.pause(pipelineId);
     const broken = scenario.contractFail?.[stage]?.includes(n);
     options?.onCounters?.({ filesChanged: 0, commandsRun: broken ? 0 : 1, toolCalls: 1, toolErrors: 0, approvalsRequired: 0,
@@ -95,6 +107,7 @@ try {
     scenario = structuredClone(s);
     calls = [];
     asks = [];
+    questions = [];
     answers = scenario.answers;
     perStage.clear();
     const context = { userId: input.userId, sessionId: input.sessionId, agentId: 'orch-parity',
@@ -102,7 +115,7 @@ try {
     const { pipelineId } = await manager.createAndRun('orch-parity', input.sessionId, input.userId, s.name, s.template, `parity ${s.name}`,
       context as never);
     for (let i = 0; i < (s.resumes ?? 0); i++) await manager.resume(pipelineId);
-    out.push({ name: s.name, pipelineId, calls, asks });
+    out.push({ name: s.name, pipelineId, calls, asks, questions });
   }
   console.log(JSON.stringify(out));
 } finally {

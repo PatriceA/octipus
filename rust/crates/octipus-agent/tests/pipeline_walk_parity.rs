@@ -20,7 +20,7 @@ use common::{Pg, node_command, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_walk::{
     Answer, Ask, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
-    StageSpec, Verdict,
+    StageSpec, StopActor, Verdict,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
@@ -52,6 +52,20 @@ fn templates() -> Value {
             "autoApproveUnattended": true, "promptTemplate": "implement: {{description}}" })),
         "walk-human": [
             { "name": "Ask", "topic": "coding", "stageType": "human_input", "promptTemplate": "which colour for {{description}}?" },
+            { "name": "Do", "topic": "coding", "promptTemplate": "paint: {{previousOutput}}" },
+        ],
+        "walk-human-choice": [
+            { "name": "Ask", "topic": "coding", "stageType": "human_input", "promptTemplate": "ship {{description}}?",
+              "humanFields": [{ "key": "go", "label": "Ship it", "options": ["Yes", "No"] }] },
+            { "name": "Do", "topic": "coding", "promptTemplate": "ship: {{previousOutput}}" },
+        ],
+        "walk-human-form": [
+            { "name": "Ask", "topic": "coding", "stageType": "human_input", "promptTemplate": "details for {{description}}",
+              "humanFields": [
+                  { "key": "colour", "label": "Colour", "options": ["red", "blue"] },
+                  { "key": "size", "label": "Size" },
+                  { "key": "finish", "label": "Finish", "options": [] },
+              ] },
             { "name": "Do", "topic": "coding", "promptTemplate": "paint: {{previousOutput}}" },
         ],
         "walk-gated": [
@@ -95,6 +109,10 @@ fn scenarios() -> Vec<Value> {
         json!({ "name": "contract_exhausted", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "contractFail": { "QA": [0, 1, 2] }, "answers": [] }),
         json!({ "name": "audit_repaired", "template": "walk-loop", "replies": { "QA": ["Unparseable audit", QA_PASS] }, "answers": [] }),
         json!({ "name": "step_wait_resume", "template": "walk-gated", "replies": {}, "answers": [timed_out, yes], "resumes": 1 }),
+        json!({ "name": "human_choice", "template": "walk-human-choice", "replies": {}, "answers": [{ "approved": true, "response": "No" }] }),
+        json!({ "name": "human_form", "template": "walk-human-form", "replies": {}, "answers": [{ "approved": true, "response": "red\nL\nmatte" }] }),
+        json!({ "name": "stop_actor", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "stopAt": { "QA": 0 },
+                "stopActor": { "userId": USER, "event": "chat_stop_command" }, "answers": [] }),
         json!({ "name": "human_wait_twice", "template": "walk-human", "replies": {}, "answers": [timed_out, timed_out, { "approved": true, "response": "red" }], "resumes": 2 }),
     ]
 }
@@ -117,6 +135,12 @@ fn spec(step: &Value) -> StageSpec {
         auto_approve_unattended: b("autoApproveUnattended"),
         produces_plan: b("producesPlan"),
         max_plan_items: n("maxPlanItems").map(|v| u32::try_from(v).unwrap()),
+        human_fields: serde_json::from_value(
+            step.get("humanFields")
+                .cloned()
+                .unwrap_or_else(|| json!([])),
+        )
+        .unwrap(),
         ..StageSpec::default()
     }
 }
@@ -127,6 +151,8 @@ struct Script {
     replies: HashMap<String, Vec<String>>,
     calls: Vec<Value>,
     asks: Vec<String>,
+    /// Each human question as the approval channel and a form would see it.
+    questions: Vec<Value>,
     answers: VecDeque<Value>,
     per_stage: HashMap<String, u64>,
 }
@@ -197,11 +223,18 @@ impl PipelineEffects for Fx {
             let broken = s.scenario["contractFail"][&run.name]
                 .as_array()
                 .is_some_and(|a| a.contains(&json!(n)));
-            (n, at("stopAt"), at("pauseAt"), broken)
+            let actor = s.scenario["stopActor"].as_object().map(|a| StopActor {
+                user_id: a["userId"].as_str().unwrap().into(),
+                event: a["event"].as_str().unwrap().into(),
+            });
+            (n, at("stopAt").then_some(actor), at("pauseAt"), broken)
         };
         let _ = n;
-        if stop {
-            self.manager().stop(&run.pipeline_id, None).await.unwrap();
+        if let Some(actor) = stop {
+            self.manager()
+                .stop(&run.pipeline_id, actor.as_ref())
+                .await
+                .unwrap();
         }
         if pause {
             self.manager().pause(&run.pipeline_id).await.unwrap();
@@ -255,6 +288,16 @@ impl PipelineEffects for Fx {
 
     async fn ask(&self, _pipeline_id: &str, ask: Ask) -> Answer {
         let mut s = self.script.lock().unwrap();
+        if let Ask::Human {
+            title,
+            question,
+            options,
+            fields,
+            ..
+        } = &ask
+        {
+            s.questions.push(json!({ "title": title, "question": question, "options": options, "fields": fields }));
+        }
         s.asks.push(
             match ask {
                 Ask::Step { .. } => "step",
@@ -382,12 +425,13 @@ async fn rust_run(manager: &Arc<PipelineManager<Fx>>, scenario: &Value) -> Value
             .unwrap();
     }
     let s = manager.effects().script.lock().unwrap();
-    json!({ "pipelineId": id, "calls": s.calls, "asks": s.asks })
+    json!({ "pipelineId": id, "calls": s.calls, "asks": s.asks, "questions": s.questions })
 }
 
 /// Everything one run persisted, with ids replaced by what they name.
 async fn persisted(pool: &PgPool, id: &str) -> Value {
-    let p = sqlx::query("SELECT status::text, COALESCE(summary, ''), completed_at IS NOT NULL FROM pipelines WHERE id = $1::uuid")
+    let p = sqlx::query("SELECT status::text, COALESCE(summary, ''), completed_at IS NOT NULL,
+            ((metadata->'interruption') - 'at')::text, metadata->'interruption' ? 'at' FROM pipelines WHERE id = $1::uuid")
         .bind(id)
         .fetch_one(pool)
         .await
@@ -466,6 +510,9 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
         "status": p.get::<String, _>(0),
         "completedAt": p.get::<bool, _>(2),
         "summaryHead": summary.lines().next().unwrap_or_default(),
+        // `at` is a timestamp: compared only for presence.
+        "interruption": p.get::<Option<String>, _>(3).map(|j| serde_json::from_str::<Value>(&j).unwrap()),
+        "interruptionAt": p.get::<Option<bool>, _>(4),
         "items": items.iter().map(|(_, t, s, e)| json!([t, s, e])).collect::<Vec<_>>(),
         "nodes": nodes.iter().map(|(n, v, s)| json!([n, v, s])).collect::<Vec<_>>(),
         "edges": edges.iter().map(|(e, t)| json!([e, t])).collect::<Vec<_>>(),
@@ -479,6 +526,7 @@ async fn trace(pool: &PgPool, run: &Value) -> Value {
     let mut t = persisted(pool, run["pipelineId"].as_str().unwrap()).await;
     t["calls"] = run["calls"].clone();
     t["asks"] = run["asks"].clone();
+    t["questions"] = run["questions"].clone();
     t
 }
 
@@ -624,6 +672,62 @@ async fn walker_matches_node() {
     );
     assert_eq!(stages("human_wait_twice"), ["Do"]);
     assert_eq!(t("human_wait_twice")["status"], "completed");
+
+    // Human-input metadata: no fields, one choice field, several fields.
+    let q = |n: &str| t(n)["questions"][0].clone();
+    assert_eq!(
+        (
+            q("human_answered")["options"].clone(),
+            q("human_answered")["fields"].clone()
+        ),
+        (Value::Null, json!([]))
+    );
+    assert_eq!(
+        q("human_answered")["title"],
+        "Pipeline \"human_answered\" — Ask"
+    );
+    assert_eq!(q("human_choice")["options"], json!(["Yes", "No"]));
+    assert_eq!(
+        q("human_choice")["title"],
+        "Pipeline \"human_choice\" — Ask\n\nAnswer with one line per field:\n- Ship it (Yes / No)"
+    );
+    assert_eq!(q("human_form")["options"], Value::Null);
+    assert_eq!(
+        q("human_form")["title"],
+        "Pipeline \"human_form\" — Ask\n\nAnswer with one line per field:\n- Colour (red / blue)\n- Size\n- Finish"
+    );
+    assert_eq!(q("human_form")["fields"].as_array().unwrap().len(), 3);
+    assert_eq!(t("human_choice")["calls"][0]["stage"], "Do");
+
+    // Stop provenance: an actor's event is kept; a system stop keeps the defaults.
+    let stop = |n: &str| t(n)["interruption"].clone();
+    assert_eq!(
+        (
+            stop("stop_actor")["reason"].clone(),
+            stop("stop_actor")["actor"].clone(),
+            stop("stop_actor")["event"].clone()
+        ),
+        (
+            json!("explicit_user_stop"),
+            json!(USER),
+            json!("chat_stop_command")
+        )
+    );
+    assert_eq!(t("stop_actor")["interruptionAt"], true);
+    // The aborted walk rewrites the summary in both backends; status stays.
+    assert_eq!(t("stop_actor")["status"], "stopped");
+    assert_eq!(
+        (
+            stop("stop_resume")["reason"].clone(),
+            stop("stop_resume")["actor"].clone(),
+            stop("stop_resume")["event"].clone()
+        ),
+        (
+            json!("pipeline_stop"),
+            json!("system_or_unknown"),
+            json!("pipeline_stop")
+        )
+    );
     drop(pool);
 }
 

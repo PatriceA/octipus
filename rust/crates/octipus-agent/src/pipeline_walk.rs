@@ -62,6 +62,27 @@ pub struct StageSpec {
     pub max_tokens: Option<i32>,
     pub tool_ids: Vec<String>,
     pub system_prompt: String,
+    /// `humanFields`: the answer shape a `human_input` stage advertises.
+    pub human_fields: Vec<HumanField>,
+}
+
+/// One `StageTemplate.humanFields` entry. Advisory: the answer is text either
+/// way; a client may draw a form from it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HumanField {
+    pub key: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<String>>,
+}
+
+/// Who stopped a run explicitly (`stop(pipelineId, actor)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopActor {
+    pub user_id: String,
+    /// The event that asked for the stop, recorded as `interruption.event`.
+    pub event: String,
 }
 
 impl StageSpec {
@@ -309,8 +330,18 @@ pub enum Ask {
     Step { node: String, summary: String },
     /// The plan, once, before the loop: Approve / Stop Pipeline.
     Plan { node: String, items: Vec<String> },
-    /// A `human` node's question; the answer is its output.
-    Human { node: String, question: String },
+    /// A `human` node's question; the answer is its output. `title` is the
+    /// approval summary (`Pipeline "<title>" — <node>` plus one line per
+    /// field), `options` the buttons (only when a single choice field is the
+    /// answer), `fields` the form metadata Node puts on
+    /// `human_input_required`.
+    Human {
+        node: String,
+        title: String,
+        question: String,
+        options: Option<Vec<String>>,
+        fields: Vec<HumanField>,
+    },
     /// QA retries exhausted: Continue Anyway / Abort Pipeline.
     QaEscalation {
         node: String,
@@ -1018,7 +1049,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
     ///
     /// # Errors
     /// Database failures.
-    pub async fn stop(&self, pipeline_id: &str, actor: Option<&str>) -> Result<bool> {
+    pub async fn stop(&self, pipeline_id: &str, actor: Option<&StopActor>) -> Result<bool> {
         let Some(p) = get_pipeline(&self.db, pipeline_id).await? else {
             return Ok(false);
         };
@@ -1027,8 +1058,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
         }
         let interruption = json!({ "interruption": {
             "reason": if actor.is_some() { "explicit_user_stop" } else { "pipeline_stop" },
-            "actor": actor.unwrap_or("system_or_unknown"),
-            "event": "pipeline_stop",
+            "actor": actor.map_or("system_or_unknown", |a| a.user_id.as_str()),
+            "event": actor.map_or("pipeline_stop", |a| a.event.as_str()),
             "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             "checkpoint": { "nodeKey": p.current_node_key },
         }});
@@ -2609,6 +2640,25 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .join("\n")
             );
         }
+        let fields = spec.map(|sp| sp.human_fields.clone()).unwrap_or_default();
+        let field_text = if fields.is_empty() {
+            String::new()
+        } else {
+            let lines = fields
+                .iter()
+                .map(|f| match f.options.as_deref() {
+                    Some(o) if !o.is_empty() => format!("- {} ({})", f.label, o.join(" / ")),
+                    _ => format!("- {}", f.label),
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("\n\nAnswer with one line per field:\n{lines}")
+        };
+        // Buttons only when a single choice IS the answer.
+        let options = match fields.as_slice() {
+            [only] => only.options.clone().filter(|o| !o.is_empty()),
+            _ => None,
+        };
         update_node(
             db,
             &node.id,
@@ -2625,7 +2675,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 &run.id,
                 Ask::Human {
                     node: node.name.clone(),
+                    title: format!("Pipeline \"{}\" — {}{field_text}", run.cfg.title, node.name),
                     question,
+                    options,
+                    fields,
                 },
             )
             .await;
