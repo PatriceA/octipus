@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use common::{Pg, node_command, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
-    StageSpec, StopActor, Verdict,
+    Answer, Ask, HumanField, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult,
+    StageRun, StageSpec, StopActor, Verdict,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
@@ -45,7 +45,7 @@ fn templates() -> Value {
               "maxRetries": 2, "promptTemplate": "qa: {{description}}" },
         ])
     };
-    json!({
+    let mut result = json!({
         "walk-loop": loop_steps(json!({ "name": "Implement", "topic": "coding", "loopOverPlan": true, "promptTemplate": "implement: {{description}}" })),
         "walk-capped": loop_steps(json!({ "name": "Implement", "topic": "coding", "loopOverPlan": true, "maxPlanItems": 1, "promptTemplate": "implement: {{description}}" })),
         "walk-approve": loop_steps(json!({ "name": "Implement", "topic": "coding", "loopOverPlan": true, "requiresApproval": true,
@@ -75,7 +75,29 @@ fn templates() -> Value {
         "walk-empty": [
             { "name": "Implement", "topic": "coding", "loopOverPlan": true, "promptTemplate": "implement {{description}}" },
         ],
-    })
+    });
+    for (name, field) in [
+        (
+            "walk-human-text",
+            json!({ "key": "memo", "label": "Notes" }),
+        ),
+        (
+            "walk-human-empty-options",
+            json!({ "key": "memo", "label": "Notes", "options": [] }),
+        ),
+        (
+            "walk-human-one-option",
+            json!({ "key": "答え", "label": "Größe 🦀", "options": ["größer / 大"] }),
+        ),
+    ] {
+        let mut steps = result["walk-human"].clone();
+        steps[0]["humanFields"] = json!([field]);
+        result[name] = steps;
+    }
+    let mut steps = result["walk-human"].clone();
+    steps[0]["humanFields"] = json!([]);
+    result["walk-human-no-fields"] = steps;
+    result
 }
 
 fn scenarios() -> Vec<Value> {
@@ -114,7 +136,46 @@ fn scenarios() -> Vec<Value> {
         json!({ "name": "stop_actor", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "stopAt": { "QA": 0 },
                 "stopActor": { "userId": USER, "event": "chat_stop_command" }, "answers": [] }),
         json!({ "name": "human_wait_twice", "template": "walk-human", "replies": {}, "answers": [timed_out, timed_out, { "approved": true, "response": "red" }], "resumes": 2 }),
+        json!({ "name": "human_text", "template": "walk-human-text", "replies": {}, "answers": [{ "approved": true, "response": "memo" }] }),
+        json!({ "name": "human_empty_options", "template": "walk-human-empty-options", "replies": {}, "answers": [{ "approved": true, "response": "memo" }] }),
+        json!({ "name": "human_one_option", "template": "walk-human-one-option", "replies": {}, "answers": [{ "approved": true, "response": "größer / 大" }] }),
+        json!({ "name": "human_no_fields", "template": "walk-human-no-fields", "replies": {}, "answers": [{ "approved": true, "response": "blue" }] }),
+        json!({ "name": "human_choice_resume", "template": "walk-human-choice", "replies": {}, "answers": [timed_out, { "approved": true, "response": "Yes" }], "resumes": 1 }),
+        json!({ "name": "human_choice_rejected", "template": "walk-human-choice", "replies": {}, "answers": [{ "approved": false, "response": "No" }] }),
+        json!({ "name": "stop_actor_resume", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "stopAt": { "QA": 0 },
+                "stopActor": { "userId": USER, "event": "chat_stop_command" }, "resumes": 1, "answers": [] }),
+        json!({ "name": "stop_actor_empty", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "stopAt": { "QA": 0 },
+                "stopActor": { "userId": "", "event": "" }, "answers": [] }),
     ]
+}
+
+#[test]
+fn human_field_wire_shape_preserves_absent_and_empty_options() {
+    for field in [
+        json!({ "key": "memo", "label": "Notes" }),
+        json!({ "key": "memo", "label": "Notes", "options": [] }),
+        json!({ "key": "答え", "label": "Größe 🦀", "options": ["größer / 大"] }),
+    ] {
+        let decoded: HumanField = serde_json::from_value(field.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), field);
+    }
+}
+
+#[test]
+fn human_field_rejects_invalid_wire_types_and_missing_required_fields() {
+    for field in [
+        json!({ "label": "Notes" }),
+        json!({ "key": "memo" }),
+        json!({ "key": null, "label": "Notes" }),
+        json!({ "key": "memo", "label": 42 }),
+        json!({ "key": "memo", "label": "Notes", "options": "Yes" }),
+        json!({ "key": "memo", "label": "Notes", "options": [false] }),
+    ] {
+        assert!(
+            serde_json::from_value::<HumanField>(field.clone()).is_err(),
+            "{field}"
+        );
+    }
 }
 
 fn spec(step: &Value) -> StageSpec {
@@ -698,6 +759,33 @@ async fn walker_matches_node() {
     );
     assert_eq!(q("human_form")["fields"].as_array().unwrap().len(), 3);
     assert_eq!(t("human_choice")["calls"][0]["stage"], "Do");
+    for name in ["human_text", "human_empty_options"] {
+        assert_eq!(q(name)["options"], Value::Null);
+        assert_eq!(
+            q(name)["title"],
+            format!("Pipeline \"{name}\" — Ask\n\nAnswer with one line per field:\n- Notes")
+        );
+        assert_eq!(t(name)["status"], "completed");
+    }
+    assert!(q("human_text")["fields"][0].get("options").is_none());
+    assert_eq!(q("human_empty_options")["fields"][0]["options"], json!([]));
+    assert_eq!(q("human_one_option")["options"], json!(["größer / 大"]));
+    assert_eq!(
+        q("human_one_option")["title"],
+        "Pipeline \"human_one_option\" — Ask\n\nAnswer with one line per field:\n- Größe 🦀 (größer / 大)"
+    );
+    assert_eq!(q("human_no_fields")["fields"], json!([]));
+    assert_eq!(q("human_no_fields")["options"], Value::Null);
+    let resumed = t("human_choice_resume")["questions"].as_array().unwrap();
+    assert_eq!(resumed.len(), 2);
+    assert_eq!(
+        resumed[0], resumed[1],
+        "resume must retain all question metadata"
+    );
+    assert_eq!(t("human_choice_resume")["status"], "completed");
+    assert_eq!(stages("human_choice_resume"), ["Do"]);
+    assert_eq!(t("human_choice_rejected")["status"], "paused");
+    assert!(stages("human_choice_rejected").is_empty());
 
     // Stop provenance: an actor's event is kept; a system stop keeps the defaults.
     let stop = |n: &str| t(n)["interruption"].clone();
@@ -714,6 +802,13 @@ async fn walker_matches_node() {
         )
     );
     assert_eq!(t("stop_actor")["interruptionAt"], true);
+    assert_eq!(stop("stop_actor")["checkpoint"], json!({ "nodeKey": "n2" }));
+    assert_eq!(stop("stop_actor_resume"), stop("stop_actor"));
+    assert_eq!(t("stop_actor_resume")["status"], "completed");
+    assert_eq!(stages("stop_actor_resume"), stages("stop_resume"));
+    assert_eq!(stop("stop_actor_empty")["reason"], "explicit_user_stop");
+    assert_eq!(stop("stop_actor_empty")["actor"], "");
+    assert_eq!(stop("stop_actor_empty")["event"], "");
     // The aborted walk rewrites the summary in both backends; status stays.
     assert_eq!(t("stop_actor")["status"], "stopped");
     assert_eq!(

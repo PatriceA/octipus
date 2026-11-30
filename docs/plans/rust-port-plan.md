@@ -11904,3 +11904,56 @@ No frozen reference file (`src/`, `mcp-server/`, `web/`) changed. Logs:
 `conformance/runs/item77-*.log`. All Rust-test containers this stage created were
 removed; the remaining labelled ones predate the stage and were left untouched.
 Arena containers untouched. No push or GitHub action.
+
+## Item #77 independent QA — 2026-11-30
+
+Test-only QA of `dba537d1`, on `rust-port`. The existing ignored walker
+integration target first passed unchanged (2 tests, 26 differential scenarios).
+Expanded `pipeline_walk_parity.rs` with two unit tests for the `HumanField`
+wire shape and malformed inputs, and eight additional differential scenarios:
+one text field with absent options, empty options, one Unicode option, explicit
+empty fields, a choice timeout followed by resume, a rejected choice, an
+explicit actor stop followed by resume, and empty actor/event strings.
+
+The expanded target passed (4 tests, 34 Node/Rust scenarios). Assertions also
+pin the interruption checkpoint and confirm resume retains the complete human
+question metadata and explicit-stop provenance. Each integration test uses its
+own throwaway migrated Postgres; no live database is used. No runtime changes
+were needed.
+
+Approval-adapter limitations remain as documented above: no production mapping
+of `Ask::Human` to approvals/gateway events, no native stop-route actor caller,
+no template-to-`StageSpec` builder, and no Rust watchdog/replay cancellation
+counterpart. These tests prove the walker boundary, not that future adapters
+are wired. Pipeline routes remain proxied; `native-routes.json` and the proxy
+table are unchanged. Frozen `src/`, `mcp-server/`, and `web/` are unchanged.
+
+Verification performed from `rust/` unless noted:
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-agent --test pipeline_walk_parity -- --ignored` (baseline) | 0 | 2 passed, 26 scenarios |
+| `cargo test -p octipus-agent --test pipeline_walk_parity -- --include-ignored` | 0 | 4 passed, 34 scenarios, 48.42 s |
+| `cargo fmt --all --check` | 0 | No differences |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 0 | No warnings |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| conformance `npm test` | 0 | 236 passed, 0 failed |
+| conformance `npm run lint` | 0 | 59 files checked |
+| conformance `npm run typecheck` | 0 | No errors |
+| conformance `npm run coverage` | 0 | HTTP 218/796 (27.4%), WS 26/26 + 24/24, MCP 88/88 |
+
+Coverage above measures contract operations, not Rust line coverage. Conformance
+also ran its existing observational benchmarks without timing thresholds. No
+production approval-flow performance claim is made. npm emitted its existing
+`Unknown env config "store-dir"` warning; Node emitted its localStorage
+experimental warning. Negative-case conformance fixtures printed expected
+failure messages while their assertions passed.
+
+Full workspace gate: `cargo test --workspace --no-fail-fast` exited 0, with
+994 passed, 0 failed and 29 ignored across 93 test/doc-test targets. Evidence:
+`conformance/runs/item77-qa-cargo-test.log` and its `.exit` sidecar. The ignored
+walker integrations were run separately by the command in the table above.
+Cleanup verified only the 31 pre-existing Rust-test-labelled containers remain
+(latest creation 2026-11-30 00:21 CET, before this stage); all containers this
+stage created were removed by their test fixtures. Arena containers untouched.
+No push, GitHub operation, or main-checkout change occurred.
