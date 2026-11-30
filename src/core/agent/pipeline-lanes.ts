@@ -1,0 +1,418 @@
+/**
+ * Parallel plan-item lanes (docs/plans/parallel-pipeline-requirements.md).
+ *
+ * The unit of parallelism is one plan item running its WHOLE loop body in its
+ * own git worktree. This module holds the two parts that do not need the
+ * walker:
+ *
+ * - `scheduleLanes`: which pending items may start now, and why the others
+ *   wait (R1, R2, R6). Pure.
+ * - `runLanes`: the loop that starts lanes, runs each body through a port,
+ *   merges one lane at a time into the run branch, runs the post-merge gates
+ *   under the heavy-gate semaphore and rolls back a red merge (R3, R4, R5).
+ *
+ * The walker (`pipeline-manager.ts`) supplies the ports; the tests supply
+ * fakes, so every rule here is checked without a model or a database.
+ */
+import type { LaneState, LaneWorktree } from '@/shared/pipeline-lanes';
+import { touchesAlwaysSerial, touchesOverlap } from '@/shared/pipeline-lanes';
+import { coreLogger } from '@/utils/logger';
+
+export interface LaneItem {
+  id: string;
+  ordinal: number;
+  title: string;
+  status: string;
+  dependsOn: string[];
+  touches: string[] | null;
+  parallel: 'auto' | 'serial';
+  lane: LaneState | null;
+}
+
+export interface LaneLimits {
+  /** The run's `maxParallelItems`, re-read every round (R6: no pause to change it). */
+  maxParallelItems: number;
+  /** Agent slots a NEW lane may take: the global cap minus running and reserved agents, minus one kept for chat. */
+  freeAgentSlots: number;
+  /** Token pool, spend so far and the per-item forecast; `perItem` null = no evidence yet. */
+  budget: { pool: number; spent: number; perItem: number | null; spentByItem: Record<string, number> };
+}
+
+/** Failed merges after which an item stops being requeued and waits for the user. */
+export const MAX_LANE_REQUEUES = 3;
+
+const ACTIVE: ReadonlyArray<LaneState['state']> = ['running', 'merging', 'gating'];
+
+export function laneActive(item: Pick<LaneItem, 'lane'>): boolean {
+  return !!item.lane && ACTIVE.includes(item.lane.state);
+}
+
+/** Runs alone: the user pinned it, a conflict requeued it, or its footprint is unknown or always-serial. */
+export function laneExclusive(item: Pick<LaneItem, 'parallel' | 'lane' | 'touches'>): boolean {
+  return item.parallel === 'serial' || item.lane?.serial === true || touchesAlwaysSerial(item.touches);
+}
+
+function footprintsOverlap(a: LaneItem, b: LaneItem): boolean {
+  if (a.touches === null || b.touches === null) return true;
+  return a.touches.some(x => b.touches!.some(y => touchesOverlap(x, y)));
+}
+
+/** A dependency is met once merged (`done`) or deliberately dropped (`skipped`). */
+function dependencyMet(items: LaneItem[], id: string): boolean {
+  const dep = items.find(item => item.id === id);
+  return !!dep && (dep.status === 'done' || dep.status === 'skipped');
+}
+
+export interface ScheduleResult {
+  start: string[];
+  /** Item id → why it is not starting (`queued (waiting for …)`). */
+  waiting: Map<string, string>;
+  /** Some waiting reason will clear by itself (a slot frees up); nothing needs the user. */
+  transient: boolean;
+}
+
+/** Waiting reasons that hold back every later item too, so starts keep ordinal order. */
+const HEAD_OF_LINE = /^(lane limit|agent slot|token pool|runs alone)/;
+
+/**
+ * Which pending items start now (R2): in ordinal order, an item starts when
+ * its dependencies are merged, its footprint overlaps no running or held lane,
+ * a lane, an agent slot and the budget forecast are free. An item held back by
+ * a shared limit holds back everything after it; one held back only by its
+ * own dependency or footprint lets a later independent item pass.
+ */
+export function scheduleLanes(items: LaneItem[], limits: LaneLimits): ScheduleResult {
+  const sorted = [...items].sort((a, b) => a.ordinal - b.ordinal);
+  const running = sorted.filter(laneActive);
+  // A blocked lane holds its worktree: its footprint stays reserved.
+  const held = sorted.filter(item => item.lane?.state === 'blocked');
+  const occupied = [...running, ...held];
+  const started: LaneItem[] = [];
+  const waiting = new Map<string, string>();
+  let transient = false;
+  let blockedLine: string | null = null;
+
+  const { pool, spent, perItem, spentByItem } = limits.budget;
+  const reserveFor = (item: LaneItem) => perItem === null ? 0 : Math.max(0, perItem - (spentByItem[item.id] ?? 0));
+  let reserved = running.reduce((sum, item) => sum + reserveFor(item), 0);
+
+  for (const item of sorted) {
+    if (item.status !== 'pending' || laneActive(item) || item.lane?.state === 'blocked') continue;
+    if (blockedLine) { waiting.set(item.id, blockedLine); continue; }
+    const missing = item.dependsOn.filter(id => !dependencyMet(sorted, id));
+    if (missing.length) {
+      const names = missing.map(id => sorted.find(other => other.id === id)?.title ?? `unknown item ${id}`);
+      waiting.set(item.id, `dependency not merged: ${names.join(', ')}`);
+      continue;
+    }
+    const busy = [...occupied, ...started];
+    const exclusive = laneExclusive(item);
+    const loner = busy.find(other => laneExclusive(other));
+    let reason: string | null = null;
+    if (exclusive && busy.length) reason = `runs alone; waiting for ${busy.length} lane${busy.length === 1 ? '' : 's'} to finish`;
+    else if (loner) reason = `serial item running: ${loner.title}`;
+    else {
+      const clash = busy.find(other => footprintsOverlap(item, other));
+      if (clash) reason = `touches overlap with ${clash.title}`;
+    }
+    if (!reason && running.length + started.length >= Math.max(1, limits.maxParallelItems)) reason = `lane limit (${limits.maxParallelItems}) reached`;
+    if (!reason && started.length >= limits.freeAgentSlots) { reason = 'agent slot (global agent cap reached)'; transient = true; }
+    if (!reason && pool > 0 && perItem !== null && spent + reserved + perItem > pool) {
+      reason = `token pool: ${spent} spent + ${reserved} reserved + ${perItem} forecast exceeds ${pool}`;
+    }
+    if (reason) {
+      waiting.set(item.id, reason);
+      // A serial item waiting for the lanes to drain must not be overtaken,
+      // or it would wait forever behind a stream of later items.
+      if (HEAD_OF_LINE.test(reason)) blockedLine = `queued behind ${item.title} (${reason})`;
+      continue;
+    }
+    started.push(item);
+    reserved += reserveFor(item);
+  }
+  return { start: started.map(item => item.id), waiting, transient };
+}
+
+/** A counting semaphore (the heavy-gate limit, default 1). The limit can change while held. */
+export class Semaphore {
+  private held = 0;
+  private readonly waiters: Array<() => void> = [];
+  constructor(private limit: number) {}
+
+  setLimit(limit: number): void {
+    this.limit = Math.max(1, limit);
+    this.drain();
+  }
+
+  get inUse(): number { return this.held; }
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.held >= this.limit) await new Promise<void>(resolve => this.waiters.push(resolve));
+    else this.held++;
+    try {
+      return await fn();
+    } finally {
+      this.held--;
+      this.drain();
+    }
+  }
+
+  private drain(): void {
+    while (this.held < this.limit && this.waiters.length) {
+      this.held++;
+      this.waiters.shift()!();
+    }
+  }
+}
+
+const heavyGates = new Map<string, Semaphore>();
+
+/**
+ * The run's heavy-gate semaphore: post-merge gates AND the gate commands a
+ * lane stage runs share it, so N lanes never start N full suites at once.
+ */
+export function heavyGateFor(pipelineId: string, limit = 1): Semaphore {
+  let gate = heavyGates.get(pipelineId);
+  if (!gate) heavyGates.set(pipelineId, gate = new Semaphore(limit));
+  return gate;
+}
+
+export function releaseHeavyGate(pipelineId: string): void {
+  heavyGates.delete(pipelineId);
+}
+
+/** What one pass through an item's loop body ended with. */
+export type BodyOutcome =
+  | { kind: 'passed'; output: string }
+  /** A decision, an unanswered approval, a refusal or an error: only this lane stops (R5). */
+  | { kind: 'blocked'; reason: string }
+  /** The run itself was paused or stopped: the lane keeps its state and resume continues it. */
+  | { kind: 'stopped' };
+
+export interface LanePorts {
+  loadItems(): Promise<LaneItem[]>;
+  limits(): Promise<LaneLimits>;
+  /** Whether the user paused or stopped the run. */
+  runHalted(): Promise<boolean>;
+  /** The project's current run-branch commit (the base when the run starts). */
+  projectHead(): Promise<string>;
+  createWorktree(item: LaneItem, baseSha: string): Promise<LaneWorktree>;
+  /** Take a saved worktree back after a restart; false when it is gone. */
+  adoptWorktree(worktree: LaneWorktree): Promise<boolean>;
+  /**
+   * Run the item's loop body in its worktree, from `lane.walk` when set.
+   * `progress` records the stage and the walker state at each stage boundary.
+   */
+  runBody(item: LaneItem, lane: LaneState, progress: (patch: Partial<Pick<LaneState, 'stage' | 'walk' | 'queueReason'>>) => Promise<void>): Promise<BodyOutcome>;
+  /** Merge the lane's branch into the run branch. `head` is the merge commit. */
+  merge(item: LaneItem, worktree: LaneWorktree): Promise<{ ok: true; head: string } | { ok: false; conflict: boolean; detail: string }>;
+  /** Bring the green tip into a requeued lane's worktree; returns conflicted paths. */
+  syncWorktree(worktree: LaneWorktree, greenSha: string): Promise<string[]>;
+  /** The required gates on the merged tree. Called under the heavy-gate semaphore. */
+  postMergeGates(item: LaneItem): Promise<{ ok: boolean; detail: string }>;
+  rollback(mergeHead: string, toSha: string): Promise<void>;
+  removeWorktree(worktree: LaneWorktree, merged: boolean): Promise<void>;
+  saveLane(itemId: string, lane: LaneState | null, status?: 'pending' | 'running' | 'done' | 'failed'): Promise<void>;
+  finishItem(item: LaneItem, output: string): Promise<void>;
+  /** Run history: one entry per scheduling decision (R7). */
+  record(event: string, payload: Record<string, unknown>): void;
+  /** Resolves when something may have changed (an edit, a setting, a slot); the loop then reschedules. */
+  wake(): Promise<void>;
+  heavyGate: Semaphore;
+}
+
+export type LanesResult =
+  | { kind: 'done' }
+  | { kind: 'halted' }
+  /** No lane can make progress: every remaining item waits on a blocked lane or the budget (R5). */
+  | { kind: 'stalled'; reasons: Record<string, string> };
+
+/**
+ * Run the plan's pending items in lanes until none is left, the run is
+ * halted, or nothing can move. One lane's exception never drops its siblings:
+ * every lane promise settles into its own item's state.
+ */
+export async function runLanes(ports: LanePorts): Promise<LanesResult> {
+  const inFlight = new Map<string, Promise<void>>();
+  const lastReason = new Map<string, string>();
+  let green = await ports.projectHead();
+  // A restart while a merge waited for its gate: that merge is not green. Roll
+  // it back; the lane merges again (its body already passed) under a fresh gate.
+  for (const item of await ports.loadItems()) {
+    const lane = item.lane;
+    if (!lane || (lane.state !== 'merging' && lane.state !== 'gating') || item.status === 'skipped') continue;
+    if (lane.mergeHead && lane.preMerge && lane.mergeHead === green) {
+      await ports.rollback(lane.mergeHead, lane.preMerge);
+      green = lane.preMerge;
+      ports.record('lane_merge_rolled_back', { itemId: item.id, title: item.title, reason: 'restart before the post-merge gate finished' });
+    }
+    await ports.saveLane(item.id, { ...lane, state: 'running', mergeState: 'none', mergeHead: undefined, preMerge: undefined });
+    item.lane = { ...lane, state: 'running' };
+  }
+  let mergeLane: Promise<unknown> = Promise.resolve();
+  /** One merge (and its post-merge gates) at a time, so `green` only moves past a green tree. */
+  const merging = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = mergeLane.then(fn, fn);
+    mergeLane = next.catch(() => undefined);
+    return next;
+  };
+
+  const save = (item: LaneItem, lane: LaneState | null, status?: 'pending' | 'running' | 'done' | 'failed') => {
+    item.lane = lane;
+    if (status) item.status = status;
+    return ports.saveLane(item.id, lane ? { ...lane, updatedAt: new Date().toISOString() } : null, status);
+  };
+  const fresh = async (id: string) => (await ports.loadItems()).find(item => item.id === id);
+  const skipped = async (id: string) => (await fresh(id))?.status === 'skipped';
+
+  async function lane(item: LaneItem): Promise<void> {
+    let worktree = item.lane?.worktree;
+    let mergedHead: string | null = null;
+    let preMerge: string | null = null;
+    try {
+      if (worktree && !(await ports.adoptWorktree(worktree))) worktree = undefined;
+      if (!worktree) {
+        // Always the last GREEN commit, never a merge still waiting for its gate.
+        worktree = await ports.createWorktree(item, green);
+        ports.record('lane_started', { itemId: item.id, title: item.title, base: green, worktree: worktree.path });
+      } else {
+        ports.record('lane_resumed', { itemId: item.id, title: item.title, stage: item.lane?.stage ?? null, worktree: worktree.path });
+      }
+      if (item.lane?.serial && item.lane.evidence && !item.lane.walk) {
+        const conflicted = await ports.syncWorktree(worktree, green);
+        if (conflicted.length) item.lane.evidence += `\nConflicted paths left in your worktree to resolve: ${conflicted.join(', ')}`;
+      }
+      await save(item, { ...item.lane, state: 'running', worktree, queueReason: undefined, block: undefined, resumeRequested: undefined,
+        mergeState: item.lane?.mergeState === 'conflict' || item.lane?.mergeState === 'gate_failed' ? item.lane.mergeState : 'none' }, 'running');
+
+      for (;;) {
+        const progress = async (patch: Partial<Pick<LaneState, 'stage' | 'walk' | 'queueReason'>>) => { await save(item, { ...item.lane!, ...patch }); };
+        const body: BodyOutcome = item.lane!.passedOutput !== undefined
+          ? { kind: 'passed', output: item.lane!.passedOutput }
+          : await ports.runBody(item, item.lane!, progress);
+        if (await skipped(item.id)) return await dropSkipped(item, worktree);
+        if (body.kind === 'stopped') return; // state stays `running`: resume continues the lane
+        if (body.kind === 'blocked') {
+          // Keeps its worktree and its saved cursor; only this lane waits.
+          await save(item, { ...item.lane!, state: 'blocked',
+            block: { kind: 'paused', reason: body.reason, at: new Date().toISOString() } }, 'pending');
+          ports.record('lane_blocked', { itemId: item.id, title: item.title, reason: body.reason });
+          return;
+        }
+
+        const outcome = await merging(async () => {
+          if (await skipped(item.id)) return 'skipped' as const;
+          preMerge = green;
+          await save(item, { ...item.lane!, state: 'merging', mergeState: 'merging', passedOutput: body.output, preMerge });
+          const merged = await ports.merge(item, worktree!);
+          if (!merged.ok) return { requeue: merged.detail, conflict: merged.conflict };
+          mergedHead = merged.head;
+          await save(item, { ...item.lane!, state: 'gating', mergeState: 'gating', mergeHead: mergedHead });
+          const gates = await ports.heavyGate.run(() => ports.postMergeGates(item));
+          if (!gates.ok) {
+            await ports.rollback(mergedHead, preMerge);
+            mergedHead = null;
+            return { requeue: `post-merge gate failed: ${gates.detail}`, conflict: false };
+          }
+          // Re-read before done: a skip that landed during the gate rolls the merge back.
+          if (await skipped(item.id)) {
+            await ports.rollback(mergedHead, preMerge);
+            mergedHead = null;
+            return 'skipped' as const;
+          }
+          green = mergedHead;
+          mergedHead = null;
+          return 'merged' as const;
+        });
+
+        if (outcome === 'skipped') return await dropSkipped(item, worktree);
+        if (outcome === 'merged') {
+          await ports.finishItem(item, body.output);
+          await save(item, { ...item.lane!, state: 'done', mergeState: 'merged', walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined }, 'done');
+          ports.record('lane_merged', { itemId: item.id, title: item.title, head: green });
+          await ports.removeWorktree(worktree, true);
+          return;
+        }
+        const requeues = (item.lane!.requeues ?? 0) + 1;
+        if (requeues > MAX_LANE_REQUEUES) {
+          // A merge that keeps failing needs a person, not another paid pass.
+          await save(item, { ...item.lane!, state: 'blocked', passedOutput: undefined, preMerge: undefined, mergeHead: undefined, requeues,
+            mergeState: outcome.conflict ? 'conflict' : 'gate_failed', evidence: outcome.requeue,
+            block: { kind: 'failed', reason: `merge failed ${requeues} times: ${outcome.requeue}`, at: new Date().toISOString() } }, 'pending');
+          ports.record('lane_blocked', { itemId: item.id, title: item.title, reason: outcome.requeue, requeues });
+          return;
+        }
+        // R4: back into its loop, alone, on top of the new tip, with the evidence.
+        await save(item, { ...item.lane!, state: 'queued', serial: true, walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined, requeues,
+          mergeState: outcome.conflict ? 'conflict' : 'gate_failed', evidence: outcome.requeue,
+          queueReason: 'requeued to run alone after a failed merge' }, 'pending');
+        ports.record('lane_requeued_serial', { itemId: item.id, title: item.title, reason: outcome.requeue,
+          touchesDeclarationWrong: outcome.conflict });
+        return;
+      }
+    } catch (err) {
+      const reason = (err as Error)?.message ?? String(err);
+      coreLogger.error({ err, itemId: item.id }, 'Pipeline lane failed');
+      // Cleanup on every exit after a worktree or a merge exists.
+      if (mergedHead && preMerge) {
+        await ports.rollback(mergedHead, preMerge).catch(rollbackErr =>
+          coreLogger.error({ err: rollbackErr, itemId: item.id }, 'Pipeline lane rollback failed'));
+      }
+      await save(item, { ...item.lane, state: 'blocked', worktree,
+        block: { kind: 'failed', reason, at: new Date().toISOString() } }, 'pending')
+        .catch(saveErr => coreLogger.error({ err: saveErr, itemId: item.id }, 'Could not record the failed lane'));
+      ports.record('lane_failed', { itemId: item.id, title: item.title, reason });
+    }
+  }
+
+  async function dropSkipped(item: LaneItem, worktree: LaneWorktree): Promise<void> {
+    await ports.removeWorktree(worktree, false);
+    item.lane = { ...item.lane!, state: 'done', worktree: undefined, walk: undefined };
+    await ports.saveLane(item.id, item.lane);
+    ports.record('lane_skipped', { itemId: item.id, title: item.title });
+  }
+
+  for (;;) {
+    if (await ports.runHalted()) {
+      await Promise.allSettled(inFlight.values());
+      return { kind: 'halted' };
+    }
+    const items = await ports.loadItems();
+    // In-flight lanes from before a restart or a pause continue from their saved stage;
+    // a blocked lane the user resumed goes back in too.
+    for (const item of items) {
+      if (inFlight.has(item.id)) continue;
+      const resumable = item.status !== 'skipped' && (laneActive(item) || item.lane?.state === 'blocked' && item.lane.resumeRequested);
+      if (!resumable) continue;
+      ports.record('lane_scheduled', { itemId: item.id, title: item.title, decision: 'resumed', stage: item.lane?.stage ?? null });
+      inFlight.set(item.id, lane(item).finally(() => inFlight.delete(item.id)));
+    }
+    const limits = await ports.limits();
+    const plan = scheduleLanes(items.map(item => inFlight.has(item.id) && !laneActive(item) ? { ...item, lane: { ...item.lane!, state: 'running' } } : item), limits);
+    for (const id of plan.start) {
+      const item = items.find(candidate => candidate.id === id)!;
+      lastReason.delete(id);
+      ports.record('lane_scheduled', { itemId: id, title: item.title, decision: 'started', ordinal: item.ordinal });
+      // Claimed before the next round reads the plan, so it cannot start twice.
+      item.lane = { ...item.lane, state: 'running', queueReason: undefined };
+      inFlight.set(id, lane(item).finally(() => inFlight.delete(id)));
+    }
+    for (const [id, reason] of plan.waiting) {
+      if (lastReason.get(id) === reason) continue;
+      lastReason.set(id, reason);
+      const item = items.find(candidate => candidate.id === id)!;
+      ports.record('lane_scheduled', { itemId: id, title: item.title, decision: 'queued', reason });
+      await ports.saveLane(id, { ...item.lane, state: item.lane?.state === 'blocked' ? 'blocked' : 'queued', queueReason: reason, updatedAt: new Date().toISOString() });
+    }
+    if (!inFlight.size && !plan.start.length) {
+      const remaining = items.filter(item => item.status === 'pending' || item.status === 'running');
+      if (!remaining.length) return { kind: 'done' };
+      if (!plan.transient) {
+        const reasons: Record<string, string> = {};
+        for (const item of remaining) reasons[item.id] = item.lane?.block?.reason ?? plan.waiting.get(item.id) ?? 'waiting';
+        return { kind: 'stalled', reasons };
+      }
+    }
+    await Promise.race([...inFlight.values(), ports.wake()]);
+  }
+}
