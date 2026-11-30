@@ -146,6 +146,12 @@ fn scenarios() -> Vec<Value> {
                 "stopActor": { "userId": USER, "event": "chat_stop_command" }, "resumes": 1, "answers": [] }),
         json!({ "name": "stop_actor_empty", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "stopAt": { "QA": 0 },
                 "stopActor": { "userId": "", "event": "" }, "answers": [] }),
+        // A saved approval survives a later pause inside the item loop.
+        json!({ "name": "plan_signed_off_resume", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+                "answers": [yes], "pauseAt": { "Implement": 0 }, "resumes": 1 }),
+        // Rejecting again after resume must still leave every item pending.
+        json!({ "name": "plan_reject_twice", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+                "answers": [{ "approved": false, "response": "Stop Pipeline" }, { "approved": false, "response": "Stop Pipeline" }], "resumes": 1 }),
         // Plan sign-off across a timeout and resume (item #78).
         json!({ "name": "plan_wait_resume", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
                 "answers": [timed_out, yes], "resumes": 1 }),
@@ -926,6 +932,7 @@ async fn walker_matches_node() {
     for (name, summary) in [
         ("plan_wait_resume_unanswered", unanswered),
         ("plan_wait_then_reject", "Plan rejected by user."),
+        ("plan_reject_twice", "Plan rejected by user."),
     ] {
         assert_eq!(t(name)["asks"], json!(["plan", "plan"]), "{name}");
         assert_eq!(t(name)["status"], "paused", "{name}");
@@ -947,6 +954,26 @@ async fn walker_matches_node() {
     assert_eq!(t("plan_reject_resume")["asks"], json!(["plan", "plan"]));
     assert_eq!(t("plan_reject_resume")["status"], "completed");
     assert_eq!(item_bodies("plan_reject_resume"), 4);
+    // A persisted sign-off also survives resume, without asking or planning again.
+    let signed = t("plan_signed_off_resume");
+    assert_eq!(signed["snapshots"][0]["status"], "paused");
+    assert_eq!(signed["status"], "completed");
+    assert_eq!(signed["asks"], json!(["plan"]));
+    assert_eq!(
+        signed["approvals"][1],
+        json!(["For each plan item", true, USER])
+    );
+    assert_eq!(
+        stages("plan_signed_off_resume")
+            .iter()
+            .filter(|s| *s == "Plan")
+            .count(),
+        1
+    );
+    assert_eq!(
+        signed["items"],
+        json!([["item one", "done", ""], ["item two", "done", ""]])
+    );
     // An approved plan is not asked again on later loop passes.
     assert_eq!(t("plan_approved")["asks"], json!(["plan"]));
     drop(pool);
