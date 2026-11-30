@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { coordinatorCriterion } from '@/core/agent/pipeline-environment';
 import type { ToolManifest } from '@/core/types';
 import { pipelineRepository } from '@/db/repositories/pipeline-repository';
+import { checkDependencies, normalizeParallel, normalizeTouches } from '@/shared/pipeline-lanes';
 import { toolLogger } from '@/utils/logger';
 import { BaseTool, createParameterSchema } from '../base-tool';
 
@@ -90,10 +92,15 @@ export class PlanTool extends BaseTool {
         items: {
           type: 'array',
           description:
-            'Items to append. Each is `{ "title": string, "detail"?: string, "acceptance"?: string[] }`. ' +
+            'Items to append. Each is `{ "title": string, "detail"?: string, "acceptance"?: string[], ' +
+            '"dependsOn"?: string[], "touches"?: string[], "parallel"?: "auto"|"serial" }`. ' +
             '`acceptance` lists what "done" means for the item, one checkable statement each — the QA ' +
-            'stage must report every one as met or not met, with evidence. A plain string is accepted ' +
-            'and read as the title.',
+            'stage must report every one as met or not met, with evidence. `dependsOn` names the items ' +
+            'that must be merged first (an existing item id, or the exact title of an item in this ' +
+            'batch). `touches` lists what the item changes: repository-relative paths or globs (`*` ' +
+            'within a path segment, `**` across segments) and named shared resources (`db-schema`, ' +
+            '`CHANGELOG`). Omitting `touches` means "touches everything": the item never runs beside ' +
+            'another one. A plain string is accepted and read as the title.',
           required: true,
           items: { type: 'object' },
         },
@@ -103,34 +110,66 @@ export class PlanTool extends BaseTool {
         if (!pipelineId) return { error: 'Not running inside a pipeline — there is no plan to add to.' };
 
         const raw = Array.isArray(args.items) ? args.items : [];
-        const parsed = raw
-          .map((item) => {
-            if (typeof item === 'string') return { title: item.trim(), detail: undefined, acceptance: undefined };
-            const rec = (item ?? {}) as Record<string, unknown>;
-            return {
-              title: String(rec.title ?? '').trim(),
-              detail: rec.detail == null ? undefined : String(rec.detail),
-              acceptance: normalizeAcceptance(rec.acceptance),
-            };
-          })
-          .filter((item) => item.title.length > 0);
+        let parsed: Array<{ title: string; detail?: string; acceptance?: string[]; dependsOn: string[]; touches: string[] | null; parallel: 'auto' | 'serial' }>;
+        try {
+          parsed = raw
+            .map((item) => {
+              if (typeof item === 'string') return { title: item.trim(), dependsOn: [], touches: null, parallel: 'auto' as const };
+              const rec = (item ?? {}) as Record<string, unknown>;
+              if (rec.dependsOn !== undefined && (!Array.isArray(rec.dependsOn) || rec.dependsOn.some(dep => typeof dep !== 'string'))) {
+                throw new Error('dependsOn must be an array of item ids or titles');
+              }
+              return {
+                title: String(rec.title ?? '').trim(),
+                detail: rec.detail == null ? undefined : String(rec.detail),
+                acceptance: normalizeAcceptance(rec.acceptance),
+                dependsOn: (rec.dependsOn as string[] | undefined) ?? [],
+                touches: normalizeTouches(rec.touches),
+                parallel: normalizeParallel(rec.parallel),
+              };
+            })
+            .filter((item) => item.title.length > 0);
+        } catch (err) {
+          return { error: (err as Error).message };
+        }
 
         if (parsed.length === 0) return { error: 'No items with a title were provided.' };
         const coordinatorOnly = parsed.flatMap(item => item.acceptance ?? []).find(coordinatorCriterion);
         if (coordinatorOnly) return { error: `Coordinator-only acceptance criterion: ${coordinatorOnly}. Ask the coordinator to update the visible plan; item acceptance must describe work the stage can verify.` };
 
-        const fresh = withoutDuplicates(await pipelineRepository.getPlanItems(pipelineId), parsed);
+        const existing = await pipelineRepository.getPlanItems(pipelineId);
+        const fresh = withoutDuplicates(existing, parsed);
         const duplicates = parsed.length - fresh.length;
         if (fresh.length === 0) return { added: 0, duplicates, items: [] };
+
+        // R1: ids are assigned here so an item can depend on another of the same batch by title.
+        const ids = fresh.map(() => randomUUID());
+        const resolve = (ref: string): string | undefined => existing.find(item => item.id === ref)?.id
+          ?? ids[fresh.findIndex(item => item.title === ref)] ?? existing.find(item => item.title === ref)?.id;
+        let rows: Array<{ id: string; title: string; dependsOn: string[] }>;
+        try {
+          rows = fresh.map((item, i) => ({ id: ids[i], title: item.title, dependsOn: item.dependsOn.map(ref => {
+            const id = resolve(ref);
+            if (!id) throw new Error(`Unknown dependsOn reference "${ref}" on item "${item.title}": name an existing item id or a title in this batch`);
+            return id;
+          }) }));
+          checkDependencies([...existing.map(item => ({ id: item.id, title: item.title, dependsOn: item.dependsOn })), ...rows]);
+        } catch (err) {
+          return { error: (err as Error).message };
+        }
 
         const start = await pipelineRepository.nextPlanOrdinal(pipelineId);
         const created = await pipelineRepository.addPlanItems(
           fresh.map((item, i) => ({
+            id: ids[i],
             pipelineId,
             ordinal: start + i,
             title: item.title,
             detail: item.detail,
             acceptance: item.acceptance,
+            dependsOn: rows[i].dependsOn,
+            touches: item.touches,
+            parallel: item.parallel,
             createdByNodeKey: this.nodeKeyOf(context),
           })),
           typeof args.beforeItemId === 'string' ? args.beforeItemId : undefined,
@@ -153,6 +192,8 @@ export class PlanTool extends BaseTool {
         return items.map((i) => ({
           id: i.id, ordinal: i.ordinal, title: i.title, detail: i.detail,
           ...(i.acceptance?.length ? { acceptance: i.acceptance } : {}),
+          ...(i.dependsOn?.length ? { dependsOn: i.dependsOn } : {}),
+          touches: i.touches, parallel: i.parallel,
           status: i.status,
         }));
       },

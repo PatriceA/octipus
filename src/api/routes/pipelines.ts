@@ -4,6 +4,7 @@ import { desc, eq, isNull, or } from 'drizzle-orm';
 import { type AgentScope, buildAgentContext, resolveAgentScope, withAgentUsage } from '@/core/agent/context';
 import { can, SpaceError, spaceErrorStatus } from '@/security/space-access';
 import { normalizeAcceptance } from '@/tools/plan';
+import { checkDependencies, normalizeTouches } from '@/shared/pipeline-lanes';
 import { Elysia, t } from '@/api/http';
 import { apiContext } from '@/api/context';
 import { idempotent } from '@/api/idempotency';
@@ -13,6 +14,7 @@ import { getModelRegistry } from '@/models/model-registry';
 import { channelCanPrompt } from '@/security/approval-policy';
 import { generateId } from '@/utils/crypto';
 import { validatePipelineStages } from '@/core/agent/pipeline-validation';
+import { pipelineBudget } from '@/core/agent/pipeline-budget';
 import { validateRecipeParameterDefs, validateRecipeParameterRefs } from '@/core/agent/recipe-params';
 import {
   exportRecipe,
@@ -28,6 +30,7 @@ import { contentRepos } from '@/db/repositories/content';
 import { type PipelineStepConfig, pipelineTemplates } from '@/db/schema/pipeline-templates';
 import { isAuthenticated } from '@/security/principal';
 import { coreLogger } from '@/utils/logger';
+import { recordRunEvent } from '@/core/run-log';
 import { proposedPipelinePermissionProfileSchema } from '@/shared/pipeline-permissions';
 import { WorkspaceFS } from '@/security/workspace-fs';
 import { sessionRepository } from '@/db/repositories/session-repository';
@@ -326,7 +329,10 @@ export const pipelineRoutes = new Elysia({ prefix: '/pipelines' })
 
       const pipelineManager = getPipelineManager();
       const { nodes, edges, plan } = await pipelineManager.getGraph(params.id);
-      return { pipeline, nodes, edges, plan };
+      // Spend, pool and per-item tokens for the cost line in the view (§3.4).
+      const budget = pipelineBudget(pipeline, nodes, plan, getConfig().agent.pipelineTokenBudget);
+      const hours = Math.max(((pipeline.completedAt ?? new Date()).getTime() - pipeline.createdAt.getTime()) / 3_600_000, 1 / 60);
+      return { pipeline, nodes, edges, plan, budget: { ...budget, spendPerHour: Math.round(budget.spent / hours) } };
     },
     {
       params: t.Object({ id: t.String() }),
@@ -431,11 +437,29 @@ export const pipelineRoutes = new Elysia({ prefix: '/pipelines' })
       const items = await pipelineRepository.getPlanItems(params.id);
       if (!items.some((i) => i.id === params.itemId)) return { error: 'Plan item not found' };
 
-      const { acceptance, ...rest } = body;
+      const { acceptance, touches, dependsOn, ...rest } = body;
+      // User overrides for parallel lanes (R1, §3.2): pin serial, force apart
+      // with a dependency, or narrow the footprint. Checked like the plan tools.
+      const lane: { touches?: string[] | null; dependsOn?: string[] } = {};
+      try {
+        if (touches !== undefined) lane.touches = normalizeTouches(touches);
+        if (dependsOn !== undefined) {
+          checkDependencies(items.map(item => item.id === params.itemId ? { ...item, dependsOn } : item));
+          lane.dependsOn = dependsOn;
+        }
+      } catch (err) {
+        return { error: (err as Error).message };
+      }
       const updated = await pipelineRepository.updatePlanItem(params.itemId, {
         ...rest,
+        ...lane,
         ...(acceptance !== undefined ? { acceptance: normalizeAcceptance(acceptance) ?? null } : {}),
       });
+      if (lane.touches !== undefined || lane.dependsOn !== undefined || rest.parallel !== undefined) {
+        // Recorded in the run history (R7), like every scheduling decision.
+        recordRunEvent({ runId: pipeline.sessionId, subject: 'plan_item', subjectId: params.itemId, event: 'lane',
+          payload: { pipelineId: params.id, itemId: params.itemId, decision: 'user_override', by: user.id, ...lane, parallel: rest.parallel ?? null } });
+      }
       return { item: updated };
     },
     {
@@ -448,7 +472,29 @@ export const pipelineRoutes = new Elysia({ prefix: '/pipelines' })
         status: t.Optional(
           t.Union([t.Literal('pending'), t.Literal('skipped')]),
         ),
+        parallel: t.Optional(t.Union([t.Literal('auto'), t.Literal('serial')])),
+        dependsOn: t.Optional(t.Array(t.String())),
+        touches: t.Optional(t.Union([t.Array(t.String()), t.Null()])),
       }),
+      detail: { tags: ['pipelines'] },
+    },
+  )
+
+  // Lane count while the run goes (R6): the walker re-reads it every round.
+  .patch(
+    '/:id/settings',
+    async ({ user, principal, params, body }) => {
+      if (!user || !isAuthenticated(principal)) return { error: 'Not authenticated' };
+      const pipeline = await contentRepos(principal).pipelines.findById(params.id);
+      if (!pipeline) return { error: 'Pipeline not found' };
+      await pipelineRepository.setRunSettings(params.id, { maxParallelItems: body.maxParallelItems });
+      recordRunEvent({ runId: pipeline.sessionId, subject: 'pipeline', subjectId: params.id, event: 'lane',
+        payload: { pipelineId: params.id, decision: 'user_override', by: user.id, maxParallelItems: body.maxParallelItems, previous: pipeline.maxParallelItems } });
+      return { maxParallelItems: body.maxParallelItems };
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      body: t.Object({ maxParallelItems: t.Integer({ minimum: 1, maximum: 32 }) }),
       detail: { tags: ['pipelines'] },
     },
   )

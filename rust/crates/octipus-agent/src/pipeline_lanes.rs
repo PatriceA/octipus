@@ -2,9 +2,10 @@
 //! the per-item lane data (R1), the deterministic scheduler rules (R2) and a
 //! minimal git worktree / merge helper an effect hands the walker (R3, R4).
 //!
-//! The lane data lives in `pipelines.metadata.itemLanes[<item id>]`
-//! (`dependsOn`, `touches`, `parallel`): `plan_items` has no column for it
-//! and its schema is owned by the Node migrations.
+//! The lane data lives in the `plan_items` columns `depends_on`, `touches`
+//! and `parallel` (Node migration `0213_parallel_plan_items`); the plan tools
+//! validate it with [`normalize_touches`], [`normalize_parallel`] and
+//! [`check_dependencies`], the Rust forms of `src/shared/pipeline-lanes.ts`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -57,114 +58,142 @@ impl LaneSpec {
     }
 }
 
-/// Read `dependsOn` / `touches` / `parallel` from a tool argument object.
-/// `Ok(None)` when none of them is present. `touches` entries are stored
-/// normalized (see [`normalize`]).
+/// `normalizeTouch`: one `touches` entry as a repo-relative POSIX path or
+/// glob (`./a//b/` → `a/b`, `a/../b` → `b`, `.` → `**`). Backslashes are
+/// separators; a bare name is a named resource.
 ///
 /// # Errors
-/// A field of the wrong type, an unknown `parallel` value, or a `touches`
-/// path that is absolute or escapes the repository.
-pub fn parse_lane_spec(raw: &Value) -> Result<Option<LaneSpec>, String> {
-    let field = |k: &str| raw.get(k).filter(|v| !v.is_null());
-    if ["dependsOn", "touches", "parallel"]
-        .iter()
-        .all(|k| field(k).is_none())
-    {
-        return Ok(None);
+/// Node's message for an empty, absolute (`/x`, `~/x`, `C:/x`) or escaping
+/// (`../x`) entry.
+pub fn normalize_touch(raw: &str) -> Result<String, String> {
+    let value = octipus_models::js::trim(raw).replace('\\', "/");
+    if value.is_empty() {
+        return Err("touches entry is empty".into());
     }
-    let strings = |k: &str| -> Result<Option<Vec<String>>, String> {
-        field(k)
-            .map(|v| {
-                v.as_array()
-                    .and_then(|a| {
-                        a.iter()
-                            .map(|s| {
-                                s.as_str()
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty())
-                                    .map(str::to_owned)
-                            })
-                            .collect::<Option<Vec<_>>>()
-                    })
-                    .ok_or_else(|| format!("`{k}` must be a list of non-empty strings."))
-            })
-            .transpose()
-    };
-    let parallel = match field("parallel").map(|v| v.as_str()) {
-        None | Some(Some("auto")) => Parallel::Auto,
-        Some(Some("serial")) => Parallel::Serial,
-        Some(_) => return Err("`parallel` must be \"auto\" or \"serial\".".into()),
-    };
-    let touches = strings("touches")?
-        .map(|t| {
-            t.iter()
-                .map(|p| {
-                    normalize(p).ok_or_else(|| {
-                        format!("`touches` entry \"{p}\" is absolute or escapes the repository.")
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .transpose()?;
-    Ok(Some(LaneSpec {
-        depends_on: strings("dependsOn")?.unwrap_or_default(),
-        touches,
-        parallel,
-    }))
+    let b = value.as_bytes();
+    if value.starts_with('/')
+        || value.starts_with('~')
+        || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/')
+    {
+        return Err(format!("touches entry must be repository-relative: {raw}"));
+    }
+    let mut out: Vec<&str> = Vec::new();
+    for segment in value.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if out.pop().is_none() {
+                    return Err(format!("touches entry escapes the repository: {raw}"));
+                }
+            }
+            s => out.push(s),
+        }
+    }
+    Ok(if out.is_empty() {
+        "**".into()
+    } else {
+        out.join("/")
+    })
 }
 
-/// Every `dependsOn` id names a known item, no item depends on itself, and
-/// the dependencies have no cycle.
+/// `normalizeTouches`: absent or `null` stays `None` (= everything);
+/// entries normalized and de-duplicated in first-seen order.
 ///
 /// # Errors
-/// The first unknown id, self-dependency or cycle found.
-#[allow(clippy::implicit_hasher)]
-pub fn validate_depends(
-    specs: &HashMap<String, LaneSpec>,
-    known: &HashSet<String>,
-) -> Result<(), String> {
-    for (id, s) in specs {
-        for d in &s.depends_on {
-            if d == id {
-                return Err(format!("Plan item {id} cannot depend on itself."));
+/// Node's message for a non-array, more than 200 entries, a non-string entry
+/// or an entry [`normalize_touch`] refuses.
+pub fn normalize_touches(raw: Option<&Value>) -> Result<Option<Vec<String>>, String> {
+    let list = match raw {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err("touches must be an array of paths, globs or resource names".into()),
+    };
+    if list.len() > 200 {
+        return Err("touches has more than 200 entries".into());
+    }
+    let mut out: Vec<String> = Vec::new();
+    for entry in list {
+        let entry = entry.as_str().ok_or("touches entries must be strings")?;
+        let t = normalize_touch(entry)?;
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    Ok(Some(out))
+}
+
+/// `normalizeParallel`: absent, `null` or `auto` is [`Parallel::Auto`].
+///
+/// # Errors
+/// Any other value than `serial`, quoted as `JSON.stringify` does.
+pub fn normalize_parallel(raw: Option<&Value>) -> Result<Parallel, String> {
+    match raw {
+        None | Some(Value::Null) => Ok(Parallel::Auto),
+        Some(Value::String(s)) if s == "auto" => Ok(Parallel::Auto),
+        Some(Value::String(s)) if s == "serial" => Ok(Parallel::Serial),
+        Some(v) => Err(format!(
+            "parallel must be 'auto' or 'serial', not {}",
+            octipus_models::js::stringify(v)
+        )),
+    }
+}
+
+/// One plan item as [`check_dependencies`] sees it: id, title, `dependsOn`.
+pub type DependencyNode<'a> = (&'a str, &'a str, &'a [String]);
+
+/// `checkDependencies`: every id names an item of the plan, no item depends
+/// on itself, and there is no cycle. Items are checked in the given order.
+///
+/// # Errors
+/// Node's message naming the offending item, id or cycle path.
+pub fn check_dependencies(items: &[DependencyNode<'_>]) -> Result<(), String> {
+    let ids: HashSet<&str> = items.iter().map(|(id, ..)| *id).collect();
+    for (id, title, deps) in items {
+        for dep in *deps {
+            if dep == id {
+                return Err(format!("Plan item \"{title}\" cannot depend on itself"));
             }
-            if !known.contains(d) {
-                return Err(format!("Unknown dependsOn item id: {d}"));
+            if !ids.contains(dep.as_str()) {
+                return Err(format!(
+                    "Unknown dependsOn id {dep} on plan item \"{title}\""
+                ));
             }
         }
     }
-    let mut state = HashMap::new();
-    for id in specs.keys() {
-        if let Some(c) = cycle_through(id, specs, &mut state) {
-            return Err(format!("dependsOn has a cycle through item {c}."));
-        }
+    // `new Map(...)`: a later duplicate id wins.
+    let by_id: HashMap<&str, &[String]> = items.iter().map(|(id, _, d)| (*id, *d)).collect();
+    let mut state: HashMap<&str, bool> = HashMap::new();
+    let mut path: Vec<&str> = Vec::new();
+    for (id, ..) in items {
+        visit(id, &by_id, &mut state, &mut path)?;
     }
     Ok(())
 }
 
-/// Depth-first search for a dependency cycle (grey = `false`, black = `true`).
-fn cycle_through<'a>(
+/// Depth-first search for a cycle (`false` = visiting, `true` = done).
+fn visit<'a>(
     id: &'a str,
-    specs: &'a HashMap<String, LaneSpec>,
+    by_id: &HashMap<&'a str, &'a [String]>,
     state: &mut HashMap<&'a str, bool>,
-) -> Option<String> {
+    path: &mut Vec<&'a str>,
+) -> Result<(), String> {
     match state.get(id) {
-        Some(true) => return None,
-        Some(false) => return Some(id.to_owned()),
+        Some(true) => return Ok(()),
+        Some(false) => {
+            let mut cycle = path.clone();
+            cycle.push(id);
+            return Err(format!("dependsOn cycle: {}", cycle.join(" → ")));
+        }
         None => {}
     }
     state.insert(id, false);
-    for d in specs
-        .get(id)
-        .map(|s| s.depends_on.as_slice())
-        .unwrap_or_default()
-    {
-        if let Some(c) = cycle_through(d, specs, state) {
-            return Some(c);
-        }
+    path.push(id);
+    for dep in by_id.get(id).copied().unwrap_or_default() {
+        visit(dep, by_id, state, path)?;
     }
+    path.pop();
     state.insert(id, true);
-    None
+    Ok(())
 }
 
 /// A `touches` entry in canonical form: repository-relative, `/`-separated
@@ -429,12 +458,12 @@ mod tests {
         assert!(spec(&["./conformance/baseline/"]).exclusive());
         assert!(spec(&["../outside"]).exclusive());
         assert!(!spec(&["src/./a.rs"]).exclusive());
-        assert!(parse_lane_spec(&json!({ "touches": ["../x"] })).is_err());
-        assert!(parse_lane_spec(&json!({ "touches": ["/abs"] })).is_err());
-        let s = parse_lane_spec(&json!({ "touches": ["./src//a.rs/", "src/b*"] }))
-            .unwrap()
-            .unwrap();
-        assert_eq!(s.touches.unwrap(), ["src/a.rs", "src/b*"]);
+        assert!(normalize_touches(Some(&json!(["../x"]))).is_err());
+        assert!(normalize_touches(Some(&json!(["/abs"]))).is_err());
+        assert_eq!(
+            normalize_touches(Some(&json!(["./src//a.rs/", "src/b*", "src/a.rs"]))),
+            Ok(Some(vec!["src/a.rs".to_owned(), "src/b*".to_owned()]))
+        );
     }
 
     #[test]
@@ -468,35 +497,57 @@ mod tests {
     }
 
     #[test]
-    fn lane_spec_parses_and_validates() {
-        assert_eq!(parse_lane_spec(&json!({ "title": "x" })), Ok(None));
-        let s = parse_lane_spec(
-            &json!({ "dependsOn": ["a"], "touches": ["src/"], "parallel": "serial" }),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(s.depends_on, ["a"]);
-        assert_eq!(s.parallel, Parallel::Serial);
-        assert!(parse_lane_spec(&json!({ "touches": "src" })).is_err());
-        assert!(parse_lane_spec(&json!({ "parallel": "yes" })).is_err());
-        let known: HashSet<String> = ["a", "b"].iter().map(|s| (*s).to_owned()).collect();
-        let dep = |d: &str| LaneSpec {
-            depends_on: vec![d.to_owned()],
-            ..LaneSpec::default()
-        };
-        let mut specs = HashMap::from([("b".to_owned(), dep("zz"))]);
-        assert!(
-            validate_depends(&specs, &known)
-                .unwrap_err()
-                .contains("Unknown dependsOn")
+    fn lane_fields_validate_like_node() {
+        let t = |v: Value| normalize_touches(Some(&v));
+        assert_eq!(normalize_touches(None), Ok(None));
+        assert_eq!(t(json!(null)), Ok(None));
+        assert_eq!(t(json!(["."])), Ok(Some(vec!["**".to_owned()])));
+        assert_eq!(
+            t(json!("src")).unwrap_err(),
+            "touches must be an array of paths, globs or resource names"
         );
-        specs = HashMap::from([("a".to_owned(), dep("b")), ("b".to_owned(), dep("a"))]);
-        assert!(
-            validate_depends(&specs, &known)
-                .unwrap_err()
-                .contains("cycle")
+        assert_eq!(
+            t(json!([1])).unwrap_err(),
+            "touches entries must be strings"
         );
-        specs = HashMap::from([("b".to_owned(), dep("a"))]);
-        assert!(validate_depends(&specs, &known).is_ok());
+        assert_eq!(t(json!([" "])).unwrap_err(), "touches entry is empty");
+        assert_eq!(
+            t(json!(["~/x"])).unwrap_err(),
+            "touches entry must be repository-relative: ~/x"
+        );
+        assert_eq!(
+            t(json!(["C:\\x"])).unwrap_err(),
+            "touches entry must be repository-relative: C:\\x"
+        );
+        assert_eq!(
+            t(json!(["a/../../x"])).unwrap_err(),
+            "touches entry escapes the repository: a/../../x"
+        );
+        assert_eq!(
+            t(Value::Array(vec![json!("a"); 201])).unwrap_err(),
+            "touches has more than 200 entries"
+        );
+        assert_eq!(
+            normalize_parallel(Some(&json!("serial"))),
+            Ok(Parallel::Serial)
+        );
+        assert_eq!(
+            normalize_parallel(Some(&json!(1.0))).unwrap_err(),
+            "parallel must be 'auto' or 'serial', not 1"
+        );
+        let (a, b) = (vec!["b".to_owned()], vec!["a".to_owned()]);
+        assert_eq!(
+            check_dependencies(&[("a", "A", &a), ("b", "B", &b)]).unwrap_err(),
+            "dependsOn cycle: a → b → a"
+        );
+        assert_eq!(
+            check_dependencies(&[("a", "A", &b)]).unwrap_err(),
+            "Plan item \"A\" cannot depend on itself"
+        );
+        assert_eq!(
+            check_dependencies(&[("a", "A", &["zz".to_owned()])]).unwrap_err(),
+            "Unknown dependsOn id zz on plan item \"A\""
+        );
+        assert!(check_dependencies(&[("a", "A", &[]), ("b", "B", &b)]).is_ok());
     }
 }

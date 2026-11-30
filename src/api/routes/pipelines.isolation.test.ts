@@ -136,6 +136,18 @@ test('only the owner can approve a paused run scope; changes are persistent, bou
   expect((await putJson(aliceApp, `/api/pipelines/${pipeline.id}/permission-profile`, { confirmed: true, profile })).status).toBe(409);
 });
 
+test('only the owner changes the lane count, within 1..32, and the run keeps going (R6)', async () => {
+  const { pipelineRepository } = await import('@/db/repositories/pipeline-repository');
+  const { seedSession } = await import('@/test-helpers/multiuser-fixtures');
+  const session = await seedSession({ userId: aliceId, channelId: rand(8) });
+  const pipeline = await pipelineRepository.create({ rootAgentId: 'root', sessionId: session.id, userId: aliceId,
+    title: 'lane count', type: 'development', status: 'running' });
+  expect((await app(aliceApp, 'PATCH', `/api/pipelines/${bobPipelineId}/settings`, { maxParallelItems: 4 })).body).toEqual({ error: 'Pipeline not found' });
+  expect((await app(aliceApp, 'PATCH', `/api/pipelines/${pipeline.id}/settings`, { maxParallelItems: 33 })).status).toBeGreaterThanOrEqual(400);
+  expect((await app(aliceApp, 'PATCH', `/api/pipelines/${pipeline.id}/settings`, { maxParallelItems: 4 })).body).toEqual({ maxParallelItems: 4 });
+  expect(await pipelineRepository.findById(pipeline.id)).toMatchObject({ maxParallelItems: 4, status: 'running' });
+});
+
 describe('PUT /api/pipelines/templates/:id auth (gap closed in Phase 1a)', () => {
   test('alice cannot rewrite bob’s private template', async () => {
     const r = await putJson(aliceApp, `/api/pipelines/templates/${bobTemplateId}`, { name: 'pwned' });

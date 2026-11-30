@@ -22,10 +22,10 @@ use std::time::{Duration, Instant};
 
 use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
-use octipus_agent::pipeline_lanes::GitLanes;
+use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
 use octipus_agent::pipeline_walk::{
     Answer, Ask, HumanField, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult,
-    StageRun, StageSpec, Verdict,
+    StageRun, StageSpec, Verdict, load_item_lanes,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -100,7 +100,8 @@ fn specs(body: &[&str]) -> Vec<StageSpec> {
 #[derive(Clone, Default)]
 struct Item {
     title: &'static str,
-    /// `itemLanes` entry; `None` = no lane data. `dependsOn` names titles.
+    /// `dependsOn` / `touches` / `parallel` written to the `plan_items`
+    /// columns; `None` = column defaults. `dependsOn` names titles.
     lane: Option<Value>,
     /// Implement writes (or appends to) this file in its worktree.
     file: Option<&'static str>,
@@ -206,7 +207,6 @@ impl Fx {
             .unwrap();
             ids.insert(i.title, id);
         }
-        let mut lanes = serde_json::Map::new();
         let mut tokens = serde_json::Map::new();
         for i in &self.items {
             if let Some(mut lane) = i.lane.clone() {
@@ -215,14 +215,22 @@ impl Fx {
                         *d = json!(ids[d.as_str().unwrap()]);
                     }
                 }
-                lanes.insert(ids[i.title].clone(), lane);
+                sqlx::query(
+                    "UPDATE plan_items SET depends_on = COALESCE($2::jsonb->'dependsOn', '[]'::jsonb),
+                        touches = NULLIF($2::jsonb->'touches', 'null'::jsonb),
+                        parallel = COALESCE($2::jsonb->>'parallel', 'auto') WHERE id = $1::uuid",
+                )
+                .bind(&ids[i.title])
+                .bind(lane.to_string())
+                .execute(&self.pool)
+                .await
+                .unwrap();
             }
             if let Some(t) = i.done_tokens {
                 tokens.insert(ids[i.title].clone(), json!(t));
             }
         }
         let mut meta = self.meta.clone();
-        meta["itemLanes"] = Value::Object(lanes);
         meta["tokensByItem"] = Value::Object(tokens);
         sqlx::query("UPDATE pipelines SET metadata = metadata || $2::jsonb WHERE id = $1::uuid")
             .bind(pipeline)
@@ -899,7 +907,7 @@ async fn r4_conflicting_merge_is_requeued_serially_and_finishes_green() {
         .find(|(_, l)| l["title"] == "B")
         .map(|(k, _)| k.clone())
         .unwrap();
-    assert_eq!(o.meta["itemLanes"][&b_id]["parallel"], "serial");
+    assert_eq!(o.meta["lanes"][&b_id]["serial"], true);
     assert!(o.items.values().all(|s| s == "done"));
     assert_eq!(
         std::fs::read_to_string(repo_dir.join("shared.txt")).unwrap(),
@@ -1623,4 +1631,326 @@ async fn failed_rollback_stops_queued_merges() {
         !repo_dir.join("b.txt").exists(),
         "B merged onto the unvalidated tip"
     );
+}
+
+/// Runs started before migration 0213 kept lane data in
+/// `metadata.itemLanes`: it is copied into the `plan_items` columns once and
+/// the key is dropped; a requeued lane's `serial` mark pins it serial.
+#[tokio::test]
+async fn legacy_item_lanes_metadata_moves_to_plan_item_columns() {
+    let (_pg, pool) = migrated().await;
+    let pipeline: String = sqlx::query_scalar(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, title, type, status, metadata)
+         VALUES ('r', $1::uuid, $2::uuid, 'legacy', 'lanes', 'running', '{}') RETURNING id::text",
+    )
+    .bind(SESSION)
+    .bind(USER)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut ids = Vec::new();
+    for (n, title) in ["A", "B", "C"].iter().enumerate() {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO plan_items (pipeline_id, ordinal, title) VALUES ($1::uuid, $2, $3) RETURNING id::text",
+        )
+        .bind(&pipeline)
+        .bind(i32::try_from(n).unwrap())
+        .bind(title)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    let meta = json!({
+        "keep": 1,
+        "itemLanes": {
+            &ids[0]: { "dependsOn": [], "touches": ["src/a.rs"], "parallel": "auto" },
+            &ids[1]: { "dependsOn": [&ids[0]], "touches": null, "parallel": "serial" },
+        },
+        "lanes": { &ids[2]: { "serial": true } },
+    });
+    sqlx::query("UPDATE pipelines SET metadata = $2::jsonb WHERE id = $1::uuid")
+        .bind(&pipeline)
+        .bind(meta.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let lanes = load_item_lanes(&pool, &pipeline).await.unwrap();
+    assert_eq!(lanes[&ids[0]].touches, Some(vec!["src/a.rs".to_owned()]));
+    assert_eq!(lanes[&ids[0]].parallel, Parallel::Auto);
+    assert_eq!(lanes[&ids[1]].depends_on, vec![ids[0].clone()]);
+    assert_eq!(lanes[&ids[1]].touches, None);
+    assert_eq!(lanes[&ids[1]].parallel, Parallel::Serial);
+    assert_eq!(lanes[&ids[2]].parallel, Parallel::Serial, "requeued lane");
+
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' | ', title, depends_on::text, coalesce(touches::text, 'null'), parallel)
+           FROM plan_items WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+    )
+    .bind(&pipeline)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            r#"A | [] | ["src/a.rs"] | auto"#.to_owned(),
+            format!(r#"B | ["{}"] | null | serial"#, ids[0]),
+            "C | [] | null | auto".to_owned(),
+        ]
+    );
+    let left: String =
+        sqlx::query_scalar("SELECT metadata::text FROM pipelines WHERE id = $1::uuid")
+            .bind(&pipeline)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let left: Value = serde_json::from_str(&left).unwrap();
+    assert!(left.get("itemLanes").is_none(), "{left}");
+    assert_eq!(left["keep"], 1);
+    // Second read: nothing left to copy, columns unchanged.
+    assert_eq!(load_item_lanes(&pool, &pipeline).await.unwrap(), lanes);
+}
+
+/// Column changes must be visible on every reload. A retry's serial override
+/// affects scheduling only; it must not overwrite the owner's parallel choice.
+#[tokio::test]
+async fn lane_columns_reload_and_retry_override_preserves_owner_choice() {
+    let (_pg, pool) = migrated().await;
+    let pipeline = lane_fixture_pipeline(&pool, "columns").await;
+    let item = lane_fixture_item(&pool, &pipeline).await;
+    let first = load_item_lanes(&pool, &pipeline).await.unwrap();
+    assert!(first[&item].depends_on.is_empty());
+    assert_eq!(first[&item].touches, None);
+    assert_eq!(first[&item].parallel, Parallel::Auto);
+
+    sqlx::query("UPDATE plan_items SET touches = '[]', parallel = 'serial' WHERE id = $1::uuid")
+        .bind(&item)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let second = load_item_lanes(&pool, &pipeline).await.unwrap();
+    assert_eq!(
+        second[&item].touches,
+        Some(vec![]),
+        "empty differs from NULL"
+    );
+    assert_eq!(second[&item].parallel, Parallel::Serial);
+
+    sqlx::query("UPDATE plan_items SET parallel = 'auto' WHERE id = $1::uuid")
+        .bind(&item)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE pipelines SET metadata = $2::jsonb WHERE id = $1::uuid")
+        .bind(&pipeline)
+        .bind(json!({"lanes": {&item: {"serial": true}}, "keep": 7}).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        load_item_lanes(&pool, &pipeline).await.unwrap()[&item].parallel,
+        Parallel::Serial
+    );
+    let stored: String = sqlx::query_scalar("SELECT parallel FROM plan_items WHERE id = $1::uuid")
+        .bind(&item)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "auto");
+    sqlx::query("UPDATE pipelines SET metadata = '{\"keep\":7}' WHERE id = $1::uuid")
+        .bind(&pipeline)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        load_item_lanes(&pool, &pipeline).await.unwrap()[&item].parallel,
+        Parallel::Auto,
+        "clearing retry override must unpin lane"
+    );
+}
+
+async fn lane_fixture_pipeline(pool: &PgPool, title: &str) -> String {
+    sqlx::query_scalar(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, title, type, status, metadata)
+         VALUES ('r', $1::uuid, $2::uuid, $3, 'lanes', 'running', '{}') RETURNING id::text",
+    )
+    .bind(SESSION)
+    .bind(USER)
+    .bind(title)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn lane_fixture_item(pool: &PgPool, pipeline: &str) -> String {
+    sqlx::query_scalar(
+        "INSERT INTO plan_items (pipeline_id, ordinal, title) VALUES ($1::uuid, 0, 'A') RETURNING id::text",
+    )
+    .bind(pipeline)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Invalid legacy containers/entries cannot panic, modify another pipeline,
+/// or erase unrelated metadata. Missing fields retain migration defaults.
+#[tokio::test]
+async fn legacy_lane_migration_handles_invalid_shapes_and_foreign_ids() {
+    let (_pg, pool) = migrated().await;
+    let pipeline = lane_fixture_pipeline(&pool, "legacy shapes").await;
+    let item = lane_fixture_item(&pool, &pipeline).await;
+    let foreign_pipeline = lane_fixture_pipeline(&pool, "untouched").await;
+    let foreign = lane_fixture_item(&pool, &foreign_pipeline).await;
+    let foreign_meta = json!({"keep": "foreign", "itemLanes": {&foreign: {"parallel": "serial"}}});
+    sqlx::query("UPDATE pipelines SET metadata = $2::jsonb WHERE id = $1::uuid")
+        .bind(&foreign_pipeline)
+        .bind(foreign_meta.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    for legacy in [
+        json!(null),
+        json!([]),
+        json!("invalid"),
+        json!(true),
+        json!({&item: null}),
+        json!({&item: []}),
+        json!({&item: "invalid"}),
+        json!({&item: {}, &foreign: {"parallel": "serial"},
+            "00000000-0000-4000-8000-000000000099": {"touches": ["missing"]}}),
+    ] {
+        sqlx::query("UPDATE pipelines SET metadata = $2::jsonb WHERE id = $1::uuid")
+            .bind(&pipeline)
+            .bind(json!({"keep": 42, "itemLanes": legacy}).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let lanes = load_item_lanes(&pool, &pipeline).await.unwrap();
+        assert_eq!(lanes.len(), 1);
+        assert!(lanes[&item].depends_on.is_empty());
+        assert_eq!(lanes[&item].touches, None);
+        assert_eq!(lanes[&item].parallel, Parallel::Auto);
+        let remaining: String =
+            sqlx::query_scalar("SELECT metadata::text FROM pipelines WHERE id = $1::uuid")
+                .bind(&pipeline)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&remaining).unwrap(),
+            json!({"keep": 42})
+        );
+        let foreign_row: (String, String) = sqlx::query_as(
+            "SELECT p.parallel, pl.metadata::text FROM plan_items p JOIN pipelines pl ON pl.id = p.pipeline_id
+             WHERE p.id = $1::uuid",
+        )
+        .bind(&foreign)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(foreign_row.0, "auto");
+        assert_eq!(
+            serde_json::from_str::<Value>(&foreign_row.1).unwrap(),
+            foreign_meta
+        );
+    }
+}
+
+/// If clearing legacy metadata fails, copied columns must roll back too.
+/// Retrying after recovery copies the same source exactly once.
+#[tokio::test]
+async fn legacy_lane_migration_rolls_back_columns_when_metadata_write_fails() {
+    let (_pg, pool) = migrated().await;
+    let pipeline = lane_fixture_pipeline(&pool, "rollback").await;
+    let item = lane_fixture_item(&pool, &pipeline).await;
+    let meta =
+        json!({"keep": 1, "itemLanes": {&item: {"touches": ["src/a.rs"], "parallel": "serial"}}});
+    sqlx::query("UPDATE pipelines SET metadata = $2::jsonb WHERE id = $1::uuid")
+        .bind(&pipeline)
+        .bind(meta.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_legacy_clear() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'qa legacy metadata write rejected'; END $$;
+         CREATE TRIGGER reject_legacy_clear BEFORE UPDATE ON pipelines
+         FOR EACH ROW EXECUTE FUNCTION reject_legacy_clear();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let error = load_item_lanes(&pool, &pipeline).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("qa legacy metadata write rejected"),
+        "{error}"
+    );
+    let row: (String, Option<String>, String, String) = sqlx::query_as(
+        "SELECT p.depends_on::text, p.touches::text, p.parallel, pl.metadata::text
+         FROM plan_items p JOIN pipelines pl ON pl.id = p.pipeline_id WHERE p.id = $1::uuid",
+    )
+    .bind(&item)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "[]");
+    assert_eq!(row.1, None);
+    assert_eq!(row.2, "auto");
+    assert_eq!(serde_json::from_str::<Value>(&row.3).unwrap(), meta);
+    sqlx::raw_sql("DROP TRIGGER reject_legacy_clear ON pipelines")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let lanes = load_item_lanes(&pool, &pipeline).await.unwrap();
+    assert_eq!(lanes[&item].touches, Some(vec!["src/a.rs".to_owned()]));
+    assert_eq!(lanes[&item].parallel, Parallel::Serial);
+    assert_eq!(load_item_lanes(&pool, &pipeline).await.unwrap(), lanes);
+}
+
+#[test]
+fn lane_touch_limit_counts_input_entries_before_deduplication() {
+    use octipus_agent::pipeline_lanes::normalize_touches;
+    let at_limit = Value::Array(vec![json!("./src//a.rs/"); 200]);
+    assert_eq!(
+        normalize_touches(Some(&at_limit)),
+        Ok(Some(vec!["src/a.rs".to_owned()]))
+    );
+    let over_limit = Value::Array(vec![json!("src/a.rs"); 201]);
+    assert_eq!(
+        normalize_touches(Some(&over_limit)),
+        Err("touches has more than 200 entries".to_owned())
+    );
+    assert_eq!(normalize_touches(None), Ok(None));
+    assert_eq!(normalize_touches(Some(&Value::Null)), Ok(None));
+    assert_eq!(normalize_touches(Some(&json!([]))), Ok(Some(vec![])));
+    assert_eq!(
+        normalize_touches(Some(&json!(["./b", "a/../b", "c", "b"]))),
+        Ok(Some(vec!["b".to_owned(), "c".to_owned()]))
+    );
+}
+
+#[test]
+fn lane_parallel_defaults_and_invalid_inputs_match_node_contract() {
+    use octipus_agent::pipeline_lanes::normalize_parallel;
+    assert_eq!(normalize_parallel(None), Ok(Parallel::Auto));
+    assert_eq!(normalize_parallel(Some(&Value::Null)), Ok(Parallel::Auto));
+    assert_eq!(normalize_parallel(Some(&json!("auto"))), Ok(Parallel::Auto));
+    assert_eq!(
+        normalize_parallel(Some(&json!("serial"))),
+        Ok(Parallel::Serial)
+    );
+    for invalid in [
+        json!("AUTO"),
+        json!(" serial "),
+        json!(""),
+        json!(false),
+        json!([]),
+        json!({}),
+    ] {
+        assert!(normalize_parallel(Some(&invalid)).is_err(), "{invalid}");
+    }
 }

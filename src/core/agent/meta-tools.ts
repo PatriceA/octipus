@@ -195,6 +195,7 @@ export function createMetaTools(
               },
               permissionProfile: args.permissionProfile,
               maxRetries: args.maxRetries as number | undefined,
+              maxParallelItems: args.maxParallelItems as number | undefined,
               params: (args.params as Record<string, unknown> | undefined) ?? undefined,
             },
           );
@@ -288,6 +289,14 @@ export function createMetaTools(
           maxRetries: {
             type: 'number',
             description: 'Max QA retry attempts before escalating (default 3)',
+          },
+          maxParallelItems: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 32,
+            description: 'Plan items that may run at the same time, each in its own git worktree (default 1 = one at a time). ' +
+              'Only when the user asks for parallel work: it spends the token pool faster. Items run side by side only when ' +
+              'their declared dependsOn and touches allow it.',
           },
           params: {
             type: 'object',

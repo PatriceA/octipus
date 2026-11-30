@@ -14,7 +14,7 @@
 import { getConfig } from '@/config';
 import { coreLogger } from '@/utils/logger';
 import { type SwarmNodeRepository, swarmNodeRepository } from './node-repository';
-import { reapStaleWorktrees, type StaleWorktreeResult } from './worktree';
+import { hasLaneWorktrees, isLaneWorktreeId, reapStaleWorktrees, type StaleWorktreeResult } from './worktree';
 
 export interface ReapResult {
   /** Number of `running` rows flipped to `cancelled`. */
@@ -205,10 +205,14 @@ export async function reapOrphanedSwarmNodes(
   // clean-up that git refused). Only while `swarm.worktreeIsolation` is on: an
   // install that never opted in must not have git run against its projects by
   // a background timer. Never deletes unmerged or uncommitted work.
+  // Pipeline lanes (`lane-*`, parallel plan items) are created whatever that
+  // flag says, so their leftovers are always swept — and only theirs.
   let staleWorktrees: StaleWorktreeResult | undefined;
-  if (opts.worktrees !== false && cfg.swarm?.worktreeIsolation === true) {
+  if (opts.worktrees !== false) {
     try {
-      staleWorktrees = await reapStaleWorktrees(opts.worktrees ?? {});
+      const isolation = cfg.swarm?.worktreeIsolation === true;
+      const lanes = !isolation && hasLaneWorktrees(opts.worktrees?.root);
+      if (isolation || lanes) staleWorktrees = await reapStaleWorktrees({ ...(opts.worktrees ?? {}), ...(lanes ? { only: isLaneWorktreeId } : {}) });
     } catch (err) {
       coreLogger.error({ err }, 'Swarm orphan reaper worktree pass failed');
     }

@@ -3,7 +3,7 @@
     "extensions": "plpgsql,uuid-ossp,vector",
     "functions": 138,
     "indexes": 482,
-    "migrationsInJournal": 213,
+    "migrationsInJournal": 214,
     "postgres": "16.13 (Debian 16.13-1.pgdg12+1)",
     "tables": 145,
     "views": 1
@@ -20,13 +20,13 @@
   "openapi": {
     "adminHeuristic": 198,
     "fileFields": 4,
-    "operations": 796,
-    "paths": 639,
+    "operations": 797,
+    "paths": 640,
     "public": 73,
-    "session": 714,
+    "session": 715,
     "unguarded": 9,
     "unvalidated": 228,
-    "validated": 568
+    "validated": 569
   },
   "persona": {
     "builtinRoles": 16,

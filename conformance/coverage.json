@@ -1,6 +1,6 @@
 {
  "http": {
-  "total": 796,
+  "total": 797,
   "covered": 218,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
@@ -336,6 +336,7 @@
    "PATCH /api/me/workspaces/{id}",
    "PATCH /api/pipelines/{id}/checkpoints/{seq}",
    "PATCH /api/pipelines/{id}/plan/{itemId}",
+   "PATCH /api/pipelines/{id}/settings",
    "PATCH /api/plugin-packages/{name}",
    "PATCH /api/record-types/{id}",
    "PATCH /api/records/{id}",
@@ -1144,7 +1145,7 @@
    "covered": 10
   },
   "pipelines": {
-   "total": 21,
+   "total": 22,
    "covered": 8
   },
   "plugin-host": {

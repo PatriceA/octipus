@@ -37277,11 +37277,29 @@
                     },
                     "type": "array"
                   },
+                  "dependsOn": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "detail": {
                     "type": "string"
                   },
                   "ordinal": {
                     "type": "number"
+                  },
+                  "parallel": {
+                    "anyOf": [
+                      {
+                        "const": "auto",
+                        "type": "string"
+                      },
+                      {
+                        "const": "serial",
+                        "type": "string"
+                      }
+                    ]
                   },
                   "status": {
                     "anyOf": [
@@ -37297,6 +37315,19 @@
                   },
                   "title": {
                     "type": "string"
+                  },
+                  "touches": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "type": "object"
@@ -37387,6 +37418,94 @@
             }
           },
           "required": false
+        },
+        "responses": {
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "const": "Invalid request data"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "description": "Response body not declared by the route; the conformance baseline records it."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "pipelines"
+        ],
+        "x-auth": "session"
+      }
+    },
+    "/api/pipelines/{id}/settings": {
+      "patch": {
+        "operationId": "patch /api/pipelines/:id/settings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "maxParallelItems": {
+                    "maximum": 32,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "maxParallelItems"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
         },
         "responses": {
           "401": {
