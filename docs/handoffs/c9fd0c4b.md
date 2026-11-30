@@ -141,3 +141,68 @@ fail with "CLI tool bridge is not built" (environment, unrelated to this item).
   3843810, 4169882, all processes gone) are still present. Not created by this
   item and not removed here; some test drops its `Pg` without running `Drop`
   (killed or timed-out runs).
+
+## QA boundary coverage — 2026-12-01
+
+Reviewed implementation commit `ec59d428` in this lane. No production code,
+Node reference, route registry, proxy table or conformance baseline changed.
+
+### Added tests
+
+- `rust/crates/octipus-models/tests/provider_settings_edges.rs`: five tests
+  for malformed/nested strict schemas, invalid metadata, request-over-model
+  cache policy, request immutability, thinking budget below/at/above the output
+  limit, adaptive-thinking precedence, and an informational microbenchmark.
+- `rust/crates/octipus-models/tests/fixtures/registry-parity.json`: 15 more
+  settings cases checked through the existing Node differential integration
+  test. Includes explicit zero/max-default token limits, native Anthropic
+  strict-tool suppression, cache-field null preservation and GPT cache-version
+  boundaries. Fixture now covers 15 cost turns, 34 settings cases, 14 model-key
+  cases and 7 provider-key cases, plus aggregates over five seeded rows.
+- `rust/crates/octipus-models/tests/retry_failover.rs`: failed half-open probe
+  reopens the lane until another cooldown; failed LiteLLM fallback preserves
+  the proxy error and records both transport failures. Fake clock and isolated
+  loopback servers keep these deterministic.
+
+### QA verification
+
+All commands below ran in this lane, with no push or GitHub action.
+
+| cwd | Command | Exit | Evidence |
+|---|---|---:|---|
+| rust/ | `cargo test -p octipus-models --test registry_pg --test retry_failover` (baseline) | 0 | 1 + 10 passed |
+| rust/ | `cargo test --workspace --no-fail-fast` (baseline) | 0 | Actual shell completion recovered from `get_agent_activity`, event 621678, duration 762264 ms; wrapper timed out with `Error: Execution timed out after 300000 ms` and discarded stdout. No baseline total inferred. |
+| rust/ | `cargo test -p octipus-models --test registry_pg --test retry_failover --test provider_settings_edges -- --nocapture` | 0 | 1 + 12 + 5 passed, 0 failed |
+| rust/ | `cargo fmt --all` | 0 | formatted added test source |
+| rust/ | `cargo fmt --all --check` | 0 | empty output |
+| rust/ | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile, no diagnostics |
+| rust/ | `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| conformance/ | `npm test` | 0 | 259 + 14 passed, 0 failed |
+| conformance/ | `npm run lint` | 0 | Checked 62 files; no fixes |
+| conformance/ | `npm run typecheck` | 0 | tsc completed |
+| conformance/ | `npm run coverage` | 0 | HTTP 218/797 (27.4%); WS client 26/26, server 24/24; MCP 88/88 |
+
+Microbenchmark: 10,000 settings applications took 53.555539 ms in the targeted
+debug run. Informational only: no latency threshold or Node performance
+comparison. Rust line/branch coverage was not measured.
+
+Existing non-failing warnings: npm unknown `store-dir` configuration, Node
+experimental localStorage warning, Biome CLI 2.6.8 versus schema 2.6.9.
+No new model implementation defect found by these checks.
+
+Prior deviations remain: retries opt-in until 2c-5, uncached registry reads,
+float4 widening through decimal text, vault integration through `KeyVault`,
+capability detection not wired at boot, and visibility/sponsor/space resolution
+deferred to 2c-4. This stage does not claim those follow-up items complete.
+
+Final full-workspace rerun: `cargo test --workspace --no-fail-fast` from
+`rust/`, exit **0**, **1045 passed, 0 failed, 29 ignored** across 97
+result summaries (including doc-test targets). Output persisted locally in
+`rust/target/qa-c9fd0c4b-full.log`; actual subprocess exit persisted in
+`rust/target/qa-c9fd0c4b-full.exit`. Use a background runner plus persisted
+logs for this long gate; a synchronous codemode script has a five-minute cap.
+
+Final `git diff --check`: exit 0. Final labelled Docker inventory: exit 0;
+only the previously recorded Nov 27–30 containers remain, all older than this
+QA run. No containers created during this stage remain. No arena containers
+were touched. Proxy table, native route coverage and prior deviations unchanged.

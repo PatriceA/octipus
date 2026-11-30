@@ -360,3 +360,69 @@ async fn half_open_probe_success_closes_the_lane() {
     );
     assert_ne!(b.status("openai").state, CircuitState::Open);
 }
+
+#[tokio::test]
+async fn failed_half_open_probe_reopens_until_next_cooldown() {
+    let (b, now) = breakers();
+    b.record_failure("litellm");
+    b.record_failure("litellm");
+    now.fetch_add(10 * 60_000, Ordering::SeqCst);
+    let (url, hits) = serve(vec![
+        (
+            503,
+            vec![("x-should-retry", "false")],
+            r#"{"error":{"message":"down"}}"#,
+        ),
+        (200, vec![], OPENAI_OK),
+    ])
+    .await;
+    let p = Provider::new("litellm", Dialect::OpenAi, url, None)
+        .unwrap()
+        .with_node_retries();
+    assert!(
+        complete_guarded(&b, "litellm", &p, None, &req())
+            .await
+            .is_err()
+    );
+    assert_eq!(b.status("litellm").state, CircuitState::Open);
+    assert!(
+        complete_guarded(&b, "litellm", &p, None, &req())
+            .await
+            .is_err()
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    now.fetch_add(10 * 60_000, Ordering::SeqCst);
+    assert!(
+        complete_guarded(&b, "litellm", &p, None, &req())
+            .await
+            .is_ok()
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert_eq!(b.status("litellm").state, CircuitState::Closed);
+}
+
+#[tokio::test]
+async fn failed_proxy_counts_failure_and_preserves_provider_error() {
+    let (b, _) = breakers();
+    let (url, bound_hits) = serve(vec![(429, vec![("x-should-retry", "false")], LIMITED)]).await;
+    let bound = Provider::new("litellm", Dialect::OpenAi, url, None)
+        .unwrap()
+        .with_node_retries();
+    let (proxy_url, proxy_hits) = serve(vec![(
+        503,
+        vec![("x-should-retry", "false")],
+        r#"{"error":{"message":"proxy unavailable"}}"#,
+    )])
+    .await;
+    let proxy = Provider::new("litellm", Dialect::OpenAi, proxy_url, None)
+        .unwrap()
+        .with_node_retries();
+    let err = complete_guarded(&b, "litellm", &bound, Some(&proxy), &req())
+        .await
+        .unwrap_err();
+    assert_eq!(err.status, Some(503));
+    assert!(err.message.contains("proxy unavailable"), "{}", err.message);
+    assert_eq!(bound_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(proxy_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(b.status("litellm").state, CircuitState::Open);
+}

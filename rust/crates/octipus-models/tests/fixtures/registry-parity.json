@@ -52,7 +52,22 @@
     { "provider": "litellm", "model": "anthropic/claude-sonnet-4-5", "settings": { "cachePolicy": "session" } },
     { "provider": "custom-openai", "model": "qwen3", "cachePolicy": "default", "settings": { "cachePolicy": "session" } },
     { "provider": "mistral", "model": "mistral-large", "settings": { "reasoningEffort": "", "thinkingBudget": 0, "strictTools": true }, "tools": ["strict"] },
-    { "provider": "openrouter", "model": "openai/o3", "settings": { "reasoningEffort": "high", "strictTools": true }, "tools": ["strict", "nested"] }
+    { "provider": "openrouter", "model": "openai/o3", "settings": { "reasoningEffort": "high", "strictTools": true }, "tools": ["strict", "nested"] },
+    {"provider": "anthropic", "model": "claude-sonnet-4-5", "maxTokens": 1000, "settings": {"thinkingBudget": 999}},
+    {"provider": "anthropic", "model": "claude-sonnet-4-5", "maxTokens": 1000, "settings": {"thinkingBudget": 1000}},
+    {"provider": "anthropic", "model": "claude-sonnet-4-5", "maxTokens": 0, "settings": {"thinkingBudget": 1}},
+    {"provider": "anthropic", "model": "claude-sonnet-4-5", "settings": {"thinkingBudget": 4095}},
+    {"provider": "anthropic", "model": "claude-sonnet-4-5", "settings": {"thinkingBudget": 4096}},
+    {"provider": "anthropic", "model": "claude-sonnet-4-6", "maxTokens": 1000, "settings": {"thinkingBudget": 2000, "reasoningEffort": "high"}},
+    {"provider": "anthropic", "model": "claude-sonnet-4-5", "settings": {"thinkingBudget": 0}},
+    {"provider": "anthropic", "model": "claude-sonnet-4-5", "anthropicNative": false, "settings": {"strictTools": true}, "tools": ["strict", "nested"]},
+    {"provider": "openai", "model": "gpt-5.6", "cachePolicy": "off", "settings": {"cachePolicy": "session"}, "sessionId": "s-1"},
+    {"provider": "openai", "model": "gpt-5.6", "cachePolicy": "session", "settings": {"cachePolicy": "off"}, "sessionId": "s-1"},
+    {"provider": "openai", "model": "gpt-5.6", "settings": {"cachePolicy": "session"}, "extraBody": {"prompt_cache_options": null, "prompt_cache_key": null}},
+    {"provider": "gemini", "model": "gemini-2.5-pro", "settings": {"cachedContent": ""}, "extraBody": {"extra_body": {"google": {"cached_content": "keep", "thinking_config": {"include_thoughts": true}}}}},
+    {"provider": "openai", "model": "gpt-5.10", "settings": {"cachePolicy": "session"}},
+    {"provider": "openai", "model": "gpt-5.60", "settings": {"cachePolicy": "session"}},
+    {"provider": "openai", "model": "gpt-5.6-preview", "settings": {"cachePolicy": "session"}}
   ],
   "keys": [
     { "row": { "name": "inst-none", "provider": "openai" }, "requester": "u-1" },
