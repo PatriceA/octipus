@@ -118,6 +118,13 @@ struct Item {
     qa_fail: bool,
     /// The first post-merge gate after its merge is red (and slow).
     gate_red: bool,
+    /// Its first post-merge gate holds until this item waits for the merge lane.
+    gate_wait: Option<&'static str>,
+    /// That gate then asks the run to pause and passes.
+    gate_pause: bool,
+    /// That gate then fails and the rollback cannot rewrite its file
+    /// (its directory is made read-only).
+    rollback_fails: bool,
 }
 
 #[derive(Default)]
@@ -141,6 +148,7 @@ struct Log {
     heavy_peak: usize,
     heavy_uses: usize,
     red_gates: usize,
+    held_gates: usize,
 }
 
 struct Fx {
@@ -421,6 +429,49 @@ impl PipelineEffects for Fx {
     }
 
     async fn post_merge_gates(&self, pipeline_id: &str, cwd: &str) -> Result<(), String> {
+        let held = self.items.iter().find(|i| {
+            i.gate_wait.is_some() && i.file.is_some_and(|f| Path::new(cwd).join(f).exists())
+        });
+        if let Some(i) = held
+            && self.log.lock().unwrap().held_gates == 0
+        {
+            self.log.lock().unwrap().held_gates += 1;
+            let other = i.gate_wait.unwrap();
+            let queued = format!(
+                "SELECT EXISTS (SELECT 1 FROM pipelines p, jsonb_each(p.metadata->'lanes') l
+                  WHERE p.id = $1::uuid AND l.value->>'title' = '{other}' AND l.value->>'merge' = 'queued')"
+            );
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(queued.as_str()))
+                .bind(pipeline_id)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap()
+            {
+                assert!(
+                    Instant::now() < deadline,
+                    "{other} never queued for the merge"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            if i.gate_pause {
+                sqlx::query(
+                    "UPDATE pipelines SET metadata = metadata || '{\"pauseRequested\": true}'::jsonb WHERE id = $1::uuid",
+                )
+                .bind(pipeline_id)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+            }
+            if i.rollback_fails {
+                let dir = Path::new(cwd).join(i.file.unwrap());
+                let dir = dir.parent().unwrap();
+                std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o555))
+                    .unwrap();
+                return Err("cargo test: 1 failed".into());
+            }
+            return Ok(());
+        }
         let red = self
             .items
             .iter()
@@ -1021,9 +1072,10 @@ async fn approval_required_stage_is_signed_off_per_lane() {
     assert!(o.items.values().all(|s| s == "done"));
 }
 
-/// Finding 4: A's decision expires; B and C merge, the run pauses on the
-/// decision with A's worktree and lane checkpoint kept. Resuming continues
-/// only A, from its decision (Implement does not run again).
+/// Findings 4, 12, N2: A's decision expires; B and C merge, the run pauses
+/// on the decision with A's worktree and lane checkpoint kept. With
+/// maxParallelItems lowered to 1, resuming continues only A, in its kept
+/// worktree from its decision (Implement does not run again).
 #[tokio::test]
 async fn expired_decision_resumes_only_its_lane_from_its_stage() {
     let (_pg, pool) = migrated().await;
@@ -1072,6 +1124,14 @@ async fn expired_decision_resumes_only_its_lane_from_its_stage() {
     assert!(worktree.join("a.txt").exists(), "A's work is kept");
     assert!(!a["checkpoint"].is_null());
 
+    // Lowered to 1 before resume: A's saved lane still resumes in its worktree.
+    sqlx::query(
+        "UPDATE pipelines SET metadata = metadata || '{\"maxParallelItems\": 1}'::jsonb WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await
+    .unwrap();
     manager
         .resume(&config(), &id, &specs(&body), None, false)
         .await
@@ -1285,4 +1345,121 @@ async fn lane_error_and_qa_abort_do_not_stop_sibling_lanes() {
     assert!(repo_dir.join("a.txt").exists() && repo_dir.join("b.txt").exists());
     let worktrees = sh(&repo_dir, &["worktree", "list"]);
     assert_eq!(worktrees.lines().count(), 1, "{worktrees}");
+}
+
+/// N1, findings 8 and 12: B waits for the merge lane while A's post-merge
+/// gates run; the user pauses. A (already merged) finishes green, B never
+/// merges and keeps its worktree and checkpoint. Resume merges B without
+/// running its body again.
+#[tokio::test]
+async fn pause_while_queued_for_merge_keeps_the_lane_for_resume() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let repo_dir = git.repo.clone();
+    let items = vec![
+        Item {
+            file: Some("a.txt"),
+            gate_wait: Some("B"),
+            gate_pause: true,
+            ..item("A", lane(&["a.txt"]))
+        },
+        Item {
+            file: Some("b.txt"),
+            implement_ms: 300,
+            ..item("B", lane(&["b.txt"]))
+        },
+    ];
+    let body = ["Implement", "QA"];
+    let (manager, id) = walk(&pool, git, items, json!({ "maxParallelItems": 2 }), &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(
+        (o.items["A"].as_str(), o.items["B"].as_str()),
+        ("done", "pending")
+    );
+    assert!(
+        !o.history.contains(&"merged:B".to_owned()),
+        "{:?}",
+        o.history
+    );
+    assert!(!repo_dir.join("b.txt").exists(), "B merged while paused");
+    let b = &o.meta["lanes"][item_id(&o, "B")];
+    assert!(!b["checkpoint"].is_null());
+    let worktree = Path::new(b["worktree"].as_str().unwrap()).to_owned();
+    assert!(worktree.join("b.txt").exists(), "B's work is kept");
+
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.items.values().all(|s| s == "done"));
+    assert!(repo_dir.join("a.txt").exists() && repo_dir.join("b.txt").exists());
+    assert!(!worktree.exists());
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.implement_inputs["B"].len(), 1, "B implemented once");
+    assert_eq!(
+        log.runs.iter().filter(|r| *r == "QA:B").count(),
+        1,
+        "B's body ran once"
+    );
+}
+
+/// N1: A's post-merge gate is red and rolling the run branch back fails
+/// while B waits for the merge lane. The run fails and B never merges
+/// onto the unvalidated tip.
+#[tokio::test]
+async fn failed_rollback_stops_queued_merges() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let repo_dir = git.repo.clone();
+    std::fs::create_dir(repo_dir.join("ro")).unwrap();
+    std::fs::write(repo_dir.join("ro/a.txt"), "base\n").unwrap();
+    sh(&repo_dir, &["add", "-A"]);
+    sh(&repo_dir, &["commit", "-q", "-m", "ro"]);
+    let items = vec![
+        Item {
+            file: Some("ro/a.txt"),
+            append: true,
+            gate_wait: Some("B"),
+            rollback_fails: true,
+            ..item("A", lane(&["ro/a.txt"]))
+        },
+        Item {
+            file: Some("b.txt"),
+            implement_ms: 300,
+            ..item("B", lane(&["b.txt"]))
+        },
+    ];
+    let (_manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 2 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    std::fs::set_permissions(
+        repo_dir.join("ro"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "failed", "{}", o.summary);
+    assert!(
+        o.summary.contains("Rolling the run branch back"),
+        "{}",
+        o.summary
+    );
+    assert_ne!(o.items["B"], "done");
+    assert!(
+        !o.history.contains(&"merged:B".to_owned()),
+        "{:?}",
+        o.history
+    );
+    assert!(
+        !repo_dir.join("b.txt").exists(),
+        "B merged onto the unvalidated tip"
+    );
 }

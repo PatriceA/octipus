@@ -2772,15 +2772,26 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .await?
             .map(|p| p.metadata)
             .unwrap_or_default();
-        if lane_limit(run, head, &meta) <= 1 {
+        let items = get_plan_items(&self.db, &run.id).await?;
+        let open = || {
+            items
+                .iter()
+                .filter(|i| matches!(i.status.as_str(), "pending" | "running"))
+        };
+        // An open item's saved lane checkpoint keeps the lanes, even after
+        // maxParallelItems was lowered to 1, so it resumes in its worktree.
+        let resumable = open().any(|i| {
+            meta.get("lanes")
+                .and_then(|l| l.get(&i.id))
+                .and_then(|l| l.get("checkpoint"))
+                .is_some_and(|c| !c.is_null())
+        });
+        if !resumable && lane_limit(run, head, &meta) <= 1 {
             return Ok(None);
         }
         let lanes = item_lanes(&meta);
-        let declared = get_plan_items(&self.db, &run.id).await?.iter().any(|i| {
-            matches!(i.status.as_str(), "pending" | "running")
-                && lanes.get(&i.id).is_some_and(|l| l.touches.is_some())
-        });
-        Ok(declared.then_some(git))
+        let declared = open().any(|i| lanes.get(&i.id).is_some_and(|l| l.touches.is_some()));
+        Ok((resumable || declared).then_some(git))
     }
 
     /// The foreach head with lanes (R2–R7): start eligible items up to the
@@ -3197,11 +3208,23 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let cwd = path.to_string_lossy().into_owned();
         patch_meta(db, id, "lanes", &item.id, json!({ "title": item.title, "worktree": cwd, "queue": null, "merge": "working", "blocked": null })).await?;
         let cursor = s.cursor.clone();
-        if let Some(end) = self
-            .walk_lane(ctx, s, item, &cwd, cursor, unescalated)
-            .await?
-        {
-            return Ok(end);
+        // A checkpoint at the loop head: the body is done, only the merge is left.
+        if cursor != ctx.head {
+            if let Some(end) = self
+                .walk_lane(ctx, s, item, &cwd, cursor, unescalated)
+                .await?
+            {
+                return Ok(end);
+            }
+            ctx.head.clone_into(&mut s.cursor);
+            patch_meta(
+                db,
+                id,
+                "lanes",
+                &item.id,
+                json!({ "checkpoint": s.to_json() }),
+            )
+            .await?;
         }
         self.merge_lane(ctx, item, &s.previous_output).await
     }
@@ -3473,6 +3496,18 @@ impl<E: PipelineEffects> PipelineManager<E> {
         if item_status(db, &item.id).await? == "skipped" {
             return Ok(LaneEnd::Skipped);
         }
+        // A pause, stop or failed rollback while this merge queued: keep the
+        // worktree and checkpoint for resume, never merge onto that tip.
+        let p = get_pipeline(db, id).await?;
+        if ctx.run.cancel.is_cancelled()
+            || ctx.halt.load(Ordering::Relaxed)
+            || p.as_ref().is_none_or(|p| {
+                matches!(p.status.as_str(), "paused" | "stopped" | "failed")
+                    || p.metadata.get("pauseRequested").is_some_and(truthy)
+            })
+        {
+            return Ok(LaneEnd::Halted);
+        }
         patch_meta(
             db,
             id,
@@ -3516,6 +3551,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         {
             // The run branch holds an unvalidated merge: stop every lane.
             let message = format!("Rolling the run branch back to {green} failed: {e}");
+            ctx.halt.store(true, Ordering::Relaxed);
             set_status(db, id, "failed", &message).await?;
             return Ok(LaneEnd::Failed(message));
         }
