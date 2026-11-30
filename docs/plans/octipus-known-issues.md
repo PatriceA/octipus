@@ -329,3 +329,11 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Required Rust behaviour:** the read-only check measures changes to tracked and untracked-not-ignored files only (`git status --porcelain` / `git diff` against the stage's starting commit, plus new commits on the branch). Gitignored build output never counts. A violation names the changed paths in its message.
 - **Regression test:** a git repo with `target/` in `.gitignore`; a fake read-only stage writes 600 files under `target/` and nothing else → stage passes. A second fake stage edits one tracked file → violation naming that file. A third commits a change → violation.
 - **Workaround used:** resumed the run from Address Review (`fromStage: n4`), keeping the retained review report.
+
+## 35. `resume_pipeline fromStage` re-enters the legacy serial checkpoint, not the blocked lane
+
+- **Symptom:** On 30 Nov 2026 at 19:35 UTC, with the run paused only because lane `e4c85c82` was blocked at Code Review (#34), `resume_pipeline` with `fromStage: "n4"` started Address Review for item `61e7a6f4`, which was already `done` (QA passed 17:31 UTC), with `startReason: qa_rework`. The blocked lane stayed blocked.
+- **Evidence:** `get_pipeline_status` 19:35:55 UTC: history `node_entered n4 … itemId 61e7a6f4 … attempt 82`, lane `e4c85c82` still `state: blocked`. The lane only continued after `update_pipeline_items resumeLanes: [e4c85c82]`.
+- **Root cause:** `resume_pipeline` rewinds the run's single legacy checkpoint (the last serial `currentItemId`/stage), which lanes do not update. It neither refuses `fromStage` when lanes are active nor routes it to the blocked lane.
+- **Required Rust behaviour:** with lanes, a resume names the lane (item id) it applies to; `fromStage` without an item is refused when more than one candidate exists, and a `done` item is never re-entered unless explicitly reopened. A lane blocked by a gate can be resumed from a chosen stage of that lane (e.g. skip a falsely flagged review to Address Review).
+- **Regression test:** two fake items; item A completes serially, item B runs in a lane and blocks at stage 3. `resume(fromStage: 4)` without an item → error naming B; `resume(item: B, fromStage: 4)` → B enters stage 4, A has no new attempt.
