@@ -217,13 +217,17 @@ enough to land on another UTC date:
 
 ```bash
 docker build -t octipus-conformance-pg-faketime:local --build-arg SHIFT_SECONDS=-7200 scripts/faketime-pg
-R="$(cd .. && pwd)"; SHIFT=-7200000
-CONFORMANCE_PG_IMAGE=octipus-conformance-pg-faketime:local CONFORMANCE_CLOCK_SHIFT_MS=$SHIFT \
+CONFORMANCE_PG_IMAGE=octipus-conformance-pg-faketime:local CONFORMANCE_CLOCK_SHIFT_MS=-7200000 \
 NODE_OPTIONS="--import=$(node -p 'require("url").pathToFileURL("scripts/shift-clock.mjs").href')" \
-CONFORMANCE_START_CMD="CONFORMANCE_CLOCK_SHIFT_MS=$SHIFT \"$R/node_modules/.bin/tsx\" --import \"$R/scripts/md-loader.mjs\" --import \"$PWD/scripts/shift-clock.mjs\" \"$R/src/index.ts\"" \
 npm run record -- runs/node-shifted
 npm run compare -- runs/node-shifted
 ```
+
+`NODE_OPTIONS` shifts the harness; every Node install the harness starts (the
+backend under test and peer installs such as the remote-link federation host,
+which refuses a handshake more than its clock skew apart) loads
+`shift-clock.mjs` with the same `CONFORMANCE_CLOCK_SHIFT_MS`. The shift must
+land on another UTC date than the baseline's recording day.
 
 A shift of the JS clock alone is not enough: Postgres `now()` would then
 disagree with the backend (row order by `updated_at`, the swarm timeline).
