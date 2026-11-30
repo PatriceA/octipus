@@ -15,7 +15,7 @@ vi.mock('@/models/cost-tracker', () => ({ getCostTracker: () => ({ logUsageWithC
 vi.mock('@/models/model-registry', () => ({ getModelRegistry: () => ({ getModel: async () => null, getModelByModelId: async () => null }) }));
 vi.mock('@/core/protection/routing', () => ({ assertMayLeave: async () => undefined, PSEUDONYMIZED: {}, pseudonymsFor: async () => undefined }));
 
-import { InMemorySpanExporter, SimpleSpanProcessor, type ReadableSpan } from '@opentelemetry/sdk-trace-base';
+import { InMemorySpanExporter, SimpleSpanProcessor, type ReadableSpan } from '@opentelemetry/sdk-trace';
 import { SpanStatusCode } from '@opentelemetry/api';
 import { Elysia } from '@/api/http';
 import { messageRepository } from '@/db/repositories/message-repository';
@@ -70,7 +70,7 @@ let exporter: InMemorySpanExporter;
 
 async function start(env: NodeJS.ProcessEnv): Promise<void> {
   exporter = new InMemorySpanExporter();
-  await initTracing({ env, spanProcessors: [new SimpleSpanProcessor(exporter)] });
+  await initTracing({ env, spanProcessors: [new SimpleSpanProcessor({ exporter })] });
 }
 
 const options: CompletionOptions = {
@@ -154,6 +154,15 @@ afterEach(async () => {
 });
 
 describe('tracing configuration', () => {
+  test.each([
+    { OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT: '3', OTEL_ATTRIBUTE_COUNT_LIMIT: '1' },
+    { OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT: '20', OTEL_ATTRIBUTE_COUNT_LIMIT: '10', OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT: '3', OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT: '1' },
+  ])('preserves operator span limits and span-specific precedence: %j', async (limits) => {
+    await start({ ...ON, ...limits });
+    const span = startSpan('limits', { 'octipus.outcome': 'success', 'octipus.topic': 'test' });
+    span.end();
+    expect(one(exporter.getFinishedSpans(), 'limits').attributes).toEqual({ 'octipus.outcome': 'suc' });
+  });
   test('off unless an OTLP endpoint or exporter is configured', () => {
     expect(tracingConfigFromEnv({}).enabled).toBe(false);
     expect(tracingConfigFromEnv({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector:4318' }).enabled).toBe(true);

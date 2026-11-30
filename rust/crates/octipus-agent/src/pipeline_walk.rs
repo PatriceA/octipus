@@ -2620,9 +2620,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 stopped: Some(summary),
             });
         }
-        // Known issue #30: Node asks only on the head's first visit, so a
-        // resume after an unanswered or rejected plan re-enters the head at
-        // visit 2 and runs every item unsigned. Gate on the recorded sign-off.
+        // Known issue #30 (fixed in Node by #611): gate on the recorded
+        // sign-off, not the head's visit count, so a resume after an
+        // unanswered or rejected plan asks again instead of running unsigned.
         let signed_off = node.requires_approval
             && sqlx::query_scalar::<_, bool>(
                 "SELECT approved_at IS NOT NULL FROM pipeline_nodes WHERE id = $1::uuid",

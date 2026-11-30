@@ -503,3 +503,15 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
     await Promise.race([...inFlight.values(), ports.wake()]);
   }
 }
+
+/**
+ * The repository a run works in, when it names one: set explicitly
+ * (`update_pipeline_items` repoPath) or by its approved permission profile.
+ * Wins over the session's project folder, which may not be the repo (#32).
+ */
+export function runRepoPath(metadata: Record<string, unknown> | null | undefined): string | null {
+  const explicit = metadata?.repoPath;
+  if (typeof explicit === 'string' && explicit) return explicit;
+  const profile = (metadata?.permissionProfile as { repoPath?: unknown } | undefined)?.repoPath;
+  return typeof profile === 'string' && profile ? profile : null;
+}

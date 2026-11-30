@@ -4,11 +4,11 @@ import { createPipelineRecoveryTools } from './pipeline-tools';
 import { createMetaTools } from './meta-tools';
 const fixture = vi.hoisted(() => ({
   recovery: vi.fn(), apply: vi.fn(), present: vi.fn(), history: vi.fn(), stop: vi.fn(), edit: vi.fn(), find: vi.fn(), nodes: vi.fn(), items: vi.fn(), checkpoints: vi.fn(), resume: vi.fn(),
-  updateItem: vi.fn(), updatePipeline: vi.fn(), ask: vi.fn(), approve: vi.fn(), deny: vi.fn(),
+  updateItem: vi.fn(), updatePipeline: vi.fn(), ask: vi.fn(), approve: vi.fn(), deny: vi.fn(), setRun: vi.fn(),
 }));
 vi.mock('@/db/repositories/pipeline-repository', () => ({ pipelineRepository: {
   getStageHistory: fixture.history, queueItemEdit: fixture.edit, findById: fixture.find, getNodes: fixture.nodes, getPlanItems: fixture.items, getCheckpoints: fixture.checkpoints,
-  applyItemEdits: fixture.apply, updatePlanItem: fixture.updateItem, updatePipeline: fixture.updatePipeline,
+  applyItemEdits: fixture.apply, updatePlanItem: fixture.updateItem, updatePipeline: fixture.updatePipeline, setRunSettings: fixture.setRun,
 } }));
 vi.mock('@/db/repositories/tool-action-repository', () => ({ toolActionRepository: { pipeline: fixture.recovery } }));
 vi.mock('@/security/permissions', () => ({ getPermissionManager: () => ({ approve: fixture.approve, deny: fixture.deny }) }));
@@ -341,4 +341,36 @@ describe('create_pipeline clientRequestId (retry key)', () => {
     expect(await later.execute({ ...args, params: { b: 2, a: 1 } }, context)).toMatchObject({ id: 'pipeline-c', replayed: true });
     expect(createAndRunPipeline).toHaveBeenCalledOnce();
   });
+});
+
+it('parallel lanes use the run repoPath, not a non-git session project, and refuse the raise without one (#32)', async () => {
+  const { mkdtempSync, mkdirSync, rmSync, realpathSync } = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { getConfig } = await import('@/config');
+  const { sessionRepository } = await import('@/db/repositories/session-repository');
+  const { runRepoPath } = await import('./pipeline-lanes');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'octi-run-repo-')));
+  const project = join(root, 'docker-services'); const repo = join(root, 'octipus-rust');
+  mkdirSync(project); mkdirSync(repo);
+  execFileSync('git', ['init', '-q', repo]);
+  const previous = getConfig().workspace.additionalPaths;
+  getConfig().workspace.additionalPaths = [repo];
+  const session = vi.spyOn(sessionRepository, 'findById').mockResolvedValue({ id: 'session', userId: 'owner', context: { devMode: true, projectPath: project } } as never);
+  fixture.find.mockResolvedValue({ id: 'pipeline', userId: 'owner', sessionId: 'session', workspaceId: 'workspace', status: 'running', metadata: {} });
+  try {
+    await expect(tool('update_pipeline_items').execute({ id: 'pipeline', maxParallelItems: 3, evidence: 'user: go 3' }, context)).rejects.toThrow(/not a git repository root.*repoPath/);
+    expect(fixture.setRun).not.toHaveBeenCalled();
+    await expect(tool('update_pipeline_items').execute({ id: 'pipeline', repoPath: project, evidence: 'user' }, context)).rejects.toThrow(/not a git repository root/);
+    expect(await tool('update_pipeline_items').execute({ id: 'pipeline', repoPath: repo, maxParallelItems: 3, evidence: 'user' }, context)).toMatchObject({ repoPath: repo, maxParallelItems: 3 });
+    expect(fixture.setRun).toHaveBeenCalledWith('pipeline', { repoPath: repo });
+    expect(fixture.setRun).toHaveBeenCalledWith('pipeline', { maxParallelItems: 3 });
+    fixture.setRun.mockClear();
+    fixture.find.mockResolvedValue({ id: 'pipeline', userId: 'owner', sessionId: 'session', workspaceId: 'workspace', status: 'running', metadata: { repoPath: repo } });
+    expect(await tool('update_pipeline_items').execute({ id: 'pipeline', maxParallelItems: 2, evidence: 'user' }, context)).toMatchObject({ maxParallelItems: 2 });
+    expect(runRepoPath({ repoPath: repo, permissionProfile: { repoPath: project } })).toBe(repo);
+    expect(runRepoPath({ permissionProfile: { repoPath: repo } })).toBe(repo);
+    expect(runRepoPath({})).toBeNull();
+  } finally { session.mockRestore(); getConfig().workspace.additionalPaths = previous; rmSync(root, { recursive: true, force: true }); }
 });

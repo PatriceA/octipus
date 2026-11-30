@@ -738,7 +738,11 @@ export class WorkspaceFS {
    * filesystem root, which is outside every workspace.
    */
   private followedPath(lexical: string): string {
-    const split = (p: string, root: string) => p.slice(root.length).split(/[\\/]+/).filter(Boolean);
+    // Only Windows treats a backslash as a separator; on POSIX it is a literal
+    // name character, so splitting on it walks a different path than the
+    // kernel and lets a link named `a\b` escape the containment check.
+    const sep = path.sep === '\\' ? /[\\/]+/ : /\/+/;
+    const split = (p: string, root: string) => p.slice(root.length).split(sep).filter(Boolean);
     const { root } = path.parse(lexical);
     const todo = split(lexical, root);
     let cur = root;

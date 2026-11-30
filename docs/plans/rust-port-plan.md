@@ -12084,6 +12084,10 @@ again with no item body started and no approval recorded; an approval records
 fails the test and forces a re-baseline. All other 34 walker scenarios still
 compare in full. Node reference unchanged; no upstream patch written.
 
+Superseded on 2026-11-30: Node is fixed by upstream #611 (`c3a1f4c8`), merged
+into `rust-port` with `472a4e8d`. The five scenarios compare in full; see
+"Upstream pull #611–#615" below.
+
 ### Verification (exit codes)
 
 | Command | Exit | Result |
@@ -12148,3 +12152,51 @@ This stage made no code change; it re-verified the acceptance criteria on
   stages (4–12 h old) are still present; they were not created here.
 
 Proxy table unchanged. No new deviations.
+
+## Upstream pull #611–#615 into `rust-port` — 2026-11-30
+
+Merged upstream `main` through `ac3fa09a` (`472a4e8d`): #611 plan sign-off on
+resume (known issue #30), #612 MCP agent-message receipts, #613 pipeline lanes
+use the run's `repoPath` (known issue #32), #615 WorkspaceFS treats a backslash
+as a POSIX filename character (known issue #33), plus the dependency bumps
+#606–#610 and #614. The only conflict, `CHANGELOG.md`, keeps both sides.
+
+### Re-baselines
+
+- `walker_matches_node`: the five known-issue-#30 scenarios (`plan_wait_resume`,
+  `plan_wait_twice`, `plan_wait_then_reject`, `plan_reject_resume`,
+  `plan_wait_resume_unanswered`) are no longer deviations. Node now asks again
+  on resume, so all 39 scenarios compare in full; the assertions on Node's
+  defective trace are removed. The deliberate deviation recorded under item #78
+  is closed.
+- `conformance/baseline/26-mcp-tools.json`, entry `mcp[84]`
+  (`octipus_send_agent_message` to an unknown agent): #612 changed Node from a
+  `-32602 Invalid tools/call result` protocol error to the tool result
+  `Failed to message agent: Agent not found` with `isError: true`. The Rust
+  target already produced the new result, so both compares showed the same
+  three differences against the stale baseline. Only this entry was replaced,
+  copied from the Node recording; no other recording changed.
+- `docs/plans/octipus-known-issues.md`: #30, #32 and #33 now say fixed in Node.
+
+### Verification (exit codes)
+
+| Command | Dir | Exit | Result |
+|---|---|---:|---|
+| `npm run test:reference` | root | 0 | 1237 files passed, 23 skipped; 15200 tests passed, 250 skipped |
+| `npx vitest run src/security/workspace-fs.test.ts` | root | 0 | 50 passed |
+| `cargo test -p octipus-agent --test pipeline_walk_parity -- --ignored walker_matches_node` | rust/ | 0 | 1 passed (39 scenarios, full compare) |
+| `CONFORMANCE_TARGET=node npm run compare` ×2 (before baseline fix) | conformance/ | 1, 1 | only `26-mcp-tools` `mcp[84]` (#612) |
+| `CONFORMANCE_TARGET=rust npm run compare` (before baseline fix) | conformance/ | 1 | same three differences |
+| `CONFORMANCE_TARGET=node npm run compare` ×2 | conformance/ | 0, 0 | 42 recordings, zero diff |
+| `CONFORMANCE_TARGET=rust npm run compare` ×2 | conformance/ | 0, 0 | 42 recordings, zero diff |
+| `npm test` / `lint` / `typecheck` / `coverage` | conformance/ | 0 / 0 / 0 / 0 | 253 + 14 passed; HTTP 218/797, WS 26/26 + 24/24, MCP 88/88 |
+| `cargo fmt --all --check` | rust/ | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | rust/ | 0 | |
+| `cargo deny check` | rust/ | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace --no-fail-fast` | rust/ | 0 | 1024 passed, 0 failed, 29 ignored, 94 targets |
+
+The HTTP operation count rose from 796 to 797 with the merge; the uncovered
+operation is not in a native group (coverage gate exit 0). Proxy table and
+native-route registry unchanged. No new deviations. No push, no GitHub
+action. Containers created by the parity and conformance runs were removed by
+their fixtures.
