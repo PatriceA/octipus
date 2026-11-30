@@ -6,7 +6,7 @@ Derived from the source by `scripts/gen-catalog.ts`. CI checks that the committe
 
 ## HTTP surface
 
-796 mounted routes across 95 route files. The path is the full one, group prefix included — what a client actually calls.
+797 mounted routes across 95 route files. The path is the full one, group prefix included — what a client actually calls.
 
 | Method | Path | Defined in |
 |---|---|---|
@@ -457,6 +457,7 @@ Derived from the source by `scripts/gen-catalog.ts`. CI checks that the committe
 | DELETE | `/api/pipelines/:id/plan/:itemId` | `src/api/routes/pipelines.ts` |
 | PATCH | `/api/pipelines/:id/plan/:itemId` | `src/api/routes/pipelines.ts` |
 | POST | `/api/pipelines/:id/resume` | `src/api/routes/pipelines.ts` |
+| PATCH | `/api/pipelines/:id/settings` | `src/api/routes/pipelines.ts` |
 | POST | `/api/pipelines/:id/stop` | `src/api/routes/pipelines.ts` |
 | GET | `/api/pipelines/templates` | `src/api/routes/pipelines.ts` |
 | POST | `/api/pipelines/templates` | `src/api/routes/pipelines.ts` |
@@ -834,7 +835,7 @@ Imports between top-level `src/` modules, with the number of import sites on eac
 | `api` | `capabilities` | 9 |
 | `api` | `channels` | 22 |
 | `api` | `config` | 30 |
-| `api` | `core` | 275 |
+| `api` | `core` | 276 |
 | `api` | `db` | 157 |
 | `api` | `extensions` | 1 |
 | `api` | `hooks` | 9 |

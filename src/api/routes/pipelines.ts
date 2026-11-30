@@ -14,6 +14,7 @@ import { getModelRegistry } from '@/models/model-registry';
 import { channelCanPrompt } from '@/security/approval-policy';
 import { generateId } from '@/utils/crypto';
 import { validatePipelineStages } from '@/core/agent/pipeline-validation';
+import { pipelineBudget } from '@/core/agent/pipeline-budget';
 import { validateRecipeParameterDefs, validateRecipeParameterRefs } from '@/core/agent/recipe-params';
 import {
   exportRecipe,
@@ -328,7 +329,10 @@ export const pipelineRoutes = new Elysia({ prefix: '/pipelines' })
 
       const pipelineManager = getPipelineManager();
       const { nodes, edges, plan } = await pipelineManager.getGraph(params.id);
-      return { pipeline, nodes, edges, plan };
+      // Spend, pool and per-item tokens for the cost line in the view (§3.4).
+      const budget = pipelineBudget(pipeline, nodes, plan, getConfig().agent.pipelineTokenBudget);
+      const hours = Math.max(((pipeline.completedAt ?? new Date()).getTime() - pipeline.createdAt.getTime()) / 3_600_000, 1 / 60);
+      return { pipeline, nodes, edges, plan, budget: { ...budget, spendPerHour: Math.round(budget.spent / hours) } };
     },
     {
       params: t.Object({ id: t.String() }),
@@ -472,6 +476,25 @@ export const pipelineRoutes = new Elysia({ prefix: '/pipelines' })
         dependsOn: t.Optional(t.Array(t.String())),
         touches: t.Optional(t.Union([t.Array(t.String()), t.Null()])),
       }),
+      detail: { tags: ['pipelines'] },
+    },
+  )
+
+  // Lane count while the run goes (R6): the walker re-reads it every round.
+  .patch(
+    '/:id/settings',
+    async ({ user, principal, params, body }) => {
+      if (!user || !isAuthenticated(principal)) return { error: 'Not authenticated' };
+      const pipeline = await contentRepos(principal).pipelines.findById(params.id);
+      if (!pipeline) return { error: 'Pipeline not found' };
+      await pipelineRepository.setRunSettings(params.id, { maxParallelItems: body.maxParallelItems });
+      recordRunEvent({ runId: pipeline.sessionId, subject: 'pipeline', subjectId: params.id, event: 'lane',
+        payload: { pipelineId: params.id, decision: 'user_override', by: user.id, maxParallelItems: body.maxParallelItems, previous: pipeline.maxParallelItems } });
+      return { maxParallelItems: body.maxParallelItems };
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      body: t.Object({ maxParallelItems: t.Integer({ minimum: 1, maximum: 32 }) }),
       detail: { tags: ['pipelines'] },
     },
   )
