@@ -2476,7 +2476,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 stopped: Some(summary),
             });
         }
-        if node.requires_approval && node.visits == 1 {
+        // Known issue #30: Node asks only on the head's first visit, so a
+        // resume after an unanswered or rejected plan re-enters the head at
+        // visit 2 and runs every item unsigned. Gate on the recorded sign-off.
+        let signed_off = node.requires_approval
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT approved_at IS NOT NULL FROM pipeline_nodes WHERE id = $1::uuid",
+            )
+            .bind(&node.id)
+            .fetch_one(db)
+            .await?;
+        if node.requires_approval && !signed_off {
             if auto {
                 self.auto_approve(
                     id,

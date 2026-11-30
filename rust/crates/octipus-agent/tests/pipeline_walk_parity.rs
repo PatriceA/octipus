@@ -146,6 +146,17 @@ fn scenarios() -> Vec<Value> {
                 "stopActor": { "userId": USER, "event": "chat_stop_command" }, "resumes": 1, "answers": [] }),
         json!({ "name": "stop_actor_empty", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "stopAt": { "QA": 0 },
                 "stopActor": { "userId": "", "event": "" }, "answers": [] }),
+        // Plan sign-off across a timeout and resume (item #78).
+        json!({ "name": "plan_wait_resume", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+                "answers": [timed_out, yes], "resumes": 1 }),
+        json!({ "name": "plan_wait_twice", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+                "answers": [timed_out, timed_out, yes], "resumes": 2 }),
+        json!({ "name": "plan_wait_then_reject", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+                "answers": [timed_out, { "approved": false, "response": "Stop Pipeline" }], "resumes": 1 }),
+        json!({ "name": "plan_reject_resume", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+                "answers": [{ "approved": false, "response": "Stop Pipeline" }, yes], "resumes": 1 }),
+        json!({ "name": "plan_wait_resume_unanswered", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+                "answers": [timed_out, timed_out], "resumes": 1 }),
     ]
 }
 
@@ -479,14 +490,52 @@ async fn rust_run(manager: &Arc<PipelineManager<Fx>>, scenario: &Value) -> Value
     }
     let cfg = config(scenario);
     let (id, _) = manager.create_and_run(&cfg, &specs, |_| {}).await.unwrap();
+    let pool = &manager.effects().pool;
+    let mut snapshots = vec![snapshot(pool, manager, &id).await];
     for _ in 0..scenario["resumes"].as_u64().unwrap_or(0) {
         manager
             .resume(&cfg, &id, &specs, None, false)
             .await
             .unwrap();
+        snapshots.push(snapshot(pool, manager, &id).await);
     }
     let s = manager.effects().script.lock().unwrap();
-    json!({ "pipelineId": id, "calls": s.calls, "asks": s.asks, "questions": s.questions })
+    json!({ "pipelineId": id, "calls": s.calls, "asks": s.asks, "questions": s.questions, "snapshots": snapshots })
+}
+
+/// What one run (the first or a resume) left saved, before the next one:
+/// the peer records the same shape after each Node run.
+async fn snapshot(pool: &PgPool, manager: &Arc<PipelineManager<Fx>>, id: &str) -> Value {
+    let (status, summary): (String, String) = sqlx::query_as(
+        "SELECT status::text, COALESCE(summary, '') FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let nodes: Vec<(String, i32, String)> = sqlx::query_as(
+        "SELECT name, visits, status::text FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let items: Vec<(String, String)> = sqlx::query_as(
+        "SELECT title, status::text FROM plan_items WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let s = manager.effects().script.lock().unwrap();
+    json!({
+        "status": status,
+        "summaryHead": summary.lines().next().unwrap_or_default(),
+        "asks": s.asks.len(),
+        "calls": s.calls.len(),
+        "nodes": nodes.iter().map(|(n, v, st)| json!([n, v, st])).collect::<Vec<_>>(),
+        "items": items.iter().map(|(t, st)| json!([t, st])).collect::<Vec<_>>(),
+    })
 }
 
 /// Everything one run persisted, with ids replaced by what they name.
@@ -588,6 +637,7 @@ async fn trace(pool: &PgPool, run: &Value) -> Value {
     t["calls"] = run["calls"].clone();
     t["asks"] = run["asks"].clone();
     t["questions"] = run["questions"].clone();
+    t["snapshots"] = run["snapshots"].clone();
     t
 }
 
@@ -610,12 +660,24 @@ async fn walker_matches_node() {
     manager.effects().manager.set(Arc::downgrade(&manager)).ok();
 
     let mut by_name = HashMap::new();
+    let mut node_by_name = HashMap::new();
     for (scenario, node_run) in scenarios().iter().zip(&from_node) {
         let name = scenario["name"].as_str().unwrap();
         assert_eq!(node_run["name"], name);
         let rust = rust_run(&manager, scenario).await;
         let expected = trace(&pool, node_run).await;
         let got = trace(&pool, &rust).await;
+        if scenario.get("deviation").is_some() {
+            // Known issue #30: identical up to the first pause, then Rust asks
+            // again on resume where Node runs the items unsigned.
+            assert_eq!(
+                got["snapshots"][0], expected["snapshots"][0],
+                "scenario {name}: Rust differs from Node before the resume"
+            );
+            node_by_name.insert(name.to_owned(), expected);
+            by_name.insert(name.to_owned(), got);
+            continue;
+        }
         assert_eq!(
             got.as_object().unwrap().len(),
             expected.as_object().unwrap().len()
@@ -823,6 +885,90 @@ async fn walker_matches_node() {
             json!("pipeline_stop")
         )
     );
+
+    // Plan sign-off across timeout and resume (known issue #30). Node: the
+    // resume runs both items without asking again and never records approval.
+    for (name, v) in &node_by_name {
+        assert_eq!(v["asks"], json!(["plan"]), "Node {name}");
+        assert_eq!(v["status"], "completed", "Node {name}");
+        assert_eq!(
+            v["approvals"][1],
+            json!(["For each plan item", false, null])
+        );
+    }
+    let item_bodies = |n: &str| stages(n).iter().filter(|s| *s != "Plan").count();
+    let first_pause = |n: &str, summary: &str| {
+        let snap = &t(n)["snapshots"][0];
+        assert_eq!(snap["status"], "paused", "{n}");
+        assert_eq!(snap["summaryHead"], summary, "{n}");
+        assert_eq!(
+            snap["nodes"][1],
+            json!(["For each plan item", 1, "skipped"]),
+            "{n}"
+        );
+        assert_eq!(
+            snap["items"],
+            json!([["item one", "pending"], ["item two", "pending"]]),
+            "{n}"
+        );
+    };
+    let unanswered =
+        "Nobody answered the plan approval in time. Resume the pipeline to be asked again.";
+    // Answered on resume: asked twice, signed off by the user, then the items run.
+    first_pause("plan_wait_resume", unanswered);
+    assert_eq!(t("plan_wait_resume")["asks"], json!(["plan", "plan"]));
+    assert_eq!(t("plan_wait_resume")["status"], "completed");
+    assert_eq!(item_bodies("plan_wait_resume"), 4);
+    assert_eq!(
+        t("plan_wait_resume")["approvals"][1],
+        json!(["For each plan item", true, USER])
+    );
+    // Two timeouts: the first resume pauses again with no item body run.
+    first_pause("plan_wait_twice", unanswered);
+    let snaps = t("plan_wait_twice")["snapshots"].as_array().unwrap();
+    assert_eq!(
+        (snaps[1]["status"].clone(), snaps[1]["summaryHead"].clone()),
+        (json!("paused"), json!(unanswered))
+    );
+    assert_eq!(
+        (snaps[1]["asks"].clone(), snaps[1]["calls"].clone()),
+        (json!(2), json!(1))
+    );
+    assert_eq!(snaps[1]["items"], snaps[0]["items"]);
+    assert_eq!(
+        t("plan_wait_twice")["asks"],
+        json!(["plan", "plan", "plan"])
+    );
+    assert_eq!(t("plan_wait_twice")["status"], "completed");
+    assert_eq!(item_bodies("plan_wait_twice"), 4);
+    // Unanswered again, or rejected on resume, or rejected then resumed and
+    // rejected: paused, no item body, no approval recorded.
+    for (name, summary) in [
+        ("plan_wait_resume_unanswered", unanswered),
+        ("plan_wait_then_reject", "Plan rejected by user."),
+    ] {
+        assert_eq!(t(name)["asks"], json!(["plan", "plan"]), "{name}");
+        assert_eq!(t(name)["status"], "paused", "{name}");
+        assert_eq!(t(name)["summaryHead"], summary, "{name}");
+        assert_eq!(item_bodies(name), 0, "{name}");
+        assert_eq!(
+            t(name)["approvals"][1],
+            json!(["For each plan item", false, null]),
+            "{name}"
+        );
+        assert_eq!(
+            t(name)["items"],
+            json!([["item one", "pending", ""], ["item two", "pending", ""]]),
+            "{name}"
+        );
+    }
+    // Rejected, then the user resumes and approves.
+    first_pause("plan_reject_resume", "Plan rejected by user.");
+    assert_eq!(t("plan_reject_resume")["asks"], json!(["plan", "plan"]));
+    assert_eq!(t("plan_reject_resume")["status"], "completed");
+    assert_eq!(item_bodies("plan_reject_resume"), 4);
+    // An approved plan is not asked again on later loop passes.
+    assert_eq!(t("plan_approved")["asks"], json!(["plan"]));
     drop(pool);
 }
 

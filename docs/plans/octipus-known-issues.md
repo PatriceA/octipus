@@ -23,6 +23,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 | 13 | Models: a streamed zero-argument Claude tool call throws | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
 | 14 | Models: streamed Ollama reasoning is cut to its last piece | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
 | 23 | Profiles tool: any user's profile can be read and changed by id | fixed in Rust (3e-5, profiles tool) | Phase 3 (3e-5, octipus-tools) |
+| 30 | Pipeline: resuming after an unanswered or rejected plan approval runs the items unsigned | fixed in Rust (#78, pipeline walker) | Phase 3 (pipelines) |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -290,3 +291,13 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Root cause:** steering input interrupts the running Claude Code turn. `src/core/cli-agent-worker.ts` (around line 1952) treats a turn that ends after an interrupt as an expected cancellation only for a fixed list of diagnostics, including `[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use`. This turn ended with `stop_reason=null`, which is not on the list, so the expected cancellation was reported as a failed execution. The failure then ran the parent-termination cleanup, which cancels detached children.
 - **Required Rust behaviour:** classify an interrupted turn by the worker's own state (a steering interrupt was sent and acknowledged), not by matching the vendor's diagnostic text. Any result for an interrupted turn, with any `stop_reason`, continues with the queued user message. A coordinator turn ending, failing or being interrupted must never cancel a pipeline it started or resumed (see #28).
 - **Regression test:** a fake Claude CLI that ends an interrupted turn with `result_type=user`, `stop_reason=null` and no content, and again with `stop_reason=tool_use`. In both cases the queued steering message is processed, no error is shown to the user, and a detached pipeline child keeps running.
+
+## 30. Resuming after an unanswered or rejected plan approval runs every item without sign-off
+
+- **Symptom:** a loop-over-plan pipeline whose plan needs approval pauses with "Nobody answered the plan approval in time. Resume the pipeline to be asked again." or "Plan rejected by user.". On resume nobody is asked again: every plan item's body runs, the pipeline completes, and the loop head never records an approval (`approved_at` stays null).
+- **Evidence:** item #78 (30 Nov 2026), differential scenarios `plan_wait_resume`, `plan_wait_twice`, `plan_wait_then_reject`, `plan_reject_resume` and `plan_wait_resume_unanswered` in `rust/crates/octipus-agent/tests/pipeline_walk_parity.rs`. Against the Node reference each records one plan question, five worker calls (Plan plus Implement and QA for both items), status `completed` and loop head `["For each plan item", false, null]` in the approvals; the second answer scripted for the resume is never consumed.
+- **Root cause:** `src/core/agent/pipeline-manager.ts:4044` and `:4049` (`runForeachNode`) ask for plan sign-off only when `node.visits === 1`. The resume re-enters the loop head, which increments its visits to 2, so the approval branch is skipped and `nextPlanItem` hands out the first item.
+- **Required Rust behaviour:** plan sign-off is gated on the loop head's recorded approval (`approved_at`), not on its visit count. A resume of a pipeline whose plan was never approved asks again; an unanswered or rejected answer pauses the run again with no item body started; an approved (or automatically approved) plan is not asked again on later loop passes or resumes.
+- **Fix:** `rust/crates/octipus-agent/src/pipeline_walk.rs` `run_foreach` reads `approved_at IS NOT NULL` for the head before deciding to ask.
+- **Regression test:** `walker_matches_node` in `pipeline_walk_parity.rs`. The five scenarios above must equal Node up to the first pause (the first snapshot); after the resume Rust asks again and the test asserts the paused or approved outcome, item statuses and worker calls. It also asserts Node's defective trace, so an upstream fix shows up as a test failure to re-baseline.
+- **Node status:** frozen reference unchanged; recorded as a deliberate conformance deviation. No upstream patch written in #78.

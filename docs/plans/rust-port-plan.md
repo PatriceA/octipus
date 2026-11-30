@@ -11957,3 +11957,52 @@ Cleanup verified only the 31 pre-existing Rust-test-labelled containers remain
 (latest creation 2026-11-30 00:21 CET, before this stage); all containers this
 stage created were removed by their test fixtures. Arena containers untouched.
 No push, GitHub operation, or main-checkout change occurred.
+
+## Item #78: foreach plan approval after a timeout and resume — 2026-11-30
+
+### Finding
+
+Node's `runForeachNode` (`src/core/agent/pipeline-manager.ts:4044`, `:4049`)
+asks for plan sign-off only when the loop head's `visits === 1`. A resume
+re-enters the head at visit 2, so after an unanswered ("Nobody answered the
+plan approval in time. Resume the pipeline to be asked again.") or rejected
+("Plan rejected by user.") plan approval, the resume runs every item body
+without asking and never records an approval. The Rust walker had ported the
+same check. Recorded as known issue #30.
+
+### Change
+
+- `rust/crates/octipus-agent/src/pipeline_walk.rs` `run_foreach`: plan sign-off
+  is gated on the loop head's `approved_at`, read from the database (the walker
+  caches node rows for the whole walk), instead of its visit count. Automatic
+  approval for unattended runs uses the same gate.
+- `rust/crates/octipus-agent/tests/pipeline-walk-peer.ts` and
+  `pipeline_walk_parity.rs`: both backends now record a snapshot after the first
+  run and after each resume (pipeline status, summary head, question and worker
+  call counts, node visits and status, plan-item status). Five new scenarios:
+  `plan_wait_resume`, `plan_wait_twice`, `plan_wait_then_reject`,
+  `plan_reject_resume`, `plan_wait_resume_unanswered`.
+
+### Deliberate deviation (known issue #30)
+
+The five scenarios must equal Node up to the first pause (snapshot 0). After
+the resume Rust asks again: an unanswered or rejected answer pauses the run
+again with no item body started and no approval recorded; an approval records
+`approved_by` and runs the items. The test also asserts Node's defective trace
+(one question, run completed, no approval recorded), so a future upstream fix
+fails the test and forces a re-baseline. All other 34 walker scenarios still
+compare in full. Node reference unchanged; no upstream patch written.
+
+### Verification (exit codes)
+
+| Command | Exit | Result |
+|---|---:|---|
+| `cargo test -p octipus-agent --test pipeline_walk_parity -- --ignored` | 0 | 2 passed, 39 scenarios |
+| `cargo fmt --all --check` | 0 | No differences |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | No warnings |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace --no-fail-fast` | 0 | 994 passed, 0 failed, 29 ignored, 93 targets |
+
+Conformance gates were not rerun: `conformance/` is unchanged by this item.
+Containers: the parity fixtures removed their own; the 31 pre-existing
+Rust-test-labelled containers (newest 2026-11-30 00:21 CET) are untouched.
