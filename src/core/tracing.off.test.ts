@@ -5,7 +5,7 @@
  */
 import { describe, expect, test, vi } from 'vitest';
 
-vi.mock('@opentelemetry/sdk-trace-base', () => { throw new Error('sdk-trace-base loaded while tracing is off'); });
+vi.mock('@opentelemetry/sdk-trace', () => { throw new Error('sdk-trace loaded while tracing is off'); });
 vi.mock('@opentelemetry/context-async-hooks', () => { throw new Error('context-async-hooks loaded while tracing is off'); });
 vi.mock('@opentelemetry/exporter-trace-otlp-http', () => { throw new Error('OTLP exporter loaded while tracing is off'); });
 vi.mock('@opentelemetry/resources', () => { throw new Error('resources loaded while tracing is off'); });
