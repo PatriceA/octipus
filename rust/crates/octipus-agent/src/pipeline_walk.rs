@@ -28,7 +28,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -39,6 +43,7 @@ use crate::pipeline::{
     EdgeCondition, GraphNode, NodeKind, NodeOutcome, PipelineGraph, Stage,
     compile_template_to_graph, is_retry_exhausted, route_exhausted, select_edge, validate_graph,
 };
+use crate::pipeline_lanes::{GitLanes, LaneSpec, wait_reason};
 
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
@@ -46,6 +51,8 @@ pub const MAX_STEPS: u32 = 500;
 pub const VERDICT_REPAIR_LIMIT: u32 = 2;
 /// `CHECKPOINT_HISTORY`: checkpoints kept per pipeline.
 pub const CHECKPOINT_HISTORY: i64 = 50;
+/// How long a refused spawn waits before the stage is tried again.
+const CAPACITY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(500);
 const STOPPED_SUMMARY: &str = "Pipeline stopped; resume from the saved stage checkpoint.";
 
 /// One template stage as the walker needs it (`StageTemplate` + the fields
@@ -64,6 +71,9 @@ pub struct StageSpec {
     pub system_prompt: String,
     /// `humanFields`: the answer shape a `human_input` stage advertises.
     pub human_fields: Vec<HumanField>,
+    /// The template's default `maxParallelItems` for the loop this stage
+    /// starts; the run's `metadata.maxParallelItems` wins.
+    pub max_parallel_items: Option<u32>,
 }
 
 /// One `StageTemplate.humanFields` entry. Advisory: the answer is text either
@@ -297,6 +307,8 @@ pub struct StageRun {
     pub max_tokens: Option<i32>,
     /// Cancelled when the pipeline is stopped.
     pub cancel: CancellationToken,
+    /// The plan item's lane worktree; `None` outside parallel lanes.
+    pub cwd: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -321,6 +333,9 @@ pub enum StageResult {
     ContractFailure { message: String, tokens: i64 },
     /// The worker failed: the pipeline fails here.
     Failed { message: String, tokens: i64 },
+    /// The spawn was refused by the concurrency cap
+    /// (`ConcurrencyLimitError`): wait for a slot and run the stage again.
+    AtCapacity,
 }
 
 /// A question for a person (`requestPipelineApproval`).
@@ -391,6 +406,25 @@ pub trait PipelineEffects: Send + Sync {
     ) -> impl Future<Output = Value> + Send;
     /// `formatHandoffChain`.
     fn format_handoffs(&self, chain: &[Value]) -> String;
+    /// The git worktrees plan-item lanes run in. Without them items run
+    /// one at a time, whatever `maxParallelItems` says.
+    fn lanes(&self) -> Option<GitLanes> {
+        None
+    }
+    /// The required gates on the run branch after a lane merged into it
+    /// (`cwd` is the run checkout). Runs under the heavy-gate semaphore.
+    fn post_merge_gates(
+        &self,
+        _pipeline_id: &str,
+        _cwd: &str,
+    ) -> impl Future<Output = std::result::Result<(), String>> + Send {
+        async { Ok(()) }
+    }
+    /// Free slots under `agent.maxConcurrentAgents` and the user's
+    /// `concurrentAgents` quota; `None` when unknown.
+    fn free_agent_slots(&self) -> Option<usize> {
+        None
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1658,6 +1692,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             spec.as_ref(),
                             &s.previous_output,
                             feedback.as_ref(),
+                            false,
                         )
                         .await?
                     else {
@@ -1695,6 +1730,44 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         .await?;
                     if let Some(stopped) = step.stopped {
                         return Ok(stopped);
+                    }
+                    if step.outcome == NodeOutcome::LoopNext
+                        && let Some(item) = &step.item
+                        && let Some(git) = self.lane_mode(run, &cur).await?
+                    {
+                        // Lanes take the loop over (R2); the head runs again
+                        // afterwards to close it or skip what the cap left.
+                        update_item(db, &item.id, "pending", None, None, false).await?;
+                        match self.run_lanes(run, &cur, &s, git).await? {
+                            Lanes::Stopped(r) => return Ok(r),
+                            Lanes::Drained(d) => {
+                                if !d.failed.is_empty() {
+                                    let summary = format!(
+                                        "Plan items failed in their lanes: {}.",
+                                        d.failed.join("; ")
+                                    );
+                                    set_status(db, id, "failed", &summary).await?;
+                                    return Ok(summary);
+                                }
+                                if !d.output.is_empty() {
+                                    s.previous_output.clone_from(&d.output);
+                                    previous_raw = d.output;
+                                }
+                                s.pipeline_sources.extend(d.sources);
+                                s.steps = s.steps.saturating_add(d.steps);
+                                if unescalated.is_none() {
+                                    unescalated = d.unescalated;
+                                }
+                                nodes = get_nodes(db, id)
+                                    .await?
+                                    .into_iter()
+                                    .map(|n| (n.node_key.clone(), n))
+                                    .collect();
+                                current_item = None;
+                                cursor = Some(cur);
+                                continue;
+                            }
+                        }
                     }
                     current_item = step.item;
                     outcome = step.outcome;
@@ -1779,11 +1852,18 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             partial,
                             &mut previous_raw,
                             &mut nodes,
+                            None,
                         )
                         .await?
                     {
-                        StepVisit::Stopped(r) => return Ok(r),
+                        StepVisit::Stopped(r) | StepVisit::Failed(r) => return Ok(r),
                         StepVisit::Again => {
+                            cursor = Some(cur);
+                            continue;
+                        }
+                        StepVisit::AtCapacity => {
+                            // Wait for a free agent slot and keep the place (R2).
+                            tokio::time::sleep(CAPACITY_BACKOFF).await;
                             cursor = Some(cur);
                             continue;
                         }
@@ -1973,8 +2053,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
         partial: Option<StagePartial>,
         previous_raw: &mut String,
         nodes: &mut HashMap<String, NodeRow>,
+        cwd: Option<&str>,
     ) -> Result<StepVisit> {
         let db = &self.db;
+        let lane = cwd.is_some();
         let cur = gnode.key.as_str();
         let is_qa = spec.is_qa();
         let in_loop = item.filter(|_| gnode.parent_key.is_some());
@@ -2096,35 +2178,40 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }),
             max_tokens: node.max_tokens,
             cancel: run.cancel.clone(),
+            cwd: cwd.map(str::to_owned),
         };
         let result = self.effects.run_stage(stage).await;
         let tokens = match &result {
             StageResult::Reply { tokens, .. }
             | StageResult::ContractFailure { tokens, .. }
             | StageResult::Failed { tokens, .. } => *tokens,
+            StageResult::AtCapacity => 0,
         };
+        // Increments in SQL: parallel lanes add to the same node and pipeline.
         if tokens > 0
             && let Some(n) = nodes.get_mut(cur)
         {
-            n.tokens_used += tokens;
-            update_node(
-                db,
-                &n.id,
-                NodeUpdate {
-                    tokens_used: Some(n.tokens_used),
-                    ..NodeUpdate::default()
-                },
+            n.tokens_used = sqlx::query_scalar(
+                "UPDATE pipeline_nodes SET tokens_used = tokens_used + $2::bigint WHERE id = $1::uuid
+                 RETURNING tokens_used::bigint",
             )
+            .bind(&n.id)
+            .bind(tokens)
+            .fetch_one(db)
             .await?;
             if let Some(i) = item {
-                let p = get_pipeline(db, &run.id).await?;
-                let spent = p
-                    .as_ref()
-                    .and_then(|p| p.metadata.get("tokensByItem"))
-                    .and_then(|t| t.get(&i.id))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                update_pipeline(db, &run.id, PipelineUpdate { merge: Some(json!({ "tokensByItem": merged(p.as_ref(), "tokensByItem", &i.id, json!(spent + tokens)) })), ..PipelineUpdate::default() }).await?;
+                sqlx::query(
+                    "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{tokensByItem}',
+                        COALESCE(metadata->'tokensByItem', '{}'::jsonb) || jsonb_build_object($2::text,
+                          COALESCE((metadata->'tokensByItem'->>$2)::bigint, 0) + $3::bigint)),
+                        updated_at = now()
+                      WHERE id = $1::uuid",
+                )
+                .bind(&run.id)
+                .bind(&i.id)
+                .bind(tokens)
+                .execute(db)
+                .await?;
             }
         }
         let status_now = get_pipeline(db, &run.id)
@@ -2147,7 +2234,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     "Stage \"{}\" returned an empty result. The worker ended without producing any output (commonly a truncated turn or an exhausted budget), so there is nothing to hand to the next stage.",
                     node.name
                 );
-                return self.fail_stage(run, node, &message, &halted().await?).await;
+                return self
+                    .fail_stage(run, node, &message, &halted().await?, lane)
+                    .await;
+            }
+            StageResult::AtCapacity => {
+                set_node_status(db, &node.id, "pending").await?;
+                return Ok(if halted().await? {
+                    StepVisit::Stopped(STOPPED_SUMMARY.to_owned())
+                } else {
+                    StepVisit::AtCapacity
+                });
             }
             StageResult::Reply { raw, output, .. } => {
                 if matches!(status_now.as_str(), "paused" | "stopped") || run.cancel.is_cancelled()
@@ -2180,11 +2277,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     s.contract_feedback = Some(message);
                     return Ok(StepVisit::Again);
                 }
-                return self.fail_stage(run, node, &message, &false).await;
+                return self.fail_stage(run, node, &message, &false, lane).await;
             }
             StageResult::Failed { message, .. } => {
                 let message = strip_worker_prefix(&message);
-                return self.fail_stage(run, node, &message, &halted().await?).await;
+                return self
+                    .fail_stage(run, node, &message, &halted().await?, lane)
+                    .await;
             }
         };
         update_node(
@@ -2291,11 +2390,29 @@ impl<E: PipelineEffects> PipelineManager<E> {
         node: &NodeRow,
         message: &str,
         halted: &bool,
+        lane: bool,
     ) -> Result<StepVisit> {
         let db = &self.db;
         if *halted {
             set_node_status(db, &node.id, "pending").await?;
             return Ok(StepVisit::Stopped(STOPPED_SUMMARY.to_owned()));
+        }
+        if lane {
+            // A failed lane fails its item only (R5).
+            update_node(
+                db,
+                &node.id,
+                NodeUpdate {
+                    status: Some("failed"),
+                    error: Some(Some(message)),
+                    ..NodeUpdate::default()
+                },
+            )
+            .await?;
+            return Ok(StepVisit::Failed(format!(
+                "Failed at stage: {} — {message}",
+                node.name
+            )));
         }
         let remaining: Vec<String> = get_plan_items(db, &run.id)
             .await?
@@ -2612,6 +2729,605 @@ impl<E: PipelineEffects> PipelineManager<E> {
         })
     }
 
+    // ------------------------------------------------------------ lanes
+
+    /// The lanes' worktrees when this loop runs its items in parallel: the
+    /// effect provides worktrees, the limit is above 1 and some open item
+    /// declares `touches` (R8: otherwise the serial loop runs unchanged).
+    async fn lane_mode(&self, run: &Run<'_>, head: &str) -> Result<Option<GitLanes>> {
+        let Some(git) = self.effects.lanes() else {
+            return Ok(None);
+        };
+        if run.body(head).iter().any(|n| n.kind == NodeKind::Foreach) {
+            return Ok(None);
+        }
+        let meta = get_pipeline(&self.db, &run.id)
+            .await?
+            .map(|p| p.metadata)
+            .unwrap_or_default();
+        if lane_limit(run, head, &meta) <= 1 {
+            return Ok(None);
+        }
+        let lanes = item_lanes(&meta);
+        let declared = get_plan_items(&self.db, &run.id).await?.iter().any(|i| {
+            matches!(i.status.as_str(), "pending" | "running")
+                && lanes.get(&i.id).is_some_and(|l| l.touches.is_some())
+        });
+        Ok(declared.then_some(git))
+    }
+
+    /// The foreach head with lanes (R2–R7): start eligible items up to the
+    /// limit, each in its own worktree, merge finished ones one at a time
+    /// and requeue a conflicting or red merge serially. Returns once no item
+    /// is left to start, or with the summary of a halted run.
+    #[allow(clippy::too_many_lines)]
+    async fn run_lanes(
+        &self,
+        run: &Run<'_>,
+        head: &str,
+        s: &WalkState,
+        git: GitLanes,
+    ) -> Result<Lanes> {
+        let db = &self.db;
+        let id = run.id.as_str();
+        let first_body = select_edge(&run.graph, head, NodeOutcome::LoopNext, &HashMap::new())
+            .map(|e| e.to.clone())
+            .ok_or_else(|| invalid(format!("Loop '{head}' has no body.")))?;
+        // Every lane starts like the serial loop's next item.
+        let mut base = s.clone();
+        let mark = *base
+            .loop_marks
+            .entry(head.to_owned())
+            .or_insert(base.handoff_chain.len());
+        base.handoff_chain.truncate(mark);
+        let body_keys = run.body_keys(Some(head));
+        for e in run
+            .graph
+            .edges
+            .iter()
+            .filter(|e| body_keys.contains(&e.from))
+        {
+            base.traversals.remove(&e.id());
+        }
+        base.qa_attempts.retain(|k, _| !body_keys.contains(k));
+        base.steps = 0;
+        base.pipeline_sources.clear();
+        let meta = get_pipeline(db, id)
+            .await?
+            .map(|p| p.metadata)
+            .unwrap_or_default();
+        let heavy = meta
+            .get("heavyGateLimit")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(1);
+        let ctx = LaneCtx {
+            run,
+            head,
+            first_body,
+            base,
+            git: git.clone(),
+            merge: tokio::sync::Mutex::new(()),
+            heavy: tokio::sync::Semaphore::new(heavy),
+            halt: AtomicBool::new(false),
+        };
+        // The orphan sweep: no item is in a lane yet.
+        let sweep = git.clone();
+        blocking(move || sweep.reap(&[])).await?;
+
+        let mut running = FuturesUnordered::new();
+        let mut in_lane: Vec<(String, LaneSpec)> = Vec::new();
+        let mut blocked: HashSet<String> = HashSet::new();
+        let mut evidence: HashMap<String, String> = HashMap::new();
+        let mut reasons: HashMap<String, String> = HashMap::new();
+        let mut out = Drained::default();
+        let mut last_budget = Value::Null;
+        let started = std::time::Instant::now();
+        let spent_at_start = spent_tokens(db, id).await?;
+        let max_items = run
+            .body(head)
+            .iter()
+            .find_map(|n| run.spec(n).and_then(|sp| sp.max_plan_items));
+        loop {
+            let p = get_pipeline(db, id).await?;
+            let status = p.as_ref().map_or("", |p| p.status.as_str());
+            if run.cancel.is_cancelled() || matches!(status, "paused" | "stopped" | "failed") {
+                ctx.halt.store(true, Ordering::Relaxed);
+            }
+            if !ctx.halt.load(Ordering::Relaxed) && self.pause_requested(id).await? {
+                ctx.halt.store(true, Ordering::Relaxed);
+                set_status(
+                    db,
+                    id,
+                    "paused",
+                    "Paused: running plan-item lanes stop at their next stage boundary. Resume to continue.",
+                )
+                .await?;
+            }
+            let halting = ctx.halt.load(Ordering::Relaxed);
+            let meta = p.map(|p| p.metadata).unwrap_or_default();
+            let items = get_plan_items(db, id).await?;
+            let lanes = item_lanes(&meta);
+            let settled: HashSet<String> = items
+                .iter()
+                .filter(|i| matches!(i.status.as_str(), "done" | "skipped"))
+                .map(|i| i.id.clone())
+                .collect();
+            let limit = lane_limit(run, head, &meta);
+            // R6: reserve each running item's forecast before starting another.
+            let pool = meta
+                .get("tokenBudget")
+                .and_then(Value::as_i64)
+                .unwrap_or(run.cfg.default_token_budget);
+            let spent = spent_tokens(db, id).await?;
+            let by_item = |iid: &str| {
+                meta.get("tokensByItem")
+                    .and_then(|t| t.get(iid))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+            };
+            let done: Vec<&PlanItem> = items.iter().filter(|i| i.status == "done").collect();
+            let forecast = if done.is_empty() {
+                0
+            } else {
+                done.iter().map(|i| by_item(&i.id)).sum::<i64>()
+                    / i64::try_from(done.len()).unwrap_or(1)
+            };
+            let mut reserved: i64 = in_lane
+                .iter()
+                .map(|(iid, _)| (forecast - by_item(iid)).max(0))
+                .sum();
+            let ran = items
+                .iter()
+                .filter(|i| i.status == "done" && i.completed)
+                .count();
+            let mut waiting: Vec<String> = Vec::new();
+            let mut budget_blocked = false;
+            let mut cap_reached = false;
+            for item in items
+                .iter()
+                .filter(|i| i.status == "pending" && !blocked.contains(&i.id))
+            {
+                if halting {
+                    break;
+                }
+                let spec = lanes.get(&item.id).cloned().unwrap_or_default();
+                let running_refs: Vec<(&str, &LaneSpec)> =
+                    in_lane.iter().map(|(a, b)| (a.as_str(), b)).collect();
+                let reason = if max_items.is_some_and(|m| ran + in_lane.len() >= m as usize) {
+                    cap_reached = true;
+                    Some("the loop's item cap is reached".to_owned())
+                } else if let Some(r) = wait_reason(&spec, &running_refs, &settled) {
+                    Some(r)
+                } else if in_lane.len() >= limit {
+                    Some(format!("waiting for a lane (maxParallelItems {limit})"))
+                } else if self.effects.free_agent_slots().is_some_and(|f| f < 2) {
+                    // One slot stays free for interactive chat.
+                    Some("waiting for a free agent slot".to_owned())
+                } else if pool > 0 && spent + reserved + forecast > pool {
+                    budget_blocked = true;
+                    Some(format!(
+                        "waiting for budget ({spent} spent + {reserved} reserved + {forecast} forecast > {pool} pool)"
+                    ))
+                } else {
+                    None
+                };
+                if let Some(r) = reason {
+                    if reasons.get(&item.id) != Some(&r) {
+                        reasons.insert(item.id.clone(), r.clone());
+                        patch_meta(
+                            db,
+                            id,
+                            "lanes",
+                            &item.id,
+                            json!({ "title": item.title, "queue": format!("queued ({r})") }),
+                        )
+                        .await?;
+                        lane_event(db, id, "queued", item, Some(&r)).await?;
+                    }
+                    waiting.push(format!("\"{}\" {r}", item.title));
+                    continue;
+                }
+                reasons.remove(&item.id);
+                update_item(db, &item.id, "running", None, None, false).await?;
+                lane_event(db, id, "started", item, None).await?;
+                reserved += forecast;
+                in_lane.push((item.id.clone(), spec));
+                running.push(self.run_lane(&ctx, item.clone(), evidence.remove(&item.id)));
+            }
+            let per_lane: Map<String, Value> = in_lane
+                .iter()
+                .map(|(iid, _)| (iid.clone(), json!(by_item(iid))))
+                .collect();
+            let elapsed = started.elapsed().as_secs().max(1);
+            let budget = json!({
+                "pool": pool, "spent": spent, "reserved": reserved, "forecastPerItem": forecast,
+                "perLane": per_lane, "lanes": in_lane.len(), "maxParallelItems": limit,
+                "perHour": (spent - spent_at_start) * 3600 / i64::try_from(elapsed).unwrap_or(1),
+            });
+            if budget != last_budget {
+                update_pipeline(
+                    db,
+                    id,
+                    PipelineUpdate {
+                        merge: Some(json!({ "laneBudget": budget })),
+                        ..PipelineUpdate::default()
+                    },
+                )
+                .await?;
+                last_budget = budget;
+            }
+
+            if running.is_empty() {
+                if halting {
+                    let p = get_pipeline(db, id).await?;
+                    let summary = p
+                        .filter(|p| p.status != "running")
+                        .and_then(|p| p.summary)
+                        .unwrap_or_else(|| STOPPED_SUMMARY.to_owned());
+                    return Ok(Lanes::Stopped(summary));
+                }
+                let pending = items.iter().any(|i| i.status == "pending");
+                if !pending || cap_reached || !out.failed.is_empty() {
+                    return Ok(Lanes::Drained(out));
+                }
+                let summary = if budget_blocked {
+                    format!(
+                        "Plan-item lanes paused at the token pool: {} of {} spent, the next item is forecast at {}. Raise tokenBudget on resume_pipeline to continue.",
+                        grouped(spent),
+                        grouped(pool),
+                        grouped(forecast)
+                    )
+                } else {
+                    format!(
+                        "No plan-item lane can progress: {}. Resume to try again.",
+                        waiting.join("; ")
+                    )
+                };
+                set_status(db, id, "paused", &summary).await?;
+                return Ok(Lanes::Stopped(summary));
+            }
+
+            tokio::select! {
+                Some(done) = running.next() => {
+                    let LaneDone { item, end, unescalated, steps, sources } = done?;
+                    in_lane.retain(|(i, _)| *i != item.id);
+                    out.steps = out.steps.saturating_add(steps);
+                    if out.unescalated.is_none() {
+                        out.unescalated = unescalated;
+                    }
+                    match end {
+                        LaneEnd::Merged(output) => {
+                            update_item(db, &item.id, "done", Some(&self::head(&output, 4000)), None, true).await?;
+                            patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "queue": null, "merge": "merged", "worktree": null })).await?;
+                            lane_event(db, id, "merged", &item, None).await?;
+                            out.output = output;
+                            out.sources.extend(sources);
+                        }
+                        LaneEnd::Requeue(why) => {
+                            update_item(db, &item.id, "pending", None, None, false).await?;
+                            patch_meta(db, id, "itemLanes", &item.id, json!({ "parallel": "serial" })).await?;
+                            patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "merge": "requeued", "worktree": null, "evidence": why })).await?;
+                            lane_event(db, id, "requeued_serially", &item, Some(&format!("the touches declaration was wrong: {why}"))).await?;
+                            evidence.insert(item.id.clone(), why);
+                        }
+                        LaneEnd::Failed(message) => {
+                            update_item(db, &item.id, "failed", None, Some(&message), false).await?;
+                            patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "merge": "failed", "worktree": null })).await?;
+                            lane_event(db, id, "failed", &item, Some(&message)).await?;
+                            out.failed.push(format!("{}: {message}", item.title));
+                        }
+                        LaneEnd::Blocked(why) => {
+                            update_item(db, &item.id, "pending", None, None, false).await?;
+                            patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "worktree": null, "queue": format!("blocked ({why})") })).await?;
+                            lane_event(db, id, "blocked", &item, Some(&why)).await?;
+                            blocked.insert(item.id.clone());
+                        }
+                        LaneEnd::Halted => {
+                            update_item(db, &item.id, "pending", None, None, false).await?;
+                            patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "worktree": null, "queue": "halted" })).await?;
+                            lane_event(db, id, "halted", &item, None).await?;
+                        }
+                    }
+                }
+                () = tokio::time::sleep(LANE_TICK) => {}
+            }
+        }
+    }
+
+    /// One item through the loop body in its own worktree, then through the
+    /// merge lane.
+    #[allow(clippy::too_many_lines)]
+    async fn run_lane(
+        &self,
+        ctx: &LaneCtx<'_>,
+        item: PlanItem,
+        evidence: Option<String>,
+    ) -> Result<LaneDone> {
+        let db = &self.db;
+        let run = ctx.run;
+        let id = run.id.as_str();
+        let mut s = ctx.base.clone();
+        s.current_item_id = Some(item.id.clone());
+        if let Some(why) = evidence {
+            s.pending_feedback.insert(
+                ctx.first_body.clone(),
+                Verdict {
+                    issues: vec![why],
+                    feedback: "Merging this item into the run branch failed. Redo it on top of the current run branch.".to_owned(),
+                    ..Verdict::default()
+                },
+            );
+        }
+        let mut unescalated = None;
+        let (git, iid) = (ctx.git.clone(), item.id.clone());
+        let end = match blocking(move || git.add(&iid)).await? {
+            Err(e) => Some((
+                LaneEnd::Failed(format!("No lane worktree: {e}")),
+                String::new(),
+            )),
+            Ok(path) => {
+                let cwd = path.to_string_lossy().into_owned();
+                patch_meta(db, id, "lanes", &item.id, json!({ "title": item.title, "worktree": cwd, "queue": null, "merge": "working" })).await?;
+                self.walk_lane(ctx, &mut s, &item, &cwd, &mut unescalated)
+                    .await?
+                    .map(|e| (e, cwd))
+            }
+        };
+        let end = match end {
+            Some((end, _)) => end,
+            None => self.merge_lane(ctx, &item, &s.previous_output).await?,
+        };
+        let (git, iid) = (ctx.git.clone(), item.id.clone());
+        blocking(move || git.remove(&iid)).await?;
+        Ok(LaneDone {
+            item,
+            end,
+            unescalated,
+            steps: s.steps,
+            sources: s.pipeline_sources,
+        })
+    }
+
+    /// The loop body for one lane; `None` once it is back at the loop head.
+    async fn walk_lane(
+        &self,
+        ctx: &LaneCtx<'_>,
+        s: &mut WalkState,
+        item: &PlanItem,
+        cwd: &str,
+        unescalated: &mut Option<StoppedShort>,
+    ) -> Result<Option<LaneEnd>> {
+        let db = &self.db;
+        let run = ctx.run;
+        let id = run.id.as_str();
+        let mut nodes: HashMap<String, NodeRow> = get_nodes(db, id)
+            .await?
+            .into_iter()
+            .map(|n| (n.node_key.clone(), n))
+            .collect();
+        let mut cursor = ctx.first_body.clone();
+        let mut previous_raw = String::new();
+        loop {
+            let status = get_pipeline(db, id)
+                .await?
+                .map(|p| p.status)
+                .unwrap_or_default();
+            if run.cancel.is_cancelled()
+                || ctx.halt.load(Ordering::Relaxed)
+                || matches!(status.as_str(), "paused" | "stopped" | "failed")
+            {
+                return Ok(Some(LaneEnd::Halted));
+            }
+            s.steps = s.steps.saturating_add(1);
+            if s.steps > MAX_STEPS {
+                return Ok(Some(LaneEnd::Failed(format!(
+                    "exceeded {MAX_STEPS} node visits without finishing"
+                ))));
+            }
+            let (Some(gnode), Some(node)) = (run.node(&cursor).cloned(), nodes.get_mut(&cursor))
+            else {
+                return Ok(Some(LaneEnd::Failed(format!("unknown node '{cursor}'"))));
+            };
+            node.visits = sqlx::query_scalar(
+                "UPDATE pipeline_nodes SET visits = visits + 1 WHERE id = $1::uuid RETURNING visits",
+            )
+            .bind(&node.id)
+            .fetch_one(db)
+            .await?;
+            let node = node.clone();
+            patch_meta(
+                db,
+                id,
+                "lanes",
+                &item.id,
+                json!({ "stage": node.name, "queue": null }),
+            )
+            .await?;
+            let attempt_id = uuid::Uuid::new_v4().to_string();
+            s.cursor.clone_from(&cursor);
+            s.attempt_id = Some(attempt_id.clone());
+            let spec = run.spec(&gnode).cloned();
+            let outcome = match gnode.kind {
+                NodeKind::Human => {
+                    let feedback = s.pending_feedback.remove(&cursor);
+                    let Some(answer) = self
+                        .run_human(
+                            run,
+                            &node,
+                            spec.as_ref(),
+                            &s.previous_output,
+                            feedback.as_ref(),
+                            true,
+                        )
+                        .await?
+                    else {
+                        return Ok(Some(LaneEnd::Blocked(format!(
+                            "waiting for an answer to \"{}\"",
+                            node.name
+                        ))));
+                    };
+                    s.previous_output.clone_from(&answer);
+                    previous_raw = answer;
+                    s.pipeline_sources.push(format!(
+                        "stage({}: {}/human)",
+                        node.ordinal + 1,
+                        node.name
+                    ));
+                    NodeOutcome::Ok
+                }
+                NodeKind::Step => {
+                    let Some(spec) = spec.as_ref() else {
+                        return Ok(Some(LaneEnd::Failed(format!(
+                            "node '{cursor}' has no template stage"
+                        ))));
+                    };
+                    match self
+                        .visit_step(
+                            run,
+                            s,
+                            &gnode,
+                            &node,
+                            spec,
+                            Some(item),
+                            &attempt_id,
+                            false,
+                            None,
+                            &mut previous_raw,
+                            &mut nodes,
+                            Some(cwd),
+                        )
+                        .await?
+                    {
+                        StepVisit::Stopped(_) => return Ok(Some(LaneEnd::Halted)),
+                        StepVisit::Failed(m) => return Ok(Some(LaneEnd::Failed(m))),
+                        StepVisit::Exhausted(short) => {
+                            return Ok(Some(LaneEnd::Failed(format!(
+                                "STOPPED at \"{}\" ({})",
+                                short.node, short.outcome
+                            ))));
+                        }
+                        StepVisit::Again => continue,
+                        StepVisit::AtCapacity => {
+                            patch_meta(
+                                db,
+                                id,
+                                "lanes",
+                                &item.id,
+                                json!({ "queue": "queued (waiting for a free agent slot)" }),
+                            )
+                            .await?;
+                            tokio::time::sleep(CAPACITY_BACKOFF).await;
+                            continue;
+                        }
+                        StepVisit::Unescalated(o, short) => {
+                            *unescalated = Some(short);
+                            o
+                        }
+                        StepVisit::Done(o) => o,
+                    }
+                }
+                NodeKind::Foreach => {
+                    return Ok(Some(LaneEnd::Failed("a loop inside a lane".to_owned())));
+                }
+            };
+            let Some(edge) = select_edge(&run.graph, &cursor, outcome, &trav(s)).cloned() else {
+                return Ok(Some(LaneEnd::Failed(format!(
+                    "STOPPED at \"{}\" ({}) — no route out of that stage was left to take",
+                    node.name,
+                    outcome_str(outcome)
+                ))));
+            };
+            *s.traversals.entry(edge.id()).or_insert(0) += 1;
+            sqlx::query(
+                "UPDATE pipeline_edges SET traversals = traversals + 1 WHERE pipeline_id = $1::uuid
+                    AND from_node_key = $2 AND to_node_key = $3 AND condition = $4::pipeline_edge_condition",
+            )
+            .bind(id).bind(&edge.from).bind(&edge.to).bind(edge.condition.as_str())
+            .execute(db)
+            .await?;
+            if edge.to == ctx.head {
+                return Ok(None);
+            }
+            if matches!(
+                edge.condition,
+                EdgeCondition::Always | EdgeCondition::QaPass
+            ) && let Some(target) = nodes.get(&edge.to)
+            {
+                let handoff = self
+                    .effects
+                    .handoff(
+                        &node,
+                        target,
+                        &run.cfg.description,
+                        &previous_raw,
+                        &s.previous_output,
+                    )
+                    .await;
+                s.handoff_chain.push(handoff);
+            }
+            cursor = edge.to.clone();
+        }
+    }
+
+    /// R4: one merge at a time, then the post-merge gates on the merged
+    /// tree under the heavy-gate semaphore. A conflict or a red gate leaves
+    /// the run branch as it was and requeues the item.
+    async fn merge_lane(
+        &self,
+        ctx: &LaneCtx<'_>,
+        item: &PlanItem,
+        output: &str,
+    ) -> Result<LaneEnd> {
+        let db = &self.db;
+        let id = ctx.run.id.as_str();
+        patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "merge": "queued", "queue": "queued (waiting for the merge lane)" })).await?;
+        let _turn = ctx.merge.lock().await;
+        patch_meta(
+            db,
+            id,
+            "lanes",
+            &item.id,
+            json!({ "merge": "merging", "queue": null }),
+        )
+        .await?;
+        let (git, iid, title) = (ctx.git.clone(), item.id.clone(), item.title.clone());
+        if let Err(e) = blocking(move || git.merge(&iid, &title)).await? {
+            return Ok(LaneEnd::Requeue(format!("merge conflict: {e}")));
+        }
+        patch_meta(
+            db,
+            id,
+            "lanes",
+            &item.id,
+            json!({ "queue": "queued (waiting for a heavy gate)" }),
+        )
+        .await?;
+        let _gate = ctx
+            .heavy
+            .acquire()
+            .await
+            .map_err(|e| invalid(e.to_string()))?;
+        patch_meta(
+            db,
+            id,
+            "lanes",
+            &item.id,
+            json!({ "merge": "gating", "queue": null }),
+        )
+        .await?;
+        let repo = ctx.git.repo.to_string_lossy().into_owned();
+        match self.effects.post_merge_gates(id, &repo).await {
+            Ok(()) => Ok(LaneEnd::Merged(output.to_owned())),
+            Err(e) => {
+                let git = ctx.git.clone();
+                blocking(move || git.revert()).await?.map_err(invalid)?;
+                Ok(LaneEnd::Requeue(format!("post-merge gate failed: {e}")))
+            }
+        }
+    }
+
     /// `runHumanNode`: `None` when the question went unanswered (paused).
     async fn run_human(
         &self,
@@ -2620,6 +3336,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         spec: Option<&StageSpec>,
         previous: &str,
         feedback: Option<&Verdict>,
+        lane: bool,
     ) -> Result<Option<String>> {
         let db = &self.db;
         let mut vars: Vec<(&str, &str)> = vec![
@@ -2684,6 +3401,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .await;
         if !answer.approved {
             set_node_status(db, &node.id, "skipped").await?;
+            if lane {
+                // An unanswered question blocks its lane only (R5).
+                return Ok(None);
+            }
             set_status(
                 db,
                 &run.id,
@@ -2769,6 +3490,140 @@ impl<E: PipelineEffects> PipelineManager<E> {
     }
 }
 
+/// Shared by the lanes of one loop.
+struct LaneCtx<'a> {
+    run: &'a Run<'a>,
+    head: &'a str,
+    first_body: String,
+    base: WalkState,
+    git: GitLanes,
+    /// The merge lane: one merge (and its gates) at a time.
+    merge: tokio::sync::Mutex<()>,
+    /// The heavy-gate semaphore (`metadata.heavyGateLimit`, default 1).
+    heavy: tokio::sync::Semaphore,
+    /// Set on a pause request: lanes stop at their next stage boundary.
+    halt: AtomicBool,
+}
+
+enum LaneEnd {
+    Merged(String),
+    /// Conflict or red post-merge gate: back into the loop, serially.
+    Requeue(String),
+    Failed(String),
+    /// An unanswered decision: only this lane waits.
+    Blocked(String),
+    Halted,
+}
+
+struct LaneDone {
+    item: PlanItem,
+    end: LaneEnd,
+    unescalated: Option<StoppedShort>,
+    steps: u32,
+    sources: Vec<String>,
+}
+
+#[derive(Default)]
+struct Drained {
+    output: String,
+    sources: Vec<String>,
+    steps: u32,
+    unescalated: Option<StoppedShort>,
+    failed: Vec<String>,
+}
+
+enum Lanes {
+    Drained(Drained),
+    Stopped(String),
+}
+
+/// How often the lane scheduler looks again while it waits (slots, budget,
+/// a changed limit).
+const LANE_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// `metadata.maxParallelItems` (the user's), else the template default, else 1.
+fn lane_limit(run: &Run<'_>, head: &str, meta: &Value) -> usize {
+    meta.get("maxParallelItems")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            run.body(head)
+                .iter()
+                .find_map(|n| run.spec(n).and_then(|sp| sp.max_parallel_items))
+                .map(u64::from)
+        })
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(1)
+        .max(1)
+}
+
+/// `metadata.itemLanes`: each item's `dependsOn` / `touches` / `parallel`.
+fn item_lanes(meta: &Value) -> HashMap<String, LaneSpec> {
+    obj(meta.get("itemLanes"))
+        .filter_map(|(k, v)| {
+            serde_json::from_value(v.clone())
+                .ok()
+                .map(|l| (k.clone(), l))
+        })
+        .collect()
+}
+
+async fn spent_tokens(db: &PgPool, id: &str) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM pipeline_nodes WHERE pipeline_id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Patch `metadata[key][entry]` in one statement (lanes write concurrently).
+async fn patch_meta(db: &PgPool, id: &str, key: &str, entry: &str, patch: Value) -> Result<()> {
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY[$2::text],
+            COALESCE(metadata->$2::text, '{}'::jsonb) || jsonb_build_object($3::text,
+              COALESCE(metadata->$2::text->$3::text, '{}'::jsonb) || $4::jsonb)),
+            updated_at = now()
+          WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(key)
+    .bind(entry)
+    .bind(patch.to_string())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// R7: append one scheduling decision to `metadata.laneHistory`.
+// ponytail: run history lives in metadata until run events are ported.
+async fn lane_event(
+    db: &PgPool,
+    id: &str,
+    event: &str,
+    item: &PlanItem,
+    reason: Option<&str>,
+) -> Result<()> {
+    let entry = json!({ "at": chrono::Utc::now().to_rfc3339(), "event": event,
+        "itemId": item.id, "item": item.title, "reason": reason });
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{laneHistory}',
+            COALESCE(metadata->'laneHistory', '[]'::jsonb) || jsonb_build_array($2::jsonb)),
+            updated_at = now()
+          WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(entry.to_string())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| invalid(e.to_string()))
+}
+
 enum Approval {
     Go,
     Skip,
@@ -2784,6 +3639,10 @@ enum StepVisit {
     /// Retries exhausted and the user chose to continue: route on the
     /// outcome, but report the run as stopped short if nothing follows.
     Unescalated(NodeOutcome, StoppedShort),
+    /// A lane's stage failed (its item fails, the run goes on).
+    Failed(String),
+    /// The worker spawn was refused by the concurrency cap.
+    AtCapacity,
 }
 
 struct ForeachStep {
