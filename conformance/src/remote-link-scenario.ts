@@ -11,8 +11,8 @@
  *   database, public URL and `127.0.0.1/32` as LAN range; its admin creates a
  *   space and a member invite, outside the recording;
  * - the backend under test turns visiting on (`PUT /settings/batch`), joins
- *   the space with the federated link, and a gateway socket subscribes to it
- *   with `remote.frame`;
+ *   the space with the federated link, and a gateway socket uses it
+ *   with `remote.frame ping` (no asynchronous room-presence fanout);
  * - the host is stopped: the link closes and the socket gets
  *   `remote.link { state: 'down' }`. The socket closes and visiting goes off
  *   again, so no redial outlives the scenario.
@@ -100,15 +100,17 @@ export async function testRemoteLink(runner: TestRunner, client: APIClient): Pro
       );
     });
 
-    await runner.test('remote.frame space.subscribe, then the host stops: remote.link down', async () => {
+    await runner.test('remote.frame ping, then the host stops: remote.link down', async () => {
       check(Boolean(remoteSpaceId) && Boolean(host), 'not joined');
       ws = new GatewayWSClient({});
       await ws.connect();
       await ws.waitFor((f) => f.type === 'permission.pending', 5_000);
-      ws.send({ type: 'remote.frame', remoteSpaceId, frame: { type: 'space.subscribe' } });
-      // The host's acknowledgement comes back wrapped; it proves the link is up and this connection uses it.
+      ws.send({ type: 'remote.frame', remoteSpaceId, frame: { type: 'ping' } });
+      // A remote ping tracks this connection's link without scheduling space.presence.
+      // A space.subscribe acknowledgement can race that async fanout when the host stops.
+      // Assert the actual wrapped pong so a remote refusal cannot masquerade as a working link.
       const ack = await ws.waitFor((f) => f.type === 'remote.event', 10_000);
-      check(ack.remoteSpaceId === remoteSpaceId, JSON.stringify(ack));
+      check(ack.remoteSpaceId === remoteSpaceId && (ack.event as { type?: unknown } | undefined)?.type === 'pong', JSON.stringify(ack));
       await (host as Stack).cleanup();
       host = undefined;
       const down = (await ws.waitFor((f) => f.type === 'remote.link', 15_000)) as WsFrame & { remoteSpaceId?: string; state?: string };

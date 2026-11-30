@@ -11731,3 +11731,115 @@ The `remote-link` scenario now pins the visitor-side `remote.*` behaviour that
 a native gateway must reproduce. Item 3j-2's scope is delivered here, so the
 coordinator can close 3j-2 against this stage's evidence. The proxy table and
 native-routes.json are unchanged.
+
+## Item #76 independent QA: remote-link race and peer boundaries — 2026-11-30
+
+Started on clean `rust-port` at `d50ec31e`. This stage adds seven deterministic
+tests in `conformance/test/remote-link.test.ts` and fixes a conformance scenario
+race found by the required independent comparisons.
+
+### Finding and fix
+
+**Medium: stopping after a federated space-subscription ACK races presence.**
+Initial Node comparisons both exited 0. The first Rust comparison exited 0;
+the second exited 1 with 27 differences, all in `41-remote-link.json`.
+A wrapped `space.presence` event arrived between `subscribed` and
+`SERVER_SHUTDOWN`. Its presence and peer-derived username badge depended on
+whether the asynchronous room-presence fanout beat host shutdown. Reproduction
+evidence: `conformance/runs/item76-rlqa-rust-2.log` and the preserved recording
+`conformance/runs/item76-rlqa-presence-race.json`.
+
+The scenario now sends the allowed `remote.frame ping`, checks the wrapped
+`pong` and matching remote-space id, then stops the host and awaits link-down.
+The visitor tracks link use for ping too (`visitor-ops.ts:649`), without joining
+the room-presence resource. Shutdown and link-down remain recorded and compared.
+The new recording/comparator tests require the wrapped pong, shutdown error,
+matching space id, down state and visiting-off cleanup; injected missing-link,
+wrong-space and changed-error recordings must fail comparison. No normalization
+mask was added.
+
+A full Node candidate recording was generated with
+`npm run record -- runs/item76-rlqa-fixed-baseline` (exit 0). Only
+`baseline/41-remote-link.json` was copied into the baseline. Recordings 00–40
+and `index.json` were checked byte-for-byte unchanged. The only recording
+delta is the forwarded ping, its pong acknowledgement and the test name; the
+DB snapshot is unchanged. `conformance/README.md` documents the new probe.
+
+This isolates remote-link coverage from successful federated subscription and
+presence coverage. That positive subscription path needs its own deterministic
+scenario. Added prerequisite item `f4f322f0-e04f-4f95-90f5-fec2bd7453b1` before
+native flip `1bcb2442`, after checking existing plan items. It must await and
+validate presence explicitly and normalize only identified peer identity
+literals, without masking arbitrary remote events.
+
+### Tests and evidence
+
+The seven new tests cover overlapping peer literals, generic-host replacement
+precedence, state/role/invalid-type changes, unrelated hosts, independent
+normalization contexts, input immutability, duplicate and ordered remote events,
+nested remote pong retention, recording integrity and directory comparison
+rejection cases. Temporary comparison data uses `tmpdir()` and is removed in
+`finally`. A 1,000-iteration normalization benchmark has no timing threshold.
+
+| Command | cwd | Exit | Result |
+|---|---|---:|---|
+| `npm test` (initial baseline) | conformance/ | 0 | 229 passed, 0 failed |
+| `npm run test` (new tests, before race fix) | conformance/ | 0 | 236 passed, 0 failed |
+| `npm run test` (final) | conformance/ | 0 | 236 passed, 0 failed, 0 skipped |
+| `npm run lint` (before and after fix) | conformance/ | 0, 0 | 59 files, no fixes |
+| `npm run typecheck` (before and after fix) | conformance/ | 0, 0 | No errors |
+| `npm run coverage` (before and after fix) | conformance/ | 0, 0 | HTTP 218/796; WS 26/26 c2s, 24/24 s2c; MCP 88/88 |
+| `CONFORMANCE_TARGET=node npm run compare` ×2 (initial) | conformance/ | 0, 0 | Zero diff |
+| `CONFORMANCE_TARGET=rust npm run compare` ×2 (initial) | conformance/ | 0, 1 | Second run reproduced presence race |
+| `CONFORMANCE_TARGET=node npm run compare` ×2 (final) | conformance/ | 0, 0 | 42 recordings, zero diff each |
+| `CONFORMANCE_TARGET=rust npm run compare` ×2 (final) | conformance/ | 0, 0 | 42 recordings, zero diff each |
+| `cargo fmt --all --check` | rust/ | 0 | Clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | rust/ | 0 | Clean |
+| `cargo deny check` | rust/ | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace --no-fail-fast` | rust/ | 0 | 992 passed, 0 failed, 29 ignored; summed 93 result summaries |
+
+A preliminary Rust gate loop discarded stdout and did not retain per-command
+statuses. It is not used as gate evidence; the four Rust commands above were
+rerun with separate logs and explicit exit-status capture. Tests used registered
+host `shell__run` / `shell__run_background`: `run_test_container` was not
+available in tool discovery. Dependencies were already installed.
+
+Final conformance stdout excerpt:
+
+```text
+ℹ tests 236
+ℹ pass 236
+ℹ fail 0
+ℹ skipped 0
+```
+
+Contract coverage is operation/message/tool coverage, not line coverage; no
+line-coverage percentage was collected. The 17 existing failing assertions in
+nine reference scenarios remain recorded baseline behavior, with no unmatched
+provider requests. Zero diff does not mean those assertions passed.
+Remote-link itself passed 5/5 assertions in both targets.
+
+The observational benchmark reported 42.22 ms for 1,000 peer normalizations.
+Final live remote-ping/host-stop/link-down durations were Node 751/610 ms and
+Rust-front 617/525 ms. These include host shutdown and concurrent gate load;
+they are observations, not a native-gateway performance claim.
+
+Logs are `conformance/runs/item76-rlqa-*.log`, with final conformance/comparison
+logs prefixed `item76-rlqa-fixed-`. Rust status and aggregate evidence are in
+`item76-rlqa-rust-status.log` and `item76-rlqa-cargo-test.log`.
+
+### Acceptance, scope and cleanup
+
+All three enumerated QA checks pass: WS 26/26 + 24/24; Node/Rust zero diff twice
+each; four Rust gates exit 0. The original native gateway/event-bus/replay-buffer
+criterion remains undelivered, so #76 must not be marked native or fully done.
+`/gateway` remains proxied; `native-routes.json` and MOVE-WITH-gateway boundaries
+are unchanged. These comparisons prove hybrid parity. Native flip remains
+`3j-3 / 1bcb2442` after its dependencies and the new subscription test item.
+
+No backend-reference, web, MCP-server or Rust implementation files changed.
+No push, GitHub action or main-checkout operation occurred.
+Cleanup verified zero conformance containers and zero stage-created Rust test
+containers. The 31 remaining Rust-test-labelled containers were all created
+before this stage (latest 2026-11-29 23:21 UTC); they were left untouched.
+Evidence: `conformance/runs/item76-rlqa-cleanup.log`. Arena containers untouched.

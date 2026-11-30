@@ -87,7 +87,7 @@
   },
   {
    "error": null,
-   "name": "remote.frame space.subscribe, then the host stops: remote.link down",
+   "name": "remote.frame ping, then the host stops: remote.link down",
    "passed": true
   },
   {
@@ -137,10 +137,8 @@
     {
      "data": {
       "event": {
-       "resources": [
-        "space:<uuid:2>"
-       ],
-       "type": "subscribed"
+       "serverTime": "<time>",
+       "type": "pong"
       },
       "remoteSpaceId": "<uuid:1>",
       "type": "remote.event"
@@ -182,7 +180,7 @@
     {
      "data": {
       "frame": {
-       "type": "space.subscribe"
+       "type": "ping"
       },
       "remoteSpaceId": "<uuid:1>",
       "type": "remote.frame"

@@ -112,11 +112,12 @@ recordings at the same time.
 - `remote-link` (conformance-owned, `src/remote-link-scenario.ts`) runs last and
   covers `remote.link`. It starts a second install as federation host
   (`startStack(…, peer = true)`: always Node, own database, `host` mode on
-  `127.0.0.1/32`), joins a space there from the backend under test, subscribes
-  to it with `remote.frame`, then stops the host: the socket gets
+  `127.0.0.1/32`), joins a space there from the backend under test, sends
+  `remote.frame ping` and asserts the wrapped `pong`, then stops the host: the socket gets
   `remote.link { state: 'down' }`. The host's origin, instance id, fingerprint,
   badge, invite token and this install's handle label vary by run and go into
-  `peerReplace`.
+  `peerReplace`. A ping tracks the visitor connection without the asynchronous
+  `space.presence` fanout that makes stopping immediately after a subscription race.
 
 Provider scripts live in `scenarios/<name>.json` (`default.json` unless the
 scenario names another).
