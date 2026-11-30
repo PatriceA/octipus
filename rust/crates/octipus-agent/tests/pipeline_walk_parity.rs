@@ -147,15 +147,15 @@ fn scenarios() -> Vec<Value> {
         json!({ "name": "stop_actor_empty", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "stopAt": { "QA": 0 },
                 "stopActor": { "userId": "", "event": "" }, "answers": [] }),
         // Plan sign-off across a timeout and resume (item #78).
-        json!({ "name": "plan_wait_resume", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+        json!({ "name": "plan_wait_resume", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
                 "answers": [timed_out, yes], "resumes": 1 }),
-        json!({ "name": "plan_wait_twice", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+        json!({ "name": "plan_wait_twice", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
                 "answers": [timed_out, timed_out, yes], "resumes": 2 }),
-        json!({ "name": "plan_wait_then_reject", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+        json!({ "name": "plan_wait_then_reject", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
                 "answers": [timed_out, { "approved": false, "response": "Stop Pipeline" }], "resumes": 1 }),
-        json!({ "name": "plan_reject_resume", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+        json!({ "name": "plan_reject_resume", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
                 "answers": [{ "approved": false, "response": "Stop Pipeline" }, yes], "resumes": 1 }),
-        json!({ "name": "plan_wait_resume_unanswered", "deviation": 30, "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+        json!({ "name": "plan_wait_resume_unanswered", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
                 "answers": [timed_out, timed_out], "resumes": 1 }),
     ]
 }
@@ -660,24 +660,12 @@ async fn walker_matches_node() {
     manager.effects().manager.set(Arc::downgrade(&manager)).ok();
 
     let mut by_name = HashMap::new();
-    let mut node_by_name = HashMap::new();
     for (scenario, node_run) in scenarios().iter().zip(&from_node) {
         let name = scenario["name"].as_str().unwrap();
         assert_eq!(node_run["name"], name);
         let rust = rust_run(&manager, scenario).await;
         let expected = trace(&pool, node_run).await;
         let got = trace(&pool, &rust).await;
-        if scenario.get("deviation").is_some() {
-            // Known issue #30: identical up to the first pause, then Rust asks
-            // again on resume where Node runs the items unsigned.
-            assert_eq!(
-                got["snapshots"][0], expected["snapshots"][0],
-                "scenario {name}: Rust differs from Node before the resume"
-            );
-            node_by_name.insert(name.to_owned(), expected);
-            by_name.insert(name.to_owned(), got);
-            continue;
-        }
         assert_eq!(
             got.as_object().unwrap().len(),
             expected.as_object().unwrap().len()
@@ -886,16 +874,8 @@ async fn walker_matches_node() {
         )
     );
 
-    // Plan sign-off across timeout and resume (known issue #30). Node: the
-    // resume runs both items without asking again and never records approval.
-    for (name, v) in &node_by_name {
-        assert_eq!(v["asks"], json!(["plan"]), "Node {name}");
-        assert_eq!(v["status"], "completed", "Node {name}");
-        assert_eq!(
-            v["approvals"][1],
-            json!(["For each plan item", false, null])
-        );
-    }
+    // Plan sign-off across timeout and resume (known issue #30, fixed in Node
+    // by upstream #611): both backends ask again on resume until signed off.
     let item_bodies = |n: &str| stages(n).iter().filter(|s| *s != "Plan").count();
     let first_pause = |n: &str, summary: &str| {
         let snap = &t(n)["snapshots"][0];

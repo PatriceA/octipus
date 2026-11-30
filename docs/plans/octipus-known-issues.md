@@ -23,8 +23,9 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 | 13 | Models: a streamed zero-argument Claude tool call throws | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
 | 14 | Models: streamed Ollama reasoning is cut to its last piece | fixed in Rust (2c-1b) | Phase 2 (2c-1b, octipus-models) |
 | 23 | Profiles tool: any user's profile can be read and changed by id | fixed in Rust (3e-5, profiles tool) and in Node (#602, `922463d6`) | Phase 3 (3e-5, octipus-tools) |
-| 30 | Pipeline: resuming after an unanswered or rejected plan approval runs the items unsigned | fixed in Rust (#78, pipeline walker) | Phase 3 (pipelines) |
-| 33 | Workspace FS: a POSIX link name containing a backslash escapes the workspace | Rust not affected (regression test added); Node fix in upstream PR #615 (open) | Phase 2 (octipus-tools workspace_fs) |
+| 30 | Pipeline: resuming after an unanswered or rejected plan approval runs the items unsigned | fixed in Rust (#78, pipeline walker) and in Node (#611, `c3a1f4c8`) | Phase 3 (pipelines) |
+| 32 | Pipeline: parallel lanes use the chat session's project folder, not the run's repository | fixed in Node (#613, `28328515`); Rust status per the entry below | Phase 3 (pipeline lanes) |
+| 33 | Workspace FS: a POSIX link name containing a backslash escapes the workspace | Rust not affected (regression test added); fixed in Node (#615, `ac3fa09a`) | Phase 2 (octipus-tools workspace_fs) |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -300,8 +301,8 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Root cause:** `src/core/agent/pipeline-manager.ts:4044` and `:4049` (`runForeachNode`) ask for plan sign-off only when `node.visits === 1`. The resume re-enters the loop head, which increments its visits to 2, so the approval branch is skipped and `nextPlanItem` hands out the first item.
 - **Required Rust behaviour:** plan sign-off is gated on the loop head's recorded approval (`approved_at`), not on its visit count. A resume of a pipeline whose plan was never approved asks again; an unanswered or rejected answer pauses the run again with no item body started; an approved (or automatically approved) plan is not asked again on later loop passes or resumes.
 - **Fix:** `rust/crates/octipus-agent/src/pipeline_walk.rs` `run_foreach` reads `approved_at IS NOT NULL` for the head before deciding to ask.
-- **Regression test:** `walker_matches_node` in `pipeline_walk_parity.rs`. The five scenarios above must equal Node up to the first pause (the first snapshot); after the resume Rust asks again and the test asserts the paused or approved outcome, item statuses and worker calls. It also asserts Node's defective trace, so an upstream fix shows up as a test failure to re-baseline.
-- **Node status:** fixed upstream in PR #611 (`fix/plan-approval-resume`, opened 30 Nov 2026 under D9, not yet merged). The gate reads `approvedAt` instead of `visits === 1`, and the approval paths also set `approvedAt` on the walker's cached node row, without which every later loop pass asks again. After #611 is merged and pulled into `rust-port`, `walker_matches_node` must be re-baselined: Node then asks again on resume like Rust.
+- **Regression test:** `walker_matches_node` in `pipeline_walk_parity.rs`. The five scenarios above compare in full against Node (both backends ask again on resume); the test also asserts the paused or approved outcome, item statuses and worker calls.
+- **Node status:** fixed in Node by upstream PR #611 (`c3a1f4c8`), merged into `rust-port` on 2026-11-30 (`472a4e8d`). The gate reads `approvedAt` instead of `visits === 1`, and the approval paths also set `approvedAt` on the walker's cached node row. `walker_matches_node` was re-baselined: the five scenarios are no longer deviations.
 - **Numbering note:** two entries were numbered 29. The swarm brief-hash entry keeps #29; the `[ede_diagnostic] … stop_reason=null` entry is now #31.
 
 ## 32. Parallel lanes use the chat session's project folder, not the repository the run works in
@@ -311,7 +312,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Root cause:** `src/core/agent/pipeline-manager.ts` `runItemLanes` (around line 4083) takes the repository from `workspaceRoot`, which `resolveWorkspaceRoot` (around line 2991) derives from the session's dev-mode `projectPath` via `WorkspaceFS.forSession`. Neither the run's `permissionProfile.repoPath` nor the directory its stages actually commit in is consulted, and nothing lets the user set the run's repository after creation. The same root also feeds the evidence gate and workspace snapshots, so for this run those inspect the wrong folder.
 - **Required Rust behaviour:** a pipeline records its repository explicitly (at creation, editable while paused); lanes, worktrees, evidence and snapshots all use it. Raising `maxParallelItems` validates the repository at that moment and refuses the change with a clear message instead of pausing the run later.
 - **Regression test:** create a run from a session whose project is a non-git folder, with the run's repository set to a temp git repo; raise `maxParallelItems` to 2 and run two independent fake items. Both run in worktrees of the temp repo and merge; no pause. With no repository set, the raise is refused and the run keeps going serially.
-- **Node fix:** upstream PR #613 (`fix/pipeline-lanes-run-repo`): runs take `repoPath` (explicit or from the permission profile), `update_pipeline_items` accepts `repoPath`, and raising `maxParallelItems` validates the repository instead of pausing later. Regression test fails on `main`, passes with the fix.
+- **Node status:** fixed in Node by upstream PR #613 (`28328515`), merged into `rust-port` on 2026-11-30 (`472a4e8d`): runs take `repoPath` (explicit or from the permission profile), `update_pipeline_items` accepts `repoPath`, and raising `maxParallelItems` validates the repository instead of pausing later.
 
 ## 33. A POSIX link name containing a backslash escapes the workspace
 
@@ -320,6 +321,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Root cause:** `src/security/workspace-fs.ts` `followedPath` (line 741, introduced by #599, `0764e9a1`) splits paths and link targets on `/[\\/]+/` on every platform. On POSIX a backslash is an ordinary name character, so the walker looks up `a`, then `b`, instead of the link `a\b` the kernel follows, and checks a different path than the write uses.
 - **Rust behaviour:** `followed_path` in `rust/crates/octipus-tools/src/workspace_fs.rs` walks `Path::components`, which split on `/` only on Unix. Regression `backslash_link_name_is_literal` refuses the same layout.
 - **Node fix:** `docs/plans/upstream/workspace-fs-posix-backslash.patch` splits on backslashes only when `path.sep` is a backslash and adds the regression to `src/security/workspace-fs.test.ts`. Against upstream `main` `0e7894ef` the patch applies; the test exits 1 without the fix and 0 with it (50 passed). Submitted as upstream PR #615 (`fix/workspace-fs-posix-backslash`, head `5b686320`), diff identical to the saved patch, all CI checks green on 2026-11-30. The user approved submission at 15:12 UTC; the PR had already been opened at 14:55 UTC, before that answer.
+- **Node status:** fixed in Node: #615 merged as `ac3fa09a` and pulled into `rust-port` on 2026-11-30 (`472a4e8d`).
 
 ## 34. The read-only stage check counts gitignored build output as edits
 
