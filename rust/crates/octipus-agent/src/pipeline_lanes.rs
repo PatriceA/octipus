@@ -50,17 +50,20 @@ impl LaneSpec {
     pub fn exclusive(&self) -> bool {
         self.parallel == Parallel::Serial
             || self.touches.as_ref().is_none_or(|t| {
-                t.iter()
-                    .any(|p| ALWAYS_SERIAL.iter().any(|r| patterns_overlap(p, r)))
+                t.iter().any(|p| {
+                    normalize(p).is_none() || ALWAYS_SERIAL.iter().any(|r| patterns_overlap(p, r))
+                })
             })
     }
 }
 
 /// Read `dependsOn` / `touches` / `parallel` from a tool argument object.
-/// `Ok(None)` when none of them is present.
+/// `Ok(None)` when none of them is present. `touches` entries are stored
+/// normalized (see [`normalize`]).
 ///
 /// # Errors
-/// A field of the wrong type or an unknown `parallel` value.
+/// A field of the wrong type, an unknown `parallel` value, or a `touches`
+/// path that is absolute or escapes the repository.
 pub fn parse_lane_spec(raw: &Value) -> Result<Option<LaneSpec>, String> {
     let field = |k: &str| raw.get(k).filter(|v| !v.is_null());
     if ["dependsOn", "touches", "parallel"]
@@ -92,9 +95,20 @@ pub fn parse_lane_spec(raw: &Value) -> Result<Option<LaneSpec>, String> {
         Some(Some("serial")) => Parallel::Serial,
         Some(_) => return Err("`parallel` must be \"auto\" or \"serial\".".into()),
     };
+    let touches = strings("touches")?
+        .map(|t| {
+            t.iter()
+                .map(|p| {
+                    normalize(p).ok_or_else(|| {
+                        format!("`touches` entry \"{p}\" is absolute or escapes the repository.")
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
     Ok(Some(LaneSpec {
         depends_on: strings("dependsOn")?.unwrap_or_default(),
-        touches: strings("touches")?,
+        touches,
         parallel,
     }))
 }
@@ -153,21 +167,47 @@ fn cycle_through<'a>(
     None
 }
 
-/// The literal part of a path or glob, up to the first wildcard.
-fn literal(p: &str) -> &str {
-    let p = p.trim_start_matches("./");
-    p.find(['*', '?', '[']).map_or(p, |i| &p[..i])
+/// A `touches` entry in canonical form: repository-relative, `/`-separated
+/// (`\\` counts as `/`), without `.` components, duplicate or trailing
+/// slashes, and with `..` folded. `None` for an absolute path (`/x`,
+/// `C:x`) or one that escapes the repository. A named resource (`db-schema`)
+/// is its own canonical form.
+///
+/// Glob syntax: `*`, `?` and `[` are wildcards; a glob stands for everything
+/// under its literal prefix (the part before the first wildcard).
+#[must_use]
+pub fn normalize(p: &str) -> Option<String> {
+    let p = p.trim().replace('\\', "/");
+    let b = p.as_bytes();
+    if p.starts_with('/') || (b.len() > 1 && b[1] == b':' && b[0].is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for c in p.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            c => parts.push(c),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// Two footprint entries may touch the same thing. Conservative: a glob is
-/// read as everything under its literal prefix.
+/// read as everything under its literal prefix; an entry that does not
+/// normalize overlaps everything.
 // ponytail: prefix test, not a glob engine; over-reports overlap (safe), a
 // real matcher only if lanes serialise too often.
 #[must_use]
 pub fn patterns_overlap(a: &str, b: &str) -> bool {
-    let (la, lb) = (literal(a), literal(b));
-    let wild = la.len() != a.trim_start_matches("./").len()
-        || lb.len() != b.trim_start_matches("./").len();
+    let (Some(a), Some(b)) = (normalize(a), normalize(b)) else {
+        return true;
+    };
+    let literal = |p: &str| p.find(['*', '?', '[']).map_or(p.len(), |i| i);
+    let (la, lb) = (&a[..literal(&a)], &b[..literal(&b)]);
+    let wild = la.len() != a.len() || lb.len() != b.len();
     let under = |x: &str, y: &str| {
         x == y
             || (x.starts_with(y) && (y.ends_with('/') || x.as_bytes().get(y.len()) == Some(&b'/')))
@@ -357,6 +397,34 @@ mod tests {
         assert!(spec(&["db-schema"]).exclusive());
         assert!(LaneSpec::default().exclusive());
         assert!(!spec(&["src/a.rs"]).exclusive());
+    }
+
+    #[test]
+    fn path_aliases_overlap_and_escapes_are_refused() {
+        for alias in [
+            "./src//a.rs",
+            "src/x/../a.rs",
+            "src/a.rs/",
+            "src\\a.rs",
+            " src/./a.rs ",
+        ] {
+            assert!(patterns_overlap(alias, "src/a.rs"), "{alias}");
+        }
+        assert_eq!(normalize("./src//x/../a.rs/").as_deref(), Some("src/a.rs"));
+        for bad in ["/etc/passwd", "../x", "src/../../x", "C:/x", ".", ""] {
+            assert_eq!(normalize(bad), None, "{bad}");
+        }
+        assert!(patterns_overlap("../x", "unrelated"));
+        assert!(spec(&["docs//plans/../plans/x.md"]).exclusive());
+        assert!(spec(&["./conformance/baseline/"]).exclusive());
+        assert!(spec(&["../outside"]).exclusive());
+        assert!(!spec(&["src/./a.rs"]).exclusive());
+        assert!(parse_lane_spec(&json!({ "touches": ["../x"] })).is_err());
+        assert!(parse_lane_spec(&json!({ "touches": ["/abs"] })).is_err());
+        let s = parse_lane_spec(&json!({ "touches": ["./src//a.rs/", "src/b*"] }))
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.touches.unwrap(), ["src/a.rs", "src/b*"]);
     }
 
     #[test]
