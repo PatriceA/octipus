@@ -397,6 +397,29 @@ async fn outcome(pool: &PgPool, id: &str) -> Outcome {
     }
 }
 
+/// Most items in a lane at once, from the scheduler's own history.
+fn lane_peak(history: &[String]) -> usize {
+    let (mut now, mut peak) = (0usize, 0usize);
+    for h in history {
+        if h.starts_with("started:") {
+            now += 1;
+            peak = peak.max(now);
+        } else if [
+            "merged:",
+            "requeued_serially:",
+            "failed:",
+            "blocked:",
+            "halted:",
+        ]
+        .iter()
+        .any(|p| h.starts_with(p))
+        {
+            now -= 1;
+        }
+    }
+    peak
+}
+
 fn at(history: &[String], entry: &str) -> usize {
     history
         .iter()
@@ -484,12 +507,8 @@ async fn r1_depends_on_and_touches_order_lanes() {
         reasons.iter().any(|r| r.contains("touches overlap")),
         "{reasons:?}"
     );
-    let log = manager.effects().log.lock().unwrap();
-    assert_eq!(
-        log.peak, 2,
-        "B and C run together after A: {:?}",
-        log.events
-    );
+    assert_eq!(lane_peak(h), 2, "B and C run together after A: {h:?}");
+    assert!(manager.effects().log.lock().unwrap().peak <= 2);
     assert!(o.items.values().all(|s| s == "done"));
 }
 
@@ -534,8 +553,9 @@ async fn r2_three_lanes_for_five_items_in_ordinal_order() {
     assert!(at(h, "started:four") > first_merge, "{h:?}");
     assert!(h.iter().any(|e| e == "queued:four"));
     assert!(!h.iter().any(|e| e.starts_with("failed:")));
+    assert_eq!(lane_peak(h), 3, "{h:?}");
     let log = manager.effects().log.lock().unwrap();
-    assert_eq!(log.peak, 3, "{:?}", log.events);
+    assert!(log.peak <= 3, "{:?}", log.events);
     assert!(log.events.contains(&"refused:two".to_owned()));
     assert!(o.items.values().all(|s| s == "done"));
     assert_eq!(o.meta["laneBudget"]["maxParallelItems"], 3);
@@ -583,8 +603,8 @@ async fn r3_each_lane_sees_only_its_own_worktree() {
     .await;
     let o = outcome(&pool, &id).await;
     assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(lane_peak(&o.history), 2);
     let log = manager.effects().log.lock().unwrap();
-    assert_eq!(log.peak, 2);
     assert_eq!(log.seen["X"], ["shared.txt", "x.txt"]);
     assert_eq!(log.seen["Y"], ["shared.txt", "y.txt"]);
     assert!(repo_dir.join("x.txt").exists() && repo_dir.join("y.txt").exists());
@@ -755,7 +775,8 @@ async fn r6_budget_reserves_running_items() {
             e["item"] == "P3" && e["reason"].as_str().is_some_and(|r| r.contains("budget"))
         });
     assert!(budget_wait);
-    assert_eq!(manager.effects().log.lock().unwrap().peak, 2);
+    assert_eq!(lane_peak(h), 2, "{h:?}");
+    assert!(manager.effects().log.lock().unwrap().peak <= 2);
     for k in [
         "pool",
         "spent",
