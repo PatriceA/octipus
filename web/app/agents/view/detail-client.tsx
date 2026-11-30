@@ -1,5 +1,6 @@
 'use client';
 
+import type { LaneState } from '../../../../src/shared/pipeline-lanes';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft, Activity, Loader2, Pause, Play, Square, Trash2,
@@ -7,7 +8,7 @@ import {
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AgentTimeline } from '@/components/agent-timeline';
 import { StatusBadge, type StatusVariant } from '@/components/ui/status-badge';
-import { PipelineView } from '@/components/pipeline-view';
+import { type PipelineBudget, PipelineView } from '@/components/pipeline-view';
 import { PipelinePermissions } from '@/components/pipeline-permissions';
 import type { PipelinePermissionProfile } from '../../../../src/shared/pipeline-permissions';
 import { VerificationEvidence } from '@/components/verification-evidence';
@@ -37,8 +38,10 @@ interface PipelineDetail {
     type: string;
     status: string;
     currentNodeKey: string | null;
+    maxParallelItems?: number;
     metadata?: { permissionProfile?: { profile?: Partial<PipelinePermissionProfile> } };
   };
+  budget?: PipelineBudget;
   nodes: Array<{
     id: string;
     nodeKey: string;
@@ -57,6 +60,9 @@ interface PipelineDetail {
     title: string;
     detail?: string | null;
     status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+    lane?: LaneState | null;
+    parallel?: 'auto' | 'serial';
+    dependsOn?: string[];
   }>;
 }
 
@@ -270,6 +276,10 @@ export default function AgentDetailPage() {
             }))}
             currentNodeKey={pipelineData.pipeline.currentNodeKey}
             plan={pipelineData.plan}
+            pipelineId={pipelineData.pipeline.id}
+            maxParallelItems={pipelineData.pipeline.maxParallelItems}
+            budget={pipelineData.budget}
+            onChanged={() => { void refreshPipeline(); }}
           />
           <div className="mt-3 flex items-center gap-3 text-sm">
             {pipelineData.pipeline.status === 'running' && (

@@ -1,4 +1,5 @@
 import { boolean, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import type { LaneState } from '@/shared/pipeline-lanes';
 import { sessions } from './sessions';
 import { users } from './users';
 
@@ -69,6 +70,13 @@ export const pipelines = pgTable('pipelines', {
   currentNodeKey: text('current_node_key'),
   summary: text('summary'),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().default({}),
+  /**
+   * How many plan items may run their loop body at the same time
+   * (`pipeline-lanes.ts`). 1 = the serial walker, unchanged. A column rather
+   * than metadata: the user changes it while the run goes, and a stage's
+   * read-modify-write of metadata must not put the old value back.
+   */
+  maxParallelItems: integer('max_parallel_items').default(1).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   completedAt: timestamp('completed_at', { withTimezone: true }),
@@ -174,6 +182,18 @@ export const planItems = pgTable('plan_items', {
   createdByNodeKey: text('created_by_node_key'),
   /** Set when a human edited or added the item, so provenance stays honest. */
   createdByUserId: uuid('created_by_user_id').references(() => users.id),
+  /** Item ids that must be merged before this item may start (R1). */
+  dependsOn: jsonb('depends_on').$type<string[]>().default([]).notNull(),
+  /**
+   * What the item changes: repository paths or globs and named shared
+   * resources, normalized by `normalizeTouches`. NULL = touches everything, so
+   * the item never runs beside another one.
+   */
+  touches: jsonb('touches').$type<string[] | null>(),
+  /** User override: `auto` lets the scheduler decide, `serial` runs the item alone. */
+  parallel: text('parallel').$type<'auto' | 'serial'>().default('auto').notNull(),
+  /** Lane state while the item is scheduled in parallel (R7); null on the serial path. */
+  lane: jsonb('lane').$type<LaneState | null>(),
   /** Last iteration's handoff/summary for this item. */
   result: text('result'),
   error: text('error'),

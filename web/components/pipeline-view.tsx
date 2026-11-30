@@ -1,8 +1,10 @@
 'use client';
 
 import { CheckCircle, Clock, Loader2, Repeat, Shield, SkipForward, XCircle, } from 'lucide-react';
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import type { LaneState } from '../../src/shared/pipeline-lanes';
 
 interface PipelineNode {
   id: string;
@@ -24,6 +26,45 @@ interface PlanItem {
   status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
   /** Why the item did not run (e.g. the loop's item limit). */
   error?: string | null;
+  /** Its lane, when the run works on items in parallel. */
+  lane?: LaneState | null;
+  parallel?: 'auto' | 'serial';
+  dependsOn?: string[];
+}
+
+/** `budget` from GET /pipelines/:id (pipeline-budget.ts plus spend per hour). */
+export interface PipelineBudget {
+  pool: number;
+  spent: number;
+  spendPerHour: number;
+  projectedRemainingTokens: number | null;
+  projectionExceedsPool: boolean;
+  byItem: Record<string, number>;
+}
+
+const fmtTokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n));
+
+/** What raising the lane count would cost, shown before the user confirms (R6). */
+function laneForecast(budget: PipelineBudget, lanes: number, next: number): string {
+  // ponytail: assumes spend scales linearly with lanes; per-lane history would be sharper.
+  const rate = budget.spendPerHour * next / Math.max(1, lanes);
+  const parts = [`≈ ${fmtTokens(rate)}/h at ${next} lanes (now ${fmtTokens(budget.spendPerHour)}/h)`];
+  const left = budget.pool > 0 ? budget.pool - budget.spent : null;
+  if (left !== null && rate > 0) parts.push(`pool left ${fmtTokens(Math.max(0, left))} ≈ ${(Math.max(0, left) / rate).toFixed(1)} h`);
+  if (budget.projectedRemainingTokens !== null) {
+    parts.push(`remaining items ≈ ${fmtTokens(budget.projectedRemainingTokens)}${budget.projectionExceedsPool ? ' — exceeds pool' : ''}`);
+  }
+  return parts.join(' · ');
+}
+
+/** One line per scheduled item: stage, queue reason or block, merge state, worktree (R7). */
+function laneLine(lane: LaneState): string {
+  const parts: string[] = [lane.state];
+  if (lane.stage && lane.state !== 'done') parts.push(`at ${lane.stage}`);
+  if (lane.queueReason && lane.state === 'queued') parts.push(`waiting: ${lane.queueReason}`);
+  if (lane.block) parts.push(lane.block.reason.split('\n')[0].slice(0, 160));
+  if (lane.mergeState && lane.mergeState !== 'none') parts.push(`merge ${lane.mergeState.replace('_', ' ')}`);
+  return parts.join(' · ');
 }
 
 interface PipelineViewProps {
@@ -34,6 +75,11 @@ interface PipelineViewProps {
   plan?: PlanItem[];
   onApprove?: (nodeId: string) => void;
   className?: string;
+  /** Set to enable lane overrides and the lane count (§3.2.3, R6). */
+  pipelineId?: string;
+  maxParallelItems?: number;
+  budget?: PipelineBudget;
+  onChanged?: () => void;
 }
 
 const PLAN_STATUS_DOT: Record<PlanItem['status'], string> = {
@@ -59,7 +105,28 @@ const STATUS_CONFIG: Record<string, {
   skipped: { icon: SkipForward, color: 'text-on-surface-variant', bgColor: 'bg-surface-container', ringColor: 'ring-outline-variant' },
 };
 
-export function PipelineView({ nodes, currentNodeKey, plan, onApprove, className }: PipelineViewProps) {
+export function PipelineView({ nodes, currentNodeKey, plan, onApprove, className, pipelineId, maxParallelItems, budget, onChanged }: PipelineViewProps) {
+  const lanes = Math.max(1, maxParallelItems ?? 1);
+  const [laneDraft, setLaneDraft] = useState<number | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const send = async (path: string, body: unknown): Promise<boolean> => {
+    setEditError(null);
+    try {
+      const res = await api.patch<{ error?: string }>(`/pipelines/${pipelineId}${path}`, body);
+      if (res?.error) throw new Error(res.error);
+      onChanged?.();
+      return true;
+    } catch (err) {
+      setEditError((err as Error).message);
+      return false;
+    }
+  };
+  // One select per open item: pin serial, mark independent, or force apart (§3.2.3).
+  const override = (item: PlanItem, value: string) => {
+    if (value === 'serial' || value === 'auto') void send(`/plan/${item.id}`, { parallel: value });
+    else if (value === 'independent') void send(`/plan/${item.id}`, { parallel: 'auto', dependsOn: [] });
+    else if (value.startsWith('apart:')) void send(`/plan/${item.id}`, { dependsOn: [...(item.dependsOn ?? []), value.slice(6)] });
+  };
   const done = plan?.filter((p) => p.status === 'done').length ?? 0;
   const skipped = plan?.filter((p) => p.status === 'skipped').length ?? 0;
   const runningItem = plan?.find((p) => p.status === 'running');
@@ -180,7 +247,29 @@ export function PipelineView({ nodes, currentNodeKey, plan, onApprove, className
       <div className="mt-3">
         <div className="text-[11px] text-on-surface-variant mb-1">
           Plan — {done} of {plan.length} done{skipped ? `, ${skipped} skipped` : ''}
+          {budget && ` · spent ${fmtTokens(budget.spent)}${budget.pool > 0 ? ` of ${fmtTokens(budget.pool)}` : ''} tok · ${fmtTokens(budget.spendPerHour)}/h`}
         </div>
+        {pipelineId && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant mb-1">
+            <label className="flex items-center gap-1">
+              Lanes
+              <input type="number" min={1} max={32} value={laneDraft ?? lanes} aria-label="Plan items run in parallel"
+                onChange={(e) => setLaneDraft(Math.min(32, Math.max(1, Number(e.target.value) || 1)))}
+                className="w-12 bg-surface-container-high rounded px-1" />
+            </label>
+            {laneDraft !== null && laneDraft !== lanes && (
+              <>
+                {budget && laneDraft > lanes && <span>{laneForecast(budget, lanes, laneDraft)}</span>}
+                <button type="button" className="px-2 rounded-full bg-primary/10 text-primary"
+                  onClick={async () => { if (await send('/settings', { maxParallelItems: laneDraft })) setLaneDraft(null); }}>
+                  Apply
+                </button>
+                <button type="button" className="px-2 rounded-full" onClick={() => setLaneDraft(null)}>Cancel</button>
+              </>
+            )}
+            {editError && <span className="text-error" role="alert">{editError}</span>}
+          </div>
+        )}
         <ul className="space-y-1">
           {plan.map((item) => (
             <li key={item.id} className="flex items-start gap-2 text-xs" title={item.error ?? undefined}>
@@ -195,6 +284,27 @@ export function PipelineView({ nodes, currentNodeKey, plan, onApprove, className
               </span>
               {item.status === 'skipped' && item.error && (
                 <span className="text-[10px] text-on-surface-variant">({item.error})</span>
+              )}
+              {item.lane && item.lane.state !== 'done' && (
+                <span className={cn('text-[10px]', item.lane.state === 'blocked' ? 'text-error' : 'text-on-surface-variant')}
+                  title={item.lane.worktree?.path}>
+                  [lane: {laneLine(item.lane)}]
+                </span>
+              )}
+              {budget?.byItem[item.id] !== undefined && (
+                <span className="text-[10px] text-on-surface-variant">{fmtTokens(budget.byItem[item.id])} tok</span>
+              )}
+              {pipelineId && (item.status === 'pending' || item.lane?.state === 'queued') && (
+                <select value={item.parallel === 'serial' ? 'serial' : 'auto'} onChange={(e) => override(item, e.target.value)}
+                  aria-label={`Lane override for ${item.title}`} title={item.dependsOn?.length ? `waits for ${item.dependsOn.length} item(s)` : undefined}
+                  className="text-[10px] bg-transparent text-on-surface-variant">
+                  <option value="auto">lane: auto</option>
+                  <option value="serial">pin serial</option>
+                  <option value="independent">mark independent</option>
+                  {plan.filter((o) => o.id !== item.id && !['done', 'skipped'].includes(o.status) && !item.dependsOn?.includes(o.id)).map((o) => (
+                    <option key={o.id} value={`apart:${o.id}`}>force apart: after {o.title.slice(0, 40)}</option>
+                  ))}
+                </select>
               )}
             </li>
           ))}

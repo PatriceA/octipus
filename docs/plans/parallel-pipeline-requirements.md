@@ -1,6 +1,6 @@
 # Requirements: parallel work on pipeline plan items
 
-Status: requirements, written 2026-11-30 for the Rust pipeline manager (`octipus-agent` pipeline walker, item 3c-5 and follow-ups). Nothing here is implemented yet. Known-issue numbers (#3, #6, #19, #20) refer to `docs/plans/octipus-known-issues.md` on the `rust-port` branch of the port clone.
+Status: requirements, written 2026-11-30 for the Rust pipeline manager (`octipus-agent` pipeline walker, item 3c-5 and follow-ups). Implemented in the Node.js pipeline manager on branch `feature/parallel-pipeline-items` (2026-11-30; `src/core/agent/pipeline-lanes.ts`, lane mode of the walker in `pipeline-manager.ts`), pending review and merge; the Rust walker is implemented separately on the port clone. In Node, loop-body stages never carry `requiresApproval` (only the plan sign-off at the loop head, asked before any lane starts), project-wide verify commands run as post-merge gates only when the final remaining item merges (the serial loop's rule), and evidence hooks are not run inside lanes; the end-of-run check runs them on the merged tree. Known-issue numbers (#3, #6, #19, #20) refer to `docs/plans/octipus-known-issues.md` on the `rust-port` branch of the port clone.
 
 ## 1. Goal
 
