@@ -11904,3 +11904,63 @@ No frozen reference file (`src/`, `mcp-server/`, `web/`) changed. Logs:
 `conformance/runs/item77-*.log`. All Rust-test containers this stage created were
 removed; the remaining labelled ones predate the stage and were left untouched.
 Arena containers untouched. No push or GitHub action.
+
+## Parallel plan-item lanes (R1–R8, `parallel-pipeline-requirements.md`) — 2026-11-30
+
+Branch `feature/parallel-pipeline-items` (based on `rust-port` `dba537d1`), not pushed. The walker can now run plan items in parallel lanes. No route uses the walker yet, so nothing changes at runtime until the pipeline routes go native.
+
+### Completed scope
+
+- **Lane data (R1).** New module `rust/crates/octipus-agent/src/pipeline_lanes.rs`. `LaneSpec` holds `dependsOn` (item ids), `touches` (paths, globs or named resources; absent means "touches everything") and `parallel` (`auto` | `serial`). It is stored in `pipelines.metadata.itemLanes[<item id>]`, because `plan_items` has no column for it and its schema belongs to the Node migrations. `parse_lane_spec` and `validate_depends` refuse a malformed field, an unknown id, a self-dependency and a cycle. Some resources always run alone (`ALWAYS_SERIAL`): `db-schema`, `schema-migrations`, `conformance-baseline`, `recorded-baseline`, `plan-document`, `src/db/migrations`, `conformance/baseline` and `docs/plans`. Overlap is tested on the literal path prefix of each entry, which is conservative.
+- **Plan tools (R1).** `plan__add_items` reads the three fields from each item object. A `dependsOn` entry may name an existing item by id or title, or another item of the same call by title. `plan__update_item` reads them from its arguments and changes only the fields given. An invalid value is reported as a tool error and nothing is written. Valid values are stored in the same transaction as the plan write. The handler schemas are unchanged, so the Node parity fixtures (`plan_parity`, conformance `08-tools`) still match.
+- **When lanes run (R8).** Lanes need three things: the effect returns worktrees (`PipelineEffects::lanes()`), the limit is above 1, and an open item declares `touches`. The limit is `metadata.maxParallelItems` (the user's value), else `StageSpec.max_parallel_items` (the template default), else 1. Otherwise the serial walker runs unchanged.
+- **Scheduler (R2).** `PipelineManager::run_lanes` starts eligible items in ordinal order. An item is eligible when its dependencies are merged (or skipped), its `touches` do not overlap a running item, and no item that must run alone is involved. Starting also needs a free lane under the limit, at least two free agent slots (`free_agent_slots()`, so one stays free) and room in the budget. An item that cannot start is recorded as `queued (<reason>)`, never failed. A stage that returns the new `StageResult::AtCapacity` waits `CAPACITY_BACKOFF` and runs again, keeping its place. The serial walker does the same.
+- **Worktrees (R3).** `GitLanes` creates one branch (`octipus-lane/<id8>`) and one worktree per item from the run-branch tip. `StageRun.cwd` carries the worktree path to every stage of that item. The worktree is removed after a merge, a requeue, a failure, a block or a halt. The orphan sweep (`GitLanes::reap`) runs when the lanes start.
+- **Merge lane (R4).** Merges go one at a time through a `tokio::sync::Mutex`. The post-merge gates (`PipelineEffects::post_merge_gates`) run on the merged tree under the heavy-gate semaphore, sized by `metadata.heavyGateLimit` (default 1). If the merge conflicts, it is aborted. If a gate is red, the merge is reverted (`reset --hard ORIG_HEAD`). In both cases the item goes back to `pending` with `itemLanes[id].parallel = "serial"`, and its next first-stage prompt carries the failure as QA feedback. The history records that the `touches` declaration was wrong. An item becomes `done` only after its merge is green.
+- **Lane isolation (R5).** The following affect only their own lane: a QA escalation, a `human` node in the loop body, a stage failure and a refused spawn. A failed item is marked `failed`, and the run fails only once no other lane can continue. An unanswered question blocks only its lane. The whole run pauses only on a user pause request, at the budget gate, or when no lane can progress. A pause request stops the lanes at their next stage boundary.
+- **Budget (R6).** The forecast per item is the average of `tokensByItem` over finished items. Each running item reserves `max(0, forecast − its spend)`. A new lane starts only if `spent + reserved + forecast ≤ pool`. `metadata.laneBudget` shows the pool, spent, reserved, forecast per item, spend per lane, spend per hour, the lane count and the limit. The pool, `maxParallelItems` and `heavyGateLimit` are read again on every scheduler pass (at most every `LANE_TICK`, 1 s), so changing them needs no pause. When the limit is lowered, running items finish and no new item starts.
+- **Visibility (R7).** `metadata.lanes[<item id>]` holds each item's title, stage, worktree, queue reason, merge state (`working`, `queued`, `merging`, `gating`, `merged`, `requeued`, `failed`) and evidence. `metadata.laneHistory` records every scheduling decision: `started`, `queued` (with its reason, written when the reason changes), `merged`, `requeued_serially`, `failed`, `blocked` and `halted`.
+- **Counters.** Visits and tokens on `pipeline_nodes`, and `tokensByItem`, are now incremented in SQL, so concurrent lanes do not overwrite each other. The serial result is the same.
+
+### Tests
+
+`rust/crates/octipus-agent/tests/pipeline_lanes.rs` uses a throwaway Postgres (Docker, removed on drop), real git repositories in a temporary directory and scripted stages:
+
+| Test | Requirement | Asserts |
+|---|---|---|
+| `r1_depends_on_and_touches_order_lanes` | R1 | B (depends on A) and C (overlaps A) are queued with their reasons and start only after A merged; B and C then run together (lane peak 2) |
+| `r2_three_lanes_for_five_items_in_ordinal_order` | R2 | `maxParallelItems=3` with five items: starts in ordinal order, lane peak 3, the fourth starts after the first merge, a refused spawn waits and nothing fails |
+| `r3_each_lane_sees_only_its_own_worktree` | R3 | during Testing each lane sees only its own file; both files are on the run branch afterwards; no worktree is left; an orphan worktree is reaped |
+| `r4_conflicting_merge_is_requeued_serially_and_finishes_green` | R4 | the second append to one file conflicts, is requeued serially with `merge conflict` evidence in its next prompt, and merges green; the file reads `base\nA\nB\n` |
+| `r5_a_decision_blocks_only_its_lane` | R5 | B and C merge while A waits on its question; the run stays `running`; after the answer A merges; each item is asked once |
+| `r6_budget_reserves_running_items` | R6 | a pool that fits two more items starts exactly two; the third waits for budget and starts after a merge; `laneBudget` fields are present |
+| `r8_default_limit_and_missing_touches_stay_serial` | R8 | with the default limit, or with no `touches`, items run one at a time with no lane metadata |
+
+Unit tests in `pipeline_lanes.rs` cover overlap, wait reasons and lane-spec parsing and validation. `octipus-tools/tests/plan_parity.rs::r1_plan_tools_accept_and_validate_lane_fields` covers the tool side. A mutation check passed and was reverted: removing the overlap check fails r1, and removing the lane limit fails r2.
+
+### Verification (cwd `rust/`, revision `89339865`)
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --workspace --no-fail-fast` (default parallelism) | 0 | 1003 passed, 0 failed, 29 ignored |
+| `cargo test -p octipus-agent --test pipeline_walk_parity -- --ignored` | 0 | 2 passed; all 26 Node/Rust scenarios equal; the test file is unchanged |
+
+To run the Node peers, the worktree needed `npm ci --ignore-scripts` at the root and `npm run build` in `mcp-server/`. Without the `mcp-server` build, `cli_agent_parity` and `cli_agent_worker_parity` fail with "CLI tool bridge is not built". This is an environment requirement, not a code failure. Conformance gates were not run; no route, `native-routes.json` entry or frozen reference file changed.
+
+### Deviations and gaps (open)
+
+- **Storage.** Lane data, lane state and history live in `pipelines.metadata` (`itemLanes`, `lanes`, `laneBudget`, `laneHistory`), not in `plan_items` columns or `run_events`.
+- **Not ported or not wired:**
+  - `update_pipeline_items` (the Node root-runner tool) has no Rust counterpart.
+  - The plan tool schemas and descriptions do not mention the new fields, because the Node fixtures pin them. The planner prompt is not changed.
+  - No route sets `maxParallelItems` or `heavyGateLimit`, and the pipeline view has no override controls for them.
+  - The work-plan projection does not show lanes (it is not wired to the walker at all yet).
+  - No production effect returns `GitLanes`, `free_agent_slots` or post-merge gates yet.
+- **Resume.** Lanes write no checkpoints. On pause, stop or crash, the in-flight items go back to `pending` and start again from the first body stage on a fresh worktree. Their partial lane work is lost.
+- **Shared node rows.** `pipeline_nodes` status, input and output show the latest lane's visit. The per-item truth is in `metadata.lanes`.
+- **Heavy gates.** The semaphore limits only the post-merge gates. Heavy commands that a stage worker runs inside its own lane are not limited by it.
+- **Failure semantics.** A lane whose audit repairs are exhausted, or which has no route left, fails its item instead of stopping the run at once. The run ends `failed` once nothing else can progress. A user's "Abort Pipeline" at a QA escalation still aborts the whole run.
+- **Provider limits.** Provider rate-limit backoff per lane is not modelled; it belongs to the stage effect.

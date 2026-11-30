@@ -1,6 +1,6 @@
 # Requirements: parallel work on pipeline plan items
 
-Status: requirements, written 2026-11-30 for the Rust pipeline manager (`octipus-agent` pipeline walker, item 3c-5 and follow-ups). Nothing here is implemented yet.
+Status: requirements, written 2026-11-30 for the Rust pipeline manager (`octipus-agent` pipeline walker, item 3c-5 and follow-ups). Implemented in the Rust walker on branch `feature/parallel-pipeline-items` (2026-11-30); what is covered and what is not is in the "Parallel plan-item lanes (R1–R8)" handoff in `rust-port-plan.md`. The Node implementation is unchanged.
 
 ## 1. Goal
 
