@@ -297,18 +297,27 @@ impl GitLanes {
         self.root.join(short(item))
     }
 
-    /// A fresh branch and worktree for `item` from the run-branch tip.
+    /// The run branch's current commit.
     ///
     /// # Errors
     /// git failures.
-    pub fn add(&self, item: &str) -> Result<PathBuf, String> {
+    pub fn head(&self) -> Result<String, String> {
+        git(&self.repo, &["rev-parse", "HEAD"]).map(|h| h.trim().to_owned())
+    }
+
+    /// A fresh branch and worktree for `item` from `base` (the last green
+    /// run-branch commit, never a merge whose gates are still running).
+    ///
+    /// # Errors
+    /// git failures.
+    pub fn add(&self, item: &str, base: &str) -> Result<PathBuf, String> {
         let path = self.path(item);
         // A leftover from an interrupted lane is replaced, not reused.
         self.remove(item);
         let p = path.to_string_lossy().into_owned();
         git(
             &self.repo,
-            &["worktree", "add", "-B", &Self::branch(item), &p, "HEAD"],
+            &["worktree", "add", "-B", &Self::branch(item), &p, base],
         )?;
         Ok(path)
     }
@@ -335,12 +344,13 @@ impl GitLanes {
         Ok(())
     }
 
-    /// Undo the merge just made (a red post-merge gate).
+    /// Put the run branch back on `green` (a red or interrupted post-merge
+    /// gate).
     ///
     /// # Errors
     /// git failures.
-    pub fn revert(&self) -> Result<(), String> {
-        git(&self.repo, &["reset", "-q", "--hard", "ORIG_HEAD"]).map(drop)
+    pub fn revert(&self, green: &str) -> Result<(), String> {
+        git(&self.repo, &["reset", "-q", "--hard", green]).map(drop)
     }
 
     /// Remove `item`'s worktree and branch; missing ones are fine.

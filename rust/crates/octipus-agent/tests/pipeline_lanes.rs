@@ -7,7 +7,8 @@
     clippy::expect_used,
     clippy::too_many_lines,
     clippy::format_push_string,
-    clippy::unnecessary_wraps
+    clippy::unnecessary_wraps,
+    clippy::struct_excessive_bools
 )]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -17,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
@@ -32,6 +33,8 @@ use sqlx::PgPool;
 const USER: &str = "00000000-0000-4000-8000-0000000000b7";
 const SESSION: &str = "00000000-0000-4000-8000-0000000000d7";
 const QA_PASS: &str = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"ok\"}\n```";
+const QA_FAIL: &str =
+    "```json\n{\"passed\": false, \"issues\": [\"broken\"], \"feedback\": \"no\"}\n```";
 
 fn sh(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -107,6 +110,14 @@ struct Item {
     done_tokens: Option<i64>,
     /// The first Implement spawn is refused by the concurrency cap.
     at_capacity: bool,
+    /// The answer to a sign-off before a `requiresApproval` stage.
+    approval: Option<&'static str>,
+    /// The user skips the item while Implement runs.
+    skip_self: bool,
+    /// QA always rejects it.
+    qa_fail: bool,
+    /// The first post-merge gate after its merge is red (and slow).
+    gate_red: bool,
 }
 
 #[derive(Default)]
@@ -119,6 +130,17 @@ struct Log {
     asks: HashMap<String, usize>,
     implement_inputs: HashMap<String, Vec<String>>,
     capacity_refused: HashSet<String>,
+    /// `Stage:title` for every stage that ran.
+    runs: Vec<String>,
+    step_asks: HashMap<String, usize>,
+    /// Stage workers holding an agent slot now / at most.
+    slots: usize,
+    slot_peak: usize,
+    refusals: usize,
+    heavy_now: usize,
+    heavy_peak: usize,
+    heavy_uses: usize,
+    red_gates: usize,
 }
 
 struct Fx {
@@ -129,10 +151,27 @@ struct Fx {
     log: Mutex<Log>,
     /// The item whose decision waits for the test.
     hold: Option<&'static str>,
+    /// The item whose first decision expires unanswered.
+    expire: Option<&'static str>,
     release: tokio::sync::Notify,
+    born: Instant,
 }
 
 impl Fx {
+    fn new(pool: &PgPool, git: GitLanes, items: Vec<Item>, meta: Value) -> Self {
+        Self {
+            pool: pool.clone(),
+            git,
+            items,
+            meta,
+            log: Mutex::default(),
+            hold: None,
+            expire: None,
+            release: tokio::sync::Notify::new(),
+            born: Instant::now(),
+        }
+    }
+
     fn item(&self, title: &str) -> &Item {
         self.items.iter().find(|i| i.title == title).unwrap()
     }
@@ -179,6 +218,41 @@ impl Fx {
             .execute(&self.pool)
             .await
             .unwrap();
+        if let Some(stage) = self.meta["approveStage"].as_str() {
+            sqlx::query(
+                "UPDATE pipeline_nodes SET requires_approval = true WHERE pipeline_id = $1::uuid AND name = $2",
+            )
+            .bind(pipeline)
+            .bind(stage)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// A stage worker as the agent manager runs it: the spawn takes a slot
+    /// under `agentCap` (leaving `keep_free_slots` free) atomically, and is
+    /// refused while `busyMs` of outside load lasts.
+    async fn slot(&self, run: StageRun) -> StageResult {
+        if let Some(cap) = self.meta["agentCap"].as_u64() {
+            let busy = run.item.is_some()
+                && self.born.elapsed().as_millis()
+                    < u128::from(self.meta["busyMs"].as_u64().unwrap_or(0));
+            let mut l = self.log.lock().unwrap();
+            if busy || l.slots + 1 + run.keep_free_slots > usize::try_from(cap).unwrap() {
+                l.refusals += 1;
+                return StageResult::AtCapacity;
+            }
+            l.slots += 1;
+            l.slot_peak = l.slot_peak.max(l.slots);
+        } else {
+            let mut l = self.log.lock().unwrap();
+            l.slots += 1;
+            l.slot_peak = l.slot_peak.max(l.slots);
+        }
+        let result = self.work(run).await;
+        self.log.lock().unwrap().slots -= 1;
+        result
     }
 }
 
@@ -190,8 +264,8 @@ fn reply(text: String) -> StageResult {
     }
 }
 
-impl PipelineEffects for Fx {
-    async fn run_stage(&self, run: StageRun) -> StageResult {
+impl Fx {
+    async fn work(&self, run: StageRun) -> StageResult {
         if run.name == "Plan" {
             self.plan(&run.pipeline_id).await;
             return StageResult::Reply {
@@ -203,6 +277,11 @@ impl PipelineEffects for Fx {
         let title = run.item.as_ref().unwrap().1.clone();
         let item = self.item(&title).clone();
         let cwd = run.cwd.clone().map(std::path::PathBuf::from);
+        self.log
+            .lock()
+            .unwrap()
+            .runs
+            .push(format!("{}:{title}", run.name));
         match run.name.as_str() {
             "Implement" => {
                 {
@@ -229,10 +308,31 @@ impl PipelineEffects for Fx {
                     text.push_str(&format!("{title}\n"));
                     std::fs::write(path, text).unwrap();
                 }
+                if item.skip_self {
+                    sqlx::query("UPDATE plan_items SET status = 'skipped' WHERE title = $1")
+                        .bind(&title)
+                        .execute(&self.pool)
+                        .await
+                        .unwrap();
+                }
                 tokio::time::sleep(Duration::from_millis(item.implement_ms.max(30))).await;
                 reply(format!("implemented {title}"))
             }
             "Testing" => {
+                // The full suite: a heavy command, under the run's heavy gate.
+                let gate = run
+                    .heavy_gate
+                    .clone()
+                    .expect("a lane stage gets the heavy gate");
+                let _permit = gate.acquire().await.unwrap();
+                {
+                    let mut l = self.log.lock().unwrap();
+                    l.heavy_now += 1;
+                    l.heavy_uses += 1;
+                    l.heavy_peak = l.heavy_peak.max(l.heavy_now);
+                }
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                self.log.lock().unwrap().heavy_now -= 1;
                 let mut files: Vec<String> = std::fs::read_dir(cwd.unwrap())
                     .unwrap()
                     .filter_map(|e| e.ok()?.file_name().into_string().ok())
@@ -246,10 +346,19 @@ impl PipelineEffects for Fx {
                 let mut l = self.log.lock().unwrap();
                 l.active.remove(&title);
                 l.events.push(format!("qa:{title}"));
+                if item.qa_fail {
+                    return reply(QA_FAIL.into());
+                }
                 reply(QA_PASS.into())
             }
             other => reply(format!("{other} {title}")),
         }
+    }
+}
+
+impl PipelineEffects for Fx {
+    async fn run_stage(&self, run: StageRun) -> StageResult {
+        self.slot(run).await
     }
 
     async fn gate_verdict(&self, reply: &str, _acceptance: &[String]) -> Verdict {
@@ -261,30 +370,75 @@ impl PipelineEffects for Fx {
     }
 
     async fn ask(&self, _pipeline_id: &str, ask: Ask) -> Answer {
-        let Ask::Human { question, .. } = ask else {
-            return Answer::default();
+        let title_in = |text: &str| {
+            self.items
+                .iter()
+                .map(|i| i.title)
+                .find(|t| text.contains(&format!("implemented {t}")))
+                .unwrap()
         };
-        let title = self
-            .items
-            .iter()
-            .map(|i| i.title)
-            .find(|t| question.contains(&format!("implemented {t}")))
-            .unwrap();
-        *self
-            .log
-            .lock()
-            .unwrap()
-            .asks
-            .entry(title.into())
-            .or_default() += 1;
+        let question = match ask {
+            Ask::Human { question, .. } => question,
+            Ask::Step { summary, .. } => {
+                let title = title_in(&summary);
+                *self
+                    .log
+                    .lock()
+                    .unwrap()
+                    .step_asks
+                    .entry(title.into())
+                    .or_default() += 1;
+                return Answer {
+                    approved: true,
+                    response: self.item(title).approval.map(str::to_owned),
+                    reason: None,
+                };
+            }
+            _ => return Answer::default(),
+        };
+        let title = title_in(&question);
+        let asked = {
+            let mut l = self.log.lock().unwrap();
+            let n = l.asks.entry(title.into()).or_default();
+            *n += 1;
+            *n
+        };
         if self.hold == Some(title) {
             self.release.notified().await;
+        }
+        if self.expire == Some(title) && asked == 1 {
+            return Answer {
+                approved: false,
+                response: None,
+                reason: Some("Approval expired".into()),
+            };
         }
         Answer {
             approved: true,
             response: Some(format!("go {title}")),
             reason: None,
         }
+    }
+
+    async fn post_merge_gates(&self, pipeline_id: &str, cwd: &str) -> Result<(), String> {
+        let red = self
+            .items
+            .iter()
+            .find(|i| i.gate_red && i.file.is_some_and(|f| Path::new(cwd).join(f).exists()));
+        if red.is_some() && self.log.lock().unwrap().red_gates == 0 {
+            self.log.lock().unwrap().red_gates += 1;
+            // While the unvalidated merge sits on the tip, a third lane opens.
+            sqlx::query(
+                "UPDATE pipelines SET metadata = metadata || '{\"maxParallelItems\": 3}'::jsonb WHERE id = $1::uuid",
+            )
+            .bind(pipeline_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            return Err("cargo test: 1 failed".into());
+        }
+        Ok(())
     }
 
     async fn handoff(
@@ -410,6 +564,7 @@ fn lane_peak(history: &[String]) -> usize {
             "failed:",
             "blocked:",
             "halted:",
+            "skipped:",
         ]
         .iter()
         .any(|p| h.starts_with(p))
@@ -434,15 +589,7 @@ async fn walk(
     meta: Value,
     body: &[&str],
 ) -> (Arc<PipelineManager<Fx>>, String) {
-    let fx = Fx {
-        pool: pool.clone(),
-        git,
-        items,
-        meta,
-        log: Mutex::default(),
-        hold: None,
-        release: tokio::sync::Notify::new(),
-    };
+    let fx = Fx::new(pool, git, items, meta);
     let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
     let (id, _) = manager
         .create_and_run(&config(), &specs(body), |_| {})
@@ -606,6 +753,8 @@ async fn r3_each_lane_sees_only_its_own_worktree() {
     assert_eq!(lane_peak(&o.history), 2);
     let log = manager.effects().log.lock().unwrap();
     assert_eq!(log.seen["X"], ["shared.txt", "x.txt"]);
+    // Both lanes' heavy Testing commands went through the one heavy gate.
+    assert_eq!((log.heavy_uses, log.heavy_peak), (2, 1));
     assert_eq!(log.seen["Y"], ["shared.txt", "y.txt"]);
     assert!(repo_dir.join("x.txt").exists() && repo_dir.join("y.txt").exists());
     let worktrees = sh(&repo_dir, &["worktree", "list"]);
@@ -687,17 +836,17 @@ async fn r5_a_decision_blocks_only_its_lane() {
     let (_pg, pool) = migrated().await;
     let (_dir, git) = repo();
     let fx = Fx {
-        pool: pool.clone(),
-        git,
-        items: vec![
-            item("A", lane(&["a"])),
-            item("B", lane(&["b"])),
-            item("C", lane(&["c"])),
-        ],
-        meta: json!({ "maxParallelItems": 3 }),
-        log: Mutex::default(),
         hold: Some("A"),
-        release: tokio::sync::Notify::new(),
+        ..Fx::new(
+            &pool,
+            git,
+            vec![
+                item("A", lane(&["a"])),
+                item("B", lane(&["b"])),
+                item("C", lane(&["c"])),
+            ],
+            json!({ "maxParallelItems": 3 }),
+        )
     };
     let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
     let m = manager.clone();
@@ -817,4 +966,323 @@ async fn r8_default_limit_and_missing_touches_stay_serial() {
         assert_eq!(log.peak, 1);
         assert_eq!(log.events, ["start:A", "qa:A", "start:B", "qa:B"]);
     }
+}
+
+async fn node_visits(pool: &PgPool, id: &str, name: &str) -> i32 {
+    sqlx::query_scalar(
+        "SELECT visits FROM pipeline_nodes WHERE pipeline_id = $1::uuid AND name = $2",
+    )
+    .bind(id)
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+fn item_id(o: &Outcome, title: &str) -> String {
+    o.meta["lanes"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, l)| l["title"] == title)
+        .map(|(k, _)| k.clone())
+        .unwrap()
+}
+
+/// Finding 1: a `requiresApproval` stage inside a lane asks for sign-off
+/// per lane, like the serial walker; a "Skip" skips that stage only.
+#[tokio::test]
+async fn approval_required_stage_is_signed_off_per_lane() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = vec![
+        Item {
+            approval: Some("Approve"),
+            ..item("A", lane(&["a"]))
+        },
+        Item {
+            approval: Some("Skip"),
+            ..item("B", lane(&["b"]))
+        },
+    ];
+    let meta = json!({ "maxParallelItems": 2, "approveStage": "Review" });
+    let (manager, id) = walk(&pool, git, items, meta, &["Implement", "Review", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(lane_peak(&o.history), 2);
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(
+        log.step_asks,
+        HashMap::from([("A".into(), 1), ("B".into(), 1)])
+    );
+    assert!(log.runs.contains(&"Review:A".to_owned()), "{:?}", log.runs);
+    assert!(!log.runs.contains(&"Review:B".to_owned()), "{:?}", log.runs);
+    assert!(log.runs.contains(&"QA:B".to_owned()));
+    assert!(o.items.values().all(|s| s == "done"));
+}
+
+/// Finding 4: A's decision expires; B and C merge, the run pauses on the
+/// decision with A's worktree and lane checkpoint kept. Resuming continues
+/// only A, from its decision (Implement does not run again).
+#[tokio::test]
+async fn expired_decision_resumes_only_its_lane_from_its_stage() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let repo_dir = git.repo.clone();
+    let body = ["Implement", "Decide", "QA"];
+    let fx = Fx {
+        expire: Some("A"),
+        ..Fx::new(
+            &pool,
+            git,
+            vec![
+                Item {
+                    file: Some("a.txt"),
+                    ..item("A", lane(&["a.txt"]))
+                },
+                Item {
+                    file: Some("b.txt"),
+                    ..item("B", lane(&["b.txt"]))
+                },
+                Item {
+                    file: Some("c.txt"),
+                    ..item("C", lane(&["c.txt"]))
+                },
+            ],
+            json!({ "maxParallelItems": 3 }),
+        )
+    };
+    let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+    let (id, _) = manager
+        .create_and_run(&config(), &specs(&body), |_| {})
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert!(o.summary.contains("wait on decisions"), "{}", o.summary);
+    assert_eq!(o.items["A"], "pending");
+    assert_eq!(
+        (o.items["B"].as_str(), o.items["C"].as_str()),
+        ("done", "done")
+    );
+    let a = &o.meta["lanes"][item_id(&o, "A")];
+    assert_eq!(a["decision"]["node"], "Decide");
+    assert_eq!(a["decision"]["kind"], "question");
+    let worktree = Path::new(a["worktree"].as_str().unwrap()).to_owned();
+    assert!(worktree.join("a.txt").exists(), "A's work is kept");
+    assert!(!a["checkpoint"].is_null());
+
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.items.values().all(|s| s == "done"));
+    assert!(at(&o.history, "blocked:A") < at(&o.history, "merged:A"));
+    assert!(repo_dir.join("a.txt").exists());
+    assert!(!worktree.exists());
+    let log = manager.effects().log.lock().unwrap();
+    for t in ["A", "B", "C"] {
+        assert_eq!(log.implement_inputs[t].len(), 1, "{t} implemented once");
+    }
+    assert_eq!(log.asks["A"], 2);
+    assert_eq!((log.asks["B"], log.asks["C"]), (1, 1));
+}
+
+/// Findings 5, 6, 11: every spawn is refused for 2.5 s (outside load),
+/// then the cap of 3 leaves room for two lane workers (one slot stays
+/// free). Refusals wait in their lanes: the run never pauses, no step or
+/// node visit is spent on them, and no more than two workers run at once.
+#[tokio::test]
+async fn capacity_waits_spend_nothing_and_keep_a_slot_free() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = ["one", "two", "three"]
+        .iter()
+        .map(|t| Item {
+            implement_ms: 150,
+            ..item(t, lane(&[&format!("src/{t}.rs")]))
+        })
+        .collect();
+    let meta = json!({ "maxParallelItems": 3, "agentCap": 3, "busyMs": 2500 });
+    let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.items.values().all(|s| s == "done"));
+    assert_eq!(node_visits(&pool, &id, "Implement").await, 3);
+    assert_eq!(node_visits(&pool, &id, "QA").await, 3);
+    let log = manager.effects().log.lock().unwrap();
+    assert!(log.refusals >= 6, "{}", log.refusals);
+    assert_eq!(log.slot_peak, 2, "one slot stays free");
+}
+
+/// Findings 2 and R4 rollback: R's post-merge gate is red. While R's
+/// unvalidated merge sits on the tip a third lane (T) opens; T starts from
+/// the last green commit, not from R's merge. The red merge is rolled back
+/// and R is redone serially and merged green.
+#[tokio::test]
+async fn red_post_merge_gate_rolls_back_and_new_lanes_start_green() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let repo_dir = git.repo.clone();
+    let items = vec![
+        Item {
+            file: Some("r.txt"),
+            gate_red: true,
+            ..item("R", lane(&["r.txt"]))
+        },
+        Item {
+            file: Some("u.txt"),
+            implement_ms: 4000,
+            ..item("U", lane(&["u.txt"]))
+        },
+        Item {
+            file: Some("t.txt"),
+            ..item("T", lane(&["t.txt"]))
+        },
+    ];
+    let (manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 2 }),
+        &["Implement", "Testing", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let h = &o.history;
+    assert!(at(h, "started:T") < at(h, "requeued_serially:R"), "{h:?}");
+    let requeue = o.meta["laneHistory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["event"] == "requeued_serially")
+        .unwrap();
+    assert!(
+        requeue["reason"]
+            .as_str()
+            .unwrap()
+            .contains("post-merge gate failed")
+    );
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.red_gates, 1);
+    assert_eq!(
+        log.seen["T"],
+        ["shared.txt", "t.txt"],
+        "T saw R's red merge"
+    );
+    for f in ["r.txt", "u.txt", "t.txt"] {
+        assert!(repo_dir.join(f).exists(), "{f}");
+    }
+    let merges = sh(&repo_dir, &["rev-list", "--merges", "--count", "HEAD"]);
+    assert_eq!(merges.trim(), "3", "the red merge was rolled back");
+    assert!(o.items.values().all(|s| s == "done"));
+}
+
+/// Finding 9: the user skips A while it is in Implement. Its lane stops
+/// at the next boundary: no QA, no merge, its worktree is removed and the
+/// item stays skipped; B merges.
+#[tokio::test]
+async fn skip_during_work_stops_the_lane_without_merging() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let repo_dir = git.repo.clone();
+    let items = vec![
+        Item {
+            file: Some("a.txt"),
+            skip_self: true,
+            ..item("A", lane(&["a.txt"]))
+        },
+        Item {
+            file: Some("b.txt"),
+            implement_ms: 200,
+            ..item("B", lane(&["b.txt"]))
+        },
+    ];
+    let (manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 2 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(o.items["A"], "skipped");
+    assert_eq!(o.items["B"], "done");
+    assert!(
+        o.history.contains(&"skipped:A".to_owned()),
+        "{:?}",
+        o.history
+    );
+    assert!(!o.history.contains(&"merged:A".to_owned()));
+    assert!(!repo_dir.join("a.txt").exists());
+    assert!(repo_dir.join("b.txt").exists());
+    let worktrees = sh(&repo_dir, &["worktree", "list"]);
+    assert_eq!(worktrees.lines().count(), 1, "{worktrees}");
+    let log = manager.effects().log.lock().unwrap();
+    assert!(!log.runs.contains(&"QA:A".to_owned()), "{:?}", log.runs);
+}
+
+/// Findings 3 and 8: E's lane hits a database error and F's QA retries
+/// run out with nobody continuing. Both fail their own item only; A and B
+/// keep running and merge, and E's and F's worktrees are cleaned up.
+#[tokio::test]
+async fn lane_error_and_qa_abort_do_not_stop_sibling_lanes() {
+    let (_pg, pool) = migrated().await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION fail_e() RETURNS trigger AS $$ BEGIN
+           IF EXISTS (SELECT 1 FROM jsonb_each(NEW.metadata->'lanes') l
+                       WHERE l.value->>'title' = 'E' AND l.value->>'stage' = 'QA') THEN
+             RAISE EXCEPTION 'injected lane error';
+           END IF;
+           RETURN NEW;
+         END $$ LANGUAGE plpgsql;
+         CREATE TRIGGER fail_e BEFORE UPDATE ON pipelines FOR EACH ROW EXECUTE FUNCTION fail_e();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_dir, git) = repo();
+    let repo_dir = git.repo.clone();
+    let slow = |t: &'static str, f: &'static str| Item {
+        file: Some(f),
+        implement_ms: 1500,
+        ..item(t, lane(&[f]))
+    };
+    let items = vec![
+        slow("A", "a.txt"),
+        slow("B", "b.txt"),
+        item("E", lane(&["e.txt"])),
+        Item {
+            qa_fail: true,
+            ..item("F", lane(&["f.txt"]))
+        },
+    ];
+    let (_manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 4 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "failed", "{}", o.summary);
+    assert!(o.summary.contains("E: lane error"), "{}", o.summary);
+    assert!(o.summary.contains("F: QA failed"), "{}", o.summary);
+    assert_eq!(
+        (o.items["A"].as_str(), o.items["B"].as_str()),
+        ("done", "done")
+    );
+    assert_eq!(
+        (o.items["E"].as_str(), o.items["F"].as_str()),
+        ("failed", "failed")
+    );
+    assert!(repo_dir.join("a.txt").exists() && repo_dir.join("b.txt").exists());
+    let worktrees = sh(&repo_dir, &["worktree", "list"]);
+    assert_eq!(worktrees.lines().count(), 1, "{worktrees}");
 }
