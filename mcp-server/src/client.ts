@@ -280,11 +280,15 @@ export class OctiClient {
     await this.request(`/api/agents/${id}/stop`, { method: 'POST' });
   }
 
-  async sendMessage(agentId: string, message: string): Promise<{ response: string }> {
-    return this.request(`/api/agents/${agentId}/message`, {
+  async sendMessage(agentId: string, message: string): Promise<{ response: string } | { status: 'processing' }> {
+    const result = await this.request<{ response?: unknown; status?: unknown; error?: unknown }>(`/api/agents/${agentId}/message`, {
       method: 'POST',
       body: JSON.stringify({ message }),
     });
+    if (typeof result?.error === 'string') throw new Error(result.error);
+    if (typeof result?.response === 'string') return { response: result.response };
+    if (result?.status === 'processing') return { status: 'processing' };
+    throw new Error('Unexpected agent-message response: expected processing status or response text');
   }
 
   async getAgentActivity(args: Record<string, string | number | boolean | undefined>): Promise<unknown> {
