@@ -3392,6 +3392,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         if item_status(db, &item.id).await? == "skipped" {
                             return Ok(Some(LaneEnd::Skipped));
                         }
+                        if ctx.halt.load(Ordering::Relaxed) {
+                            return Ok(Some(LaneEnd::Halted));
+                        }
                     };
                     match visit {
                         StepVisit::Stopped(_) => return Ok(Some(LaneEnd::Halted)),
