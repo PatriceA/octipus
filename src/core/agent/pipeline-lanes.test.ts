@@ -77,6 +77,7 @@ class FakeRun implements LanePorts {
   async merge(i: LaneItem) {
     const scripted = this.mergeResult[i.id]?.shift();
     if (scripted) return scripted;
+    this.mergedOnto[i.id] = this.head;
     this.head = `m${++this.commits}-${i.id}`;
     return { ok: true as const, head: this.head };
   }
@@ -88,7 +89,18 @@ class FakeRun implements LanePorts {
     if (r instanceof Error) throw r;
     return r ?? { ok: true, detail: 'green' };
   }
-  async rollback(mergeHead: string, to: string) { this.rollbacks.push([mergeHead, to]); if (this.head === mergeHead) this.head = to; }
+  rollbackHold: Promise<void> | null = null;
+  rollbackFails = false;
+  /** Where each merge landed: the run-branch head it was made on. */
+  mergedOnto: Record<string, string> = {};
+  /** Like `rollbackProject`: refuses when HEAD is not the merge it is asked to undo. */
+  async rollback(mergeHead: string, to: string) {
+    this.rollbacks.push([mergeHead, to]);
+    if (this.rollbackHold) await this.rollbackHold;
+    if (this.rollbackFails) throw new Error('rollback refused: reset --keep failed');
+    if (this.head !== mergeHead) throw new Error(`rollback refused: HEAD moved to ${this.head}`);
+    this.head = to;
+  }
   async removeWorktree(w: LaneWorktree, merged: boolean) { this.removed.push([w.id, merged]); }
   async saveLane(id: string, lane: LaneState | null, status?: 'pending' | 'running' | 'done' | 'failed') {
     const it = this.get(id);
@@ -387,4 +399,96 @@ test('a halted run waits for its lanes and keeps their state for resume', async 
   run.halted = false;
   run.bodies.A = async (_i, lane) => { expect(lane.walk).toEqual({ cursor: 'qa' }); return { kind: 'passed', output: 'A' }; };
   expect(await runLanes(run)).toEqual({ kind: 'done' });
+});
+
+describe('review fixes: merge transaction, restart reconciliation, skips, resumes', () => {
+  test('an exception rollback stays inside the merge lane: a queued sibling merges only onto the rolled-back tree (#1)', async () => {
+    const run = new FakeRun([item('A', 0), item('B', 1)]);
+    const holdRollback = deferred();
+    run.rollbackHold = holdRollback.promise;
+    run.gateResult.A = [new Error('gate runner crashed')];
+    const done = runLanes(run);
+    // A's rollback is pending; B passed its body and waits for the merge lane.
+    for (let i = 0; i < 20 && !run.rollbacks.length; i++) await new Promise(r => setTimeout(r, 5));
+    await new Promise(r => setTimeout(r, 20));
+    expect(run.mergedOnto.B).toBeUndefined();
+    holdRollback.resolve();
+    expect((await done).kind).toBe('stalled');
+    expect(run.mergedOnto.B).toBe('c0');
+    expect(run.get('B').status).toBe('done');
+    expect(run.get('A').lane).toMatchObject({ state: 'blocked', block: { kind: 'failed', reason: 'gate runner crashed' } });
+    expect(run.get('A').lane?.preMerge).toBeUndefined();
+  });
+
+  test('a failed rollback halts further merges and keeps the merge intent for the restart (#1)', async () => {
+    const run = new FakeRun([item('A', 0), item('B', 1)]);
+    run.gateResult.A = [new Error('gate runner crashed')];
+    run.rollbackFails = true;
+    const result = await runLanes(run);
+    expect(result.kind).toBe('stalled');
+    expect(run.mergedOnto.B).toBeUndefined();
+    expect(run.get('B').status).toBe('pending');
+    expect(run.get('B').lane).toMatchObject({ state: 'blocked', passedOutput: 'B ok', block: { reason: expect.stringMatching(/^merges halted/) } });
+    expect(run.get('A').lane).toMatchObject({ state: 'blocked', preMerge: 'c0', mergeHead: 'm1-A' });
+    // The restart reconciles the run branch to the last green commit, then B merges without running again.
+    run.rollbackFails = false;
+    for (const id of ['A', 'B']) run.get(id).lane!.resumeRequested = true;
+    run.gateResult.A = [];
+    run.bodyCalls = {};
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.rollbacks.at(-1)).toEqual(['m1-A', 'c0']);
+    expect(run.bodyCalls.B).toBeUndefined();
+    expect(run.items.map(i => i.status)).toEqual(['done', 'done']);
+  });
+
+  const wt = (id: string): LaneWorktree => ({ id: `lane-${id}`, path: `/wt/${id}`, branch: `octipus/lane-${id}`, baseSha: 'c0', repoRoot: '/repo' });
+
+  test('restart after git merge but before mergeHead was saved: HEAD goes back to the last green commit (#2)', async () => {
+    const run = new FakeRun([item('A', 0, { status: 'running', lane: { state: 'merging', mergeState: 'merging', passedOutput: 'A done', preMerge: 'c0', worktree: wt('A') } })]);
+    run.head = 'm9-A'; // the merge landed; the crash came before it was recorded
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.rollbacks[0]).toEqual(['m9-A', 'c0']);
+    expect(run.mergedOnto.A).toBe('c0');
+    expect(run.bodyCalls.A).toBeUndefined();
+  });
+
+  test('restart after the intent was saved but before git merge ran: nothing to roll back (#2)', async () => {
+    const run = new FakeRun([item('A', 0, { status: 'running', lane: { state: 'merging', mergeState: 'merging', passedOutput: 'A done', preMerge: 'c0', worktree: wt('A') } })]);
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.rollbacks).toEqual([]);
+    expect(run.mergedOnto.A).toBe('c0');
+  });
+
+  test('a skipped item whose merge was waiting for its gate at the restart is rolled back too (#2)', async () => {
+    const run = new FakeRun([item('A', 0, { status: 'skipped', lane: { state: 'gating', mergeState: 'gating', passedOutput: 'A done', preMerge: 'c0', mergeHead: 'm9-A', worktree: wt('A') } }), item('B', 1)]);
+    run.head = 'm9-A';
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.rollbacks[0]).toEqual(['m9-A', 'c0']);
+    expect(run.mergedOnto.B).toBe('c0');
+    expect(run.get('A').status).toBe('skipped');
+  });
+
+  test('skipping a blocked lane releases its footprint and its worktree (#5)', async () => {
+    const run = new FakeRun([item('A', 0, { touches: ['src/shared.ts'] }), item('B', 1, { touches: ['src/shared.ts'] })]);
+    run.bodies.A = async () => ({ kind: 'blocked', reason: 'decision' });
+    expect(await runLanes(run)).toEqual({ kind: 'stalled', reasons: { A: 'decision', B: 'touches overlap with A' } });
+    run.get('A').status = 'skipped';
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.get('B').status).toBe('done');
+    expect(run.removed).toContainEqual(['lane-A', false]);
+    expect(run.get('A').lane).toMatchObject({ state: 'done', worktree: undefined });
+  });
+
+  test('resumed blocked lanes go through admission: lane limit and budget (#8)', async () => {
+    const blocked = (id: string, n: number) => item(id, n, { lane: { state: 'blocked', resumeRequested: true, worktree: wt(id), block: { kind: 'paused', reason: 'x', at: '' } } });
+    const run = new FakeRun([blocked('A', 0), blocked('B', 1), blocked('C', 2)]);
+    run.limitsNow = limits({ maxParallelItems: 1 });
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.maxRunning).toBe(1);
+
+    // Near exhaustion: the pool fits one more item, so only one resumed lane may start.
+    const plan = scheduleLanes([blocked('A', 0), blocked('B', 1)], limits({ budget: { pool: 1000, spent: 850, perItem: 100, spentByItem: {} } }));
+    expect(plan.start).toEqual(['A']);
+    expect(plan.waiting.get('B')).toMatch(/^token pool/);
+  });
 });

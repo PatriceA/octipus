@@ -83,9 +83,10 @@ const HEAD_OF_LINE = /^(lane limit|agent slot|token pool|runs alone)/;
  */
 export function scheduleLanes(items: LaneItem[], limits: LaneLimits): ScheduleResult {
   const sorted = [...items].sort((a, b) => a.ordinal - b.ordinal);
-  const running = sorted.filter(laneActive);
-  // A blocked lane holds its worktree: its footprint stays reserved.
-  const held = sorted.filter(item => item.lane?.state === 'blocked');
+  const running = sorted.filter(item => item.status !== 'skipped' && laneActive(item));
+  // A blocked lane holds its worktree: its footprint stays reserved. A skipped
+  // item reserves nothing; one the user resumed competes for admission below.
+  const held = sorted.filter(item => item.status !== 'skipped' && item.lane?.state === 'blocked' && !item.lane.resumeRequested);
   const occupied = [...running, ...held];
   const started: LaneItem[] = [];
   const waiting = new Map<string, string>();
@@ -97,7 +98,8 @@ export function scheduleLanes(items: LaneItem[], limits: LaneLimits): ScheduleRe
   let reserved = running.reduce((sum, item) => sum + reserveFor(item), 0);
 
   for (const item of sorted) {
-    if (item.status !== 'pending' || laneActive(item) || item.lane?.state === 'blocked') continue;
+    // A resumed blocked lane is admitted like a new one (lane count, slots, budget).
+    if (item.status !== 'pending' || laneActive(item) || (item.lane?.state === 'blocked' && !item.lane.resumeRequested)) continue;
     if (blockedLine) { waiting.set(item.id, blockedLine); continue; }
     const missing = item.dependsOn.filter(id => !dependencyMet(sorted, id));
     if (missing.length) {
@@ -236,18 +238,24 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
   const inFlight = new Map<string, Promise<void>>();
   const lastReason = new Map<string, string>();
   let green = await ports.projectHead();
-  // A restart while a merge waited for its gate: that merge is not green. Roll
-  // it back; the lane merges again (its body already passed) under a fresh gate.
+  // Reconcile before scheduling. `preMerge` is the merge intent and the last
+  // green commit, saved before `git merge` runs: a lane that still carries it
+  // (merging, gating, or blocked by a rollback that failed) never had its merge
+  // confirmed green, whether or not its merge commit was recorded. The run
+  // branch goes back to it. Skipped items too: a skip does not undo a merge.
   for (const item of await ports.loadItems()) {
     const lane = item.lane;
-    if (!lane || (lane.state !== 'merging' && lane.state !== 'gating') || item.status === 'skipped') continue;
-    if (lane.mergeHead && lane.preMerge && lane.mergeHead === green) {
-      await ports.rollback(lane.mergeHead, lane.preMerge);
+    if (!lane?.preMerge || lane.state === 'done') continue;
+    if (green !== lane.preMerge) {
+      await ports.rollback(green, lane.preMerge);
+      ports.record('lane_merge_rolled_back', { itemId: item.id, title: item.title, from: green, to: lane.preMerge,
+        reason: 'restart before the merge was confirmed green' });
       green = lane.preMerge;
-      ports.record('lane_merge_rolled_back', { itemId: item.id, title: item.title, reason: 'restart before the post-merge gate finished' });
     }
-    await ports.saveLane(item.id, { ...lane, state: 'running', mergeState: 'none', mergeHead: undefined, preMerge: undefined });
-    item.lane = { ...lane, state: 'running' };
+    const reconciled: LaneState = { ...lane, state: lane.state === 'merging' || lane.state === 'gating' ? 'running' : lane.state,
+      mergeState: 'none', mergeHead: undefined, preMerge: undefined };
+    await ports.saveLane(item.id, reconciled);
+    item.lane = reconciled;
   }
   let mergeLane: Promise<unknown> = Promise.resolve();
   /** One merge (and its post-merge gates) at a time, so `green` only moves past a green tree. */
@@ -256,6 +264,8 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
     mergeLane = next.catch(() => undefined);
     return next;
   };
+  /** Set when a merge could not be rolled back: no further merge or start until a restart reconciles the run branch. */
+  let mergeHalt: string | null = null;
 
   const save = (item: LaneItem, lane: LaneState | null, status?: 'pending' | 'running' | 'done' | 'failed') => {
     item.lane = lane;
@@ -267,8 +277,8 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
 
   async function lane(item: LaneItem): Promise<void> {
     let worktree = item.lane?.worktree;
-    let mergedHead: string | null = null;
-    let preMerge: string | null = null;
+    /** The merge intent not yet reconciled: set while the run branch may hold an unconfirmed merge. */
+    let unreconciled: string | null = null;
     try {
       if (worktree && !(await ports.adoptWorktree(worktree))) worktree = undefined;
       if (!worktree) {
@@ -300,29 +310,52 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
           return;
         }
 
+        // The whole transaction — merge, gates, rollback, and the rollback after
+        // an exception — runs inside the merge lane, so no sibling merges onto
+        // a tree that is about to be rolled back.
         const outcome = await merging(async () => {
+          if (mergeHalt) return { halt: mergeHalt };
           if (await skipped(item.id)) return 'skipped' as const;
-          preMerge = green;
-          await save(item, { ...item.lane!, state: 'merging', mergeState: 'merging', passedOutput: body.output, preMerge });
-          const merged = await ports.merge(item, worktree!);
-          if (!merged.ok) return { requeue: merged.detail, conflict: merged.conflict };
-          mergedHead = merged.head;
-          await save(item, { ...item.lane!, state: 'gating', mergeState: 'gating', mergeHead: mergedHead });
-          const gates = await ports.heavyGate.run(() => ports.postMergeGates(item));
-          if (!gates.ok) {
-            await ports.rollback(mergedHead, preMerge);
-            mergedHead = null;
-            return { requeue: `post-merge gate failed: ${gates.detail}`, conflict: false };
+          const preMerge = green;
+          let mergedHead: string | null = null;
+          // Intent first: a crash from here on is reconciled at restart (above).
+          unreconciled = preMerge;
+          try {
+            await save(item, { ...item.lane!, state: 'merging', mergeState: 'merging', passedOutput: body.output, preMerge });
+            const merged = await ports.merge(item, worktree!);
+            if (!merged.ok) {
+              unreconciled = null;
+              return { requeue: merged.detail, conflict: merged.conflict };
+            }
+            mergedHead = merged.head;
+            await save(item, { ...item.lane!, state: 'gating', mergeState: 'gating', mergeHead: mergedHead });
+            const gates = await ports.heavyGate.run(() => ports.postMergeGates(item));
+            if (!gates.ok) {
+              await ports.rollback(mergedHead, preMerge);
+              unreconciled = null;
+              return { requeue: `post-merge gate failed: ${gates.detail}`, conflict: false };
+            }
+            // Re-read before done: a skip that landed during the gate rolls the merge back.
+            if (await skipped(item.id)) {
+              await ports.rollback(mergedHead, preMerge);
+              unreconciled = null;
+              return 'skipped' as const;
+            }
+            green = mergedHead;
+            unreconciled = null;
+            return 'merged' as const;
+          } catch (err) {
+            try {
+              const head = mergedHead ?? await ports.projectHead();
+              if (head !== preMerge) await ports.rollback(head, preMerge);
+              unreconciled = null;
+            } catch (rollbackErr) {
+              mergeHalt = `rolling back "${item.title}" failed: ${(rollbackErr as Error)?.message ?? String(rollbackErr)}`;
+              coreLogger.error({ err: rollbackErr, itemId: item.id }, 'Pipeline lane rollback failed; merges halted');
+              ports.record('lane_merges_halted', { itemId: item.id, title: item.title, reason: mergeHalt });
+            }
+            throw err;
           }
-          // Re-read before done: a skip that landed during the gate rolls the merge back.
-          if (await skipped(item.id)) {
-            await ports.rollback(mergedHead, preMerge);
-            mergedHead = null;
-            return 'skipped' as const;
-          }
-          green = mergedHead;
-          mergedHead = null;
-          return 'merged' as const;
         });
 
         if (outcome === 'skipped') return await dropSkipped(item, worktree);
@@ -331,6 +364,13 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
           await save(item, { ...item.lane!, state: 'done', mergeState: 'merged', walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined }, 'done');
           ports.record('lane_merged', { itemId: item.id, title: item.title, head: green });
           await ports.removeWorktree(worktree, true);
+          return;
+        }
+        if ('halt' in outcome) {
+          // Its body passed; it merges without running again once the run branch is reconciled.
+          await save(item, { ...item.lane!, state: 'blocked', passedOutput: body.output,
+            block: { kind: 'failed', reason: `merges halted: ${outcome.halt}`, at: new Date().toISOString() } }, 'pending');
+          ports.record('lane_blocked', { itemId: item.id, title: item.title, reason: outcome.halt });
           return;
         }
         const requeues = (item.lane!.requeues ?? 0) + 1;
@@ -353,21 +393,22 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
     } catch (err) {
       const reason = (err as Error)?.message ?? String(err);
       coreLogger.error({ err, itemId: item.id }, 'Pipeline lane failed');
-      // Cleanup on every exit after a worktree or a merge exists.
-      if (mergedHead && preMerge) {
-        await ports.rollback(mergedHead, preMerge).catch(rollbackErr =>
-          coreLogger.error({ err: rollbackErr, itemId: item.id }, 'Pipeline lane rollback failed'));
-      }
+      // A merge the lane could not roll back keeps its intent (`preMerge`): the restart reconciles it.
       await save(item, { ...item.lane, state: 'blocked', worktree,
+        ...(unreconciled ? {} : { preMerge: undefined, mergeHead: undefined, mergeState: 'none' as const }),
         block: { kind: 'failed', reason, at: new Date().toISOString() } }, 'pending')
         .catch(saveErr => coreLogger.error({ err: saveErr, itemId: item.id }, 'Could not record the failed lane'));
       ports.record('lane_failed', { itemId: item.id, title: item.title, reason });
     }
   }
 
-  async function dropSkipped(item: LaneItem, worktree: LaneWorktree): Promise<void> {
-    await ports.removeWorktree(worktree, false);
-    item.lane = { ...item.lane!, state: 'done', worktree: undefined, walk: undefined };
+  /** A skipped item gives up its lane: its work is kept on its branch, its worktree and footprint are released. */
+  async function dropSkipped(item: LaneItem, worktree: LaneWorktree | undefined): Promise<void> {
+    if (worktree) {
+      await ports.removeWorktree(worktree, false).catch(err =>
+        coreLogger.error({ err, itemId: item.id }, 'Could not remove a skipped lane worktree; the orphan reaper takes it'));
+    }
+    item.lane = { ...item.lane!, state: 'done', worktree: undefined, walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined };
     await ports.saveLane(item.id, item.lane);
     ports.record('lane_skipped', { itemId: item.id, title: item.title });
   }
@@ -378,21 +419,25 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
       return { kind: 'halted' };
     }
     const items = await ports.loadItems();
-    // In-flight lanes from before a restart or a pause continue from their saved stage;
-    // a blocked lane the user resumed goes back in too.
     for (const item of items) {
       if (inFlight.has(item.id)) continue;
-      const resumable = item.status !== 'skipped' && (laneActive(item) || item.lane?.state === 'blocked' && item.lane.resumeRequested);
-      if (!resumable) continue;
+      // Skipped while blocked or before a restart: no callback runs for it any more, so release it here.
+      if (item.status === 'skipped') {
+        if (item.lane && item.lane.state !== 'done') await dropSkipped(item, item.lane.worktree);
+        continue;
+      }
+      // In-flight lanes from before a restart or a pause continue from their saved stage.
+      // A blocked lane the user resumed goes through admission below, like a new one.
+      if (!laneActive(item)) continue;
       ports.record('lane_scheduled', { itemId: item.id, title: item.title, decision: 'resumed', stage: item.lane?.stage ?? null });
       inFlight.set(item.id, lane(item).finally(() => inFlight.delete(item.id)));
     }
     const limits = await ports.limits();
     const plan = scheduleLanes(items.map(item => inFlight.has(item.id) && !laneActive(item) ? { ...item, lane: { ...item.lane!, state: 'running' } } : item), limits);
-    for (const id of plan.start) {
+    for (const id of mergeHalt ? [] : plan.start) {
       const item = items.find(candidate => candidate.id === id)!;
       lastReason.delete(id);
-      ports.record('lane_scheduled', { itemId: id, title: item.title, decision: 'started', ordinal: item.ordinal });
+      ports.record('lane_scheduled', { itemId: id, title: item.title, decision: item.lane?.state === 'blocked' ? 'resumed' : 'started', ordinal: item.ordinal });
       // Claimed before the next round reads the plan, so it cannot start twice.
       item.lane = { ...item.lane, state: 'running', queueReason: undefined };
       inFlight.set(id, lane(item).finally(() => inFlight.delete(id)));
@@ -404,12 +449,14 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
       ports.record('lane_scheduled', { itemId: id, title: item.title, decision: 'queued', reason });
       await ports.saveLane(id, { ...item.lane, state: item.lane?.state === 'blocked' ? 'blocked' : 'queued', queueReason: reason, updatedAt: new Date().toISOString() });
     }
-    if (!inFlight.size && !plan.start.length) {
+    if (!inFlight.size && (mergeHalt || !plan.start.length)) {
       const remaining = items.filter(item => item.status === 'pending' || item.status === 'running');
       if (!remaining.length) return { kind: 'done' };
-      if (!plan.transient) {
+      if (!plan.transient || mergeHalt) {
         const reasons: Record<string, string> = {};
-        for (const item of remaining) reasons[item.id] = item.lane?.block?.reason ?? plan.waiting.get(item.id) ?? 'waiting';
+        for (const item of remaining) {
+          reasons[item.id] = item.lane?.block?.reason ?? (mergeHalt ? `merges halted: ${mergeHalt}` : plan.waiting.get(item.id) ?? 'waiting');
+        }
         return { kind: 'stalled', reasons };
       }
     }
