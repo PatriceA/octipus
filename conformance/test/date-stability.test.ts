@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
 import { rankTasks } from '../../src/core/tasks/rank.ts';
 import { maskClocks, normalize, normalizeTables } from '../src/normalize.ts';
@@ -70,6 +71,29 @@ describe('trajectory-date rule', () => {
     const b = normalizeTables(tables('2026-11-26'), ctx());
     assert.deepEqual(b.tables, a.tables);
     assert.deepEqual([...b.ids], [...a.ids]);
+  });
+
+  it('masks dates across year and leap-day boundaries without hiding line or directory changes', () => {
+    const row = (date: string, line = 1) => ({ jsonl_path: path(date), jsonl_line: line });
+    const reference = normalize(row('2026-12-31'), ctx());
+    for (const date of ['2027-01-01', '2028-02-29', '2028-03-01']) {
+      assert.deepEqual(normalize(row(date), ctx()), reference);
+      assert.notDeepEqual(normalize(row(date, 2), ctx()), reference);
+    }
+    assert.notDeepEqual(normalize({ ...row('2027-01-01'), jsonl_path: '<work>/other/trajectories/2027-01-01.jsonl' }, ctx()), reference);
+    for (const value of ['/trajectories/2027-1-01.jsonl', '/trajectories/2027-01-1.jsonl', '/trajectories/2027-01-01.jsonlines']) {
+      assert.equal(normalize(value, ctx()), value);
+    }
+  });
+
+  it('benchmarks 10000 isolated trajectory normalizations with correctness checks', (t) => {
+    const started = performance.now();
+    for (let i = 0; i < 10_000; i++) {
+      const input = { jsonl_path: path(i % 2 ? '2026-12-31' : '2027-01-01'), jsonl_line: i + 1 };
+      assert.deepEqual(normalize(input, ctx()), { jsonl_path: '<work>/workspace/trajectories/<date>.jsonl', jsonl_line: i + 1 });
+      assert.equal(input.jsonl_path, path(i % 2 ? '2026-12-31' : '2027-01-01'));
+    }
+    t.diagnostic(`10000 isolated trajectory normalizations: ${(performance.now() - started).toFixed(2)} ms (observational)`);
   });
 });
 
