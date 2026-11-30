@@ -12124,3 +12124,29 @@ watchdog/replay cancellation limitations remain as above. No production
 approval-wiring or load-performance claim. Pre/post Docker inventories match
 (33 pre-existing labelled containers); all containers created here removed.
 No push, GitHub operation, or change to frozen reference directories.
+
+## Item #79 (3j-2) — `remote.link` coverage verified, stage 2026-11-30
+
+The scope of 3j-2 was delivered under item #76 (`d50ec31e`, `fcdd0c0c`): the
+`remote-link` scenario (`conformance/src/remote-link-scenario.ts`, recording
+`41-remote-link.json`, run last) starts a second Node install as federation
+host and records `remote.link { state: 'down' }` from real gateway traffic.
+This stage made no code change; it re-verified the acceptance criteria on
+`564604c4`.
+
+- Coverage: `npm run coverage` exit 0 — HTTP 218/796, WS c2s 26/26, WS s2c
+  24/24, MCP 88/88. `remote.link` is covered by recorded traffic: the baseline
+  recording contains the frame and no scenario declares a `ws:remote.link`
+  covers claim.
+- `CONFORMANCE_TARGET=node npm run compare` ×2: exit 0, 0 (zero diff).
+- `CONFORMANCE_TARGET=rust npm run compare` ×2: exit 0, 0 (zero diff).
+- conformance/: `npm test` exit 0 (236 passed), `npm run lint` exit 0,
+  `npm run typecheck` exit 0.
+- rust/: `cargo fmt --all --check` 0, `cargo clippy --all-targets
+  --all-features -- -D warnings` 0, `cargo deny check` 0,
+  `cargo test --workspace --no-fail-fast` 0 (1016 passed, 0 failed, 29 ignored).
+- Containers: none created by this stage remain (docker name list identical
+  before and after). Older `octipus-rust-db-test-*` containers from earlier
+  stages (4–12 h old) are still present; they were not created here.
+
+Proxy table unchanged. No new deviations.
