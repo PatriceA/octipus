@@ -6,6 +6,17 @@ import { GatewayWSClient } from '../ws-client';
 import { randomUUID } from 'crypto';
 
 /**
+ * Connect and wait for the `permission.pending` snapshot the gateway sends in
+ * reply to the client's auto-subscribe. The snapshot is sent after an await,
+ * so without this barrier whether it arrives before the test closes the socket
+ * is scheduling, and conformance recordings of these streams flap.
+ */
+async function subscribed(ws: GatewayWSClient): Promise<void> {
+  await ws.connect();
+  await ws.waitFor((f) => f.type === 'permission.pending', 5_000);
+}
+
+/**
  * Gateway WebSocket flow — low-level wire protocol.
  * Covers: connect + auth handshake, chat.send → chat.response event,
  * invalid message rejection, disconnect cleanup.
@@ -21,7 +32,7 @@ export async function testGatewayWS(runner: TestRunner, client: APIClient) {
   await runner.test('WS connects and completes auth handshake', async () => {
     const ws = new GatewayWSClient();
     try {
-      await ws.connect();
+      await subscribed(ws);
       assert(!!ws.connectionId, 'Expected connectionId from auth_ok');
       assert(!!ws.userId, 'Expected userId from auth_ok');
       assert(ws.isOpen, 'WS should be open after auth');
@@ -33,7 +44,7 @@ export async function testGatewayWS(runner: TestRunner, client: APIClient) {
   await runner.test('WS ping/pong round-trip', async () => {
     const ws = new GatewayWSClient();
     try {
-      await ws.connect();
+      await subscribed(ws);
       ws.send({ type: 'ping' });
       const pong = await ws.waitFor((f) => f.type === 'pong', 5_000);
       assert(typeof (pong as any).serverTime === 'string', 'pong should carry serverTime');
@@ -52,7 +63,7 @@ export async function testGatewayWS(runner: TestRunner, client: APIClient) {
 
     const ws = new GatewayWSClient();
     try {
-      await ws.connect();
+      await subscribed(ws);
       ws.send({
         type: 'chat.send',
         sessionId,
@@ -109,7 +120,7 @@ export async function testGatewayWS(runner: TestRunner, client: APIClient) {
   await runner.test('WS rejects malformed JSON frames post-auth', async () => {
     const ws = new GatewayWSClient();
     try {
-      await ws.connect();
+      await subscribed(ws);
       // Send a message that doesn't match any schema — should get INVALID_MESSAGE error.
       // We use the raw socket to bypass our typed send().
       (ws as any).ws.send('{not valid json');
@@ -122,7 +133,7 @@ export async function testGatewayWS(runner: TestRunner, client: APIClient) {
 
   await runner.test('WS disconnect closes cleanly without hanging server', async () => {
     const ws = new GatewayWSClient();
-    await ws.connect();
+    await subscribed(ws);
     const connId = ws.connectionId;
     ws.close();
     // Give the server a moment to register the close.

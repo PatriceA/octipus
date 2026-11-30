@@ -131,6 +131,14 @@
     },
     {
      "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
       "clientType": "webchat",
       "clientVersion": "1.0.0",
       "credentials": {
@@ -178,6 +186,14 @@
       "serverTimezone": "UTC",
       "type": "auth_ok",
       "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
      },
      "dir": "in"
     },
@@ -621,6 +637,14 @@
      "dir": "in"
     },
     {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
+     },
+     "dir": "in"
+    },
+    {
      "data": "{not valid json",
      "dir": "out"
     },
@@ -673,6 +697,14 @@
       "serverTimezone": "UTC",
       "type": "auth_ok",
       "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
      },
      "dir": "in"
     },
