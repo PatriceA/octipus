@@ -10,6 +10,9 @@
 
 use std::sync::LazyLock;
 
+use std::collections::{HashMap, HashSet};
+
+use octipus_agent::pipeline_lanes::{LaneSpec, parse_lane_spec, validate_depends};
 use octipus_agent::work_plan::{PipelineView, PlanItemView, WorkPlanState, project_pipeline_plan};
 use regress::Regex;
 use serde_json::{Map, Value, json};
@@ -125,6 +128,8 @@ struct NewItem {
     title: String,
     detail: Option<String>,
     acceptance: Option<Vec<String>>,
+    /// `dependsOn` / `touches` / `parallel` (parallel lanes, R1).
+    lane: Option<LaneSpec>,
 }
 
 fn parse_items(raw: &[Value]) -> Vec<NewItem> {
@@ -134,6 +139,7 @@ fn parse_items(raw: &[Value]) -> Vec<NewItem> {
                 title: octipus_models::js::trim(s).to_owned(),
                 detail: None,
                 acceptance: None,
+                lane: None,
             },
             other => {
                 let field = |k: &str| other.get(k).filter(|v| !v.is_null());
@@ -144,6 +150,7 @@ fn parse_items(raw: &[Value]) -> Vec<NewItem> {
                     .to_owned(),
                     detail: field("detail").map(js_string),
                     acceptance: normalize_acceptance(field("acceptance")),
+                    lane: parse_lane_spec(other).ok().flatten(),
                 }
             }
         })
@@ -359,11 +366,14 @@ impl Plan {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let parsed = parse_items(
-            args.get("items")
-                .and_then(Value::as_array)
-                .map_or(&[], Vec::as_slice),
-        );
+        let raw: &[Value] = args
+            .get("items")
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice);
+        if let Some(e) = raw.iter().find_map(|i| parse_lane_spec(i).err()) {
+            return Ok(json!({ "error": e }));
+        }
+        let parsed = parse_items(raw);
         if parsed.is_empty() {
             return Ok(json!({ "error": "No items with a title were provided." }));
         }
@@ -399,6 +409,10 @@ impl Plan {
         if fresh.is_empty() {
             return Ok(json!({ "added": 0, "duplicates": duplicates, "items": [] }));
         }
+        let lanes = match self.resolve_lanes(pipeline, &existing, &fresh).await? {
+            Ok(l) => l,
+            Err(e) => return Ok(json!({ "error": e })),
+        };
         // `nextPlanOrdinal` reads the plan again.
         let mut conn = self.db.acquire().await.map_err(|e| failed(&e))?;
         let start = plan_items(&mut conn, pipeline)
@@ -426,7 +440,7 @@ impl Plan {
             .get("beforeItemId")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
-        let created = self.insert(pipeline, &rows, before).await?;
+        let created = self.insert(pipeline, &rows, before, &lanes).await?;
         tracing::info!(pipeline, added = created.len(), "Plan items appended");
         let mut out = json!({ "added": created.len() });
         if duplicates > 0 {
@@ -436,12 +450,74 @@ impl Plan {
         Ok(out)
     }
 
+    /// Resolve each new item's `dependsOn` (an existing item's id or title,
+    /// or the title of another item in this call) and refuse unknown ids and
+    /// cycles. Returns `(index in fresh, spec)`; a new item's reference is
+    /// kept as `new:<index>` until the rows exist.
+    async fn resolve_lanes(
+        &self,
+        pipeline: &str,
+        existing: &[Value],
+        fresh: &[NewItem],
+    ) -> Result<Result<Vec<(usize, LaneSpec)>, String>, ToolError> {
+        if fresh.iter().all(|i| i.lane.is_none()) {
+            return Ok(Ok(Vec::new()));
+        }
+        let mut by_ref: HashMap<String, String> = HashMap::new();
+        for i in existing {
+            if let Some(id) = i["id"].as_str() {
+                by_ref.insert(id.to_owned(), id.to_owned());
+                by_ref.insert(norm(i["title"].as_str().unwrap_or_default()), id.to_owned());
+            }
+        }
+        for (n, i) in fresh.iter().enumerate() {
+            by_ref.insert(norm(&i.title), format!("new:{n}"));
+        }
+        let mut specs = self.item_lanes(pipeline).await?;
+        let mut out = Vec::new();
+        for (n, i) in fresh.iter().enumerate() {
+            let Some(mut spec) = i.lane.clone() else {
+                continue;
+            };
+            for d in &mut spec.depends_on {
+                match by_ref.get(d.as_str()).or_else(|| by_ref.get(&norm(d))) {
+                    Some(id) => d.clone_from(id),
+                    None => return Ok(Err(format!("Unknown dependsOn item id: {d}"))),
+                }
+            }
+            specs.insert(format!("new:{n}"), spec.clone());
+            out.push((n, spec));
+        }
+        let known: HashSet<String> = by_ref.into_values().collect();
+        Ok(validate_depends(&specs, &known).map(|()| out))
+    }
+
+    /// `pipelines.metadata.itemLanes`.
+    async fn item_lanes(&self, pipeline: &str) -> Result<HashMap<String, LaneSpec>, ToolError> {
+        let lanes: Option<String> = sqlx::query_scalar(
+            "SELECT (metadata->'itemLanes')::text FROM pipelines WHERE id = $1::uuid",
+        )
+        .bind(pipeline)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| failed(&e))?
+        .flatten();
+        Ok(lanes
+            .as_deref()
+            .and_then(|l| serde_json::from_str::<HashMap<String, Value>>(l).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, v)| serde_json::from_value(v).ok().map(|l| (k, l)))
+            .collect())
+    }
+
     /// `addPlanItems`: insert, renumber around `before` when given, sync.
     async fn insert(
         &self,
         pipeline: &str,
         rows: &[Value],
         before: Option<&str>,
+        lanes: &[(usize, LaneSpec)],
     ) -> Result<Vec<Value>, ToolError> {
         let mut tx = self.db.begin().await.map_err(|e| failed(&e))?;
         let mut existing = Vec::new();
@@ -502,6 +578,36 @@ impl Plan {
                 c["ordinal"] = json!(existing.iter().position(|e| e == id));
             }
         }
+        if !lanes.is_empty() {
+            let id_of = |r: &str| {
+                r.strip_prefix("new:")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .and_then(|n| created.get(n))
+                    .and_then(|c| c["id"].as_str())
+                    .map_or_else(|| r.to_owned(), str::to_owned)
+            };
+            let entries: Map<String, Value> = lanes
+                .iter()
+                .filter_map(|(n, spec)| {
+                    let mut spec = spec.clone();
+                    for d in &mut spec.depends_on {
+                        *d = id_of(d);
+                    }
+                    let id = created.get(*n)?["id"].as_str()?.to_owned();
+                    Some((id, serde_json::to_value(spec).ok()?))
+                })
+                .collect();
+            sqlx::query(
+                "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{itemLanes}',
+                    COALESCE(metadata->'itemLanes', '{}'::jsonb) || $2::jsonb)
+                  WHERE id = $1::uuid",
+            )
+            .bind(pipeline)
+            .bind(Value::Object(entries).to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| failed(&e))?;
+        }
         sync_work_plan(&mut tx, pipeline).await?;
         tx.commit().await.map_err(|e| failed(&e))?;
         Ok(created)
@@ -529,6 +635,44 @@ impl Plan {
                 })
                 .collect(),
         ))
+    }
+
+    /// `update_item`'s lane fields: only the ones given change; the merged
+    /// dependencies must name items of this plan and stay acyclic.
+    async fn lane_patch(
+        &self,
+        pipeline: &str,
+        id: &str,
+        args: &Map<String, Value>,
+        items: &[Value],
+    ) -> Result<Result<Option<Value>, String>, ToolError> {
+        let spec = match parse_lane_spec(&Value::Object(args.clone())) {
+            Ok(Some(spec)) => spec,
+            Ok(None) => return Ok(Ok(None)),
+            Err(e) => return Ok(Err(e)),
+        };
+        let given = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
+        let mut specs = self.item_lanes(pipeline).await?;
+        let mut merged = specs.get(id).cloned().unwrap_or_default();
+        let mut patch = Map::new();
+        if given("dependsOn") {
+            merged.depends_on.clone_from(&spec.depends_on);
+            patch.insert("dependsOn".into(), json!(spec.depends_on));
+        }
+        if given("touches") {
+            merged.touches.clone_from(&spec.touches);
+            patch.insert("touches".into(), json!(spec.touches));
+        }
+        if given("parallel") {
+            merged.parallel = spec.parallel;
+            patch.insert("parallel".into(), json!(spec.parallel));
+        }
+        specs.insert(id.to_owned(), merged);
+        let known: HashSet<String> = items
+            .iter()
+            .filter_map(|i| i["id"].as_str().map(str::to_owned))
+            .collect();
+        Ok(validate_depends(&specs, &known).map(|()| Some(Value::Object(patch))))
     }
 
     async fn update_item(
@@ -560,7 +704,11 @@ impl Plan {
             .get("status")
             .and_then(Value::as_str)
             .filter(|s| matches!(*s, "pending" | "skipped"));
-        if title.is_none() && detail.is_none() && status.is_none() {
+        let lane_patch = match self.lane_patch(pipeline, &id, args, &items).await? {
+            Ok(p) => p,
+            Err(e) => return Ok(json!({ "error": e })),
+        };
+        if title.is_none() && detail.is_none() && status.is_none() && lane_patch.is_none() {
             return Ok(json!({ "error": "Nothing to update." }));
         }
         if credential_template(&json!({ "title": title, "detail": detail })) {
@@ -586,6 +734,20 @@ impl Plan {
             return Ok(json!({ "error": "Update failed." }));
         };
         let pipeline_of = row["pipelineId"].as_str().unwrap_or(pipeline);
+        if let Some(patch) = lane_patch {
+            sqlx::query(
+                "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{itemLanes}',
+                    COALESCE(metadata->'itemLanes', '{}'::jsonb) || jsonb_build_object($2::text,
+                      COALESCE(metadata->'itemLanes'->$2::text, '{}'::jsonb) || $3::jsonb))
+                  WHERE id = $1::uuid",
+            )
+            .bind(pipeline_of)
+            .bind(&id)
+            .bind(patch.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| failed(&e))?;
+        }
         if matches!(row["status"].as_str(), Some("done" | "skipped")) {
             // `clearSettledEnvironmentBlock`.
             sqlx::query(

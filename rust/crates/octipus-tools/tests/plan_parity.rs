@@ -869,3 +869,99 @@ async fn benchmark_plan_projection_and_task_reads() {
         start.elapsed()
     );
 }
+
+/// Parallel lanes R1: `add_items` / `update_item` accept `dependsOn`,
+/// `touches` and `parallel`, store them in `metadata.itemLanes`, and refuse
+/// unknown ids, malformed fields and dependency cycles. Rust only (Node has
+/// no lane fields yet); the handler schemas stay as Node's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r1_plan_tools_accept_and_validate_lane_fields() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let op = |tool: &str, args: Value| {
+        json!({ "group": "plan", "tool": tool, "args": args,
+            "ctx": { "userId": U1, "sessionId": S2, "pipelineId": PB, "nodeKey": "n1" } })
+    };
+    let added = rust(
+        &db,
+        &[op(
+            "add_items",
+            json!({ "items": [
+        { "title": "A", "touches": ["src/a.rs"] },
+        { "title": "B", "dependsOn": ["A"], "touches": ["src/b.rs"] },
+        { "title": "C", "parallel": "serial" },
+    ] }),
+        )],
+    )
+    .await;
+    let ids: Vec<String> = added[0]["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids.len(), 3, "{added:?}");
+    let answers = rust(
+        &db,
+        &[
+            op(
+                "add_items",
+                json!({ "items": [{ "title": "D", "dependsOn": ["nope"] }] }),
+            ),
+            op(
+                "add_items",
+                json!({ "items": [{ "title": "E", "touches": "src" }] }),
+            ),
+            op(
+                "add_items",
+                json!({ "items": [{ "title": "F", "parallel": "sometimes" }] }),
+            ),
+            op(
+                "update_item",
+                json!({ "id": ids[0], "dependsOn": [ids[1]] }),
+            ),
+            op("update_item", json!({ "id": ids[2], "touches": ["docs"] })),
+        ],
+    )
+    .await;
+    let error = |i: usize| {
+        answers[i]["result"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert!(
+        error(0).contains("Unknown dependsOn item id: nope"),
+        "{answers:?}"
+    );
+    assert!(error(1).contains("`touches` must be a list"));
+    assert!(error(2).contains("`parallel` must be"));
+    assert!(error(3).contains("cycle"));
+    assert_eq!(answers[4]["result"]["id"], json!(ids[2]));
+    let lanes: String = sqlx::query_scalar(
+        "SELECT (metadata->'itemLanes')::text FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(PB)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let lanes: Value = serde_json::from_str(&lanes).unwrap();
+    assert_eq!(lanes[&ids[1]]["dependsOn"], json!([ids[0]]));
+    assert_eq!(
+        lanes[&ids[0]],
+        json!({ "dependsOn": [], "touches": ["src/a.rs"], "parallel": "auto" })
+    );
+    assert_eq!(
+        lanes[&ids[2]],
+        json!({ "dependsOn": [], "touches": ["docs"], "parallel": "serial" })
+    );
+    let titles: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM plan_items WHERE pipeline_id = $1::uuid AND title IN ('D', 'E', 'F')",
+    )
+    .bind(PB)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(titles, 0, "refused items are not inserted");
+}
