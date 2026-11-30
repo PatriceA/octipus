@@ -230,6 +230,21 @@ describe('reapOrphanedSwarmNodes — stale worktree pass', () => {
     expect(execFileSync('git', ['branch', '--list', `octipus/${id}`], { cwd: repo, encoding: 'utf-8' }).trim()).not.toBe('');
   });
 
+  test('flag off: an abandoned merged pipeline-lane worktree is still pruned, and only lanes are swept', async () => {
+    const lane = `lane-${Date.now()}`;
+    const other = `off2${Date.now()}`;
+    const laneTree = await createWorktree(repo, lane, { root: root() });
+    const otherTree = await createWorktree(repo, other, { root: root() });
+    releaseWorktree(lane);
+    releaseWorktree(other);
+
+    const result = await reap();
+
+    expect(result.staleWorktrees?.pruned).toEqual([lane]);
+    expect(existsSync(laneTree.path)).toBe(false);
+    expect(existsSync(otherTree.path)).toBe(true);
+  });
+
   test('flag on: an abandoned merged worktree is pruned', async () => {
     refreshConfigKey('swarm.worktreeIsolation', true);
     const id = `on${Date.now()}`;

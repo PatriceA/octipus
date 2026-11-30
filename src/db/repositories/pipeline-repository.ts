@@ -7,6 +7,7 @@ import type { PendingStageApproval } from '@/shared/pipeline-approval';
 import { sessions } from '../schema/sessions';
 import { emptyWorkPlan, workPlanStateSchema } from '@/shared/work-plan';
 import { projectPipelinePlan } from './pipeline-work-plan';
+import { checkDependencies } from '@/shared/pipeline-lanes';
 import { and, asc, desc, eq, gt, inArray, notInArray, sql } from 'drizzle-orm';
 import { getDb } from '../postgres';
 import { runEvents } from '../schema/run-events';
@@ -69,16 +70,24 @@ export class PipelineRepository {
     });
   }
 
-  /** Keep the visible plan in step with failures and resumed execution too. */
-  async updatePipeline(id: string, data: Partial<NewPipeline>): Promise<void> {
+  /**
+   * Keep the visible plan in step with failures and resumed execution too.
+   *
+   * `keepStored` names metadata keys whose stored value wins over the one in
+   * `data.metadata`: a walker writes back metadata it read earlier, and must
+   * not undo what someone else changed meanwhile — the run's token pool raised
+   * while it runs (R6), or token counts a parallel lane added.
+   */
+  async updatePipeline(id: string, data: Partial<NewPipeline>, opts: { keepStored?: string[] } = {}): Promise<void> {
     assertNoCredentialTemplates(data);
+    // A stage may have read metadata before a root queued plan edits.
+    // Only applyItemEdits consumes that queue, under the same row lock.
+    const keys = ['pendingItemEdits', ...(opts.keepStored ?? [])];
     await this.db.transaction(async tx => {
       await tx.update(pipelines).set({ ...data,
-        // A stage may have read metadata before a root queued plan edits.
-        // Only applyItemEdits consumes that queue, under the same row lock.
-        ...(data.metadata ? { metadata: sql`(${JSON.stringify(data.metadata)}::jsonb - 'pendingItemEdits') ||
-          CASE WHEN ${pipelines.metadata} ? 'pendingItemEdits'
-          THEN jsonb_build_object('pendingItemEdits', ${pipelines.metadata}->'pendingItemEdits') ELSE '{}'::jsonb END` } : {}),
+        ...(data.metadata ? { metadata: keys.reduce((merged, key) => sql`(${merged} - ${key}::text) ||
+          CASE WHEN ${pipelines.metadata} ? ${key}::text
+          THEN jsonb_build_object(${key}::text, ${pipelines.metadata}->${key}::text) ELSE '{}'::jsonb END`, sql`${JSON.stringify(data.metadata)}::jsonb`) } : {}),
         updatedAt: new Date() }).where(eq(pipelines.id, id));
       if (data.metadata?.environmentBlock) await this.clearSettledEnvironmentBlock(tx, id);
       await this.syncWorkPlan(tx, id);
@@ -190,6 +199,11 @@ export class PipelineRepository {
         if (!items.some(item => item.id === id)) throw new Error(`Unknown pipeline item: ${id}`);
       }
       for (const item of edit.add) if (item.beforeItemId && !items.some(existing => existing.id === item.beforeItemId)) throw new Error(`Unknown insertion target: ${item.beforeItemId}`);
+      // R1: an unknown dependsOn id is an error, and so is a cycle the edit would close.
+      for (const id of [...edit.add, ...(edit.update ?? [])].flatMap(item => item.dependsOn ?? [])) {
+        if (!items.some(item => item.id === id)) throw new Error(`Unknown dependsOn id: ${id}`);
+      }
+      checkDependencies(items.map(item => ({ ...item, dependsOn: edit.update?.find(patch => patch.id === item.id)?.dependsOn ?? item.dependsOn })));
       if (new Set(edit.order).size !== (edit.order?.length ?? 0)) throw new Error('order contains duplicate item ids');
       if (!['paused', 'stopped', 'failed'].includes(pipeline.status) && [...edit.skip, ...(edit.reopen ?? []), ...(edit.update ?? []).map(item => item.id)].some(id => items.some(item => item.id === id && item.status === 'running'))) throw new Error('Cannot edit the active item; stop the pipeline first');
       const edits = (pipeline.metadata?.pendingItemEdits ?? []) as PipelineItemEdit[];
@@ -298,6 +312,36 @@ export class PipelineRepository {
       for (const id of [...new Set(rows.map(row => row.pipelineId))].sort()) await this.syncWorkPlan(tx, id);
       return created;
     });
+  }
+
+  /**
+   * Change the run's lane count or token pool while it runs (R6, known issue
+   * #6): written in place, never through a stale metadata copy, so the walker
+   * picks it up at its next scheduling round without a pause.
+   */
+  async setRunSettings(id: string, settings: { maxParallelItems?: number; tokenBudget?: number }): Promise<void> {
+    await this.db.update(pipelines).set({
+      ...(settings.maxParallelItems !== undefined ? { maxParallelItems: settings.maxParallelItems } : {}),
+      ...(settings.tokenBudget !== undefined ? { metadata: sql`(COALESCE(${pipelines.metadata}, '{}'::jsonb) - 'budgetWarning') || jsonb_build_object('tokenBudget', ${settings.tokenBudget}::bigint)` } : {}),
+      updatedAt: new Date(),
+    }).where(eq(pipelines.id, id));
+  }
+
+  /** Add a stage's token cost to its plan item's total, atomically (parallel lanes charge the same row). */
+  async addItemTokens(pipelineId: string, itemId: string, tokens: number): Promise<void> {
+    await this.db.update(pipelines).set({
+      metadata: sql`COALESCE(${pipelines.metadata}, '{}'::jsonb) || jsonb_build_object('tokensByItem',
+        COALESCE(${pipelines.metadata}->'tokensByItem', '{}'::jsonb) || jsonb_build_object(${itemId}::text,
+          COALESCE((${pipelines.metadata}->'tokensByItem'->>${itemId}::text)::bigint, 0) + ${tokens}::bigint))`,
+      updatedAt: new Date(),
+    }).where(eq(pipelines.id, pipelineId));
+  }
+
+  /** Add a visit's token cost to the node's cumulative total, atomically; returns the new total. */
+  async addNodeTokens(nodeId: string, tokens: number): Promise<number> {
+    const [row] = await this.db.update(pipelineNodes).set({ tokensUsed: sql`${pipelineNodes.tokensUsed} + ${tokens}` })
+      .where(eq(pipelineNodes.id, nodeId)).returning({ tokensUsed: pipelineNodes.tokensUsed });
+    return row?.tokensUsed ?? 0;
   }
 
   async updatePlanItem(id: string, data: Partial<NewPlanItem>): Promise<PlanItemRow | null> {

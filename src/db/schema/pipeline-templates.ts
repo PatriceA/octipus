@@ -150,6 +150,12 @@ export interface PipelineStepConfig {
    */
   maxPlanItems?: number;
   /**
+   * Template default for how many plan items of this loop may run at once
+   * (parallel lanes, `pipeline-lanes.ts`). Read like `maxPlanItems`, from the
+   * loop's first step declaring it. The run's own `maxParallelItems` wins.
+   */
+  maxParallelItems?: number;
+  /**
    * Skills this step's worker ALWAYS gets, with their full instructions in
    * the prompt — not just the one-line index the agent may or may not act on.
    *

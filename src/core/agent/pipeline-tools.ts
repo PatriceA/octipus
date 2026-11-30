@@ -57,7 +57,7 @@ export function createPipelineRecoveryTools(trackPipeline?: (id: string, complet
     discoverOnly: true,
     ...(name === 'get_pipeline_status' ? { permissionAction: 'read', replaySafety: 'read_only' as const } : {}),
     description: name === 'stop_pipeline' ? 'Stop a pipeline in this session, preserving its checkpoint for resume. Returns the resumable stopped state, never a failure.'
-      : name === 'update_pipeline_items' ? 'Edit a running, paused, stopped or failed pipeline plan in this session. Reopen settled items or update scope in place with evidence. Queue skips, additions and ordering at its next stage boundary. Prerequisites can be inserted with beforeItemId. Requires evidence or the user decision explaining the change. Active items must be stopped before skipping.'
+      : name === 'update_pipeline_items' ? 'Edit a running, paused, stopped or failed pipeline plan in this session. Reopen settled items or update scope in place with evidence. Queue skips, additions and ordering at its next stage boundary. Prerequisites can be inserted with beforeItemId. Requires evidence or the user decision explaining the change. Active items must be stopped before skipping. Parallel lanes: set dependsOn/touches/parallel per item, change maxParallelItems or raise tokenBudget while the run goes (no pause; a budget raise asks the user), and resumeLanes continues blocked lanes after their decision is answered.'
       : name === 'get_pipeline_status'
       ? 'Read a pipeline handle: stage status, completed outputs, remaining items, failure reason, and the pending approval when awaiting_approval. Synthesize the result for the user.'
       : name === 'resume_pipeline'
@@ -69,8 +69,11 @@ export function createPipelineRecoveryTools(trackPipeline?: (id: string, complet
       ...(name === 'update_pipeline_items' ? {
         skip: { type: 'array', items: { type: 'string' } },
         reopen: { type: 'array', items: { type: 'string' }, description: 'Return settled items to pending, preserving ids and evidence.' },
-        update: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, detail: { type: 'string' }, acceptance: { type: 'array', items: { type: 'string' } } }, required: ['id'] } },
-        add: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, beforeItemId: { type: 'string', description: 'Place prerequisite before this existing item.' }, detail: { type: 'string' }, acceptance: { type: 'array', items: { type: 'string' } } }, required: ['title'] } },
+        update: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, detail: { type: 'string' }, acceptance: { type: 'array', items: { type: 'string' } }, dependsOn: { type: 'array', items: { type: 'string' }, description: 'Item ids that must be merged before this item starts.' }, touches: { type: ['array', 'null'], items: { type: 'string' }, description: 'Repository-relative paths/globs and named resources the item changes; null = everything.' }, parallel: { type: 'string', enum: ['auto', 'serial'], description: 'serial pins the item to run alone.' } }, required: ['id'] } },
+        add: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, beforeItemId: { type: 'string', description: 'Place prerequisite before this existing item.' }, detail: { type: 'string' }, acceptance: { type: 'array', items: { type: 'string' } }, dependsOn: { type: 'array', items: { type: 'string' }, description: 'Item ids that must be merged before this item starts.' }, touches: { type: ['array', 'null'], items: { type: 'string' }, description: 'Repository-relative paths/globs and named resources the item changes; null = everything.' }, parallel: { type: 'string', enum: ['auto', 'serial'], description: 'serial pins the item to run alone.' } }, required: ['title'] } },
+        resumeLanes: { type: 'array', items: { type: 'string' }, description: 'Blocked lane item ids to continue from their saved stage (only those lanes; the run keeps going).' },
+        maxParallelItems: { type: 'integer', minimum: 1, maximum: 32, description: 'How many plan items may run at once. Applies at the next scheduling round, no pause.' },
+        tokenBudget: { type: 'integer', minimum: 1, description: 'Raise the run token pool while it runs (must exceed spend). Asks the user; no pause.' },
         order: { type: 'array', items: { type: 'string' } },
         evidence: { type: 'string', description: 'Why the plan is changing: user decision or verification evidence' },
       } : {}),
@@ -93,13 +96,47 @@ export function createPipelineRecoveryTools(trackPipeline?: (id: string, complet
         return { id: pipeline.id, stopped, status: stopped ? 'stopped' : pipeline.status, resumable: stopped };
       }
       if (name === 'update_pipeline_items') {
-        const edit = pipelineItemEditSchema.parse(args);
+        const { resumeLanes, maxParallelItems, tokenBudget, ...rest } = args;
+        const edit = pipelineItemEditSchema.parse(rest);
+        if (maxParallelItems !== undefined && (!Number.isSafeInteger(maxParallelItems) || (maxParallelItems as number) < 1 || (maxParallelItems as number) > 32)) {
+          throw new Error('maxParallelItems must be an integer from 1 to 32');
+        }
+        if (resumeLanes !== undefined && (!Array.isArray(resumeLanes) || resumeLanes.some(id => typeof id !== 'string'))) throw new Error('resumeLanes must be plan item ids');
+        const settings: Record<string, unknown> = {};
+        // Run settings and lane resumes apply now, also while the run goes (R6, R5).
+        if (maxParallelItems !== undefined) {
+          await pipelineRepository.setRunSettings(pipeline.id, { maxParallelItems: maxParallelItems as number });
+          settings.maxParallelItems = maxParallelItems;
+        }
+        if (Array.isArray(resumeLanes) && resumeLanes.length) {
+          const items = await pipelineRepository.getPlanItems(pipeline.id);
+          const blocked = (resumeLanes as string[]).map(id => items.find(item => item.id === id));
+          const bad = (resumeLanes as string[]).filter((_, index) => blocked[index]?.lane?.state !== 'blocked');
+          if (bad.length) throw new Error(`Not a blocked lane on this pipeline: ${bad.join(', ')}`);
+          for (const item of blocked) await pipelineRepository.updatePlanItem(item!.id, { lane: { ...item!.lane!, resumeRequested: true } });
+          settings.resumedLanes = resumeLanes;
+        }
+        if (tokenBudget !== undefined) {
+          const spent = (await pipelineRepository.getNodes(pipeline.id)).reduce((sum, node) => sum + (node.tokensUsed ?? 0), 0);
+          if (typeof tokenBudget !== 'number' || !Number.isSafeInteger(tokenBudget) || tokenBudget <= spent) throw new Error('tokenBudget must be a positive integer greater than recorded spend');
+          const { getAgentService } = await import('./service');
+          void getAgentService().requestApproval(`Raise the token pool of pipeline "${pipeline.title}" to ${tokenBudget} (${spent} spent)? The run keeps going.`,
+            'Approve the larger pool for this run?', context, ['Approve', 'Deny'])
+            .then(async answer => {
+              if (!(answer as { approved?: boolean }).approved || replyAnswer((answer as { response?: string }).response ?? '') !== 'approve') return;
+              await pipelineRepository.setRunSettings(pipeline.id, { tokenBudget });
+            }).catch(error => coreLogger.error({ error, pipelineId: pipeline.id }, 'Pipeline budget raise failed'));
+          settings.tokenBudget = { requested: tokenBudget, decided: false };
+        }
+        if (!edit.skip.length && !edit.add.length && !edit.reopen?.length && !edit.update?.length && !edit.order?.length) {
+          return { id: pipeline.id, applied: true, appliesAt: 'now', ...settings };
+        }
         await pipelineRepository.queueItemEdit(pipeline.id, edit);
         if (['paused', 'stopped', 'failed'].includes(pipeline.status)) {
           await pipelineRepository.applyItemEdits(pipeline.id);
-          return { id: pipeline.id, applied: true, appliesAt: 'before_resume', ...edit };
+          return { id: pipeline.id, applied: true, appliesAt: 'before_resume', ...edit, ...settings };
         }
-        return { id: pipeline.id, queued: true, appliesAt: 'next_stage_boundary', ...edit };
+        return { id: pipeline.id, queued: true, appliesAt: 'next_stage_boundary', ...edit, ...settings };
       }
       const nodes = await pipelineRepository.getNodes(pipeline.id);
       if (name === 'get_pipeline_status') {
@@ -147,6 +184,11 @@ export function createPipelineRecoveryTools(trackPipeline?: (id: string, complet
           stages: nodes.map(node => ({ key: node.nodeKey, name: node.name, status: node.status, attempt: node.visits, provider: (pipeline.metadata?.stageProviders as Record<string, unknown> | undefined)?.[node.nodeKey] ?? null,
             output: stripPipelineControlBlocks(node.output ?? ''), error: node.error })),
           currentItemId: items.find(item => item.status === 'running')?.id ?? null,
+          maxParallelItems: pipeline.maxParallelItems,
+          // R7: one lane per scheduled item — stage, worktree, queue reason, merge state.
+          lanes: items.filter(item => item.lane && item.lane.state !== 'done').map(item => ({ itemId: item.id, title: item.title, state: item.lane!.state,
+            stage: item.lane!.stage ?? null, worktree: item.lane!.worktree?.path ?? null, queueReason: item.lane!.queueReason ?? null,
+            mergeState: item.lane!.mergeState ?? null, block: item.lane!.block ?? null })),
           itemTotal: items.length, itemNextOffset: itemOffset + itemLimit < items.length ? itemOffset + itemLimit : null,
           items: items.slice(itemOffset, itemOffset + itemLimit).map(item => ({ id: item.id, title: item.title, status: item.status, tokensSpent: (pipeline.metadata?.tokensByItem as Record<string, number> | undefined)?.[item.id] ?? null, stages: pipelineStageRuns(history, item.id), result: stripPipelineControlBlocks(item.result ?? '') })),
           remainingItemCount: items.filter(item => !['done', 'skipped'].includes(item.status)).length,
