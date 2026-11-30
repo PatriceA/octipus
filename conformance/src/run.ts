@@ -26,7 +26,11 @@ const HERE = resolve(import.meta.dirname, '..');
 const REPO = resolve(HERE, '..');
 const target = process.env.CONFORMANCE_TARGET ?? 'node';
 
-const NODE_START = `"${REPO}/node_modules/.bin/tsx" --import "${REPO}/scripts/md-loader.mjs" "${REPO}/src/index.ts"`;
+// README "Recording on another date": with a clock shift every Node install started here (the backend under test
+// and peer installs such as the federation host) runs on the same shifted clock as the harness.
+const CLOCK_SHIFT = process.env.CONFORMANCE_CLOCK_SHIFT_MS;
+const SHIFT_IMPORT = CLOCK_SHIFT ? ` --import "${HERE}/scripts/shift-clock.mjs"` : '';
+const NODE_START = `"${REPO}/node_modules/.bin/tsx" --import "${REPO}/scripts/md-loader.mjs"${SHIFT_IMPORT} "${REPO}/src/index.ts"`;
 
 function startCommand(): string {
   if (process.env.CONFORMANCE_START_CMD) return process.env.CONFORMANCE_START_CMD;
@@ -192,6 +196,7 @@ export async function startStack(label: string, extraEnv: Record<string, string>
       // The Rust front's own /metrics token (scripts/start-rust-front.sh hands it to the front only), read by
       // `frontRouteKinds` at the end of a Rust run. Unknown to Node.
       FRONT_METRICS_TOKEN: FIXED_SECRET('front-metrics'),
+      ...(CLOCK_SHIFT ? { CONFORMANCE_CLOCK_SHIFT_MS: CLOCK_SHIFT } : {}),
       ...(typeof extraEnv === 'function' ? extraEnv(port) : extraEnv),
     };
     mkdirSync(join(HERE, 'runs'), { recursive: true });
