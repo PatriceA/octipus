@@ -517,3 +517,71 @@ describe('review fixes through the walker', () => {
     expect((await pipelineRepository.findById(pipelineId))!.metadata?.pendingApproval).toBeUndefined();
   });
 });
+
+describe('a halt reaches a lane queued on the merge lane', () => {
+  const release = join(scratch, 'gate-release');
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+  /** alpha holds the merge lane in its post-merge gate; beta passes its body and queues; then `halt`; then the gate is released. */
+  async function haltWhileBetaQueued(halt: (pipelineId: string) => Promise<unknown>): Promise<string> {
+    writeFileSync(join(repo, 'gate.mjs'), "import { appendFileSync, existsSync } from 'node:fs';\nappendFileSync(process.argv[2], 'gate\\n');\n" +
+      `while (!existsSync(${JSON.stringify(release)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);\n`);
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'gate');
+    rmSync(gateLog, { force: true });
+    rmSync(release, { force: true });
+    const { getPermissionManager } = await import('@/security/permissions');
+    await getPermissionManager().setPermission(userId, 'shell', 'execute', 'ALLOW');
+    work = async (stage, item, cwd) => {
+      if (stage === 'Implement' && item === 'beta') for (let i = 0; i < 500 && !existsSync(gateLog); i++) await sleep(20);
+      if (stage === 'Implement') writeFileSync(join(cwd, `${item}.txt`), `${item}\n`);
+      return undefined;
+    };
+    const running = run('lanes-verify');
+    for (let i = 0; i < 500 && !calls.some(call => call.stage === 'QA' && call.item === 'beta'); i++) await sleep(20);
+    await sleep(500); // beta's body returned: it waits behind alpha's gate
+    const pipelineId = String((await queryRaw('SELECT id FROM pipelines ORDER BY created_at DESC LIMIT 1')).rows[0]?.id);
+    await halt(pipelineId);
+    writeFileSync(release, '');
+    await running;
+    return pipelineId;
+  }
+
+  async function expectBetaHeld(pipelineId: string) {
+    const beta = (await items(pipelineId))[1];
+    expect(beta.status).not.toBe('done');
+    expect(beta.lane).toMatchObject({ mergeState: 'none', passedOutput: expect.any(String) });
+    expect(beta.lane?.preMerge).toBeUndefined();
+    expect(existsSync(join(repo, 'beta.txt'))).toBe(false);
+    expect(git(repo, 'log', '--format=%s')).not.toContain('beta');
+  }
+
+  test('a user stop: beta never merges', async () => {
+    const pipelineId = await haltWhileBetaQueued(id => manager.stop(id, { userId, event: 'test_stop' }));
+    expect(await status(pipelineId)).toBe('stopped');
+    await expectBetaHeld(pipelineId);
+  }, 60_000);
+
+  test('a run-wide budget pause: beta never merges', async () => {
+    const message = 'Explicit supervised goal token budget exhausted. Checkpoint preserved; update the goal budget to continue.';
+    const pipelineId = await haltWhileBetaQueued(id => executeRaw(`UPDATE pipelines SET status = 'paused', summary = '${message}' WHERE id = '${id}'`));
+    expect(await status(pipelineId)).toBe('paused');
+    await expectBetaHeld(pipelineId);
+  }, 60_000);
+
+  test('a pause request no lane consumed yet pauses the run, beta never merges, and resume merges it once without its body', async () => {
+    const pipelineId = await haltWhileBetaQueued(id => manager.pause(id));
+    expect(await status(pipelineId)).toBe('paused');
+    expect((await queryRaw(`SELECT metadata->'pauseRequested' AS p FROM pipelines WHERE id = '${pipelineId}'`)).rows[0]?.p ?? null).toBeNull();
+    await expectBetaHeld(pipelineId);
+    calls = [];
+    const { actionRecovery } = await import('@/core/action-recovery');
+    const review = vi.spyOn(actionRecovery, 'reviewPipeline').mockResolvedValue();
+    try { await manager.resume(pipelineId); } finally { review.mockRestore(); }
+    expect(await status(pipelineId)).toBe('completed');
+    expect((await items(pipelineId)).map(item => item.status)).toEqual(['done', 'done']);
+    expect(calls.filter(call => call.item === 'beta')).toHaveLength(0);
+    expect(readFileSync(join(repo, 'beta.txt'), 'utf8')).toBe('beta\n');
+    expect(git(repo, 'log', '--format=%s').split('\n').filter(subject => subject.includes('beta'))).toHaveLength(1);
+  }, 60_000);
+});

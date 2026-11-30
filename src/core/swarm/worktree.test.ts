@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   commitWorktree,
   createWorktree,
@@ -410,6 +410,32 @@ describe('pipeline lanes: branch identity', () => {
     const sha = head(h.path);
     await expect(commitWorktree(h, 'x')).rejects.toThrow(`kept as ${h.branch}-unexpected-${sha.slice(0, 12)}`);
     expect(git(repo, 'rev-parse', `${h.branch}-unexpected`).trim()).toBe(h.baseSha);
+  });
+
+  it('commitWorktree falls back to a time-suffixed name when both preservation names hold other commits, and says HEAD is NOT pinned when that is taken too', async () => {
+    const h = await createWorktree(repo, 'double-off', { root });
+    git(h.path, 'checkout', '-q', '--detach');
+    writeFileSync(join(h.path, 'd.txt'), 'd\n');
+    commitAll(h.path, 'off-branch');
+    const sha = head(h.path);
+    const base = `${h.branch}-unexpected`;
+    git(repo, 'branch', base, h.baseSha);
+    git(repo, 'branch', `${base}-${sha.slice(0, 12)}`, h.baseSha);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const third = `${base}-${sha.slice(0, 12)}-${(1_700_000_000_000).toString(36)}`;
+      await expect(commitWorktree(h, 'x')).rejects.toThrow(new RegExp(`kept as ${third}$`));
+      expect(git(repo, 'rev-parse', third).trim()).toBe(sha);
+      // All three names taken by other commits: nothing moves, and the error says so with the full SHA.
+      git(repo, 'branch', '-f', third, h.baseSha);
+      const err = await commitWorktree(h, 'x').then(() => null, (e: Error) => e);
+      expect(err?.message).toContain(`HEAD ${sha} is NOT pinned`);
+      expect(err?.message).toContain(`git -C ${h.repoRoot} branch <new-name> ${sha}`);
+      expect(err?.message).not.toContain('kept as');
+      for (const name of [base, `${base}-${sha.slice(0, 12)}`, third]) expect(git(repo, 'rev-parse', name).trim()).toBe(h.baseSha);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('mergeWorktree with the captured commit refuses a branch that no longer holds it, and undoes nothing it did not do', async () => {

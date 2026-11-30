@@ -527,13 +527,18 @@ export async function commitWorktree(h: Pick<WorktreeHandle, 'path' | 'branch' |
   const off = await offBranch(h);
   if (off) {
     const sha = await revParse(h.path, 'HEAD');
-    // Never move an existing ref: create only (empty old value); a name already holding another commit gets the SHA suffix.
+    // Never move an existing ref: create only (empty old value); a name already holding another commit gets the SHA
+    // suffix, then a time suffix.
     let kept: string | undefined;
-    for (const name of sha ? [`${h.branch}-unexpected`, `${h.branch}-unexpected-${sha.slice(0, 12)}`] : []) {
+    const base = `${h.branch}-unexpected`;
+    for (const name of sha ? [base, `${base}-${sha.slice(0, 12)}`, `${base}-${sha.slice(0, 12)}-${Date.now().toString(36)}`] : []) {
       if ((await git(h.repoRoot, ['update-ref', `refs/heads/${name}`, sha!, ''], 'mutate')).ok
         || (await revParse(h.repoRoot, `refs/heads/${name}`)) === sha) { kept = name; break; }
     }
-    throw new Error(`worktree HEAD is no longer on ${h.branch} (${off}); nothing committed${kept ? `, HEAD ${sha!.slice(0, 12)} kept as ${kept}` : ''}`);
+    if (kept) throw new Error(`worktree HEAD is no longer on ${h.branch} (${off}); nothing committed, HEAD ${sha!.slice(0, 12)} kept as ${kept}`);
+    throw new Error(`worktree HEAD is no longer on ${h.branch} (${off}); nothing committed, and HEAD ${sha ?? '(unreadable)'} is NOT pinned `
+      + `by any branch, so git gc may drop it. Do not remove the worktree ${h.path}; recover it first with `
+      + `\`git -C ${h.repoRoot} branch <new-name> ${sha ?? 'HEAD'}\`${sha ? '' : ` (run in ${h.path})`}.`);
   }
   if (await hasUncommitted(h.path)) {
     await mustGit(h.path, ['add', '-A'], 'mutate');

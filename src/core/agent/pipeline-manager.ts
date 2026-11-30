@@ -2512,14 +2512,14 @@ export class PipelineManager {
   }
 
   /** True once, then cleared — a pause request is consumed by the walker. */
-  private async pauseRequested(pipelineId: string): Promise<boolean> {
+  private async pauseRequested(pipelineId: string, runWide = laneScope.getStore()?.pipelineId === pipelineId): Promise<boolean> {
     const pipeline = await this.getPipeline(pipelineId);
     const meta = (pipeline?.metadata ?? {}) as Record<string, unknown>;
     if (!meta.pauseRequested) return false;
     const { pauseRequested: _drop, ...rest } = meta;
     // A user pause is the run's, not one lane's: the lane that sees it first
     // pauses the run, and every lane stops at its next stage boundary.
-    if (laneScope.getStore()?.pipelineId === pipelineId) {
+    if (runWide) {
       await pipelineRepository.updatePipeline(pipelineId, { status: 'paused', summary: 'Paused on request; lanes keep their saved stage. Resume to continue them.', metadata: rest },
         { keepStored: [...RUN_KEPT, 'pendingApproval'] });
       return true;
@@ -4097,8 +4097,13 @@ export class PipelineManager {
     const handle = (worktree: LaneWorktree) => ({ id: worktree.id, repoRoot: worktree.repoRoot, path: worktree.path, branch: worktree.branch, baseSha: worktree.baseSha });
     const toLane = (row: PlanItemRow): LaneItem => ({ id: row.id, ordinal: row.ordinal, title: row.title, status: row.status,
       dependsOn: row.dependsOn ?? [], touches: row.touches ?? null, parallel: row.parallel === 'serial' ? 'serial' : 'auto', lane: row.lane ?? null });
-    const halted = async () => !!this.signals.get(pipeline.id)?.aborted
-      || ['paused', 'stopped'].includes((await this.getPipeline(pipeline.id))?.status ?? '');
+    // A pause no lane body has consumed yet (e.g. every lane queued on the merge lane) pauses the run here.
+    const halted = async () => {
+      if (this.signals.get(pipeline.id)?.aborted) return true;
+      const current = await this.getPipeline(pipeline.id);
+      if (!current || ['paused', 'stopped', 'failed'].includes(current.status)) return true;
+      return this.pauseRequested(pipeline.id, true);
+    };
     const record = (event: string, payload: Record<string, unknown>) => recordRunEvent({ runId: pipeline.sessionId, subject: 'plan_item',
       subjectId: String(payload.itemId ?? pipeline.id), event: 'lane', payload: { pipelineId: pipeline.id, decision: event, ...payload } });
     const heavyGate = heavyGateFor(pipeline.id);

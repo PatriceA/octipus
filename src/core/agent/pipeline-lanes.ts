@@ -333,6 +333,9 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
         const outcome = await merging(async () => {
           if (mergeHalt) return { halt: mergeHalt };
           if (await skipped(item.id)) return 'skipped' as const;
+          // Stopped, paused (by the user or the budget) or a pause still pending while this lane queued:
+          // no merge intent, no git. Resume merges the saved output without running the body again.
+          if (await ports.runHalted()) return 'halted' as const;
           const preMerge = green;
           let mergedHead: string | null = null;
           let runBranch = '';
@@ -386,6 +389,12 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
 
         if (outcome === 'skipped') return await dropSkipped(item, worktree);
         if (outcome === 'merged') return await complete(item, worktree, body.output);
+        if (outcome === 'halted') {
+          // State stays `running` with the worktree: the resumed lane goes straight to the merge and its gates.
+          await save(item, { ...item.lane!, passedOutput: body.output, queueReason: undefined });
+          ports.record('lane_merge_halted', { itemId: item.id, title: item.title });
+          return;
+        }
         if ('halt' in outcome) {
           // Its body passed; it merges without running again once the run branch is reconciled.
           await save(item, { ...item.lane!, state: 'blocked', passedOutput: body.output,

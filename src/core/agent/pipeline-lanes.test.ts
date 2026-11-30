@@ -376,6 +376,38 @@ describe('R4: merge lane and post-merge gates', () => {
   });
 });
 
+describe('a halt reaches the lanes queued on the merge lane', () => {
+  test('B queued behind A\'s gate does not merge once the run halts; resume merges it once without its body', async () => {
+    const run = new FakeRun([item('A', 0), item('B', 1)]);
+    run.limitsNow = limits({ maxParallelItems: 2 });
+    const holdGate = deferred();
+    const bodyB = deferred();
+    run.gateHold.A = holdGate.promise;
+    run.bodies.A = async () => ({ kind: 'passed', output: 'A ok' });
+    run.bodies.B = async () => { await bodyB.promise; return { kind: 'passed', output: 'B ok' }; };
+    const first = runLanes(run);
+    await new Promise(r => setTimeout(r, 20));
+    expect(run.get('A').lane?.state).toBe('gating');
+    bodyB.resolve();
+    await new Promise(r => setTimeout(r, 20)); // B's body passed: it waits for the merge lane
+    run.halted = true;
+    holdGate.resolve();
+    expect(await first).toEqual({ kind: 'halted' });
+    expect(run.head).toBe('m1-A');
+    expect(Object.keys(run.mergedOnto)).toEqual(['A']);
+    expect(run.get('B')).toMatchObject({ status: 'running', lane: { state: 'running', mergeState: 'none', passedOutput: 'B ok', worktree: { id: 'lane-B' } } });
+    expect(run.get('B').lane?.preMerge).toBeUndefined();
+    expect(run.events('lane_merge_halted')).toHaveLength(1);
+
+    run.halted = false;
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.items.map(i => i.status)).toEqual(['done', 'done']);
+    expect(run.bodyCalls.B).toHaveLength(1);
+    expect(run.head).toBe('m2-B');
+    expect(run.events('lane_merged').map(e => e.payload.itemId)).toEqual(['A', 'B']);
+  });
+});
+
 describe('user skips are re-read', () => {
   test('a skip during the body drops the lane: no merge, worktree removed, item stays skipped', async () => {
     const run = new FakeRun([item('A', 0)]);
