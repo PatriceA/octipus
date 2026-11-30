@@ -118,6 +118,11 @@ export interface SpawnOptions {
   toolAdvertisement?: import('./agent-base').ToolAdvertisement;
   /** Start from this parent conversation instead of `systemPrompt` (swarm/fork.ts). */
   fork?: import('./swarm/fork').ForkSeed;
+  /**
+   * Refuse unless one agent slot stays free after this one: a pipeline lane's
+   * stage worker never takes the last slot, which is kept for interactive chat.
+   */
+  keepChatSlot?: boolean;
 }
 
 export interface AgentInfo {
@@ -205,16 +210,39 @@ export class AgentManager {
     return this.spawnInEnvironment(options);
   }
 
+  /**
+   * Slots taken by spawns past the cap check that have not registered their
+   * worker yet. Counted with the running agents, and taken in the same
+   * synchronous step as the check, so concurrent spawns (parallel pipeline
+   * lanes) cannot all pass a check that only one of them fits.
+   */
+  private reservedSlots = 0;
+
+  /** Agent slots a new pipeline lane may use: the cap minus running and reserved agents, minus one kept for chat. */
+  freeLaneSlots(): number {
+    const running = Array.from(this.agents.values()).filter((a) => a.getStatus() === 'running').length;
+    return Math.max(0, getConfig().agent.maxConcurrentAgents - running - this.reservedSlots - 1);
+  }
+
   private async spawnInEnvironment(options: SpawnOptions): Promise<AnyAgentWorker> {
-    // Check concurrency limit
+    // Check concurrency limit and reserve the slot in one synchronous step.
     const runningAgents = Array.from(this.agents.values()).filter(
       (a) => a.getStatus() === 'running'
     );
 
     const maxConcurrent = getConfig().agent.maxConcurrentAgents;
-    if (runningAgents.length >= maxConcurrent) {
+    if (runningAgents.length + this.reservedSlots + (options.keepChatSlot ? 1 : 0) >= maxConcurrent) {
       throw new ConcurrencyLimitError(maxConcurrent);
     }
+    this.reservedSlots++;
+    try {
+      return await this.spawnReserved(options);
+    } finally {
+      this.reservedSlots--;
+    }
+  }
+
+  private async spawnReserved(options: SpawnOptions): Promise<AnyAgentWorker> {
 
     // Per-user concurrency quota for real users (system jobs rely on the
     // global cap above). Throws QuotaExceededError (distinct from the
