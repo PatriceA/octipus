@@ -972,11 +972,14 @@ interface LaneScope {
   holdsApproval: boolean;
   progress: (patch: Partial<Pick<LaneState, 'stage' | 'walk' | 'queueReason'>>) => Promise<void>;
 }
-const laneScope = new AsyncLocalStorage<LaneScope>();
+/** Exported for the lane tests, which drive a lane's metadata writes directly. */
+export const laneScope = new AsyncLocalStorage<LaneScope>();
 /** One approval prompt per run at a time: lanes queue for it, and only the asking lane waits. */
 const laneApprovals = new Map<string, Semaphore>();
 /** How often the lane loop re-reads the plan and the run settings when nothing else wakes it. */
 const LANE_POLL_MS = 1_000;
+/** Metadata keys a stale walker copy never overwrites (`updatePipeline` keepStored). */
+const RUN_KEPT = ['tokenBudget', 'tokensByItem'];
 
 export class PipelineManager {
   private get db() { return getDb(); }
@@ -1634,7 +1637,8 @@ export class PipelineManager {
       const budgetNode = byKey.get(cursor);
       const finishingItem = currentItem && (budgetNode?.parentKey || budgetNode?.kind === 'foreach');
       if (summary && (companionExhausted || !finishingItem)) {
-        await this.updatePipeline(pipeline.id, { status: 'paused', summary });
+        // The budget gate pauses the whole run, also from a lane (R5).
+        await this.updatePipeline(pipeline.id, { status: 'paused', summary }, { runWide: true });
         recordRunEvent({
           runId: sessionId,
           subject: 'pipeline',
@@ -1762,7 +1766,10 @@ export class PipelineManager {
           .find((v): v is number => typeof v === 'number') ?? null;
         // R8: with maxParallelItems 1 (the default) the serial loop below is unchanged.
         // ponytail: a loop capped by maxPlanItems stays serial; lanes have no per-run item cap yet.
-        const inLanes = maxItems === null && ((await this.getPipeline(pipeline.id))?.maxParallelItems ?? 1) > 1;
+        // Saved lane state outlives a lowered limit: those items go on as lanes (at the new
+        // limit, even 1), never through the serial claim, which would ignore their worktrees.
+        const laneStateLeft = (await pipelineRepository.getPlanItems(pipeline.id)).some(item => item.lane && item.lane.state !== 'done');
+        const inLanes = laneStateLeft || (maxItems === null && ((await this.getPipeline(pipeline.id))?.maxParallelItems ?? 1) > 1);
         const stepResult = await this.traceStage(pipeline.id, cursor, 'foreach', undefined, () => this.runForeachNode({
           claim: !inLanes,
           pipeline,
@@ -1906,11 +1913,13 @@ export class PipelineManager {
         // loop it runs on the LAST item only: `npm test` against item 1 of 10
         // legitimately fails for the nine nobody has written yet, and would
         // bounce every early item back to the implementer.
-        let lastItem = true;
+        // In a lane, never: its worktree lacks the siblings merged meanwhile. The
+        // command runs as the post-merge gate on the merged run branch instead.
+        let lastItem = !lane;
         // Asked on a verdict-repair visit too: the hooks run there when the
         // evidence is stale, and must not judge item 1 of N against a
         // project-wide check either.
-        if (isQa && currentItem && gnode.parentKey && ((!correcting && stageTemplate.verifyCommand) || hooksDeclared)) {
+        if (!lane && isQa && currentItem && gnode.parentKey && ((!correcting && stageTemplate.verifyCommand) || hooksDeclared)) {
           lastItem = isFinalPlanItem(await pipelineRepository.getPlanItems(pipeline.id), currentItem);
         }
 
@@ -2004,7 +2013,7 @@ export class PipelineManager {
           }
           // One project-wide command, run once, on the LAST plan item (above).
           if (command && !unresolved && lastItem) {
-            const verify = () => runStageVerifyCommand(command, {
+            const evidence = await runStageVerifyCommand(command, {
               userId: context.userId,
               sessionId,
               workspaceId: context.workspaceId,
@@ -2012,10 +2021,7 @@ export class PipelineManager {
               role: b.role,
               toolIds: b.toolIds,
               hostServices: b.hostServices,
-              ...(lane ? { cwd: lane.worktree.path } : {}),
             });
-            // In a lane, under the run's heavy-gate semaphore: N lanes never run N suites at once.
-            const evidence = lane ? await heavyGateFor(pipeline.id).run(verify) : await verify();
             const environment = evidence.startsWith('ENVIRONMENT BLOCKED:') || evidence.includes('\nENVIRONMENT BLOCKED:') ? evidence : undefined;
             if (environment) return this.pauseForEnvironment(pipeline, node, environment, attemptId, currentItem?.id ?? null);
             input = `${evidence}\n\n---\n\n${input}`;
@@ -2515,7 +2521,7 @@ export class PipelineManager {
     // pauses the run, and every lane stops at its next stage boundary.
     if (laneScope.getStore()?.pipelineId === pipelineId) {
       await pipelineRepository.updatePipeline(pipelineId, { status: 'paused', summary: 'Paused on request; lanes keep their saved stage. Resume to continue them.', metadata: rest },
-        { keepStored: ['tokenBudget', 'tokensByItem'] });
+        { keepStored: [...RUN_KEPT, 'pendingApproval'] });
       return true;
     }
     await this.updatePipeline(pipelineId, { metadata: rest });
@@ -3822,7 +3828,7 @@ export class PipelineManager {
       return { output, raw };
     } catch (error) {
       if((error as Error)?.name==='CompanionBudgetWaitError'){
-        const message=(error as Error).message;await this.updateNode(node.id,{status:'pending'});await this.updatePipeline(pipeline.id,{status:'paused',summary:message});
+        const message=(error as Error).message;await this.updateNode(node.id,{status:'pending'});await this.updatePipeline(pipeline.id,{status:'paused',summary:message},{runWide:true});
         return {output:'',raw:'',stopped:{pipelineId:pipeline.id,result:message}};
       }
       // The stage's own reason, without worker-spawner's `Worker "x" failed:` wrapper (#7).
@@ -4152,12 +4158,13 @@ export class PipelineManager {
           throw new Error(`Could not merge "${item.title}" into the run branch (${merged.outcome}): ${merged.detail ?? ''}`);
         },
         syncWorktree: (worktree, greenSha) => mergeBaseIntoWorktree(worktree, greenSha),
-        postMergeGates: async item => {
-          // Project-wide commands, like the serial loop's: they judge the whole
-          // deliverable, so they run once the last item merges (`isFinalPlanItem`).
-          const rows = await pipelineRepository.getPlanItems(pipeline.id);
-          const others = rows.filter(row => row.id !== item.id && !['done', 'skipped'].includes(row.status));
-          if (!postMergeGates.length || others.length) return { ok: true, detail: postMergeGates.length ? 'deferred to the final item' : 'no gates declared' };
+        postMergeGates: async () => {
+          // R4: the loop body's verify commands are the required gates. They run
+          // on the merged run branch after EVERY merge, so the branch only moves
+          // past a green tree. The final-deliverable checks (evidence hooks and
+          // the auditor) run once on the merged tree after the loop
+          // (`evidenceState = 'stale'` below the lanes).
+          if (!postMergeGates.length) return { ok: true, detail: 'no gates declared' };
           for (const gate of postMergeGates) {
             const stage = a.walkArgs.built[graph.nodes.find(node => node.key === gate.nodeKey)!.templateIndex];
             const out = await runStageVerifyCommand(gate.command, { userId: a.context.userId, sessionId: pipeline.sessionId,
@@ -4783,9 +4790,11 @@ export class PipelineManager {
     }
   }
 
-  private async updatePipeline(id: string, data: Partial<NewPipeline>) {
+  private async updatePipeline(id: string, data: Partial<NewPipeline>, opts: { runWide?: boolean } = {}) {
     const lane = laneScope.getStore();
-    if (lane && lane.pipelineId === id) {
+    const inLane = lane?.pipelineId === id;
+    // `runWide`: a budget pause stays the run's (R5); it is not one lane's block.
+    if (lane && inLane && !opts.runWide) {
       // A lane never pauses, fails or re-labels the run (R5). Its pause or
       // failure is its own block; a user stop (`stopped`) stays run-wide; the
       // waiting state of the approval it holds is the run's to show.
@@ -4800,8 +4809,10 @@ export class PipelineManager {
       data = keep;
     }
     // The walker writes back metadata it read earlier: the token pool (raised
-    // while running, R6) and the per-item token counts are the stored ones.
-    await pipelineRepository.updatePipeline(id, data, { keepStored: ['tokenBudget', 'tokensByItem'] });
+    // while running, R6) and the per-item token counts are the stored ones. A
+    // lane's copy is also stale on the run's controls: a user pause request,
+    // and the approval prompt another lane holds. Merged in the same UPDATE.
+    await pipelineRepository.updatePipeline(id, data, { keepStored: [...RUN_KEPT, ...(inLane ? ['pauseRequested', ...(lane!.holdsApproval ? [] : ['pendingApproval'])] : [])] });
   }
 
   /**

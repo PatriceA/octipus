@@ -21,6 +21,7 @@ process.env.LOG_LEVEL ??= 'error';
 
 const userId = '44444444-4444-4444-8444-444444444444';
 const scratch = mkdtempSync(join(tmpdir(), 'octipus-lanes-'));
+const gateLog = join(scratch, 'gate.log');
 process.env.OCTIPUS_WORKTREES_DIR = join(scratch, 'worktrees');
 
 const QA_PASS = [
@@ -71,6 +72,10 @@ beforeAll(async () => {
   // The plan sign-off: the loop head adopts its first body step's approval (body stages never ask).
   const gated = steps.map(step => step.name === 'Implement' ? { ...step, requiresApproval: true } : step);
   await executeRaw(`INSERT INTO pipeline_templates (user_id, name, is_preset, steps) VALUES (NULL, 'lanes-approval', true, '${JSON.stringify(gated)}'::jsonb)`);
+
+  // R4: a QA verify command, run by the pipeline: it logs where it ran and what it saw.
+  const verified = steps.map(step => step.name === 'QA' ? { ...step, verifyCommand: `node gate.mjs ${gateLog}` } : step);
+  await executeRaw(`INSERT INTO pipeline_templates (user_id, name, is_preset, steps) VALUES (NULL, 'lanes-verify', true, '${JSON.stringify(verified)}'::jsonb)`);
 
   const { PipelineManager } = await import('./pipeline-manager');
   manager = new PipelineManager();
@@ -337,11 +342,23 @@ describe('user skips and run settings', () => {
   });
 
   test('a token pool and lane count changed while running survive a walker write of metadata read before (R6, #6)', async () => {
-    const { pipelineId } = await run();
     const { pipelineRepository } = await import('@/db/repositories/pipeline-repository');
-    const stale = (await pipelineRepository.findById(pipelineId))!.metadata ?? {};
-    await pipelineRepository.setRunSettings(pipelineId, { tokenBudget: 999_999, maxParallelItems: 3 });
-    await (manager as unknown as { updatePipeline: (id: string, data: object) => Promise<void> }).updatePipeline(pipelineId, { metadata: { ...stale, note: 'walker write' } });
+    let statusWhileChanged = '';
+    work = async (stage, item, cwd) => {
+      if (stage === 'Implement') writeFileSync(join(cwd, `${item}.txt`), `${item}\n`);
+      if (stage === 'Review' && item === 'alpha') {
+        // Changed while the run is actually running, between a stale read and its write-back.
+        const id = String((await queryRaw(`SELECT pipeline_id FROM plan_items WHERE lane->'worktree'->>'path' = '${cwd}'`)).rows[0]?.pipeline_id);
+        statusWhileChanged = await status(id);
+        const stale = (await pipelineRepository.findById(id))!.metadata ?? {};
+        await pipelineRepository.setRunSettings(id, { tokenBudget: 999_999, maxParallelItems: 3 });
+        await (manager as unknown as { updatePipeline: (id: string, data: object) => Promise<void> }).updatePipeline(id, { metadata: { ...stale, note: 'walker write' } });
+      }
+      return undefined;
+    };
+    const { pipelineId } = await run();
+    expect(statusWhileChanged).toBe('running');
+    expect(await status(pipelineId)).toBe('completed');
     const after = (await pipelineRepository.findById(pipelineId))!;
     expect(after.metadata).toMatchObject({ tokenBudget: 999_999, note: 'walker write' });
     expect(after.maxParallelItems).toBe(3);
@@ -365,5 +382,96 @@ describe('user skips and run settings', () => {
     const gamma = rows.find(row => row.title === 'gamma')!;
     expect(gamma.touches).toEqual(['src/g']);
     expect(rows.find(row => row.title === 'delta')!.dependsOn).toEqual([gamma.id]);
+  });
+});
+
+describe('review fixes through the walker', () => {
+  test('post-merge gates run the body verify command on the merged run branch after every merge, never in a lane worktree (#3)', async () => {
+    writeFileSync(join(repo, 'gate.mjs'), "import { appendFileSync, readdirSync } from 'node:fs';\n" +
+      "appendFileSync(process.argv[2], JSON.stringify({ cwd: process.cwd(), files: readdirSync('.').filter(f => f.endsWith('.txt')).sort() }) + '\\n');\n");
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'gate');
+    rmSync(gateLog, { force: true });
+    const { getPermissionManager } = await import('@/security/permissions');
+    await getPermissionManager().setPermission(userId, 'shell', 'execute', 'ALLOW');
+    const { pipelineId } = await run('lanes-verify');
+    expect(await status(pipelineId)).toBe('completed');
+    const runs = readFileSync(gateLog, 'utf8').trim().split('\n').map(line => JSON.parse(line) as { cwd: string; files: string[] });
+    const { realpathSync } = await import('node:fs');
+    expect(runs.map(entry => realpathSync(entry.cwd))).toEqual([realpathSync(repo), realpathSync(repo)]);
+    expect(runs[0].files).toHaveLength(1);
+    expect(runs[1].files).toEqual(['alpha.txt', 'beta.txt']);
+  });
+
+  test('lowering maxParallelItems to 1 before resume keeps the saved lanes: the blocked one continues from its stage in its worktree (#4)', async () => {
+    approvals = { alpha: [{ approved: false, reason: 'Approval timed out' }] };
+    let alphaPasses = false;
+    work = async (stage, item, cwd) => {
+      if (stage === 'Implement') writeFileSync(join(cwd, `${item}.txt`), `${item}\n`);
+      if (stage === 'QA' && item === 'alpha' && !alphaPasses) {
+        return ['```json', '{"passed": false, "issues": ["alpha is wrong"], "feedback": "Implement: alpha is wrong",', ' "whatIDidNotCheck": [], "confidence": "high"}', '```'].join('\n');
+      }
+      return undefined;
+    };
+    const first = await run('lanes-approval');
+    expect(await status(first.pipelineId)).toBe('paused');
+    const worktree = (await items(first.pipelineId))[0].lane!.worktree!.path;
+    const { pipelineRepository } = await import('@/db/repositories/pipeline-repository');
+    await pipelineRepository.setRunSettings(first.pipelineId, { maxParallelItems: 1 });
+    const alphaImplements = calls.filter(call => call.item === 'alpha' && call.stage === 'Implement').length;
+    alphaPasses = true;
+    calls = [];
+    // A restart: a fresh manager resumes the run.
+    const { PipelineManager } = await import('./pipeline-manager');
+    const { actionRecovery } = await import('@/core/action-recovery');
+    const review = vi.spyOn(actionRecovery, 'reviewPipeline').mockResolvedValue();
+    try { await new PipelineManager().resume(first.pipelineId); } finally { review.mockRestore(); }
+    expect(await status(first.pipelineId)).toBe('completed');
+    expect((await items(first.pipelineId)).map(item => item.status)).toEqual(['done', 'done']);
+    expect(calls.filter(call => call.item === 'alpha' && call.stage === 'Implement')).toHaveLength(0);
+    expect(calls.filter(call => call.item === 'alpha').every(call => call.cwd === worktree)).toBe(true);
+  });
+
+  test('a run-wide budget pause from one lane pauses the run; the lane is not blocked and its active sibling stops too (#7)', async () => {
+    const message = 'Explicit supervised goal token budget exhausted. Checkpoint preserved; update the goal budget to continue.';
+    let betaAt = '';
+    work = async (stage, item, cwd) => {
+      if (stage === 'Implement') writeFileSync(join(cwd, `${item}.txt`), `${item}\n`);
+      if (stage === 'Implement' && item === 'beta') betaAt = 'implement';
+      if (stage === 'Review' && item === 'alpha') {
+        for (let i = 0; i < 100 && !betaAt; i++) await new Promise(resolve => setTimeout(resolve, 20));
+        const error = new Error(message);
+        error.name = 'CompanionBudgetWaitError';
+        throw error;
+      }
+      return undefined;
+    };
+    const { pipelineId } = await run();
+    expect(betaAt).toBe('implement');
+    expect(await status(pipelineId)).toBe('paused');
+    expect(String((await queryRaw(`SELECT summary FROM pipelines WHERE id = '${pipelineId}'`)).rows[0]?.summary)).toBe(message);
+    const after = await items(pipelineId);
+    expect(after[0].lane?.state).not.toBe('blocked');
+    expect(after[0].lane?.block).toBeUndefined();
+    // The sibling did not finish and merge on a run whose budget gate fired.
+    expect(after[1].status).not.toBe('done');
+  });
+
+  test('a lane writing back stale metadata keeps the stored pause request and another lane\'s approval prompt (#6)', async () => {
+    const { pipelineId } = await run();
+    const { pipelineRepository } = await import('@/db/repositories/pipeline-repository');
+    const { laneScope } = await import('./pipeline-manager');
+    const update = (manager as unknown as { updatePipeline: (id: string, data: object) => Promise<void> }).updatePipeline.bind(manager);
+    const scope = (holdsApproval: boolean) => ({ pipelineId, itemId: 'x', worktree: { id: 'lane-x', path: repo, branch: 'b', baseSha: 'c', repoRoot: repo },
+      holdsApproval, progress: async () => {} });
+    // Interleaving: lane B reads, then the user pauses and lane A opens its prompt, then lane B writes back.
+    const stale = (await pipelineRepository.findById(pipelineId))!.metadata ?? {};
+    await executeRaw(`UPDATE pipelines SET metadata = metadata || '{"pauseRequested": true, "pendingApproval": {"requestId": "r-A"}}'::jsonb WHERE id = '${pipelineId}'`);
+    await laneScope.run(scope(false), () => update(pipelineId, { metadata: { ...stale, note: 'lane B' } }));
+    expect((await pipelineRepository.findById(pipelineId))!.metadata).toMatchObject({ note: 'lane B', pauseRequested: true, pendingApproval: { requestId: 'r-A' } });
+    // The lane holding the prompt clears it.
+    const { pendingApproval: _held, ...cleared } = (await pipelineRepository.findById(pipelineId))!.metadata ?? {};
+    await laneScope.run(scope(true), () => update(pipelineId, { metadata: cleared }));
+    expect((await pipelineRepository.findById(pipelineId))!.metadata?.pendingApproval).toBeUndefined();
   });
 });
