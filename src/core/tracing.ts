@@ -238,7 +238,7 @@ export interface InitTracingOptions {
    * Span processors to use instead of the OTLP batch exporter (tests pass an
    * in-memory exporter). Whether tracing is on is still the environment's call.
    */
-  spanProcessors?: import('@opentelemetry/sdk-trace-base').SpanProcessor[];
+  spanProcessors?: import('@opentelemetry/sdk-trace').SpanProcessor[];
 }
 
 /**
@@ -259,7 +259,7 @@ export async function initTracing(options: InitTracingOptions = {}): Promise<Tra
   for (const warning of config.warnings) coreLogger.warn(warning);
   const [sdk, { AsyncLocalStorageContextManager }, { W3CTraceContextPropagator }, resources] =
     await Promise.all([
-      import('@opentelemetry/sdk-trace-base'),
+      import('@opentelemetry/sdk-trace'),
       import('@opentelemetry/context-async-hooks'),
       import('@opentelemetry/core'),
       import('@opentelemetry/resources'),
@@ -291,7 +291,8 @@ export async function initTracing(options: InitTracingOptions = {}): Promise<Tra
       ...(timeout !== undefined ? { timeoutMillis: timeout } : {}),
       ...(compression === 'gzip' || compression === 'none' ? { compression: compression as never } : {}),
     });
-    spanProcessors = [new sdk.BatchSpanProcessor(exporter, {
+    spanProcessors = [new sdk.BatchSpanProcessor({
+      exporter,
       maxExportBatchSize: envNumber(env.OTEL_BSP_MAX_EXPORT_BATCH_SIZE) ?? 512,
       maxQueueSize: envNumber(env.OTEL_BSP_MAX_QUEUE_SIZE) ?? 2048,
       scheduledDelayMillis: envNumber(env.OTEL_BSP_SCHEDULE_DELAY) ?? 5000,
@@ -306,7 +307,7 @@ export async function initTracing(options: InitTracingOptions = {}): Promise<Tra
       ...keyValues(env.OTEL_RESOURCE_ATTRIBUTES),
       ...(present(env.OTEL_SERVICE_NAME) ? { 'service.name': env.OTEL_SERVICE_NAME!.trim() } : {}),
     }));
-  const tracerProvider = new sdk.BasicTracerProvider({ resource, spanProcessors, sampler: samplerFromEnv(sdk, env) });
+  const tracerProvider = new sdk.TracerProvider({ resource, spanProcessors, sampler: samplerFromEnv(sdk, env), spanLimits: spanLimitsFromEnv(env) });
 
   const contextManager = new AsyncLocalStorageContextManager();
   contextManager.enable();
@@ -321,11 +322,23 @@ export async function initTracing(options: InitTracingOptions = {}): Promise<Tra
   return config;
 }
 
+/** SDK 3 no longer reads span-limit environment variables; preserve operator limits explicitly. */
+function spanLimitsFromEnv(env: NodeJS.ProcessEnv): import('@opentelemetry/sdk-trace').SpanLimits {
+  return {
+    attributeValueLengthLimit: envNumber(env.OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT) ?? envNumber(env.OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT) ?? Infinity,
+    attributeCountLimit: envNumber(env.OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT) ?? envNumber(env.OTEL_ATTRIBUTE_COUNT_LIMIT) ?? 128,
+    eventCountLimit: envNumber(env.OTEL_SPAN_EVENT_COUNT_LIMIT) ?? 128,
+    linkCountLimit: envNumber(env.OTEL_SPAN_LINK_COUNT_LIMIT) ?? 128,
+    attributePerEventCountLimit: envNumber(env.OTEL_SPAN_ATTRIBUTE_PER_EVENT_COUNT_LIMIT) ?? 128,
+    attributePerLinkCountLimit: envNumber(env.OTEL_SPAN_ATTRIBUTE_PER_LINK_COUNT_LIMIT) ?? 128,
+  };
+}
+
 /**
  * `OTEL_TRACES_SAMPLER` / `_ARG` (default `parentbased_always_on`). An
  * unknown sampler is said and the default used.
  */
-function samplerFromEnv(sdk: typeof import('@opentelemetry/sdk-trace-base'), env: NodeJS.ProcessEnv): import('@opentelemetry/sdk-trace-base').Sampler {
+function samplerFromEnv(sdk: typeof import('@opentelemetry/sdk-trace'), env: NodeJS.ProcessEnv): import('@opentelemetry/sdk-trace').Sampler {
   const name = (env.OTEL_TRACES_SAMPLER ?? 'parentbased_always_on').trim().toLowerCase();
   const arg = envNumber(env.OTEL_TRACES_SAMPLER_ARG);
   const ratio = arg !== undefined && arg <= 1 ? arg : 1;

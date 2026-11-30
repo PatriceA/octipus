@@ -189,6 +189,16 @@ describe('WorkspaceFS.resolve — symlink escape', () => {
     expect(() => aliceFs.resolve('loop-a')).toThrow(/outside workspace via symlink/);
   });
 
+  test('a backslash in a POSIX link name is a literal character, not a separator', () => {
+    if (process.platform === 'win32') return;
+    const outside = mkdtempSync(join(tmpdir(), 'wsfs-bslash-'));
+    try {
+      symlinkSync(outside, join(aliceFs.root, 'a\\b'), 'dir');
+      symlinkSync('a\\b/new-file', join(aliceFs.root, 'bslash-entry'), 'file');
+    } catch { return; }
+    expect(() => aliceFs.resolve('bslash-entry')).toThrow(/outside workspace via symlink/);
+  });
+
   test('symlink within the workspace is allowed', () => {
     mkdirSync(join(aliceFs.root, 'real'), { recursive: true });
     writeFileSync(join(aliceFs.root, 'real', 'data.txt'), 'hi');

@@ -113,7 +113,7 @@ export function registerAgentTools(server: McpServer, client: OctiClient): void 
 
   server.tool(
     'octipus_send_agent_message',
-    'Send a message to a running agent and get its response.',
+    'Send a task to an idle or completed agent. Returns an acceptance receipt while processing; inspect agent events for the outcome. A busy agent is reported as an error.',
     {
       agent_id: z.string().describe('The agent ID to message'),
       message: z.string().describe('Message to send'),
@@ -122,7 +122,9 @@ export function registerAgentTools(server: McpServer, client: OctiClient): void 
       try {
         const result = await client.sendMessage(agent_id, message);
         return {
-          content: [{ type: 'text' as const, text: result.response }],
+          content: [{ type: 'text' as const, text: 'response' in result
+            ? result.response
+            : `Message accepted for agent ${agent_id} (processing). Use octipus_get_agent_events with agent_id "${agent_id}" to inspect its progress and outcome.` }],
         };
       } catch (error) {
         return {

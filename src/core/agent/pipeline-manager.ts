@@ -27,7 +27,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isConcurrencyLimitError } from '@/core/errors/concurrency-limit';
 import { adoptWorktree, branchOf, commitWorktree, createWorktree, gitTopLevelOf, headOf, inheritedTreeMetadata, mergeBaseIntoWorktree, mergeWorktree, removeWorktree, rollbackProject } from '@/core/swarm/worktree';
 import type { LaneState, LaneWorktree } from '@/shared/pipeline-lanes';
-import { type BodyOutcome, heavyGateFor, type LaneItem, type LanesResult, releaseHeavyGate, runLanes, Semaphore } from './pipeline-lanes';
+import { type BodyOutcome, heavyGateFor, type LaneItem, type LanesResult, releaseHeavyGate, runLanes, runRepoPath, Semaphore } from './pipeline-lanes';
 import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { getNotificationService } from '@/core/notification-service';
 import { recordRunEvent } from '@/core/run-log';
@@ -1374,7 +1374,7 @@ export class PipelineManager {
     const registry = getModelRegistry();
     const nodes = new Map((await pipelineRepository.getNodes(pipeline.id)).map((r) => [r.nodeKey, r]));
     const byKey = new Map(graph.nodes.map((n) => [n.key, n]));
-    const workspaceRoot = lane ? lane.worktree.path : await this.resolveWorkspaceRoot(sessionId, context);
+    const workspaceRoot = lane ? lane.worktree.path : (runRepoPath(pipeline.metadata) ?? await this.resolveWorkspaceRoot(sessionId, context));
     // Evidence hooks judge work, so a run that declares no artifact stage has
     // nothing for them to judge, and an auditor stage is where a deliverable
     // is accepted (`runStageEvidence`).
@@ -4080,10 +4080,12 @@ export class PipelineManager {
       await this.updatePipeline(pipeline.id, { status: 'paused', summary });
       return { stopped: { pipelineId: pipeline.id, result: summary } };
     };
-    const repo = a.workspaceRoot ? await gitTopLevelOf(a.workspaceRoot) : null;
+    // Re-read: the run's repository can be set while it runs (update_pipeline_items repoPath, known issue #32).
+    const root = runRepoPath((await this.getPipeline(pipeline.id))?.metadata) ?? a.workspaceRoot;
+    const repo = root ? await gitTopLevelOf(root) : null;
     if (!repo) {
-      return pause('Parallel plan items run each item in its own git worktree, so the workspace must be the root of a git repository. ' +
-        'Open the run on a repository root, or set maxParallelItems to 1, then resume.');
+      return pause('Parallel plan items run each item in its own git worktree, so the run needs a git repository root. ' +
+        'Set the run\'s repoPath (update_pipeline_items) or set maxParallelItems to 1, then resume.');
     }
     const firstBody = graph.edges.find(edge => edge.from === a.head && edge.condition === 'loop_body')?.to;
     if (!firstBody) throw new Error(`Loop "${a.head}" has no body to run in lanes.`);
@@ -4319,12 +4321,17 @@ export class PipelineManager {
 
     // Nobody is watching and the template allows it: the plan is approved
     // without a prompt (recorded as automatic), and the loop starts.
-    if (node.requiresApproval && node.visits === 1 && autoApprove) {
-      if (await this.autoApproveNode(pipeline, node, `the plan (${items.length} item${items.length === 1 ? '' : 's'})`, context, args.independentAutoApprove)) return this.nextPlanItem(pipeline, node, claim);
+    if (node.requiresApproval && !node.approvedAt && autoApprove) {
+      if (await this.autoApproveNode(pipeline, node, `the plan (${items.length} item${items.length === 1 ? '' : 's'})`, context, args.independentAutoApprove)) {
+        node.approvedAt = new Date(); // the walker's cached row; later loop passes read it
+        return this.nextPlanItem(pipeline, node, claim);
+      }
     }
 
-    // First visit and the plan needs sign-off: show the whole list, once.
-    if (node.requiresApproval && node.visits === 1) {
+    // The plan needs sign-off and has none yet: show the whole list. Gated on the
+    // recorded approval, not the visit count, so a resume after an unanswered or
+    // rejected approval asks again instead of running every item unapproved.
+    if (node.requiresApproval && !node.approvedAt) {
       await this.updateNode(node.id, { status: 'awaiting_approval' });
       // The approval helper publishes the waiting state with its request id.
 
@@ -4365,7 +4372,8 @@ export class PipelineManager {
         };
       }
 
-      await this.updateNode(node.id, { status: 'approved', approvedAt: new Date(), approvedBy: context.userId });
+      node.approvedAt = new Date(); // the walker's cached row; later loop passes read it
+      await this.updateNode(node.id, { status: 'approved', approvedAt: node.approvedAt, approvedBy: context.userId });
       await this.updatePipeline(pipeline.id, { status: 'running', summary: `Approval granted for "${node.name}".`, ...await this.approveGates(pipeline.id, gates) });
       // Re-read: the user may have edited the plan while it sat for approval.
       return this.nextPlanItem(pipeline, node, claim);

@@ -8,8 +8,11 @@ updates:
       day: monday
     open-pull-requests-limit: 10
     groups:
-      # One PR for the routine patch/minor bumps to keep the noise down; majors
-      # still come as individual PRs so they can be reviewed on their own.
+      # API, SDK and exporter peer ranges cross semver boundaries together.
+      # First matching group wins; include majors as well as minor/patch updates.
+      opentelemetry:
+        patterns: ["@opentelemetry/*"]
+      # Other routine patch/minor bumps stay grouped; unrelated majors stay separate.
       minor-and-patch:
         update-types: [minor, patch]
     ignore:

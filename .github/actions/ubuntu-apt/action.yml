@@ -47,6 +47,10 @@ runs:
         done
         # These options also cover apt invoked indirectly by Playwright.
         sudo tee /etc/apt/apt.conf.d/99-octipus-ci >/dev/null <<'APT'
+        // CI does not use interactive command-not-found package suggestions.
+        // Disable only their CNF index; package indexes and signature checks
+        // remain required, including APT::Update::Error-Mode below.
+        Acquire::IndexTargets::deb::CNF::DefaultEnabled "false";
         Acquire::Retries "2";
         Acquire::http::Timeout "30";
         Acquire::https::Timeout "30";
