@@ -684,3 +684,340 @@ async fn flat_partial_failure_matches_node_except_abstract_pairing() {
         );
     }
 }
+
+/// Abstract cutoffs use UTF-16 units, failures leave existing abstracts intact,
+/// and a failed database update must not prevent the next chunk's update.
+#[tokio::test]
+async fn abstract_boundaries_and_failures_are_isolated() {
+    use octipus_rag::Indexed;
+    use std::sync::Mutex;
+
+    let (_pg, db) = migrated().await;
+    seed(&db).await;
+    let texts = vec![
+        "a".repeat(199),
+        "😀".repeat(100),
+        "long ".repeat(500),
+        "empty ".repeat(40),
+        "error ".repeat(40),
+        "after bad id".into(),
+    ];
+    let mut ids = Vec::new();
+    for (i, text) in texts.iter().enumerate() {
+        let op = json!({"fn": "index", "owner": {"ownerUserId": U1, "workspaceId": null},
+            "purpose": "note", "sourceId": format!("abstract-{i}"), "content": "seed"});
+        assert_eq!(rust_index(&db, &op).await, json!({"stored": 1}));
+        let id: String = sqlx::query_scalar(
+            "UPDATE embeddings SET abstract = 'prior' WHERE source_id = $1 RETURNING id::text",
+        )
+        .bind(format!("abstract-{i}"))
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        // Supply abstract text separately to exercise the exact 2000-unit cutoff.
+        assert!(!text.is_empty());
+        ids.push(id);
+    }
+    let mut indexed = Indexed {
+        ids: ids.clone(),
+        texts: texts.clone(),
+    };
+    indexed.ids.insert(5, "invalid-uuid".into());
+    indexed.texts.insert(5, "bad update".into());
+    let calls = Mutex::new(Vec::new());
+    generate_abstracts(&db, &indexed, |text| {
+        calls.lock().unwrap().push(text.clone());
+        std::future::ready(if text.starts_with("empty") {
+            Ok(String::new())
+        } else if text.starts_with("error") {
+            Err("summary provider failed".into())
+        } else {
+            Ok("😀".repeat(300))
+        })
+    })
+    .await;
+    let calls = calls.into_inner().unwrap();
+    assert_eq!(
+        calls,
+        vec![
+            texts[1].clone(),
+            texts[2][..2000].to_owned(),
+            texts[3].clone(),
+            texts[4].clone()
+        ]
+    );
+    let expected = [
+        "a".repeat(150),
+        "😀".repeat(250),
+        "😀".repeat(250),
+        "prior".into(),
+        "prior".into(),
+        texts[5].clone(),
+    ];
+    for (id, want) in ids.iter().zip(expected) {
+        let got: String = sqlx::query_scalar("SELECT abstract FROM embeddings WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(got, want);
+    }
+}
+
+/// Providers may return fewer vectors than requested or invalid vectors.
+/// Successful later chunks still store; all-failure errors name first failure.
+#[tokio::test]
+async fn malformed_embedding_batches_do_not_poison_later_writes() {
+    let (_pg, db) = migrated().await;
+    seed(&db).await;
+    let owner = KnowledgeOwner::User {
+        owner_user_id: U1.into(),
+        workspace_id: None,
+    };
+    let req = IndexRequest {
+        owner: &owner,
+        purpose: "note",
+        source_id: "batch",
+        content: "# First\n\none\n\n# Second\n\ntwo\n\n# Third\n\nthree",
+        metadata: None,
+        document_id: None,
+        repo_id: None,
+    };
+    let model = EmbeddingModel {
+        model_id: "test".into(),
+        ..EmbeddingModel::default()
+    };
+    let indexed = index_text(&db, &req, &model, |texts| {
+        assert_eq!(texts.len(), 3);
+        std::future::ready(vec![Ok(vec![f64::NAN]), Ok(vec![1.0, 0.0])])
+    })
+    .await
+    .unwrap();
+    assert_eq!(indexed.texts, vec!["# Second\n\ntwo"]);
+    assert_eq!(indexed.ids.len(), 1);
+    let metadata: String =
+        sqlx::query_scalar("SELECT metadata::text FROM embeddings WHERE id = $1::uuid")
+            .bind(&indexed.ids[0])
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let metadata: Value = serde_json::from_str(&metadata).unwrap();
+    assert_eq!(metadata["chunkIndex"], 1);
+    assert_eq!(metadata["totalChunks"], 3);
+    let err = index_text(&db, &req, &model, |_| std::future::ready(vec![]))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Indexing failed for all 3 chunk(s) of note:batch. First error (chunk 0): Embedding provider returned no vector for chunk 0 (model test)"
+    );
+    let code = IndexRequest {
+        purpose: "code",
+        ..req
+    };
+    let err = index_text(&db, &code, &model, |_| async {
+        panic!("raw code must never reach provider")
+    })
+    .await
+    .unwrap_err();
+    assert!(matches!(err, octipus_rag::Error::CodeFileNotIndexable(_)));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM embeddings")
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+/// An unreadable intermediate ancestor stops traversal; corrupt cycles are
+/// bounded, and malformed ids return errors without poisoning the pool.
+#[tokio::test]
+async fn ancestor_scope_stops_and_cycles_are_bounded() {
+    let (_pg, db) = migrated().await;
+    seed(&db).await;
+    let op = json!({"fn": "index", "owner": {"ownerUserId": U1, "workspaceId": null},
+        "purpose": "note", "sourceId": "ancestors", "content": "# Root\n\nroot\n\n## Middle\n\nmiddle\n\n### Leaf\n\nleaf"});
+    assert_eq!(rust_index(&db, &op).await, json!({"stored": 3}));
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM embeddings ORDER BY (metadata->>'chunkIndex')::int",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let personal = KnowledgeScope::Personal {
+        user_id: U1.into(),
+        workspace_id: None,
+    };
+    let chain = ancestor_headings(&db, &personal, &ids[2]).await.unwrap();
+    assert_eq!(
+        chain.iter().map(|h| h.id.clone()).collect::<Vec<_>>(),
+        ids[..2]
+    );
+    sqlx::query("UPDATE embeddings SET user_id = $1::uuid WHERE id = $2::uuid")
+        .bind(U2)
+        .bind(&ids[1])
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(
+        ancestor_headings(&db, &personal, &ids[2])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        ancestor_headings(&db, &personal, &ids[1])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    sqlx::query("UPDATE embeddings SET parent_chunk_id = id WHERE id = $1::uuid")
+        .bind(&ids[2])
+        .execute(&db)
+        .await
+        .unwrap();
+    let cycle = ancestor_headings(&db, &personal, &ids[2]).await.unwrap();
+    assert_eq!(cycle.len(), 31);
+    assert!(cycle.iter().all(|h| h.id == ids[2]));
+    assert!(
+        ancestor_headings(&db, &personal, "not-a-uuid")
+            .await
+            .is_err()
+    );
+    assert!(!has_readable_rows(&db, &personal, &[], false).await.unwrap());
+    assert!(
+        !has_readable_rows(&db, &personal, &["missing-purpose".into()], false)
+            .await
+            .unwrap()
+    );
+    assert!(
+        has_readable_rows(&db, &personal, &["note".into()], false)
+            .await
+            .unwrap()
+    );
+}
+
+/// Direct store validates vectors before SQL; dedup refreshes metadata but
+/// preserves original vector/model, with owner identity part of dedup key.
+#[tokio::test]
+async fn store_rejects_invalid_vectors_and_preserves_dedup_identity() {
+    use octipus_rag::{Structural, store};
+    let (_pg, db) = migrated().await;
+    seed(&db).await;
+    let other = owner(&json!({"ownerUserId": U2, "workspaceId": null}));
+    let owner = owner(&json!({"ownerUserId": U1, "workspaceId": null}));
+    let model = EmbeddingModel {
+        model_id: "original".into(),
+        ..EmbeddingModel::default()
+    };
+    let structure = Structural::default();
+    let metadata = Map::new();
+    for invalid in [
+        vec![],
+        vec![f64::INFINITY],
+        vec![f64::NEG_INFINITY],
+        vec![f64::NAN],
+    ] {
+        assert!(matches!(
+            store(
+                &db, &owner, "note", "dedup", "body", &invalid, &metadata, &structure, None, &model
+            )
+            .await,
+            Err(octipus_rag::Error::InvalidVector(_))
+        ));
+    }
+    let id = store(
+        &db,
+        &owner,
+        "note",
+        "dedup",
+        "body",
+        &[1.0, 0.0],
+        &metadata,
+        &structure,
+        None,
+        &model,
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE embeddings SET last_verified_at = '2000-01-01' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let updated = json!({"title": "new"}).as_object().unwrap().clone();
+    let replacement = EmbeddingModel {
+        model_id: "replacement".into(),
+        ..EmbeddingModel::default()
+    };
+    let again = store(
+        &db,
+        &owner,
+        "note",
+        "dedup",
+        "body",
+        &[0.0, 1.0],
+        &updated,
+        &structure,
+        Some(REPO),
+        &replacement,
+    )
+    .await
+    .unwrap();
+    assert_eq!(again, id);
+    let row = sqlx::query("SELECT model, embedding::text AS vector, metadata::text AS metadata, repo_id::text AS repo, last_verified_at > '2000-01-01' AS refreshed FROM embeddings WHERE id = $1::uuid")
+        .bind(&id).fetch_one(&db).await.unwrap();
+    assert_eq!(row.get::<String, _>("model"), "original");
+    assert_eq!(row.get::<String, _>("vector"), "[1,0]");
+    assert_eq!(
+        serde_json::from_str::<Value>(&row.get::<String, _>("metadata")).unwrap(),
+        Value::Object(updated)
+    );
+    assert_eq!(row.get::<String, _>("repo"), REPO);
+    assert!(row.get::<bool, _>("refreshed"));
+    let other_id = store(
+        &db,
+        &other,
+        "note",
+        "dedup",
+        "body",
+        &[1.0, 0.0],
+        &metadata,
+        &structure,
+        None,
+        &model,
+    )
+    .await
+    .unwrap();
+    assert_ne!(other_id, id);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM embeddings")
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        2
+    );
+}
+
+/// Fixed-corpus timing evidence; correctness assertions avoid timing thresholds
+/// so slower shared hosts cannot make this benchmark flaky.
+#[test]
+fn benchmark_structural_chunking_fixed_corpus() {
+    use std::fmt::Write as _;
+    let corpus = (0..1000).fold(String::new(), |mut corpus, i| {
+        write!(corpus, "# Section {i}\n\nContent for section {i}.\n\n").unwrap();
+        corpus
+    });
+    let start = std::time::Instant::now();
+    for _ in 0..10 {
+        let chunks = chunk_markdown(std::hint::black_box(&corpus));
+        assert_eq!(chunks.len(), 1000);
+        assert_eq!(chunks[999].section_path, vec!["Section 999"]);
+    }
+    eprintln!(
+        "chunking benchmark: 10 x {} bytes, 1000 sections: {:?}",
+        corpus.len(),
+        start.elapsed()
+    );
+}
