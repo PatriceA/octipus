@@ -445,7 +445,7 @@ fn registration_verification_benchmark_reports_time_without_a_flaky_threshold() 
 fn every_attestation_and_refusal_case_matches_node() {
     let f = fixture();
     let cases = f["checks"]["cases"].as_array().unwrap();
-    assert!(cases.len() >= 25);
+    assert!(cases.len() >= 29);
     for case in cases {
         let name = s(case, &["name"]);
         let got = passkey::verify_registration(
@@ -478,9 +478,26 @@ fn every_attestation_and_refusal_case_matches_node() {
                 }),
             },
         };
+        if CERTIFICATE_PARSE_CASES.contains(&name) {
+            // Recorded deviation: the ASN.1 parser's message is not ported,
+            // only the refusal.
+            assert!(want["error"].is_string(), "case {name}: Node refused");
+            assert_eq!(
+                got,
+                json!({ "error": "Attestation certificate could not be parsed (Packed|Full)" }),
+                "case {name}"
+            );
+            continue;
+        }
         assert_eq!(&got, want, "case {name}");
     }
 }
+
+/// Leaf certificates Node's `AsnParser.parse` refuses before any field check.
+const CERTIFICATE_PARSE_CASES: [&str; 2] = [
+    "packed-x5c-certificate-tbs-only",
+    "packed-x5c-certificate-without-signature",
+];
 
 #[test]
 fn malformed_attestation_objects_are_refused() {

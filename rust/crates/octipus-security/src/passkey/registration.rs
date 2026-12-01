@@ -210,6 +210,7 @@ pub fn verify_registration(
     let verified = match fmt_name.as_str() {
         "none" => match att_stmt {
             None => return fail("Cannot read properties of undefined (reading 'size')"),
+            Some(Cbor::Null) => return fail("Cannot read properties of null (reading 'size')"),
             Some(Cbor::Map(entries)) if !entries.is_empty() => {
                 return fail("None attestation had unexpected attestation statement");
             }
@@ -257,8 +258,11 @@ fn verify_packed(
     aaguid: &[u8],
     now_ms: i64,
 ) -> PResult<bool> {
-    let Some(Cbor::Map(stmt)) = att_stmt else {
-        return fail("attStmt.get is not a function");
+    let stmt = match att_stmt {
+        Some(Cbor::Map(stmt)) => stmt,
+        None => return fail("Cannot read properties of undefined (reading 'get')"),
+        Some(Cbor::Null) => return fail("Cannot read properties of null (reading 'get')"),
+        Some(_) => return fail("attStmt.get is not a function"),
     };
     let Some(sig) = map_get(stmt, "sig").and_then(Cbor::as_bytes) else {
         return fail("No attestation signature provided in attestation statement (Packed)");
@@ -363,8 +367,12 @@ const OID_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 
 impl<'a> Certificate<'a> {
     fn parse(der: &'a [u8]) -> Option<Self> {
+        // Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm,
+        // signatureValue }: AsnParser.parse refuses it without all three.
         let (cert, _) = der_take(der, 0x30)?;
-        let (mut tbs, _) = der_take(cert, 0x30)?;
+        let (mut tbs, rest) = der_take(cert, 0x30)?;
+        let rest = der_take(rest, 0x30)?.1;
+        der_take(rest, 0x03)?;
         let mut version = 0;
         if let Some((v, rest)) = der_take(tbs, 0xa0) {
             version = der_int(der_take(v, 0x02)?.0)?;

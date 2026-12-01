@@ -305,7 +305,7 @@ type RegParts = {
   cose?: Buffer;
   clientData?: Record<string, unknown>;
   fmt?: string;
-  attStmt?: (signed: Buffer) => Map<string, unknown>;
+  attStmt?: (signed: Buffer) => unknown;
   rawId?: string;
 };
 const regResponse = (p: RegParts = {}) => {
@@ -358,6 +358,19 @@ const x5cStmt = (cert: Uint8Array, tamper = false) => (signed: Buffer) => {
   const sig = new Uint8Array(sign('sha256', signed, attPem));
   return new Map<string, unknown>([['alg', -257], ['sig', tamper ? flip(sig) : sig], ['x5c', [cert]]]);
 };
+// The leaf certificate cut short inside its outer SEQUENCE: AsnParser.parse
+// refuses it, so the library never reaches the field checks.
+const derLen = (n: number) => (n < 0x80 ? [n] : n < 0x100 ? [0x81, n] : [0x82, n >> 8, n & 0xff]);
+const tlvEnd = (b: Uint8Array, off: number) => {
+  const l = b[off + 1];
+  if (l < 0x80) return off + 2 + l;
+  let len = 0;
+  for (let i = 0; i < (l & 0x7f); i++) len = len * 256 + b[off + 2 + i];
+  return off + 2 + (l & 0x7f) + len;
+};
+const certStart = 2 + (goodCert[1] & 0x80 ? goodCert[1] & 0x7f : 0);
+const certCut = (end: number) => new Uint8Array([0x30, ...derLen(end - certStart), ...goodCert.subarray(certStart, end)]);
+const tbsEnd = tlvEnd(goodCert, certStart);
 const es384Cose = Buffer.from(isoCBOR.encode(new Map<number, number | Uint8Array>([[1, 2], [3, -35], [-1, 2], [-2, new Uint8Array(48).fill(1)], [-3, new Uint8Array(48).fill(2)]])));
 const registrationCases: Array<{ name: string; parts?: RegParts; expectedRpId?: string }> = [
   { name: 'none' },
@@ -374,6 +387,10 @@ const registrationCases: Array<{ name: string; parts?: RegParts; expectedRpId?: 
   { name: 'packed-invalid-alg', parts: { fmt: 'packed', attStmt: (s) => new Map<string, unknown>([['alg', -1], ['sig', edSig(s)]]) } },
   { name: 'none-with-statement', parts: { attStmt: () => new Map<string, unknown>([['sig', new Uint8Array([1])]]) } },
   { name: 'unknown-format', parts: { fmt: 'contract-format' } },
+  { name: 'none-null-statement', parts: { attStmt: () => null } },
+  { name: 'packed-null-statement', parts: { fmt: 'packed', attStmt: () => null } },
+  { name: 'packed-x5c-certificate-tbs-only', parts: { fmt: 'packed', attStmt: x5cStmt(certCut(tbsEnd)) } },
+  { name: 'packed-x5c-certificate-without-signature', parts: { fmt: 'packed', attStmt: x5cStmt(certCut(tlvEnd(goodCert, tbsEnd))) } },
   { name: 'wrong-origin', parts: { clientData: { origin: 'https://evil.example' } } },
   { name: 'wrong-challenge', parts: { clientData: { challenge: 'b3RoZXItY2hhbGxlbmdl' } } },
   { name: 'wrong-type', parts: { clientData: { type: 'webauthn.get' } } },
