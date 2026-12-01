@@ -224,6 +224,115 @@ pub fn safe_relay_state(relay: Option<&str>) -> &str {
     }
 }
 
+const METADATA_NS: &str = "urn:oasis:names:tc:SAML:2.0:metadata";
+const ASSERTION_NS: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
+const POST_BINDING: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
+const EMAIL_FORMAT: &str = "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
+
+/// Escapes `& " ' < >` as the `xml` and `xml-escape` packages do; `braces`
+/// adds samlify's `{`/`}` escaping for values rendered into templates.
+fn escape_xml(s: &str, braces: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '{' if braces => out.push_str("&#123;"),
+            '}' if braces => out.push_str("&#125;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// samlify reads entity ids and endpoints back from the metadata XML it
+/// generated; the XML parser normalises line ends and white space in
+/// attribute values.
+fn metadata_attr(v: &str) -> String {
+    v.replace("\r\n", " ").replace(['\t', '\n', '\r'], " ")
+}
+
+/// `encodeURIComponent` for base64 text (only `+`, `/`, `=` need escaping).
+fn encode_base64_component(b64: &str) -> String {
+    b64.replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D")
+}
+
+impl Sp {
+    /// `sp.getMetadata()`: the SP metadata XML samlify generates for the
+    /// route's options (no signing cert, one POST ACS, email `NameID` format,
+    /// `WantAssertionsSigned="true"`).
+    #[must_use]
+    pub fn metadata_xml(&self) -> String {
+        format!(
+            "<EntityDescriptor entityID=\"{}\" xmlns=\"{METADATA_NS}\" xmlns:assertion=\"{ASSERTION_NS}\" xmlns:ds=\"{DSIG_NS}\">\
+<SPSSODescriptor AuthnRequestsSigned=\"false\" WantAssertionsSigned=\"true\" protocolSupportEnumeration=\"{PROTOCOL_NS}\">\
+<NameIDFormat>{EMAIL_FORMAT}</NameIDFormat>\
+<AssertionConsumerService index=\"0\" Binding=\"{POST_BINDING}\" Location=\"{}\"></AssertionConsumerService>\
+</SPSSODescriptor></EntityDescriptor>",
+            escape_xml(&self.entity_id, false),
+            escape_xml(&self.acs_url, false),
+        )
+    }
+
+    /// `sp.createLoginRequest(idp, 'redirect').context`: the `IdP` SSO URL
+    /// with `SAMLRequest` = raw-deflated, base64, URI-encoded `AuthnRequest`
+    /// (unsigned, no `RelayState`). `id` is samlify's `generateID()`
+    /// (`_` + UUID v4) and `issue_instant` its `new Date().toISOString()`;
+    /// the caller supplies both so the output is deterministic.
+    ///
+    /// The deflate stream is not byte-identical to zlib's; it inflates to
+    /// the same `AuthnRequest`.
+    ///
+    /// # Errors
+    /// `ERR_NO_REDIRECT_SSO_ENDPOINT` when the org stores no SSO URL;
+    /// `ERR_DEFLATE` if compression fails (an in-memory write; not expected).
+    pub fn login_request_redirect_url(
+        &self,
+        idp: &Idp,
+        id: &str,
+        issue_instant: &str,
+    ) -> SResult<String> {
+        use base64::Engine as _;
+        use std::io::Write as _;
+
+        let base = metadata_attr(&idp.sso_url);
+        if base.is_empty() {
+            return fail("ERR_NO_REDIRECT_SSO_ENDPOINT");
+        }
+        let v = |s: &str| escape_xml(s, true);
+        let request = format!(
+            "<samlp:AuthnRequest xmlns:samlp=\"{PROTOCOL_NS}\" xmlns:saml=\"{ASSERTION_NS}\" ID=\"{}\" Version=\"2.0\" IssueInstant=\"{}\" Destination=\"{}\" ProtocolBinding=\"{POST_BINDING}\" AssertionConsumerServiceURL=\"{}\">\
+<saml:Issuer>{}</saml:Issuer><samlp:NameIDPolicy Format=\"{EMAIL_FORMAT}\" AllowCreate=\"true\"/></samlp:AuthnRequest>",
+            v(id),
+            v(issue_instant),
+            v(&base),
+            v(&metadata_attr(&self.acs_url)),
+            v(&metadata_attr(&self.entity_id)),
+        );
+        let mut enc =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        let deflated = enc
+            .write_all(request.as_bytes())
+            .and_then(|()| enc.finish())
+            .map_err(|_| SamlError("ERR_DEFLATE".to_owned()))?;
+        let saml_request =
+            encode_base64_component(&base64::engine::general_purpose::STANDARD.encode(deflated));
+        // `url.parse(base).query` (text after `?`, before `#`) decides the
+        // separator, as in samlify's `buildRedirectURL`.
+        let before_hash = base.split('#').next().unwrap_or_default();
+        let has_query = before_hash
+            .split_once('?')
+            .is_some_and(|(_, q)| !q.is_empty());
+        let sep = if has_query { '&' } else { '?' };
+        Ok(format!("{base}{sep}SAMLRequest={saml_request}"))
+    }
+}
+
 /// `sp.parseLoginResponse(idp, 'post', { body: { SAMLResponse } })`.
 /// `now_ms` is the current time in Unix milliseconds.
 ///

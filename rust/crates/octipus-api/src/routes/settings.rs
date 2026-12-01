@@ -9,12 +9,15 @@
 //! for its own listener ([`Live::settle`](crate::pipeline::settings::Live)),
 //! so the next native read sees the write, as Node's `localCache` does.
 //!
-//! Node keeps what Rust does not own yet ([`to_node`]): the host-bound
-//! routes (egress, execution environments, companion maintenance, CLI tools),
-//! any read of a system vault secret that exists (reads update access
-//! tracking), every write of a vault-backed secret, `artifacts.host`,
-//! `workspace.rootPath`, keys whose boot-schema check Rust does not
-//! reproduce, and bodies that are not plain JSON of the route's shape.
+//! The host-bound routes (egress, execution environments, companion
+//! maintenance, CLI tools) are in [`super::settings_host`].
+//!
+//! Node keeps what Rust does not own yet ([`to_node`]): any read of a system
+//! vault secret that exists (reads update access tracking), every write of a
+//! vault-backed secret, `artifacts.host`, `workspace.rootPath`, keys whose
+//! boot-schema check Rust does not reproduce, the environment and
+//! maintenance runtime probes ([`super::settings_host::to_node`]), and
+//! bodies that are not plain JSON of the route's shape.
 
 use std::sync::Arc;
 
@@ -40,32 +43,24 @@ const ENVIRONMENTS_SETTING: &str = "security.executionEnvironments";
 const ENVIRONMENTS_ELSEWHERE: &str =
     "Manage execution environments in Settings → Environments & Access";
 const SETUP_KEY: &str = "_system.setupComplete";
-const ADMIN_REQUIRED: &str = "Admin access required";
+pub(crate) const ADMIN_REQUIRED: &str = "Admin access required";
 /// `CACHE_TTL` of `SettingsService`.
 const CACHE_TTL_SECS: i64 = 60;
 /// Largest body the front reads to decide; a larger one is Node's.
 const BODY_LIMIT: usize = 1 << 20;
-
-/// Static routes Node registers before `/:key`, answered by Node.
-const NODE_GET: &[&str] = &[
-    "egress",
-    "execution-environments",
-    "companion-maintenance",
-    "cli-tools",
-];
-const NODE_PUT: &[&str] = &["companion-maintenance", "cli-tools-kubeconfig"];
 
 // ── hand-over ────────────────────────────────────────────────────────────
 
 /// Whether Node answers this `/api/settings…` request. `rest` is the path
 /// after `/api/settings`. Decided before the pipeline, so no counter moves.
 pub(crate) async fn to_node(
-    db: &PgPool,
+    native: &Native,
     method: &Method,
     rest: &str,
     headers: &HeaderMap,
     body: &[u8],
 ) -> bool {
+    let db = &native.db;
     let Some(reg) = registry() else { return true };
     let segments: Vec<&str> = rest.strip_prefix('/').unwrap_or(rest).split('/').collect();
     // Percent escapes: Node decodes the parameter; keep one decoder.
@@ -75,7 +70,17 @@ pub(crate) async fn to_node(
     match (method.as_str(), segments.as_slice()) {
         ("GET", [""]) => vault_rows(db, reg.registry.iter()).await,
         ("GET", ["category", category]) => vault_rows(db, reg.by_category(category)).await,
-        ("GET", [key]) => NODE_GET.contains(key) || vault_rows(db, reg.def(key).into_iter()).await,
+        (
+            _,
+            [
+                "execution-environments"
+                | "companion-maintenance"
+                | "cli-tools"
+                | "cli-tools-kubeconfig",
+                ..,
+            ],
+        ) => super::settings_host::to_node(native, method, &segments, headers, body).await,
+        ("GET", [key]) => vault_rows(db, reg.def(key).into_iter()).await,
         ("PUT", ["batch"]) => match json_body(headers, body) {
             Some(Value::Object(b)) => match b.get("settings") {
                 Some(Value::Object(s)) => s.keys().any(|k| node_writes(reg, k)),
@@ -84,8 +89,7 @@ pub(crate) async fn to_node(
             _ => true,
         },
         ("PUT", [key]) => {
-            NODE_PUT.contains(key)
-                || node_writes(reg, key)
+            node_writes(reg, key)
                 || !matches!(json_body(headers, body), Some(Value::Object(b)) if b.contains_key("value"))
         }
         ("POST", [key, "reset"]) => node_writes(reg, key),
@@ -103,8 +107,16 @@ fn node_writes(reg: &Registry, key: &str) -> bool {
             .is_some_and(|d| d.node_checked() || (d.is_secret && d.vault_name.is_some()))
 }
 
+/// Whether the front reads the body to decide ([`to_node`]).
+pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
+    *method == Method::PUT
+        || (*method == Method::POST
+            && rest.starts_with("/execution-environments/")
+            && rest.ends_with("/test"))
+}
+
 /// `application/json` body as `JSON.parse` gives it, else `None`.
-fn json_body(headers: &HeaderMap, body: &[u8]) -> Option<Value> {
+pub(crate) fn json_body(headers: &HeaderMap, body: &[u8]) -> Option<Value> {
     let ct = headers.get(header::CONTENT_TYPE)?.to_str().ok()?;
     if !ct.to_ascii_lowercase().starts_with("application/json") {
         return None;
@@ -143,14 +155,14 @@ pub(crate) fn bufferable(headers: &HeaderMap) -> Option<usize> {
 
 // ── reads ────────────────────────────────────────────────────────────────
 
-struct Ctx<'a> {
-    db: &'a PgPool,
+pub(crate) struct Ctx<'a> {
+    pub(crate) db: &'a PgPool,
     native: &'a Native,
     reg: &'static Registry,
     snap: Arc<Settings>,
 }
 
-async fn ctx(state: &AppState) -> Result<Ctx<'_>, Failure> {
+pub(crate) async fn ctx(state: &AppState) -> Result<Ctx<'_>, Failure> {
     let native = state
         .native
         .as_ref()
@@ -180,7 +192,7 @@ fn env<'a>(c: &Ctx<'a>) -> &'a Env {
 impl Ctx<'_> {
     /// `SettingsService.get`: `localCache`, else the stored row, else the
     /// registry default or `null`.
-    async fn get(&self, key: &str) -> Result<Value, Failure> {
+    pub(crate) async fn get(&self, key: &str) -> Result<Value, Failure> {
         if let Some(v) = self.snap.service.get(key) {
             return Ok(v.clone());
         }
@@ -368,11 +380,21 @@ impl Ctx<'_> {
                 }
             }
         }
+        self.store(key, value, user_id).await.map(Ok)
+    }
+
+    /// `SettingsService.set` after its checks: the row, the shared cache key,
+    /// then `settings:changed`. Callers that write a Node-checked key give a
+    /// value the key's boot schema accepts.
+    pub(crate) async fn store(
+        &self,
+        key: &str,
+        value: Value,
+        user_id: &str,
+    ) -> Result<(), Failure> {
+        let def = self.reg.def(key);
         let old = self.get(key).await?;
-        let text = match &value {
-            Value::String(s) => s.clone(),
-            v => js::stringify(v),
-        };
+        let text = serialize(&value);
         let value_type = def.map_or("string", |d| d.value_type.as_str());
         let category = def.map_or("general", |d| d.category.as_str());
         let description = def.map(|d| d.description.as_str());
@@ -419,10 +441,72 @@ impl Ctx<'_> {
             return Err(Failure::Internal(message));
         }
         written?;
-        kv::set(self.db, &format!("settings:{key}"), &text, CACHE_TTL_SECS).await?;
+        self.publish(key, &text, &value, &old, user_id).await
+    }
+
+    /// The shared cache key, then `settings:changed` (both `set` and `update`).
+    async fn publish(
+        &self,
+        key: &str,
+        text: &str,
+        value: &Value,
+        old: &Value,
+        user_id: &str,
+    ) -> Result<(), Failure> {
+        kv::set(self.db, &format!("settings:{key}"), text, CACHE_TTL_SECS).await?;
         let event = json!({ "key": key, "value": value, "oldValue": old, "updatedBy": user_id });
         pubsub::publish(self.db, "settings:changed", &event).await?;
-        Ok(Ok(()))
+        Ok(())
+    }
+
+    /// `SettingsService.update`: `change` transforms the stored value under a
+    /// row lock (the row is created with the default first). `Ok(Err(text))`
+    /// is what `change` threw; nothing is written then. `change` returns a
+    /// value the key's boot schema accepts.
+    pub(crate) async fn update(
+        &self,
+        key: &str,
+        user_id: &str,
+        change: impl FnOnce(Value) -> Result<Value, String>,
+    ) -> Result<Result<Value, String>, Failure> {
+        let def = self.reg.def(key);
+        let default = def.map_or(Value::Null, |d| d.default_value(env(self)));
+        let mut tx = self.db.begin().await?;
+        sqlx::query(
+            "INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (key) DO NOTHING",
+        )
+        .bind(key)
+        .bind(serialize(&default))
+        .bind(def.map_or("json", |d| d.value_type.as_str()))
+        .bind(def.map_or("general", |d| d.category.as_str()))
+        .execute(&mut *tx)
+        .await?;
+        let (raw, value_type): (String, String) =
+            sqlx::query_as("SELECT value, value_type FROM settings WHERE key = $1 FOR UPDATE")
+                .bind(key)
+                .fetch_one(&mut *tx)
+                .await?;
+        let old = deserialize(&raw, &value_type);
+        let value = match change(old.clone()) {
+            Ok(v) => v,
+            Err(err) => {
+                tx.rollback().await?;
+                return Ok(Err(err));
+            }
+        };
+        let text = serialize(&value);
+        sqlx::query(
+            "UPDATE settings SET value = $1, updated_by = $2, updated_at = now() WHERE key = $3",
+        )
+        .bind(&text)
+        .bind(user_id)
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.publish(key, &text, &value, &old, user_id).await?;
+        Ok(Ok(value))
     }
 
     async fn audit(
@@ -431,11 +515,24 @@ impl Ctx<'_> {
         resource_id: &str,
         details: &Value,
     ) -> Result<(), Failure> {
+        self.audit_as(user_id, "setting", resource_id, details)
+            .await
+    }
+
+    /// `auditRepository.log({ action: 'settings_changed', resourceType, … })`.
+    pub(crate) async fn audit_as(
+        &self,
+        user_id: &str,
+        resource_type: &str,
+        resource_id: &str,
+        details: &Value,
+    ) -> Result<(), Failure> {
         sqlx::query(
             "INSERT INTO audit_log (user_id, action, resource_type, resource_id, details)
-             VALUES ($1, 'settings_changed', 'setting', $2, $3::jsonb)",
+             VALUES ($1, 'settings_changed', $2, $3, $4::jsonb)",
         )
         .bind(user_id)
+        .bind(resource_type)
         .bind(resource_id)
         .bind(js::stringify(details))
         .execute(self.db)
@@ -444,7 +541,7 @@ impl Ctx<'_> {
     }
 
     /// The front's own listener has applied the writes (see module docs).
-    async fn settle(&self) {
+    pub(crate) async fn settle(&self) {
         self.native.settings().settle().await;
     }
 }
@@ -457,8 +554,16 @@ fn admin_id(p: &Principal) -> Result<&str, Reply> {
     }
 }
 
+/// `SettingsService.serialize`.
+fn serialize(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        v => js::stringify(v),
+    }
+}
+
 /// The parsed body (shape checked by [`to_node`]).
-fn body(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
+pub(crate) fn body(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
     match serde_json::from_slice(bytes).map(js::normalize) {
         Ok(Value::Object(m)) => Ok(m),
         _ => Err(Failure::Validation("body".into())),

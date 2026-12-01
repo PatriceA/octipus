@@ -70,6 +70,66 @@
     },
     {
       "method": "GET",
+      "path": "/api/settings/egress",
+      "group": "settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/execution-environments",
+      "group": "settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/settings/execution-environments/{id}",
+      "group": "settings"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/settings/execution-environments/{id}",
+      "group": "settings"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/execution-environments/{id}/test",
+      "group": "settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/companion-maintenance",
+      "group": "settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/settings/companion-maintenance",
+      "group": "settings"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/companion-maintenance/test",
+      "group": "settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/cli-tools",
+      "group": "settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/settings/cli-tools-kubeconfig",
+      "group": "settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/settings/cli-tools/{name}",
+      "group": "settings"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/settings/cli-tools/{name}",
+      "group": "settings"
+    },
+    {
+      "method": "GET",
       "path": "/api/settings/{key}",
       "group": "settings"
     },

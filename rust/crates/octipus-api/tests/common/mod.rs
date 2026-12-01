@@ -230,45 +230,41 @@ impl Drop for Node {
 
 /// A Docker bridge on a public (not `isPrivateIP`) /24, so the host holds an
 /// address both backends' SSRF guards let through: the gateway, here
-/// `11.<b>.<octet>.1` (b from 222 up). No container joins it; removed on drop.
+/// `11.222.<octet>.1`. No container joins it; removed on drop.
 pub struct PublicNet {
     pub name: String,
     pub gateway: std::net::IpAddr,
 }
 
 impl PublicNet {
-    /// A routable-looking `11.<b>.<octet>.0/24` bridge. Concurrent lane gates
-    /// on one Docker host create the same per-test octets, so a pool overlap
-    /// moves on to the next second octet instead of failing the test.
+    /// Takes `11.222.<octet>.0/24`, or the next free /24 after it: the same
+    /// tests run at once in other lanes' worktrees, and Docker refuses an
+    /// overlapping pool.
     pub fn create(octet: u8) -> Self {
-        let name = format!("octipus-rust-test-net-{octet}-{}", std::process::id());
-        let mut last = String::new();
-        for b in 222..=254u8 {
-            let gateway = format!("11.{b}.{octet}.1");
+        let first = octet;
+        for octet in (first..=u8::MAX).chain(0..first) {
+            // `first` keeps names unique when two tests fall back to one octet.
+            let name = format!(
+                "octipus-rust-test-net-{first}-{octet}-{}",
+                std::process::id()
+            );
+            let gateway = format!("11.222.{octet}.1");
             let out = Command::new("docker")
-                .args([
-                    "network",
-                    "create",
-                    "--label",
-                    "octipus-rust-test=1",
-                    "--subnet",
-                    &format!("11.{b}.{octet}.0/24"),
-                    "--gateway",
-                    &gateway,
-                    &name,
-                ])
+                .args(["network", "create", "--label", "octipus-rust-test=1"])
+                .args(["--subnet", &format!("11.222.{octet}.0/24")])
+                .args(["--gateway", &gateway, &name])
                 .output()
                 .expect("docker must be installed");
+            let err = String::from_utf8_lossy(&out.stderr);
             if out.status.success() {
                 return Self {
                     name,
                     gateway: gateway.parse().unwrap(),
                 };
             }
-            last = String::from_utf8_lossy(&out.stderr).into_owned();
-            assert!(last.contains("overlaps"), "docker network create: {last}");
+            assert!(err.contains("overlaps"), "docker network create: {err}");
         }
-        panic!("no free 11.x.{octet}.0/24 subnet: {last}");
+        panic!("no free 11.222.x.0/24 for a test network");
     }
 }
 

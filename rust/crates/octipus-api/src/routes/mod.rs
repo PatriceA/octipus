@@ -7,6 +7,7 @@ pub(crate) mod notifications;
 pub(crate) mod persona;
 pub(crate) mod recurring_tasks;
 pub(crate) mod settings;
+pub(crate) mod settings_host;
 pub(crate) mod skills;
 pub(crate) mod tasks;
 pub(crate) mod tools;
@@ -14,7 +15,6 @@ pub(crate) mod vault;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Request;
-use axum::http::Method;
 
 use crate::pipeline::Native;
 
@@ -64,7 +64,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     };
     let (parts, body) = req.into_parts();
     let reads_body = match group {
-        Group::Settings => parts.method == Method::PUT,
+        Group::Settings => settings::reads_body(&parts.method, &rest),
         Group::Persona => persona::reads_body(&parts.method, &rest),
         Group::Notes => notes::reads_body(&parts.method, &rest),
         Group::Tasks | Group::Audit => false,
@@ -88,7 +88,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     };
     let node = match group {
         Group::Settings => {
-            settings::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
+            settings::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
         }
         Group::Persona => persona::to_node(&parts.method, &rest, &parts.headers, &bytes),
         Group::Notes => notes::to_node(
