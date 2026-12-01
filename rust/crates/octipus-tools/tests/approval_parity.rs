@@ -558,3 +558,172 @@ fn envelope_and_spill_text_match_node() {
     );
     assert!(expected[28].is_null());
 }
+
+/// Exact limits use JavaScript UTF-16 units, including non-ASCII input.
+#[test]
+fn spill_boundaries_match_node() {
+    let world = World::new();
+    let mut cases = Vec::new();
+    for (label, unit, threshold) in [
+        ("ascii", "x", 50_000),
+        ("bmp", "é", 50_000),
+        ("astral", "😀", 25_000),
+    ] {
+        for count in [threshold - 1, threshold, threshold + 1] {
+            cases.push(json!({"fn": "spill", "text": unit.repeat(count),
+                "id": format!("{label}-{count}"), "ctx": {"userId": U1}}));
+        }
+    }
+    for size in [0, 63, 64, 65] {
+        cases.push(json!({"fn": "spillMcp", "text": "x".repeat(size),
+            "id": format!("mcp-boundary-{size}"), "ctx": {"userId": U1}, "limit": 64}));
+    }
+    for source in ["", "\"<>\n\r\t", "ｗｅｂ：fetch", "untrusted_tool_result"] {
+        cases.push(json!({"fn": "wrap", "source": source, "text": ""}));
+        cases.push(json!({"fn": "sanitize", "source": source}));
+    }
+    world.reset();
+    let expected = node(
+        &world,
+        "postgres://unused@127.0.0.1:1/none",
+        &["text"],
+        &Value::from(cases.clone()).to_string(),
+    );
+    let tree = world.tree();
+    world.reset();
+    let actual = rust_text(&world, &cases);
+    for (i, case) in cases.iter().enumerate() {
+        assert_eq!(actual[i], expected[i], "boundary case {i}: {}", case["fn"]);
+    }
+    assert_eq!(world.tree(), tree);
+    for base in [0, 3, 6] {
+        assert!(actual[base]["preview"].is_null());
+        assert!(actual[base + 1]["preview"].is_null());
+        assert!(actual[base + 2]["preview"].is_string());
+    }
+    assert!(actual[9].is_null() && actual[10].is_null() && actual[11].is_null());
+    assert!(actual[12].is_string());
+}
+
+/// Cancellation is agent-scoped, idempotent and preserves resolved requests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancellation_preserves_other_agents_and_resolved_rows() {
+    use octipus_tools::approval;
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let (mut owner, _) = caller(&json!({"userId": U1}));
+    owner.agent_id = "cancelled-agent".into();
+    let args = json!({"path": "a.txt"});
+    let pending = approval::request(&db, &owner, "filesystem", "delete", &args, "delete_file")
+        .await
+        .unwrap();
+    let approved = approval::request(&db, &owner, "filesystem", "delete", &args, "delete_file")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE permission_requests SET status = 'approved' WHERE id = $1::uuid")
+        .bind(&approved)
+        .execute(&db)
+        .await
+        .unwrap();
+    owner.agent_id = "other-agent".into();
+    let other = approval::request(&db, &owner, "filesystem", "delete", &args, "delete_file")
+        .await
+        .unwrap();
+    assert_eq!(
+        approval::cancel_waits(&db, "unknown-agent").await.unwrap(),
+        0
+    );
+    assert_eq!(
+        approval::cancel_waits(&db, "cancelled-agent")
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        approval::cancel_waits(&db, "cancelled-agent")
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(!approval::wait(&db, &pending).await);
+    assert!(approval::wait(&db, &approved).await);
+    assert!(!approval::wait(&db, "00000000-0000-4000-8000-000000000000").await);
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(&other)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "pending");
+    assert_eq!(approval::cancel_waits(&db, "other-agent").await.unwrap(), 1);
+    assert!(!approval::wait(&db, &other).await);
+}
+
+/// Observational benchmark: deterministic assertions, no timing threshold.
+#[test]
+fn envelope_splice_benchmark() {
+    let input = format!(
+        "<untrusted_tool_result source=\"web\">\n{}\n</untrusted_tool_result>",
+        "x".repeat(60_000)
+    );
+    let expected = spill::preview_for(&input, "/workspace/spill.txt");
+    let started = std::time::Instant::now();
+    for _ in 0..100 {
+        let output = spill::preview_for(std::hint::black_box(&input), "/workspace/spill.txt");
+        assert_eq!(output, expected);
+    }
+    eprintln!(
+        "100 envelope spill previews: {:?} (observational)",
+        started.elapsed()
+    );
+}
+
+/// Approval cannot override a DENY introduced while the call was waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoked_permission_after_prompt_prevents_execution() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let world = World::new();
+    world.reset();
+    let (caller, ctx) = caller(&json!({"userId": U1}));
+    let group: Arc<dyn ToolGroup> = Arc::new(Filesystem::new(world.config()));
+    let db2 = db.clone();
+    let run = tokio::spawn(async move {
+        dispatch(
+            &db2,
+            &Rules::defaults(),
+            &group,
+            "delete_file",
+            json!({"path": "a.txt"}).as_object().unwrap(),
+            &caller,
+            &ctx,
+        )
+        .await
+    });
+    let id = next_prompt(&db, &[]).await;
+    sqlx::query("INSERT INTO skill_permissions (user_id, skill_id, action, level, conditions) VALUES ($1::uuid, 'filesystem', 'delete', 'DENY', '[]')")
+        .bind(U1).execute(&db).await.unwrap();
+    sqlx::query("UPDATE permission_requests SET status = 'approved' WHERE id = $1::uuid")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        result,
+        Err(DispatchError::Failed(
+            "Permission was revoked while awaiting approval".into()
+        ))
+    );
+    assert!(
+        world
+            .tree()
+            .keys()
+            .any(|k| k.contains(U1) && k.ends_with("files/a.txt"))
+    );
+}
