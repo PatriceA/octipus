@@ -674,8 +674,12 @@ pub(crate) async fn put_companion(
     }
     runtime.insert("roots".into(), Value::Array(roots));
     let runtime = Value::Object(runtime);
+    // `set` checks the boot schema (this one) again: a canonical root can
+    // outgrow the 2000-character limit the requested path met.
+    if host_schema::companion(Some(&runtime)).is_err() {
+        return Ok(bad_request(COMPANION_REFUSED));
+    }
     let c = ctx(&state).await?;
-    // `set` checks the boot schema (this one), which the value passed above.
     let written = c.store(COMPANION, runtime.clone(), user).await;
     c.settle().await;
     if written.is_err() {

@@ -4052,6 +4052,38 @@ async fn host_cli_approval_and_companion_scope_follow_saved_filesystem_identity(
             .await,
         before
     );
+    // A short link to a directory whose canonical path exceeds 2000 characters
+    // passes the request schema but not `set`'s boot schema: refused, nothing
+    // written, and GET still parses the stored value.
+    let mut deep = std::fs::canonicalize(dir.path()).unwrap();
+    while deep.as_os_str().len() <= 2000 {
+        deep.push("d".repeat(200));
+    }
+    std::fs::create_dir_all(&deep).unwrap();
+    let link = dir.path().join("deep");
+    symlink(&deep, &link).unwrap();
+    let (status, response, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/companion-maintenance",
+            &admin,
+            &json!({"roots": [link]}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    assert_eq!(
+        response["error"],
+        "Choose valid existing directories and runtime options"
+    );
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'security.companionMaintenance'")
+            .await,
+        before
+    );
+    let (status, _, _, _) = w
+        .call("GET", "/api/settings/companion-maintenance", &admin)
+        .await;
+    assert_eq!(status, StatusCode::OK);
     let (status, response, kind) = w
         .call_json(
             "POST",
