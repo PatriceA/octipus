@@ -368,9 +368,12 @@ const OID_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 impl<'a> Certificate<'a> {
     fn parse(der: &'a [u8]) -> Option<Self> {
         // Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm,
-        // signatureValue }: AsnParser.parse refuses it without all three.
+        // signatureValue }: AsnParser.parse refuses it without all three,
+        // and an AlgorithmIdentifier without its algorithm OID.
+        let algorithm_id = |seq: &'a [u8]| der_take(der_take(seq, 0x30)?.0, 0x06).map(|_| ());
         let (cert, _) = der_take(der, 0x30)?;
         let (mut tbs, rest) = der_take(cert, 0x30)?;
+        algorithm_id(rest)?;
         let rest = der_take(rest, 0x30)?.1;
         der_take(rest, 0x03)?;
         let mut version = 0;
@@ -379,6 +382,7 @@ impl<'a> Certificate<'a> {
             tbs = rest;
         }
         let rest = der_take(tbs, 0x02)?.1; // serial
+        algorithm_id(rest)?;
         let rest = der_take(rest, 0x30)?.1; // signature algorithm
         let rest = der_take(rest, 0x30)?.1; // issuer
         let (validity, rest) = der_take(rest, 0x30)?;

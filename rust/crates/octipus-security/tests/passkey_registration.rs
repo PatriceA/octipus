@@ -445,7 +445,7 @@ fn registration_verification_benchmark_reports_time_without_a_flaky_threshold() 
 fn every_attestation_and_refusal_case_matches_node() {
     let f = fixture();
     let cases = f["checks"]["cases"].as_array().unwrap();
-    assert!(cases.len() >= 29);
+    assert!(cases.len() >= 30);
     for case in cases {
         let name = s(case, &["name"]);
         let got = passkey::verify_registration(
@@ -494,9 +494,10 @@ fn every_attestation_and_refusal_case_matches_node() {
 }
 
 /// Leaf certificates Node's `AsnParser.parse` refuses before any field check.
-const CERTIFICATE_PARSE_CASES: [&str; 2] = [
+const CERTIFICATE_PARSE_CASES: [&str; 3] = [
     "packed-x5c-certificate-tbs-only",
     "packed-x5c-certificate-without-signature",
+    "packed-x5c-certificate-empty-signature-algorithm",
 ];
 
 #[test]

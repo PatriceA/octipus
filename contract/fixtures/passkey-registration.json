@@ -447,6 +447,28 @@
       },
       {
         "expectedRpId": "localhost",
+        "name": "packed-x5c-certificate-empty-signature-algorithm",
+        "outcome": {
+          "error": "Data does not match to AlgorithmIdentifier ASN1 schema. Inconsistent object length"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNbg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA34wggN6MIICb6ADAgECAgEBMA0GCSqGSIb3DQEBCwUAMG0xCzAJBgNVBAYTAkRFMRkwFwYDVQQKExBPY3RpcHVzIENvbnRyYWN0MSIwIAYDVQQLExlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMR8wHQYDVQQDExZDb250cmFjdCBBdXRoZW50aWNhdG9yMCAXDTI2MDEwMTAwMDAwMFoYDzIxMjYwMTAxMDAwMDAwWjBtMQswCQYDVQQGEwJERTEZMBcGA1UEChMQT2N0aXB1cyBDb250cmFjdDEiMCAGA1UECxMZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEfMB0GA1UEAxMWQ29udHJhY3QgQXV0aGVudGljYXRvcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAOdV7MQ-rA3bxmOMVBok-TO_YsG2VgMYAGudGr3Sr-yjjHlzwadoirT6wsvjahpTdzeltFPfjYAZr2ht--sUpo2JlrgNdcOsY7KzR-6QvaXT4CuLmIdjFTnI-QGBmRRk79zdP7ffMCqDnBwHoJWODYTptE2Yi88yfY5ynd4S4KunEt4mOjVOG3SEMd5C-JVfFk7Q0zWiN56sNotz0Eo8z5fgckTve6H_S--2MU3KpBz66uAvFIK9iG55Bc1cPlENZKvBBPyjfCoVzCxReTZZXbGW87zzp4TB0Oqbi1rPOEPn5tY9sd21QBfA1-0OYyFM93yUeJGRQXpmlnCqpIPgn2sCAwEAAaMwMC4wCQYDVR0TBAIwADAhBgsrBgEEAYLlHAEBBAQSBBD4Scbh1eYFcfvvlJPEfaFqMAADggEBANFyD-sluDwI6sJx7ru8hGdIIRrW8UQFOSHxdHMHW8JQhsnkEi1zEEEYy3ne18CPgv1aKyfC9-6P-z-YRNt_WTkb8mI6UEf-u-A3d0_rPAdv7UrQP9k1D6UEwx6DtWmS6W8EaVqtmbR2JZpbyApMftEBgR0tute8COowlRP97hrbFsFtLnCvLKFT9bpkwE-ngNPcBkSFq8Y7HQFQL4dc1opVlP7xOl1GShqukeaEkhbNtuYZWAREyetD4Q_QB_FrScXHibUpSvp5J7xXRzKAR72GkGySClR_6p0EY8stE73kmCvNWQ_bTZrZ9ing3rGIv3_vKl2VWMFhrwhixhREB3BoYXV0aERhdGFYcUmWDeWIDoxodDQXD2R2YFuP5K65ooYyx5lc87qDHZdjRQAAAAD4Scbh1eYFcfvvlJPEfaFqABCXJHJLqpjIedVo7z5UHdempAEBAycgBiFYIHNeBG09dZp_zSGrer-dbkQzYHbT_Z-tFlxbJfDreH7n",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
         "name": "wrong-origin",
         "outcome": {
           "error": "Unexpected response origin \"https://evil.example\", expected one of: http://localhost:3000"
