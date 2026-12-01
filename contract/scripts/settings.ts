@@ -119,4 +119,50 @@ for (const def of registry) {
 writeText('settings-registry.json', `${JSON.stringify({ categories: getCategories(), registry }, null, 2)}\n`);
 // One probe per line: 5000+ entries stay reviewable in a diff.
 writeText('fixtures/settings-validation.json', `[\n${probes.map((p) => JSON.stringify(p)).join(',\n')}\n]\n`);
+
+// contract/fixtures/host-settings-validation.json: owner input of the host-bound
+// settings routes run through the real Zod schemas (output, or the issues in
+// Zod's order and key order), replayed by rust/crates/octipus-api/src/host_schema.rs.
+const { executionEnvironmentSchema, executionEnvironmentsSchema } = await import('../../src/shared/execution-environment');
+const { companionMaintenanceSchema } = await import('../../src/shared/companion-maintenance');
+const U = '11111111-1111-4111-8111-111111111111';
+const env = { id: 'e1', name: 'n', userId: U, backend: 'host', roots: ['/a'] };
+const ENV_PROBES: unknown[] = [
+  { id: 'conf-env' }, null, [], 5, 'x', {}, env,
+  { id: 'x', name: '  ', userId: 'nope', backend: 'ssh', roots: ['rel', 'C:\\a'], extra: 1, credentials: [{ variable: 'PATH', secret: '', z: 1 }, { variable: 'A', secret: 'b' }, { variable: 'A', secret: 'b' }], authority: 'account', pipelineAutonomy: true, revision: 1.5, ssh: { host: '-', user: 'u', port: 0 } },
+  { ...env, authority: 'account' }, { ...env, roots: [''] }, { ...env, roots: ['/a\n'] }, { ...env, roots: ['/a\tb'] }, { ...env, roots: ['c:\\x', 'C:x', 'C:/y'] },
+  { ...env, credentials: [{ variable: 'path', secret: 's' }] }, { ...env, credentials: [{ variable: 'LD_X', secret: 's' }] }, { ...env, credentials: [{ variable: '', secret: 's' }] },
+  { ...env, credentials: [{ variable: 'A' }] }, { ...env, credentials: [{ variable: 'A', secret: 's'.repeat(201) }] }, { ...env, credentials: 'x' }, { ...env, credentials: [5, null] },
+  { ...env, credentials: [{ variable: 'A', secret: 's' }, { variable: 'A', secret: 't' }] }, { ...env, credentials: Array(51).fill({ variable: 'A', secret: 's' }) }, { ...env, credentials: Array(51).fill(5) },
+  { ...env, roots: Array(51).fill('x') }, { ...env, roots: [] }, { ...env, roots: 'x' }, { ...env, name: ` ${'a'.repeat(121)} ` }, { ...env, name: '\u00a0 x \ufeff' }, { ...env, name: '\u0085x' }, { ...env, name: '' , authority: 'account' },
+  { ...env, workspaceId: 5 }, { ...env, workspaceId: 'x' }, { ...env, workspaceId: null }, { ...env, workspaceId: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA' }, { ...env, userId: '00000000-0000-0000-0000-000000000000' }, { ...env, userId: '11111111-1111-9111-8111-111111111111' },
+  { ...env, ssh: null }, { ...env, ssh: {} }, { ...env, backend: 'ssh', ssh: { host: 'h', user: 'u', port: '22' } }, { ...env, backend: 'ssh', ssh: { host: 'h', user: 'u', port: 70000 } },
+  { ...env, backend: 'ssh', ssh: { host: 'h', user: 'u', port: 2.5 } }, { ...env, backend: 'ssh', ssh: { host: 'h', user: 'u', x: 1 } }, { ...env, backend: 'ssh' }, { ...env, backend: 'ssh', ssh: { host: 'h.example', user: 'u_1' }, roots: ['/r'], authority: 'account', background: 'automatic', pipelineAutonomy: true },
+  { ...env, backend: 'ssh', ssh: { host: 'h', user: 'u' }, authority: 'account', hostServices: true, hostIdentity: true, pipelineAutonomy: true, roots: ['C:/x'] },
+  { ...env, backend: 'sandbox', authority: 'account' }, { ...env, hostIdentity: true, authority: 'account', pipelineAutonomy: true, background: 'automatic' },
+  { ...env, revision: -1 }, { ...env, revision: 2 ** 60 }, { ...env, revision: -(2 ** 60) }, { ...env, revision: -1.5 }, { ...env, revision: '1' }, { ...env, revision: 7 },
+  { ...env, enabled: 'yes' }, { ...env, id: 5 }, { ...env, id: '-x' }, { ...env, id: 'a'.repeat(81) }, { ...env, b: 1, a: 2 },
+  { ...env, pathDirectories: ['rel', 5] }, { ...env, pathDirectories: Array(51).fill('/p') }, { ...env, installedPrograms: 'x', approval: 'x', background: 'x', authority: 'x' },
+  { ...env, credentials: [{ variable: 'LD_X', secret: 's' }], authority: 'account' }, { ...env, roots: ['rel'], authority: 'account' }, { ...env, roots: [''], authority: 'account' },
+  { ...env, enabled: false, isDefault: true, installedPrograms: 'all', network: true, allowDataTransfer: true, approval: 'automatic', background: 'deny', pathDirectories: ['/opt/bin'], credentials: [{ variable: 'GH_TOKEN', secret: 'gh' }] },
+];
+const LIST_PROBES: unknown[] = [
+  {}, null, [], [env], [5, env, env], [env, env], Array(201).fill(5), [{ ...env, isDefault: true }, { ...env, id: 'e2', isDefault: true }],
+  [{ ...env, isDefault: true, workspaceId: U }, { ...env, id: 'e2', isDefault: true }], [{ ...env, roots: ['rel'] }, { ...env, roots: ['rel'] }], [{ ...env, authority: 'account' }, env],
+];
+const COMPANION_PROBES: unknown[] = [
+  {}, null, 'x', [], { enabled: false }, { enabled: true }, { enabled: true, roots: ['/x'] }, { enabled: true, userId: U, roots: [] }, { enabled: true, userId: U, roots: ['/a'], hostServices: true },
+  { enabled: true, userId: 'x', roots: ['a'], q: 1 }, { roots: ['a'.repeat(2001)] }, { roots: ['/a'.repeat(1001)], interruptionPolicy: 'x', enabled: 1 }, { enabled: true, userId: U, roots: [], sshAgent: 1 },
+  { enabled: false, userId: null }, { roots: Array(31).fill('/r') }, { userId: U, allowActivation: true, interruptionPolicy: 'interrupt', sshAgent: true },
+];
+const zodProbe = (schema: string, parse: { safeParse(v: unknown): { success: boolean; data?: unknown; error?: { issues: unknown[] } } }, value: unknown) => {
+  const r = parse.safeParse(value);
+  return r.success ? { schema, value, output: r.data } : { schema, value, issues: r.error?.issues };
+};
+const hostProbes = [
+  ...ENV_PROBES.map((v) => zodProbe('environment', executionEnvironmentSchema, v)),
+  ...LIST_PROBES.map((v) => zodProbe('environments', executionEnvironmentsSchema, v)),
+  ...COMPANION_PROBES.map((v) => zodProbe('companion', companionMaintenanceSchema, v)),
+];
+writeText('fixtures/host-settings-validation.json', `[\n${hostProbes.map((p) => JSON.stringify(p)).join(',\n')}\n]\n`);
 report('settings', { definitions: registry.length, probes: probes.length, handedToNode: registry.filter((d) => (d.check as { kind: string }).kind === 'node').length });

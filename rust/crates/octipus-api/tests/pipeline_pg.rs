@@ -1708,7 +1708,16 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
             )
             .replace(['{', '}'], "");
         // `actionConfig`: a recurring task created without one is Node's.
-        let body = json!({"value": "x", "settings": {}, "actionConfig": {}});
+        // The host-bound routes take their own body shapes only.
+        let body = if path.ends_with("/test") {
+            json!({})
+        } else if path.contains("/cli-tools-kubeconfig") {
+            json!({"path": null})
+        } else if path.contains("/cli-tools/") {
+            json!({"path": "/bin/sh"})
+        } else {
+            json!({"value": "x", "settings": {}, "actionConfig": {}})
+        };
         let (status, _, kind) = w.call_json(r.method, &path, &[], &body).await;
         assert_ne!(status, StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
         assert_eq!(kind, None, "{r:?}");
@@ -1879,24 +1888,50 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
             json!({"settings": {"n8n.url": "http://x"}}),
         ),
         ("PUT", "/api/settings/batch", json!({"settings": "nope"})),
+        // Host-bound routes hand bodies of another shape to Node.
         (
             "PUT",
-            "/api/settings/companion-maintenance",
-            json!({"value": 1}),
+            "/api/settings/cli-tools-kubeconfig",
+            json!({"path": 1}),
+        ),
+        (
+            "POST",
+            "/api/settings/execution-environments/e1/test",
+            json!({"command": 5}),
         ),
         ("POST", "/api/settings/n8n.url/reset", json!({})),
     ] {
         let (status, _, kind) = w.call_json(method, uri, &admin, &body).await;
         assert_eq!((status, kind), proxied, "{method} {uri} {body}");
     }
+    let (status, _, kind, _) = w.call("GET", "/api/settings/logging%2Elevel", &admin).await;
+    assert_eq!((status, kind), proxied);
+    // The host-bound routes are native (item 58c5fd42).
     for uri in [
         "/api/settings/egress",
         "/api/settings/cli-tools",
-        "/api/settings/logging%2Elevel",
+        "/api/settings/execution-environments",
+        "/api/settings/companion-maintenance",
     ] {
         let (status, _, kind, _) = w.call("GET", uri, &admin).await;
-        assert_eq!((status, kind), proxied, "{uri}");
+        assert_eq!((status, kind), (StatusCode::OK, None), "{uri}");
     }
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/companion-maintenance",
+            &admin,
+            &json!({"value": 1}),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"].clone(), kind),
+        (
+            StatusCode::BAD_REQUEST,
+            json!("Choose valid existing directories and runtime options"),
+            None
+        )
+    );
     // A vault secret's presence is native until the row exists.
     let (_, body, kind, _) = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
     assert_eq!((body["value"].clone(), kind), (json!(""), None));

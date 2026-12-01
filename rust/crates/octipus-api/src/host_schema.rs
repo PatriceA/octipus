@@ -1,0 +1,883 @@
+//! The Zod 4 schemas of the host-bound settings routes, as far as they parse
+//! owner input: `executionEnvironmentSchema`, `executionEnvironmentsSchema`
+//! (src/shared/execution-environment.ts) and `companionMaintenanceSchema`
+//! (src/shared/companion-maintenance.ts).
+//!
+//! A parse gives Zod's output (defaults filled, shape key order) or its
+//! issues, in Zod's order and with its key order, so `error.message`
+//! (`JSON.stringify(issues, null, 2)`) is the same text. Zod 4.6 rules
+//! followed here:
+//!
+//! - a check without `when` (refinements, string formats, number bounds) is
+//!   skipped once an issue that does not continue exists; length checks have
+//!   `when` and still run, unless an issue explicitly stopped the value;
+//! - `invalid_type`, `invalid_value`, `invalid_format` and `unrecognized_keys`
+//!   do not continue; length and bound issues and refinements do;
+//! - an array longer than its `max` fails that check alone, before any
+//!   element is parsed, and stops;
+//! - an object's (super)refinement runs only when nothing above aborted.
+//!
+//! Replayed against Node in `contract/fixtures/host-settings-validation.json`.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::{Map, Value, json};
+
+const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+const UUID_PATTERN: &str = "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/";
+
+static UUID: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new("^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$").ok()
+});
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Flow {
+    Continue,
+    Abort,
+    /// `continue: false`: even checks with `when` skip.
+    Stop,
+}
+
+/// One Zod issue: the keys before `path`, the path, the keys after it.
+#[derive(Clone, Debug)]
+pub(crate) struct Issue {
+    head: Vec<(&'static str, Value)>,
+    path: Vec<Value>,
+    tail: Vec<(&'static str, Value)>,
+    flow: Flow,
+}
+
+impl Issue {
+    fn new(head: Vec<(&'static str, Value)>, message: String, flow: Flow) -> Self {
+        Self {
+            head,
+            path: vec![],
+            tail: vec![("message", Value::from(message))],
+            flow,
+        }
+    }
+
+    /// The issue object as `JSON.stringify` writes it.
+    fn json(&self) -> Value {
+        let mut m = Map::new();
+        for (k, v) in &self.head {
+            m.insert((*k).to_owned(), v.clone());
+        }
+        m.insert("path".into(), Value::Array(self.path.clone()));
+        for (k, v) in &self.tail {
+            m.insert((*k).to_owned(), v.clone());
+        }
+        Value::Object(m)
+    }
+}
+
+/// Zod's `error.message`: the issues, pretty-printed.
+pub(crate) fn message(issues: &[Issue]) -> String {
+    let all = Value::Array(issues.iter().map(Issue::json).collect());
+    serde_json::to_string_pretty(&all).unwrap_or_default()
+}
+
+/// The issues as JSON values (tests).
+#[cfg(test)]
+pub(crate) fn issues_json(issues: &[Issue]) -> Value {
+    Value::Array(issues.iter().map(Issue::json).collect())
+}
+
+/// Zod's payload: the value (partial when issues exist, `None` for
+/// `undefined`) and the issues.
+pub(crate) struct Parsed {
+    value: Option<Value>,
+    issues: Vec<Issue>,
+}
+
+impl Parsed {
+    fn ok(value: Value) -> Self {
+        Self {
+            value: Some(value),
+            issues: vec![],
+        }
+    }
+
+    fn fail(input: Option<&Value>, issue: Issue) -> Self {
+        Self {
+            value: input.cloned(),
+            issues: vec![issue],
+        }
+    }
+
+    fn of(value: Value, issues: Vec<Issue>) -> Self {
+        Self {
+            value: Some(value),
+            issues,
+        }
+    }
+
+    /// `safeParse`: the output, or the issues.
+    pub(crate) fn result(self) -> Result<Value, Vec<Issue>> {
+        if self.issues.is_empty() {
+            Ok(self.value.unwrap_or(Value::Null))
+        } else {
+            Err(self.issues)
+        }
+    }
+}
+
+fn aborted(issues: &[Issue]) -> bool {
+    issues.iter().any(|i| i.flow != Flow::Continue)
+}
+
+fn stopped(issues: &[Issue]) -> bool {
+    issues.iter().any(|i| i.flow == Flow::Stop)
+}
+
+fn prefix(issues: Vec<Issue>, key: Value) -> impl Iterator<Item = Issue> {
+    issues.into_iter().map(move |mut i| {
+        i.path.insert(0, key.clone());
+        i
+    })
+}
+
+fn received(v: Option<&Value>) -> &'static str {
+    match v {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    }
+}
+
+fn invalid_type(expected: &str, v: Option<&Value>) -> Issue {
+    Issue::new(
+        vec![
+            ("expected", expected.into()),
+            ("code", "invalid_type".into()),
+        ],
+        format!(
+            "Invalid input: expected {expected}, received {}",
+            received(v)
+        ),
+        Flow::Abort,
+    )
+}
+
+fn size_issue(origin: &str, small: bool, bound: usize, unit: &str) -> Issue {
+    let (code, key, op, word) = if small {
+        ("too_small", "minimum", ">=", "Too small")
+    } else {
+        ("too_big", "maximum", "<=", "Too big")
+    };
+    let text = if origin == "number" {
+        format!("{word}: expected number to be {op}{bound}")
+    } else {
+        format!("{word}: expected {origin} to have {op}{bound} {unit}")
+    };
+    Issue::new(
+        vec![
+            ("origin", origin.into()),
+            ("code", code.into()),
+            (key, bound.into()),
+            ("inclusive", true.into()),
+        ],
+        text,
+        Flow::Continue,
+    )
+}
+
+fn custom(message: &str) -> Issue {
+    Issue::new(
+        vec![("code", "custom".into())],
+        message.into(),
+        Flow::Continue,
+    )
+}
+
+/// `ctx.addIssue({ code, message, path })` of a `superRefine`.
+fn added(message: &str, path: &[&str]) -> Issue {
+    Issue {
+        head: vec![("code", "custom".into()), ("message", message.into())],
+        path: path.iter().map(|p| Value::from(*p)).collect(),
+        tail: vec![],
+        flow: Flow::Continue,
+    }
+}
+
+fn format_issue(format: &str, extra: (&'static str, Value), message: String) -> Issue {
+    Issue::new(
+        vec![
+            ("origin", "string".into()),
+            ("code", "invalid_format".into()),
+            ("format", format.into()),
+            extra,
+        ],
+        message,
+        Flow::Abort,
+    )
+}
+
+/// JavaScript `String.prototype.trim`.
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+}
+
+fn js_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// A string check, in schema order.
+enum S {
+    Trim,
+    Min(usize),
+    Max(usize),
+    Regex(&'static LazyLock<Option<Regex>>, &'static str),
+    StartsWith(&'static str),
+    Uuid,
+    Refine(fn(&str) -> bool, &'static str),
+}
+
+fn string(v: Option<&Value>, checks: &[S]) -> Parsed {
+    let Some(Value::String(raw)) = v else {
+        return Parsed::fail(v, invalid_type("string", v));
+    };
+    let mut s = raw.clone();
+    let mut issues: Vec<Issue> = vec![];
+    for check in checks {
+        match check {
+            S::Trim => js_trim(&s.clone()).clone_into(&mut s),
+            S::Min(n) if !stopped(&issues) && js_len(&s) < *n => {
+                issues.push(size_issue("string", true, *n, "characters"));
+            }
+            S::Max(n) if !stopped(&issues) && js_len(&s) > *n => {
+                issues.push(size_issue("string", false, *n, "characters"));
+            }
+            S::Min(_) | S::Max(_) => {}
+            _ if aborted(&issues) => {}
+            S::Regex(re, pattern) => {
+                if !re.as_ref().is_some_and(|r| r.is_match(&s)) {
+                    issues.push(format_issue(
+                        "regex",
+                        ("pattern", (*pattern).into()),
+                        format!("Invalid string: must match pattern {pattern}"),
+                    ));
+                }
+            }
+            S::StartsWith(p) => {
+                if !s.starts_with(p) {
+                    issues.push(format_issue(
+                        "starts_with",
+                        ("prefix", (*p).into()),
+                        format!("Invalid string: must start with \"{p}\""),
+                    ));
+                }
+            }
+            S::Uuid => {
+                if !UUID.as_ref().is_some_and(|r| r.is_match(&s)) {
+                    issues.push(format_issue(
+                        "uuid",
+                        ("pattern", UUID_PATTERN.into()),
+                        "Invalid UUID".into(),
+                    ));
+                }
+            }
+            S::Refine(ok, msg) => {
+                if !ok(&s) {
+                    issues.push(custom(msg));
+                }
+            }
+        }
+    }
+    Parsed::of(Value::String(s), issues)
+}
+
+/// `z.number().int()` with optional `.min()` / `.max()`.
+fn int(v: Option<&Value>, min: Option<f64>, max: Option<f64>) -> Parsed {
+    let Some(n) = v.and_then(Value::as_f64) else {
+        return Parsed::fail(v, invalid_type("number", v));
+    };
+    let mut issues: Vec<Issue> = vec![];
+    let safe = |small: bool| {
+        let (code, key, op, word, bound) = if small {
+            ("too_small", "minimum", ">=", "Too small", -MAX_SAFE)
+        } else {
+            ("too_big", "maximum", "<=", "Too big", MAX_SAFE)
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        let bound = bound as i64;
+        Issue::new(
+            vec![
+                ("code", code.into()),
+                (key, bound.into()),
+                (
+                    "note",
+                    "Integers must be within the safe integer range.".into(),
+                ),
+                ("origin", "int".into()),
+                ("inclusive", true.into()),
+            ],
+            format!("{word}: expected int to be {op}{bound}"),
+            Flow::Continue,
+        )
+    };
+    if n.fract() != 0.0 {
+        issues.push(Issue::new(
+            vec![
+                ("expected", "int".into()),
+                ("format", "safeint".into()),
+                ("code", "invalid_type".into()),
+            ],
+            "Invalid input: expected int, received number".into(),
+            Flow::Abort,
+        ));
+    } else if n > MAX_SAFE {
+        issues.push(safe(false));
+    } else if n < -MAX_SAFE {
+        issues.push(safe(true));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    if let Some(m) = min.filter(|m| !aborted(&issues) && n < *m) {
+        issues.push(size_issue("number", true, m as usize, ""));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    if let Some(m) = max.filter(|m| !aborted(&issues) && n > *m) {
+        issues.push(size_issue("number", false, m as usize, ""));
+    }
+    Parsed::of(v.cloned().unwrap_or(Value::Null), issues)
+}
+
+fn boolean(v: Option<&Value>) -> Parsed {
+    match v {
+        Some(Value::Bool(b)) => Parsed::ok(Value::Bool(*b)),
+        _ => Parsed::fail(v, invalid_type("boolean", v)),
+    }
+}
+
+fn enumeration(v: Option<&Value>, values: &[&str]) -> Parsed {
+    match v {
+        Some(Value::String(s)) if values.contains(&s.as_str()) => {
+            Parsed::ok(Value::String(s.clone()))
+        }
+        _ => {
+            let shown: Vec<String> = values.iter().map(|x| format!("\"{x}\"")).collect();
+            Parsed::fail(
+                v,
+                Issue::new(
+                    vec![("code", "invalid_value".into()), ("values", json!(values))],
+                    format!("Invalid option: expected one of {}", shown.join("|")),
+                    Flow::Abort,
+                ),
+            )
+        }
+    }
+}
+
+/// `z.array(element).min(min).max(max)` (bounds optional), then the array's
+/// refinement (run only when nothing aborted).
+fn array(
+    v: Option<&Value>,
+    min: Option<usize>,
+    max: Option<usize>,
+    element: impl Fn(Option<&Value>) -> Parsed,
+    refine: impl Fn(&[Value]) -> Vec<Issue>,
+) -> Parsed {
+    let Some(Value::Array(items)) = v else {
+        return Parsed::fail(v, invalid_type("array", v));
+    };
+    if let Some(m) = max.filter(|m| items.len() > *m) {
+        let mut issue = size_issue("array", false, m, "items");
+        issue.flow = Flow::Stop;
+        return Parsed::fail(v, issue);
+    }
+    let mut out = vec![];
+    let mut issues = vec![];
+    for (i, item) in items.iter().enumerate() {
+        let r = element(Some(item));
+        issues.extend(prefix(r.issues, i.into()));
+        out.push(r.value.unwrap_or(Value::Null));
+    }
+    if let Some(m) = min.filter(|m| items.len() < *m) {
+        issues.push(size_issue("array", true, m, "items"));
+    }
+    if !aborted(&issues) {
+        issues.extend(refine(&out));
+    }
+    Parsed::of(Value::Array(out), issues)
+}
+
+fn no_refine(_: &[Value]) -> Vec<Issue> {
+    vec![]
+}
+
+/// A field of a strict object: required, or defaulted when absent.
+enum Field {
+    Required(fn(Option<&Value>) -> Parsed),
+    Default(fn(Option<&Value>) -> Parsed, fn() -> Value),
+    Optional(fn(Option<&Value>) -> Parsed),
+}
+
+/// `z.object(shape).strict()`, then `refine` on the output when nothing aborted.
+fn object(
+    v: Option<&Value>,
+    shape: &[(&'static str, Field)],
+    refine: impl Fn(&Map<String, Value>) -> Vec<Issue>,
+) -> Parsed {
+    let Some(Value::Object(input)) = v else {
+        return Parsed::fail(v, invalid_type("object", v));
+    };
+    let mut out = Map::new();
+    let mut issues = vec![];
+    for (key, field) in shape {
+        let given = input.get(*key);
+        let parsed = match (field, given) {
+            (Field::Default(_, default), None) => Parsed::ok(default()),
+            (Field::Optional(_), None) => continue,
+            (Field::Required(f) | Field::Default(f, _) | Field::Optional(f), _) => f(given),
+        };
+        issues.extend(prefix(parsed.issues, (*key).into()));
+        if let Some(x) = parsed.value {
+            out.insert((*key).to_owned(), x);
+        }
+    }
+    let unknown: Vec<&String> = input
+        .keys()
+        .filter(|k| !shape.iter().any(|(s, _)| s == k))
+        .collect();
+    if !unknown.is_empty() {
+        let listed: Vec<String> = unknown.iter().map(|k| format!("\"{k}\"")).collect();
+        let text = if unknown.len() == 1 {
+            format!("Unrecognized key: {}", listed.join(", "))
+        } else {
+            format!("Unrecognized keys: {}", listed.join(", "))
+        };
+        issues.push(Issue::new(
+            vec![
+                ("code", "unrecognized_keys".into()),
+                ("keys", json!(unknown)),
+            ],
+            text,
+            Flow::Abort,
+        ));
+    }
+    if !aborted(&issues) {
+        issues.extend(refine(&out));
+    }
+    Parsed::of(Value::Object(out), issues)
+}
+
+fn s<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
+    m.get(k).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn b(m: &Map<String, Value>, k: &str) -> bool {
+    m.get(k).and_then(Value::as_bool).unwrap_or_default()
+}
+
+// ── execution environments ───────────────────────────────────────────────
+
+static ID: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$").ok());
+static VARIABLE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("^[A-Z][A-Z0-9_]*$").ok());
+static CONTROL_VARIABLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new("^(?:HOME|USERPROFILE|PATH|SHELL|ENV|BASH_ENV|NODE_OPTIONS|PYTHONPATH|LD_.*|DYLD_.*|GIT_CONFIG.*|SSH_AUTH_SOCK|OCTIPUS_.*|CODEX_HOME|CLAUDE_CONFIG_DIR|MASTER_KEY|JWT_SECRET|SESSION_SECRET|DATABASE_URL)$").ok()
+});
+static SSH_HOST: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new("^[a-zA-Z0-9][a-zA-Z0-9.:-]*$").ok());
+static SSH_USER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new("^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$").ok());
+
+/// `/^(\/|[A-Za-z]:[\\/])/.test(value) && !/[\x00-\x1f]/.test(value)`.
+fn absolute_directory(v: &str) -> bool {
+    let b = v.as_bytes();
+    let rooted = b.first() == Some(&b'/')
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'\\' | b'/'));
+    rooted && !v.chars().any(|c| c < '\u{20}')
+}
+
+fn directory(v: Option<&Value>) -> Parsed {
+    string(
+        v,
+        &[
+            S::Min(1),
+            S::Refine(absolute_directory, "Choose an absolute directory"),
+        ],
+    )
+}
+
+fn credential(v: Option<&Value>) -> Parsed {
+    object(
+        v,
+        &[
+            (
+                "variable",
+                Field::Required(|v| {
+                    string(
+                        v,
+                        &[
+                            S::Regex(&VARIABLE, "/^[A-Z][A-Z0-9_]*$/"),
+                            S::Refine(
+                                |n| !CONTROL_VARIABLE.as_ref().is_some_and(|r| r.is_match(n)),
+                                "Choose a credential variable, not a runtime control variable",
+                            ),
+                        ],
+                    )
+                }),
+            ),
+            (
+                "secret",
+                Field::Required(|v| string(v, &[S::Min(1), S::Max(200)])),
+            ),
+        ],
+        |_| vec![],
+    )
+}
+
+fn ssh(v: Option<&Value>) -> Parsed {
+    object(
+        v,
+        &[
+            (
+                "host",
+                Field::Required(|v| {
+                    string(v, &[S::Regex(&SSH_HOST, "/^[a-zA-Z0-9][a-zA-Z0-9.:-]*$/")])
+                }),
+            ),
+            (
+                "user",
+                Field::Required(|v| {
+                    string(v, &[S::Regex(&SSH_USER, "/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/")])
+                }),
+            ),
+            (
+                "port",
+                Field::Default(|v| int(v, Some(1.0), Some(65535.0)), || 22.into()),
+            ),
+        ],
+        |_| vec![],
+    )
+}
+
+fn environment_rules(m: &Map<String, Value>) -> Vec<Issue> {
+    let mut out = vec![];
+    let creds = m
+        .get("credentials")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let names: Vec<&str> = creds
+        .iter()
+        .map(|c| {
+            c.get("variable")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        })
+        .collect();
+    if names
+        .iter()
+        .enumerate()
+        .any(|(i, n)| names[..i].contains(n))
+    {
+        out.push(added(
+            "Credential variable names must be unique",
+            &["credentials"],
+        ));
+    }
+    let backend = s(m, "backend");
+    let roots = m
+        .get("roots")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if backend == "ssh"
+        && roots
+            .iter()
+            .any(|r| !r.as_str().unwrap_or_default().starts_with('/'))
+    {
+        out.push(added(
+            "SSH execution requires absolute POSIX paths on a Linux/macOS host",
+            &["roots"],
+        ));
+    }
+    if backend == "ssh" && !m.contains_key("ssh") {
+        out.push(added(
+            "Remote execution needs an SSH host and account",
+            &["ssh"],
+        ));
+    }
+    let authority = s(m, "authority");
+    if authority == "account"
+        && (backend == "sandbox" || (backend == "host" && !b(m, "hostIdentity")))
+    {
+        out.push(added(
+            "Account authority requires trusted host identity or a remote account",
+            &["authority"],
+        ));
+    }
+    if b(m, "pipelineAutonomy") && (authority != "account" || s(m, "background") != "automatic") {
+        out.push(added(
+            "Pipeline autonomy requires account authority and automatic background work",
+            &["pipelineAutonomy"],
+        ));
+    }
+    if backend != "host" && b(m, "hostIdentity") {
+        out.push(added(
+            "Only a trusted host environment can use the host account identity",
+            &["hostIdentity"],
+        ));
+    }
+    if backend == "ssh" && b(m, "hostServices") {
+        out.push(added(
+            "Remote services belong to the remote account, not hostServices",
+            &["hostServices"],
+        ));
+    }
+    out
+}
+
+/// `executionEnvironmentSchema.parse`.
+pub(crate) fn environment(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
+    environment_parse(v).result()
+}
+
+fn environment_parse(v: Option<&Value>) -> Parsed {
+    let f = || Value::Bool(false);
+    object(
+        v,
+        &[
+            (
+                "id",
+                Field::Required(|v| {
+                    string(v, &[S::Regex(&ID, "/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/")])
+                }),
+            ),
+            (
+                "revision",
+                Field::Default(|v| int(v, Some(0.0), None), || 0.into()),
+            ),
+            (
+                "name",
+                Field::Required(|v| string(v, &[S::Trim, S::Min(1), S::Max(120)])),
+            ),
+            ("userId", Field::Required(|v| string(v, &[S::Uuid]))),
+            (
+                "workspaceId",
+                Field::Default(
+                    |v| match v {
+                        Some(Value::Null) => Parsed::ok(Value::Null),
+                        _ => string(v, &[S::Uuid]),
+                    },
+                    || Value::Null,
+                ),
+            ),
+            ("enabled", Field::Default(boolean, || Value::Bool(true))),
+            ("isDefault", Field::Default(boolean, f)),
+            (
+                "backend",
+                Field::Required(|v| enumeration(v, &["host", "sandbox", "ssh"])),
+            ),
+            (
+                "installedPrograms",
+                Field::Default(
+                    |v| enumeration(v, &["approved", "all"]),
+                    || "approved".into(),
+                ),
+            ),
+            (
+                "pathDirectories",
+                Field::Default(
+                    |v| array(v, None, Some(50), directory, no_refine),
+                    || json!([]),
+                ),
+            ),
+            (
+                "authority",
+                Field::Default(|v| enumeration(v, &["tools", "account"]), || "tools".into()),
+            ),
+            ("pipelineAutonomy", Field::Default(boolean, f)),
+            (
+                "roots",
+                Field::Required(|v| array(v, Some(1), Some(50), directory, no_refine)),
+            ),
+            (
+                "credentials",
+                Field::Default(
+                    |v| array(v, None, Some(50), credential, no_refine),
+                    || json!([]),
+                ),
+            ),
+            ("network", Field::Default(boolean, f)),
+            ("hostIdentity", Field::Default(boolean, f)),
+            ("hostServices", Field::Default(boolean, f)),
+            (
+                "approval",
+                Field::Default(|v| enumeration(v, &["ask", "automatic"]), || "ask".into()),
+            ),
+            (
+                "background",
+                Field::Default(
+                    |v| enumeration(v, &["ask", "automatic", "deny"]),
+                    || "ask".into(),
+                ),
+            ),
+            ("allowDataTransfer", Field::Default(boolean, f)),
+            ("ssh", Field::Optional(ssh)),
+        ],
+        environment_rules,
+    )
+}
+
+/// `executionEnvironmentsSchema.parse`.
+pub(crate) fn environments(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
+    array(v, None, Some(200), environment_parse, |entries| {
+        let mut out = vec![];
+        let ids: Vec<&str> = entries
+            .iter()
+            .map(|e| e.get("id").and_then(Value::as_str).unwrap_or_default())
+            .collect();
+        if ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
+            out.push(added("Environment IDs must be unique", &[]));
+        }
+        let defaults: Vec<String> = entries
+            .iter()
+            .filter_map(Value::as_object)
+            .filter(|e| b(e, "enabled") && b(e, "isDefault"))
+            .map(|e| {
+                format!(
+                    "{}:{}",
+                    s(e, "userId"),
+                    e.get("workspaceId").and_then(Value::as_str).unwrap_or("*")
+                )
+            })
+            .collect();
+        if defaults
+            .iter()
+            .enumerate()
+            .any(|(i, d)| defaults[..i].contains(d))
+        {
+            out.push(added(
+                "Choose one default environment per account/workspace",
+                &[],
+            ));
+        }
+        out
+    })
+    .result()
+}
+
+// ── companion maintenance ────────────────────────────────────────────────
+
+/// `companionMaintenanceSchema.parse`.
+pub(crate) fn companion(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
+    let f = || Value::Bool(false);
+    object(
+        v,
+        &[
+            ("enabled", Field::Default(boolean, f)),
+            (
+                "userId",
+                Field::Default(
+                    |v| match v {
+                        Some(Value::Null) => Parsed::ok(Value::Null),
+                        _ => string(v, &[S::Uuid]),
+                    },
+                    || Value::Null,
+                ),
+            ),
+            (
+                "roots",
+                Field::Default(
+                    |v| {
+                        array(
+                            v,
+                            None,
+                            Some(30),
+                            |e| string(e, &[S::StartsWith("/"), S::Max(2000)]),
+                            no_refine,
+                        )
+                    },
+                    || json!([]),
+                ),
+            ),
+            ("hostServices", Field::Default(boolean, f)),
+            ("sshAgent", Field::Default(boolean, f)),
+            ("allowActivation", Field::Default(boolean, f)),
+            (
+                "interruptionPolicy",
+                Field::Default(|v| enumeration(v, &["wait", "interrupt"]), || "wait".into()),
+            ),
+        ],
+        |m| {
+            let owned = m
+                .get("userId")
+                .is_some_and(|u| u.as_str().is_some_and(|u| !u.is_empty()));
+            let roots = m
+                .get("roots")
+                .and_then(Value::as_array)
+                .is_some_and(|r| !r.is_empty());
+            if b(m, "enabled") && !(owned && roots) {
+                vec![custom(
+                    "Choose an owner and at least one maintenance directory",
+                )]
+            } else {
+                vec![]
+            }
+        },
+    )
+    .result()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURE: &str =
+        include_str!("../../../../contract/fixtures/host-settings-validation.json");
+
+    /// Every probe Node ran through the real schemas: the same output, or the
+    /// same issues in the same order with the same key order.
+    #[test]
+    fn replays_node_probes() {
+        let probes: Vec<Value> = serde_json::from_str(FIXTURE).unwrap();
+        assert!(probes.len() > 50);
+        for p in &probes {
+            let value = p.get("value");
+            let got = match p["schema"].as_str().unwrap() {
+                "environment" => environment(value),
+                "environments" => environments(value),
+                "companion" => companion(value),
+                other => panic!("unknown schema {other}"),
+            };
+            let got = match got {
+                Ok(out) => json!({ "output": out }),
+                Err(issues) => json!({ "issues": issues_json(&issues) }),
+            };
+            let want = match (p.get("output"), p.get("issues")) {
+                (Some(o), _) => json!({ "output": o }),
+                (_, Some(i)) => json!({ "issues": i }),
+                _ => panic!("probe without result: {p}"),
+            };
+            assert_eq!(
+                got.to_string(),
+                want.to_string(),
+                "{} {}",
+                p["schema"],
+                p.get("value").map_or("undefined".into(), Value::to_string)
+            );
+        }
+    }
+
+    #[test]
+    fn message_is_pretty_json() {
+        let Err(issues) = environment(Some(&json!(5))) else {
+            panic!()
+        };
+        assert_eq!(
+            message(&issues),
+            "[\n  {\n    \"expected\": \"object\",\n    \"code\": \"invalid_type\",\n    \"path\": [],\n    \"message\": \"Invalid input: expected object, received number\"\n  }\n]"
+        );
+    }
+}
