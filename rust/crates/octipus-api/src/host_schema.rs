@@ -1008,4 +1008,82 @@ mod tests {
             started.elapsed()
         );
     }
+
+    fn cli_entry(name: &str) -> Value {
+        json!({"name": name, "path": "/qa/bin/tool", "resolvedPath": "/qa/real/tool"})
+    }
+
+    #[test]
+    fn cli_runtimes_accept_exact_limit_and_case_sensitive_names() {
+        let empty = json!([]);
+        assert_eq!(cli_runtimes(Some(&empty)).unwrap(), empty);
+        let entries = json!(
+            (0..200)
+                .map(|i| cli_entry(&format!("tool-{i}")))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(cli_runtimes(Some(&entries)).unwrap(), entries);
+        let mut overflow = entries.as_array().unwrap().clone();
+        overflow.push(cli_entry("extra"));
+        assert!(cli_runtimes(Some(&json!(overflow))).is_err());
+
+        let names = json!([cli_entry("Tool"), cli_entry("tool"), cli_entry("a._+-9")]);
+        assert_eq!(cli_runtimes(Some(&names)).unwrap(), names);
+        let duplicate = json!([cli_entry("tool"), cli_entry("tool")]);
+        let issues = cli_runtimes(Some(&duplicate)).unwrap_err();
+        assert_eq!(
+            setting_error("security.cliRuntimes", &issues),
+            "Invalid value for security.cliRuntimes: CLI names must be unique"
+        );
+    }
+
+    #[test]
+    fn cli_runtimes_refuse_missing_unknown_and_invalid_fields() {
+        for value in [Value::Null, json!(false), json!({}), json!([null])] {
+            assert!(cli_runtimes(Some(&value)).is_err(), "{value}");
+        }
+        assert!(cli_runtimes(None).is_err());
+        for field in ["name", "path", "resolvedPath"] {
+            let mut missing = cli_entry("tool");
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(cli_runtimes(Some(&json!([missing]))).is_err(), "{field}");
+            for invalid in [Value::Null, json!(7), json!("")] {
+                let mut entry = cli_entry("tool");
+                entry[field] = invalid;
+                assert!(cli_runtimes(Some(&json!([entry]))).is_err(), "{field}");
+            }
+        }
+        let mut unknown = cli_entry("tool");
+        unknown["enabled"] = json!(true);
+        assert!(cli_runtimes(Some(&json!([unknown]))).is_err());
+        for name in ["-tool", ".tool", "tool name", "tool/name", "töol", "tool\n"] {
+            assert!(
+                cli_runtimes(Some(&json!([cli_entry(name)]))).is_err(),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cli_runtimes_check_both_paths_without_normalizing_saved_identity() {
+        for field in ["path", "resolvedPath"] {
+            for code in 0_u8..=31 {
+                let mut entry = cli_entry("tool");
+                entry[field] = format!("/qa/{}tool", char::from(code)).into();
+                assert!(
+                    cli_runtimes(Some(&json!([entry]))).is_err(),
+                    "{field}: {code}"
+                );
+            }
+            let mut relative = cli_entry("tool");
+            relative[field] = json!("relative/tool");
+            assert!(cli_runtimes(Some(&json!([relative]))).is_err());
+        }
+        // Node permits spaces, Unicode and DEL; validation preserves identity.
+        let mut entry = cli_entry("tool");
+        entry["path"] = json!("/qa/工具 dir/../tool");
+        entry["resolvedPath"] = json!(format!("/qa/{}tool", char::from(127)));
+        let entries = json!([entry]);
+        assert_eq!(cli_runtimes(Some(&entries)).unwrap(), entries);
+    }
 }
