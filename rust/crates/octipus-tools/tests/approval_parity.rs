@@ -503,14 +503,17 @@ fn rust_text(world: &World, cases: &[Value]) -> Vec<Value> {
                     });
                     json!({ "preview": preview, "file": file })
                 }
-                "spillMcp" => spill::spill_mcp_result(
-                    &s(&c["text"]),
-                    &s(&c["id"]),
-                    Some(&fs()),
-                    n(&c["limit"]),
-                    source,
-                )
-                .into(),
+                "spillMcp" => {
+                    let workspace = (c["noContext"] != true).then(fs);
+                    spill::spill_mcp_result(
+                        &s(&c["text"]),
+                        &s(&c["id"]),
+                        workspace.as_ref(),
+                        n(&c["limit"]),
+                        source,
+                    )
+                    .into()
+                }
                 other => panic!("unknown fn {other}"),
             }
         })
@@ -607,6 +610,87 @@ fn spill_boundaries_match_node() {
     }
     assert!(actual[9].is_null() && actual[10].is_null() && actual[11].is_null());
     assert!(actual[12].is_string());
+}
+
+/// Only an absent or empty source is false in Node; whitespace stays untrusted.
+#[test]
+fn spill_source_truthiness_matches_node() {
+    let world = World::new();
+    let mut cases = Vec::new();
+    for (index, source) in [None, Some(""), Some(" "), Some("\t"), Some("0")]
+        .into_iter()
+        .enumerate()
+    {
+        for function in ["spill", "spillMcp", "mcpEnvelope"] {
+            let mut case = json!({"fn": function, "text": "payload ".repeat(7_000),
+                "id": format!("truth-{index}-{function}"), "ctx": {"userId": U1},
+                "limit": 2048, "spill": {"error": "disk full"}});
+            if let Some(source) = source {
+                case["source"] = source.into();
+            }
+            cases.push(case);
+        }
+    }
+    world.reset();
+    let expected = node(
+        &world,
+        "postgres://unused@127.0.0.1:1/none",
+        &["text"],
+        &Value::from(cases.clone()).to_string(),
+    );
+    let tree = world.tree();
+    world.reset();
+    let actual = rust_text(&world, &cases);
+    for (i, case) in cases.iter().enumerate() {
+        assert_eq!(actual[i], expected[i], "source case {i}: {case}");
+        let output = if case["fn"] == "spill" {
+            actual[i]["file"].as_str().unwrap()
+        } else {
+            actual[i].as_str().unwrap()
+        };
+        assert_eq!(output.contains("<untrusted_tool_result source="), i >= 6);
+    }
+    assert_eq!(world.tree(), tree, "source truthiness changed saved bytes");
+}
+
+/// Missing workspace is a best-effort save error; fitting results never save.
+#[test]
+fn mcp_missing_workspace_and_utf16_limits_match_node() {
+    let world = World::new();
+    let mut cases = Vec::new();
+    for source in [None, Some(""), Some("mcp:server")] {
+        for count in [0, 31, 32, 33] {
+            let mut case = json!({"fn": "spillMcp", "text": "😀".repeat(count),
+                "id": "no-context", "noContext": true, "limit": 64});
+            if let Some(source) = source {
+                case["source"] = source.into();
+            }
+            cases.push(case);
+        }
+    }
+    world.reset();
+    let before = world.tree();
+    let expected = node(
+        &world,
+        "postgres://unused@127.0.0.1:1/none",
+        &["text"],
+        &Value::from(cases.clone()).to_string(),
+    );
+    assert_eq!(world.tree(), before, "Node wrote without a workspace");
+    let actual = rust_text(&world, &cases);
+    for (i, case) in cases.iter().enumerate() {
+        assert_eq!(actual[i], expected[i], "missing-context case {i}: {case}");
+        if i % 4 == 3 {
+            let output = actual[i].as_str().unwrap();
+            assert!(output.contains("no agent context to save the output for"));
+            assert!(output.contains("\"totalChars\":66"));
+            assert!(output.contains("\"totalBytes\":132"));
+            assert!(!output.contains("\"spillPath\""));
+        } else {
+            assert!(actual[i].is_null());
+        }
+    }
+    assert_eq!(world.tree(), before, "Rust wrote without a workspace");
 }
 
 /// Cancellation is agent-scoped, idempotent and preserves resolved requests.

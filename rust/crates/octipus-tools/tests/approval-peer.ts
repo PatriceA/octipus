@@ -36,7 +36,7 @@ type Op = { tool: string; args: Record<string, unknown>; ctx: Ctx; answers?: ('a
 /** One `text` case; each `fn` reads only its own fields. */
 type Case = {
   fn: string; source: string; text: string; head: string; notice: string; tail: string; max: number; marker: string;
-  path: string; limit: number; spill: { id: string; path: string } | { error: string }; id: string; ctx: Ctx;
+  path: string; limit: number; spill: { id: string; path: string } | { error: string }; id: string; ctx: Ctx; noContext?: boolean;
 };
 
 const context = (c: Ctx) => ({
@@ -90,7 +90,7 @@ try {
           results.push({ preview, file: preview === null ? null : await readFile(preview.match(/saved at (\S+) /)![1], 'utf8') });
           break;
         }
-        case 'spillMcp': results.push(await spillMcpResult(c.text, { toolCallId: c.id, context: context(c.ctx), limit: c.limit, untrustedSource: c.source })); break;
+        case 'spillMcp': results.push(await spillMcpResult(c.text, { toolCallId: c.id, context: c.noContext ? undefined : context(c.ctx), limit: c.limit, untrustedSource: c.source })); break;
         default: throw new Error(`unknown fn ${c.fn}`);
       }
     }
