@@ -230,31 +230,45 @@ impl Drop for Node {
 
 /// A Docker bridge on a public (not `isPrivateIP`) /24, so the host holds an
 /// address both backends' SSRF guards let through: the gateway, here
-/// `11.222.<octet>.1`. No container joins it; removed on drop.
+/// `11.<b>.<octet>.1` (b from 222 up). No container joins it; removed on drop.
 pub struct PublicNet {
     pub name: String,
     pub gateway: std::net::IpAddr,
 }
 
 impl PublicNet {
+    /// A routable-looking `11.<b>.<octet>.0/24` bridge. Concurrent lane gates
+    /// on one Docker host create the same per-test octets, so a pool overlap
+    /// moves on to the next second octet instead of failing the test.
     pub fn create(octet: u8) -> Self {
         let name = format!("octipus-rust-test-net-{octet}-{}", std::process::id());
-        let gateway = format!("11.222.{octet}.1");
-        docker(&[
-            "network",
-            "create",
-            "--label",
-            "octipus-rust-test=1",
-            "--subnet",
-            &format!("11.222.{octet}.0/24"),
-            "--gateway",
-            &gateway,
-            &name,
-        ]);
-        Self {
-            name,
-            gateway: gateway.parse().unwrap(),
+        let mut last = String::new();
+        for b in 222..=254u8 {
+            let gateway = format!("11.{b}.{octet}.1");
+            let out = Command::new("docker")
+                .args([
+                    "network",
+                    "create",
+                    "--label",
+                    "octipus-rust-test=1",
+                    "--subnet",
+                    &format!("11.{b}.{octet}.0/24"),
+                    "--gateway",
+                    &gateway,
+                    &name,
+                ])
+                .output()
+                .expect("docker must be installed");
+            if out.status.success() {
+                return Self {
+                    name,
+                    gateway: gateway.parse().unwrap(),
+                };
+            }
+            last = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(last.contains("overlaps"), "docker network create: {last}");
         }
+        panic!("no free 11.x.{octet}.0/24 subnet: {last}");
     }
 }
 
