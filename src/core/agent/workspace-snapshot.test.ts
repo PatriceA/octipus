@@ -317,6 +317,23 @@ describe('gitignored output', () => {
     expect(countChangedFiles(before, after)).toBe(1);
   });
 
+  test('a tracked file rewritten byte-for-byte is not an edit', async () => {
+    await gitRepo();
+    execFileSync('git', ['-C', root, 'add', '.']);
+    execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init']);
+    const before = await snapshotWorkspace(root);
+    // A check regenerates coverage.json with identical bytes: mtime moves, content does not.
+    await writeFile(join(root, 'lib.rs'), 'fn main() {}');
+    await touchLater(join(root, 'lib.rs'));
+    const after = await snapshotWorkspace(root);
+    expect(countChangedFiles(before, after)).toBe(0);
+
+    // A real edit to the same file still counts.
+    await writeFile(join(root, 'lib.rs'), 'fn main() { edited() }');
+    await touchLater(join(root, 'lib.rs'));
+    expect(countChangedFiles(before, await snapshotWorkspace(root))).toBe(1);
+  });
+
   test('outside a git work tree nothing is exempted', async () => {
     const before = await snapshotWorkspace(root);
     await mkdir(join(root, 'target'));
