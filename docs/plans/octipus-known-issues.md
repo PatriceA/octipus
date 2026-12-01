@@ -348,12 +348,12 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 **Symptom.** On 1 Dec 2026 between 03:42 and 03:52 UTC, four lanes of pipeline `1b1a42d5` failed within ten minutes: `58c5fd42` and `844aa875` and `d11e52d1` at Implementation, `6b9df8ce` at Address Review. Every one reported `Antigravity failed: authentication failed or timed out`. None of the items had a code problem. The same thing failed the whole run on 30 Nov at 16:36 UTC. The root chat turn also died on `API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)`.
 
 **Evidence.**
-- `dockerd` logged 1,444 and 839 DNS timeouts against the only resolver, `192.168.38.1`, in the 17:00 and 18:00 local hours of 30 Nov. It logged between 779 and 2,081 per hour from 04:00 to 09:29 local on 1 Dec, ending when the VPN reconnected.
+- `dockerd` logged 1,444 and 839 DNS timeouts against the only resolver, `192.168.38.1`, in the 17:00 and 18:00 local hours of 30 Nov. It logged between 779 and 2,081 per hour from 04:00 to 09:29 local on 1 Dec, ending when the VPN reconnected. The user confirmed the cause is the VPN (`tun0`) disconnecting, not the router's DNS.
 - `~/.octipus/backend.log` holds 33 `EAI_AGAIN` lines from 03:42 to 08:18 UTC.
 - The stage status shows `provider: cli/gemini, quota: auth_failed` on `n1` and `n4`. The `gemini` binary is not on `PATH`, so the fallback could never have worked.
 - 457,710 tokens were billed to the `58c5fd42` attempt before it failed.
 
-**Cause.** The primary provider failed with a network error. The worker classified that as a provider failure and failed over to the next CLI in the role's fallback list. That provider was Antigravity/Gemini, which is not installed and not logged in. The failover's error then became the stage's error, so the lane was blocked. Nothing retried the primary provider after DNS recovered. A provider already recorded as `quota: auth_failed` stays eligible for failover.
+**Cause.** The VPN dropped, so name resolution failed. The primary provider failed with a network error. The worker classified that as a provider failure and failed over to the next CLI in the role's fallback list. That provider was Antigravity/Gemini, which is not installed and not logged in. The failover's error then became the stage's error, so the lane was blocked. Nothing retried the primary provider after DNS recovered. A provider already recorded as `quota: auth_failed` stays eligible for failover.
 
 **Required Rust behaviour.**
 - Treat resolver and connection errors (`EAI_AGAIN`, `ENOTFOUND`, `ECONNRESET`, connect timeouts) as transient. Retry the same provider with backoff for a bounded window, and do not fail over on them.
