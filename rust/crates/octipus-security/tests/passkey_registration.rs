@@ -445,7 +445,7 @@ fn registration_verification_benchmark_reports_time_without_a_flaky_threshold() 
 fn every_attestation_and_refusal_case_matches_node() {
     let f = fixture();
     let cases = f["checks"]["cases"].as_array().unwrap();
-    assert!(cases.len() >= 30);
+    assert!(cases.len() >= 34);
     for case in cases {
         let name = s(case, &["name"]);
         let got = passkey::verify_registration(
@@ -494,10 +494,11 @@ fn every_attestation_and_refusal_case_matches_node() {
 }
 
 /// Leaf certificates Node's `AsnParser.parse` refuses before any field check.
-const CERTIFICATE_PARSE_CASES: [&str; 3] = [
+const CERTIFICATE_PARSE_CASES: [&str; 4] = [
     "packed-x5c-certificate-tbs-only",
     "packed-x5c-certificate-without-signature",
     "packed-x5c-certificate-empty-signature-algorithm",
+    "packed-x5c-certificate-empty-tbs-algorithm",
 ];
 
 #[test]
@@ -517,4 +518,37 @@ fn malformed_attestation_objects_are_refused() {
             .0,
         "Missing credential ID"
     );
+}
+
+#[test]
+fn certificate_signature_algorithm_schema_edges_match_node() {
+    let f = fixture();
+    let expected = expected(&f, s(&f, &["inputs", "rpId"]));
+    for (name, accepts) in [
+        ("packed-x5c-certificate-empty-outer-oid", true),
+        ("packed-x5c-certificate-empty-tbs-algorithm", false),
+        ("packed-x5c-certificate-empty-tbs-oid", true),
+        ("packed-x5c-certificate-unknown-outer-oid", true),
+    ] {
+        let case = f["checks"]["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap();
+        let got = passkey::verify_registration(&case["response"], &expected, now_ms(&f));
+        if accepts {
+            // No root trust is configured for packed: neither certificate
+            // signature algorithm nor certificate signature is verified.
+            assert_eq!(case["outcome"]["verified"], true, "Node: {name}");
+            assert!(got.unwrap().verified, "Rust: {name}");
+        } else {
+            assert!(case["outcome"]["error"].is_string(), "Node: {name}");
+            assert_eq!(
+                got.unwrap_err().0,
+                "Attestation certificate could not be parsed (Packed|Full)",
+                "Rust: {name}"
+            );
+        }
+    }
 }

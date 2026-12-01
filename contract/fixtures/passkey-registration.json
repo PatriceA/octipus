@@ -469,6 +469,130 @@
       },
       {
         "expectedRpId": "localhost",
+        "name": "packed-x5c-certificate-empty-outer-oid",
+        "outcome": {
+          "registrationInfo": {
+            "aaguid": "f849c6e1-d5e6-0571-fbef-9493c47da16a",
+            "counter": 0,
+            "credentialBackedUp": false,
+            "credentialDeviceType": "singleDevice",
+            "credentialId": "lyRyS6qYyHnVaO8-VB3Xpg",
+            "fmt": "packed",
+            "origin": "http://localhost:3000",
+            "publicKey": "pAEBAycgBiFYIHNeBG09dZp/zSGrer+dbkQzYHbT/Z+tFlxbJfDreH7n",
+            "rpID": "localhost",
+            "userVerified": true
+          },
+          "verified": true
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNbg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA4AwggN8MIICb6ADAgECAgEBMA0GCSqGSIb3DQEBCwUAMG0xCzAJBgNVBAYTAkRFMRkwFwYDVQQKExBPY3RpcHVzIENvbnRyYWN0MSIwIAYDVQQLExlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMR8wHQYDVQQDExZDb250cmFjdCBBdXRoZW50aWNhdG9yMCAXDTI2MDEwMTAwMDAwMFoYDzIxMjYwMTAxMDAwMDAwWjBtMQswCQYDVQQGEwJERTEZMBcGA1UEChMQT2N0aXB1cyBDb250cmFjdDEiMCAGA1UECxMZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEfMB0GA1UEAxMWQ29udHJhY3QgQXV0aGVudGljYXRvcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAOdV7MQ-rA3bxmOMVBok-TO_YsG2VgMYAGudGr3Sr-yjjHlzwadoirT6wsvjahpTdzeltFPfjYAZr2ht--sUpo2JlrgNdcOsY7KzR-6QvaXT4CuLmIdjFTnI-QGBmRRk79zdP7ffMCqDnBwHoJWODYTptE2Yi88yfY5ynd4S4KunEt4mOjVOG3SEMd5C-JVfFk7Q0zWiN56sNotz0Eo8z5fgckTve6H_S--2MU3KpBz66uAvFIK9iG55Bc1cPlENZKvBBPyjfCoVzCxReTZZXbGW87zzp4TB0Oqbi1rPOEPn5tY9sd21QBfA1-0OYyFM93yUeJGRQXpmlnCqpIPgn2sCAwEAAaMwMC4wCQYDVR0TBAIwADAhBgsrBgEEAYLlHAEBBAQSBBD4Scbh1eYFcfvvlJPEfaFqMAIGAAOCAQEA0XIP6yW4PAjqwnHuu7yEZ0ghGtbxRAU5IfF0cwdbwlCGyeQSLXMQQRjLed7XwI-C_VorJ8L37o_7P5hE239ZORvyYjpQR_674Dd3T-s8B2_tStA_2TUPpQTDHoO1aZLpbwRpWq2ZtHYlmlvICkx-0QGBHS2617wI6jCVE_3uGtsWwW0ucK8soVP1umTAT6eA09wGRIWrxjsdAVAvh1zWilWU_vE6XUZKGq6R5oSSFs225hlYBETJ60PhD9AH8WtJxceJtSlK-nknvFdHMoBHvYaQbJIKVH_qnQRjyy0TveSYK81ZD9tNmtn2KeDesYi_f-8qXZVYwWGvCGLGFEQHcGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-x5c-certificate-empty-tbs-algorithm",
+        "outcome": {
+          "error": "Data does not match to AlgorithmIdentifier ASN1 schema. Inconsistent object length"
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNbg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA34wggN6MIICYqADAgECAgEBMAAwbTELMAkGA1UEBhMCREUxGTAXBgNVBAoTEE9jdGlwdXMgQ29udHJhY3QxIjAgBgNVBAsTGUF1dGhlbnRpY2F0b3IgQXR0ZXN0YXRpb24xHzAdBgNVBAMTFkNvbnRyYWN0IEF1dGhlbnRpY2F0b3IwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMG0xCzAJBgNVBAYTAkRFMRkwFwYDVQQKExBPY3RpcHVzIENvbnRyYWN0MSIwIAYDVQQLExlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMR8wHQYDVQQDExZDb250cmFjdCBBdXRoZW50aWNhdG9yMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA51XsxD6sDdvGY4xUGiT5M79iwbZWAxgAa50avdKv7KOMeXPBp2iKtPrCy-NqGlN3N6W0U9-NgBmvaG376xSmjYmWuA11w6xjsrNH7pC9pdPgK4uYh2MVOcj5AYGZFGTv3N0_t98wKoOcHAeglY4NhOm0TZiLzzJ9jnKd3hLgq6cS3iY6NU4bdIQx3kL4lV8WTtDTNaI3nqw2i3PQSjzPl-ByRO97of9L77YxTcqkHPrq4C8Ugr2IbnkFzVw-UQ1kq8EE_KN8KhXMLFF5NlldsZbzvPOnhMHQ6puLWs84Q-fm1j2x3bVAF8DX7Q5jIUz3fJR4kZFBemaWcKqkg-CfawIDAQABozAwLjAJBgNVHRMEAjAAMCEGCysGAQQBguUcAQEEBBIEEPhJxuHV5gVx---Uk8R9oWowDQYJKoZIhvcNAQELBQADggEBANFyD-sluDwI6sJx7ru8hGdIIRrW8UQFOSHxdHMHW8JQhsnkEi1zEEEYy3ne18CPgv1aKyfC9-6P-z-YRNt_WTkb8mI6UEf-u-A3d0_rPAdv7UrQP9k1D6UEwx6DtWmS6W8EaVqtmbR2JZpbyApMftEBgR0tute8COowlRP97hrbFsFtLnCvLKFT9bpkwE-ngNPcBkSFq8Y7HQFQL4dc1opVlP7xOl1GShqukeaEkhbNtuYZWAREyetD4Q_QB_FrScXHibUpSvp5J7xXRzKAR72GkGySClR_6p0EY8stE73kmCvNWQ_bTZrZ9ing3rGIv3_vKl2VWMFhrwhixhREB3BoYXV0aERhdGFYcUmWDeWIDoxodDQXD2R2YFuP5K65ooYyx5lc87qDHZdjRQAAAAD4Scbh1eYFcfvvlJPEfaFqABCXJHJLqpjIedVo7z5UHdempAEBAycgBiFYIHNeBG09dZp_zSGrer-dbkQzYHbT_Z-tFlxbJfDreH7n",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-x5c-certificate-empty-tbs-oid",
+        "outcome": {
+          "registrationInfo": {
+            "aaguid": "f849c6e1-d5e6-0571-fbef-9493c47da16a",
+            "counter": 0,
+            "credentialBackedUp": false,
+            "credentialDeviceType": "singleDevice",
+            "credentialId": "lyRyS6qYyHnVaO8-VB3Xpg",
+            "fmt": "packed",
+            "origin": "http://localhost:3000",
+            "publicKey": "pAEBAycgBiFYIHNeBG09dZp/zSGrer+dbkQzYHbT/Z+tFlxbJfDreH7n",
+            "rpID": "localhost",
+            "userVerified": true
+          },
+          "verified": true
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNbg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA4AwggN8MIICZKADAgECAgEBMAIGADBtMQswCQYDVQQGEwJERTEZMBcGA1UEChMQT2N0aXB1cyBDb250cmFjdDEiMCAGA1UECxMZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEfMB0GA1UEAxMWQ29udHJhY3QgQXV0aGVudGljYXRvcjAgFw0yNjAxMDEwMDAwMDBaGA8yMTI2MDEwMTAwMDAwMFowbTELMAkGA1UEBhMCREUxGTAXBgNVBAoTEE9jdGlwdXMgQ29udHJhY3QxIjAgBgNVBAsTGUF1dGhlbnRpY2F0b3IgQXR0ZXN0YXRpb24xHzAdBgNVBAMTFkNvbnRyYWN0IEF1dGhlbnRpY2F0b3IwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDnVezEPqwN28ZjjFQaJPkzv2LBtlYDGABrnRq90q_so4x5c8GnaIq0-sLL42oaU3c3pbRT342AGa9obfvrFKaNiZa4DXXDrGOys0fukL2l0-Ari5iHYxU5yPkBgZkUZO_c3T-33zAqg5wcB6CVjg2E6bRNmIvPMn2Ocp3eEuCrpxLeJjo1Tht0hDHeQviVXxZO0NM1ojeerDaLc9BKPM-X4HJE73uh_0vvtjFNyqQc-urgLxSCvYhueQXNXD5RDWSrwQT8o3wqFcwsUXk2WV2xlvO886eEwdDqm4tazzhD5-bWPbHdtUAXwNftDmMhTPd8lHiRkUF6ZpZwqqSD4J9rAgMBAAGjMDAuMAkGA1UdEwQCMAAwIQYLKwYBBAGC5RwBAQQEEgQQ-EnG4dXmBXH775STxH2hajANBgkqhkiG9w0BAQsFAAOCAQEA0XIP6yW4PAjqwnHuu7yEZ0ghGtbxRAU5IfF0cwdbwlCGyeQSLXMQQRjLed7XwI-C_VorJ8L37o_7P5hE239ZORvyYjpQR_674Dd3T-s8B2_tStA_2TUPpQTDHoO1aZLpbwRpWq2ZtHYlmlvICkx-0QGBHS2617wI6jCVE_3uGtsWwW0ucK8soVP1umTAT6eA09wGRIWrxjsdAVAvh1zWilWU_vE6XUZKGq6R5oSSFs225hlYBETJ60PhD9AH8WtJxceJtSlK-nknvFdHMoBHvYaQbJIKVH_qnQRjyy0TveSYK81ZD9tNmtn2KeDesYi_f-8qXZVYwWGvCGLGFEQHcGhhdXRoRGF0YVhxSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAPhJxuHV5gVx---Uk8R9oWoAEJckckuqmMh51WjvPlQd16akAQEDJyAGIVggc14EbT11mn_NIat6v51uRDNgdtP9n60WXFsl8Ot4fuc",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
+        "name": "packed-x5c-certificate-unknown-outer-oid",
+        "outcome": {
+          "registrationInfo": {
+            "aaguid": "f849c6e1-d5e6-0571-fbef-9493c47da16a",
+            "counter": 0,
+            "credentialBackedUp": false,
+            "credentialDeviceType": "singleDevice",
+            "credentialId": "lyRyS6qYyHnVaO8-VB3Xpg",
+            "fmt": "packed",
+            "origin": "http://localhost:3000",
+            "publicKey": "pAEBAycgBiFYIHNeBG09dZp/zSGrer+dbkQzYHbT/Z+tFlxbJfDreH7n",
+            "rpID": "localhost",
+            "userVerified": true
+          },
+          "verified": true
+        },
+        "response": {
+          "authenticatorAttachment": "platform",
+          "clientExtensionResults": {},
+          "id": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "rawId": "lyRyS6qYyHnVaO8-VB3Xpg",
+          "response": {
+            "attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZzkBAGNzaWdZAQBFTjpKyZE0oQKkNbg4jS3YA5zGlw5AOxD6CPTQMQG0Lf40s6B7mL3uG75zMmvWCkJTLzrmOWWWLUSWRC1xf5oBkijI6uSLPzTMqlC2cgtZU1byQ4KFD2inIHRqztiI2ZMTbHOi6b8N205VPbemCgVMMFg9-NU893h0CyM-jxhmedoLfYhm87q179uJ_x6XKDKxSXjExOyvIyVlfPYQqVEUnS2bYiH84evED521rGx5-hL7jbU4wjvpODHPajU_0Mf3QHV6XfJ7_5TyVsYWEqRJ3f5FRaURuWPa4M6UeQqdwF--_3EvueuxVmZDg3RTQIk-eqWxs6WWwLTBuaT9Pi5bY3g1Y4FZA4EwggN9MIICb6ADAgECAgEBMA0GCSqGSIb3DQEBCwUAMG0xCzAJBgNVBAYTAkRFMRkwFwYDVQQKExBPY3RpcHVzIENvbnRyYWN0MSIwIAYDVQQLExlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMR8wHQYDVQQDExZDb250cmFjdCBBdXRoZW50aWNhdG9yMCAXDTI2MDEwMTAwMDAwMFoYDzIxMjYwMTAxMDAwMDAwWjBtMQswCQYDVQQGEwJERTEZMBcGA1UEChMQT2N0aXB1cyBDb250cmFjdDEiMCAGA1UECxMZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEfMB0GA1UEAxMWQ29udHJhY3QgQXV0aGVudGljYXRvcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAOdV7MQ-rA3bxmOMVBok-TO_YsG2VgMYAGudGr3Sr-yjjHlzwadoirT6wsvjahpTdzeltFPfjYAZr2ht--sUpo2JlrgNdcOsY7KzR-6QvaXT4CuLmIdjFTnI-QGBmRRk79zdP7ffMCqDnBwHoJWODYTptE2Yi88yfY5ynd4S4KunEt4mOjVOG3SEMd5C-JVfFk7Q0zWiN56sNotz0Eo8z5fgckTve6H_S--2MU3KpBz66uAvFIK9iG55Bc1cPlENZKvBBPyjfCoVzCxReTZZXbGW87zzp4TB0Oqbi1rPOEPn5tY9sd21QBfA1-0OYyFM93yUeJGRQXpmlnCqpIPgn2sCAwEAAaMwMC4wCQYDVR0TBAIwADAhBgsrBgEEAYLlHAEBBAQSBBD4Scbh1eYFcfvvlJPEfaFqMAMGASoDggEBANFyD-sluDwI6sJx7ru8hGdIIRrW8UQFOSHxdHMHW8JQhsnkEi1zEEEYy3ne18CPgv1aKyfC9-6P-z-YRNt_WTkb8mI6UEf-u-A3d0_rPAdv7UrQP9k1D6UEwx6DtWmS6W8EaVqtmbR2JZpbyApMftEBgR0tute8COowlRP97hrbFsFtLnCvLKFT9bpkwE-ngNPcBkSFq8Y7HQFQL4dc1opVlP7xOl1GShqukeaEkhbNtuYZWAREyetD4Q_QB_FrScXHibUpSvp5J7xXRzKAR72GkGySClR_6p0EY8stE73kmCvNWQ_bTZrZ9ing3rGIv3_vKl2VWMFhrwhixhREB3BoYXV0aERhdGFYcUmWDeWIDoxodDQXD2R2YFuP5K65ooYyx5lc87qDHZdjRQAAAAD4Scbh1eYFcfvvlJPEfaFqABCXJHJLqpjIedVo7z5UHdempAEBAycgBiFYIHNeBG09dZp_zSGrer-dbkQzYHbT_Z-tFlxbJfDreH7n",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoib0k1V2lXTThETkVSNUVtLXJwa19lRW1CUWJuSkxvaVpYRWt3V3VTV3k1byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+            "transports": [
+              "internal",
+              "hybrid"
+            ]
+          },
+          "type": "public-key"
+        }
+      },
+      {
+        "expectedRpId": "localhost",
         "name": "wrong-origin",
         "outcome": {
           "error": "Unexpected response origin \"https://evil.example\", expected one of: http://localhost:3000"

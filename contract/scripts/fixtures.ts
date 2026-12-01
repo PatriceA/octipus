@@ -376,6 +376,21 @@ const certEmptyAlg = (() => {
   const body = [...goodCert.subarray(certStart, tbsEnd), 0x30, 0x00, ...goodCert.subarray(tlvEnd(goodCert, tbsEnd))];
   return new Uint8Array([0x30, ...derLen(body.length), ...body]);
 })();
+// Replace one AlgorithmIdentifier while retaining valid enclosing DER lengths.
+// The certificate signature is not checked for packed (no trusted roots).
+const certWithSignatureAlgorithm = (outer: boolean, algorithm: number[]) => {
+  const start = (off: number) => off + 2 + (goodCert[off + 1] & 0x80 ? goodCert[off + 1] & 0x7f : 0);
+  let body: number[];
+  if (outer) {
+    body = [...goodCert.subarray(certStart, tbsEnd), ...algorithm, ...goodCert.subarray(tlvEnd(goodCert, tbsEnd))];
+  } else {
+    const tbsStart = start(certStart);
+    const signatureStart = tlvEnd(goodCert, tlvEnd(goodCert, tbsStart)); // version, serial
+    const tbs = [...goodCert.subarray(tbsStart, signatureStart), ...algorithm, ...goodCert.subarray(tlvEnd(goodCert, signatureStart), tbsEnd)];
+    body = [0x30, ...derLen(tbs.length), ...tbs, ...goodCert.subarray(tbsEnd)];
+  }
+  return new Uint8Array([0x30, ...derLen(body.length), ...body]);
+};
 const es384Cose = Buffer.from(isoCBOR.encode(new Map<number, number | Uint8Array>([[1, 2], [3, -35], [-1, 2], [-2, new Uint8Array(48).fill(1)], [-3, new Uint8Array(48).fill(2)]])));
 const registrationCases: Array<{ name: string; parts?: RegParts; expectedRpId?: string }> = [
   { name: 'none' },
@@ -397,6 +412,10 @@ const registrationCases: Array<{ name: string; parts?: RegParts; expectedRpId?: 
   { name: 'packed-x5c-certificate-tbs-only', parts: { fmt: 'packed', attStmt: x5cStmt(certCut(tbsEnd)) } },
   { name: 'packed-x5c-certificate-without-signature', parts: { fmt: 'packed', attStmt: x5cStmt(certCut(tlvEnd(goodCert, tbsEnd))) } },
   { name: 'packed-x5c-certificate-empty-signature-algorithm', parts: { fmt: 'packed', attStmt: x5cStmt(certEmptyAlg) } },
+  { name: 'packed-x5c-certificate-empty-outer-oid', parts: { fmt: 'packed', attStmt: x5cStmt(certWithSignatureAlgorithm(true, [0x30, 0x02, 0x06, 0x00])) } },
+  { name: 'packed-x5c-certificate-empty-tbs-algorithm', parts: { fmt: 'packed', attStmt: x5cStmt(certWithSignatureAlgorithm(false, [0x30, 0x00])) } },
+  { name: 'packed-x5c-certificate-empty-tbs-oid', parts: { fmt: 'packed', attStmt: x5cStmt(certWithSignatureAlgorithm(false, [0x30, 0x02, 0x06, 0x00])) } },
+  { name: 'packed-x5c-certificate-unknown-outer-oid', parts: { fmt: 'packed', attStmt: x5cStmt(certWithSignatureAlgorithm(true, [0x30, 0x03, 0x06, 0x01, 0x2a])) } },
   { name: 'wrong-origin', parts: { clientData: { origin: 'https://evil.example' } } },
   { name: 'wrong-challenge', parts: { clientData: { challenge: 'b3RoZXItY2hhbGxlbmdl' } } },
   { name: 'wrong-type', parts: { clientData: { type: 'webauthn.get' } } },
