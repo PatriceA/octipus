@@ -206,3 +206,41 @@ Final `git diff --check`: exit 0. Final labelled Docker inventory: exit 0;
 only the previously recorded Nov 27–30 containers remain, all older than this
 QA run. No containers created during this stage remain. No arena containers
 were touched. Proxy table, native route coverage and prior deviations unchanged.
+
+## Review fix: UUID predicates — 2026-12-01
+
+Code review (blocking) found that the registry and usage queries compared UUID
+columns as text (`user_id::text = $1`). The cast hides the column from its
+B-tree index, so every per-user or per-session usage read scanned all of
+`cost_log`. All ten predicates in `rust/crates/octipus-models/src/registry.rs`
+now cast the parameter instead (`user_id = $1::uuid`, also `session_id`,
+`owner_user_id`, `user_model_bindings.user_id`).
+
+Behaviour: a malformed id now fails with Postgres `invalid input syntax for
+type uuid` instead of matching no rows. Node does the same, because postgres.js
+sends the parameter untyped and Postgres infers `uuid` from the column.
+
+Query plans, disposable `pgvector/pgvector:pg16` container with all
+`src/db/migrations` applied and 50,000 seeded `cost_log` rows (container
+removed afterwards):
+
+| Predicate | Plan |
+|---|---|
+| `user_id::text = '…'` (before) | Seq Scan on cost_log, cost 1695 |
+| `user_id = '…'::uuid` | Index Only Scan using `cost_log_user_created_idx`, cost 8.4 |
+| `user_id = '…'::uuid AND created_at >= …` | Index Only Scan using `cost_log_user_created_idx`, both columns in Index Cond |
+| `session_id::text = '…'` (before) | Seq Scan on cost_log, cost 1695 |
+| `session_id = '…'::uuid` | Index Only Scan using `cost_log_session_id_idx`, cost 8.3 |
+| `user_model_bindings.user_id = '…'::uuid AND topic = …` | Index Scan using `user_model_bindings_pkey`, both columns in Index Cond |
+
+The nonblocking review finding (no direct tests for registry lookup,
+extension-model pricing and capability-cache invalidation) is left open; it
+does not change behaviour and is recorded for the coordinator.
+
+Verification after the fix, from `rust/`: `cargo fmt --all --check` exit 0;
+`cargo clippy --all-targets --all-features -- -D warnings` exit 0;
+`cargo test -p octipus-models --test registry_pg` exit 0 (1 passed, all
+sections still equal to Node); `cargo deny check` exit 0 (advisories, bans,
+licenses, sources ok); `cargo test --workspace --no-fail-fast` exit 0,
+1045 passed, 0 failed, 29 ignored. Conformance was not rerun: nothing under
+`conformance/`, `src/` or the route registry changed.

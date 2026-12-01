@@ -239,7 +239,7 @@ impl ModelRegistry {
             (None, None) => Ok(None),
             (None, Some(user)) => {
                 self.one(
-                    "model_id = $1 AND is_enabled AND owner_user_id::text = $2 ORDER BY name",
+                    "model_id = $1 AND is_enabled AND owner_user_id = $2::uuid ORDER BY name",
                     &[model_id, user],
                 )
                 .await
@@ -307,8 +307,8 @@ impl ModelRegistry {
     ) -> Result<Option<ModelConfigRow>, sqlx::Error> {
         self.one(
             "name = (SELECT b.model_name FROM user_model_bindings b
-                     WHERE b.user_id::text = $1 AND b.topic = $2)
-             AND owner_user_id::text = $1 AND is_enabled",
+                     WHERE b.user_id = $1::uuid AND b.topic = $2)
+             AND owner_user_id = $1::uuid AND is_enabled",
             &[user_id, topic],
         )
         .await
@@ -348,7 +348,7 @@ impl ModelRegistry {
         &self,
         user_id: &str,
     ) -> Result<Vec<ModelConfigRow>, sqlx::Error> {
-        self.many("owner_user_id::text = $1 ORDER BY name", &[user_id])
+        self.many("owner_user_id = $1::uuid ORDER BY name", &[user_id])
             .await
     }
 
@@ -381,7 +381,7 @@ impl ModelRegistry {
         }
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM model_config WHERE (name = $1 OR model_id = $1)
-             AND (owner_user_id IS NULL OR owner_user_id::text = $2))",
+             AND (owner_user_id IS NULL OR owner_user_id = $2::uuid))",
         )
         .bind(name_or_id)
         .bind(user_id)
@@ -547,12 +547,12 @@ impl ModelRegistry {
         match since {
             Some(s) => {
                 self.stats(
-                    "user_id::text = $1 AND created_at >= $2::timestamptz",
+                    "user_id = $1::uuid AND created_at >= $2::timestamptz",
                     &[user_id, s],
                 )
                 .await
             }
-            None => self.stats("user_id::text = $1", &[user_id]).await,
+            None => self.stats("user_id = $1::uuid", &[user_id]).await,
         }
     }
 
@@ -561,7 +561,7 @@ impl ModelRegistry {
     /// # Errors
     /// Database failure.
     pub async fn get_session_stats(&self, session_id: &str) -> Result<UsageStats, sqlx::Error> {
-        self.stats("session_id::text = $1", &[session_id]).await
+        self.stats("session_id = $1::uuid", &[session_id]).await
     }
 
     /// `getGlobalStats(since)`.
@@ -586,7 +586,7 @@ impl ModelRegistry {
     ) -> Result<Vec<ModelUsageStats>, sqlx::Error> {
         let sql = format!(
             "SELECT model_name, {STATS} FROM cost_log
-             WHERE user_id::text = $1 AND ($2::timestamptz IS NULL OR created_at >= $2::timestamptz)
+             WHERE user_id = $1::uuid AND ($2::timestamptz IS NULL OR created_at >= $2::timestamptz)
              GROUP BY model_name ORDER BY SUM(total_cost) DESC"
         );
         sqlx::query(AssertSqlSafe(sql))
@@ -625,7 +625,7 @@ impl ModelRegistry {
                 COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
                 COALESCE(SUM(total_cost), 0)::float AS cost,
                 COUNT(*)::bigint AS requests
-             FROM cost_log WHERE user_id::text = $1 AND created_at >= $2::timestamptz
+             FROM cost_log WHERE user_id = $1::uuid AND created_at >= $2::timestamptz
              GROUP BY DATE(created_at) ORDER BY DATE(created_at)",
         )
         .bind(user_id)
