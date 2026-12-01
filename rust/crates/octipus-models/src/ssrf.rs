@@ -351,6 +351,47 @@ where
     R: Fn(String) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
+    let (res, parsed, pin) = guarded_hops(url, req, max_redirects, resolve).await?;
+    let status = res.status().as_u16();
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|e| network_error(&parsed, pin, &e))?;
+    Ok(Response {
+        status,
+        body: body_text(&bytes),
+    })
+}
+
+/// [`fetch_guarded`] with the final response left unread, for a caller that
+/// streams the body (`res.body.getReader()` in Node).
+///
+/// # Errors
+/// As [`fetch_guarded`], before the body is read.
+pub async fn fetch_guarded_response<R, F>(
+    url: &str,
+    req: &Request,
+    max_redirects: u32,
+    resolve: &R,
+) -> Result<reqwest::Response, String>
+where
+    R: Fn(String) -> F,
+    F: Future<Output = io::Result<Vec<IpAddr>>>,
+{
+    Ok(guarded_hops(url, req, max_redirects, resolve).await?.0)
+}
+
+/// The hops of [`fetch_guarded`]: the final response, its URL and pin.
+async fn guarded_hops<R, F>(
+    url: &str,
+    req: &Request,
+    max_redirects: u32,
+    resolve: &R,
+) -> Result<(reqwest::Response, Url, Option<IpAddr>), String>
+where
+    R: Fn(String) -> F,
+    F: Future<Output = io::Result<Vec<IpAddr>>>,
+{
     let mut url = url.to_owned();
     let mut left = max_redirects;
     loop {
@@ -375,14 +416,7 @@ where
             left -= 1;
             continue; // `res` dropped unread: the connection is closed.
         }
-        let bytes = res
-            .bytes()
-            .await
-            .map_err(|e| network_error(&parsed, pin, &e))?;
-        return Ok(Response {
-            status,
-            body: body_text(&bytes),
-        });
+        return Ok((res, parsed, pin));
     }
 }
 
