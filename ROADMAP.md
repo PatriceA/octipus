@@ -87,6 +87,15 @@ Order:
    - Core features: a secretary mode for business channels, terminal-output
      compaction, signed tool-call receipts, recording a browser workflow as a
      skill, a Langfuse recipe, live task status in chats.
+10. **Harness adapters for local models**
+    ([plan](docs/plans/harness-adapters-local-models-2026-12.md), from the
+    Hugging Face harness-adapters work of 2026-11-20).
+    - Phase 0 runs now, with no product code: a released Qwen3.8-27B adapter
+      against the base model on Octipus evals and 20 coding tasks.
+    - Full-trace trajectories (opt-in, local, redacted) with the verifier
+      outcome on each run.
+    - Only if Phase 0 shows a gain: Octipus as an RL training harness and a
+      published Octipus adapter.
 
 ---
 
