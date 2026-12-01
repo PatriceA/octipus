@@ -971,7 +971,6 @@ mod tests {
         };
         let (public, public_hits) = peer_at("11.222.39.1", gif).await;
         let (loopback, loopback_hits) = peer(gif).await;
-        let loopback = loopback.replace("127.0.0.1", "127.0.0.2");
         let urls = [
             format!("{public}/a.gif"),
             format!("{loopback}/b.gif"),
@@ -995,6 +994,149 @@ mod tests {
         );
         assert_eq!(public_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(loopback_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // A public first hop must not let a redirect bypass the guard.
+        let (blocked, blocked_hits) = peer(gif).await;
+        let (redirect, _) = peer_at("11.222.39.1", move |_| {
+            format!("HTTP/1.1 302 Found\r\nlocation: {blocked}/private.gif\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+        }).await;
+        let backend = redirect_backend(&server);
+        let http = reqwest::Client::new();
+        assert!(backend.fetch_image_url(&http, &redirect).await.is_none());
+        assert_eq!(blocked_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // Sniff bytes rather than trusting a remote content-type header.
+        for (status, body, expected) in [
+            ("200 OK", "GIF89a\x04\x00\x03\x00", Some("image/gif")),
+            ("200 OK", "not an image", None),
+            ("404 Not Found", "GIF89a\x04\x00\x03\x00", None),
+        ] {
+            let (url, hits) = peer_at("11.222.39.1", move |_| {
+                format!("HTTP/1.1 {status}\r\ncontent-type: image/png\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+            }).await;
+            let result = backend.fetch_image_url(&http, &url).await;
+            assert_eq!(
+                result.map(|image| image.mime_type),
+                expected.map(str::to_owned)
+            );
+            assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
+
+        // Exercise the streaming response returned by the guard, including
+        // responses that cannot be rejected from Content-Length alone.
+        assert_download_size_limits(&backend, "11.222.39.1").await;
+    }
+
+    async fn assert_download_size_limits(backend: &ImageBackend, ip: &str) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        for chunked in [false, true] {
+            for size in [MAX_FETCHED_IMAGE_BYTES, MAX_FETCHED_IMAGE_BYTES + 1] {
+                let listener = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
+                let url = format!("http://{}/image", listener.local_addr().unwrap());
+                let server = tokio::spawn(async move {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut request = [0; 4096];
+                    assert!(socket.read(&mut request).await.unwrap() > 0);
+                    let mut body = vec![b'x'; size];
+                    body[..4].copy_from_slice(b"GIF8");
+                    let header = if chunked {
+                        format!(
+                            "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n{size:x}\r\n"
+                        )
+                    } else {
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-length: {size}\r\nconnection: close\r\n\r\n"
+                        )
+                    };
+                    socket.write_all(header.as_bytes()).await.unwrap();
+                    // Oversized downloads intentionally close before the
+                    // server finishes writing the body.
+                    let _ = socket.write_all(&body).await;
+                    if chunked {
+                        let _ = socket.write_all(b"\r\n0\r\n\r\n").await;
+                    }
+                });
+                let result = backend.fetch_image_url(&reqwest::Client::new(), &url).await;
+                if size == MAX_FETCHED_IMAGE_BYTES {
+                    let image = result.expect("the inclusive 25 MiB limit must be accepted");
+                    assert_eq!(image.data.len(), size);
+                    assert_eq!(image.mime_type, "image/gif");
+                } else {
+                    assert!(result.is_none(), "chunked={chunked}, size={size}");
+                }
+                server.await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn image_downloads_reject_invalid_urls_and_non_http_schemes() {
+        let backend = redirect_backend("http://127.0.0.1:1");
+        for url in [
+            "not a url",
+            "file:///etc/hosts",
+            "ftp://example.invalid/a.gif",
+            "data:image/gif;base64,R0lGOA==",
+        ] {
+            assert!(
+                backend
+                    .fetch_image_url(&reqwest::Client::new(), url)
+                    .await
+                    .is_none(),
+                "{url}"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn image_download_deadline_includes_a_stalled_body() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        // Keep Tokio from auto-advancing virtual time while real socket I/O
+        // establishes the request. Host scheduling cannot consume the budget.
+        let clock_hold = tokio::spawn(async {
+            loop {
+                tokio::task::yield_now().await;
+            }
+        });
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("http://{}/image", listener.local_addr().unwrap());
+        let backend = redirect_backend(&url);
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            assert!(socket.read(&mut request).await.unwrap() > 0);
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nGIF8",
+                )
+                .await
+                .unwrap();
+            ready_tx.send(()).unwrap();
+            // Hold the connection open with six bytes still outstanding.
+            let _ = release_rx.await;
+        });
+        let download =
+            tokio::spawn(
+                async move { backend.fetch_image_url(&reqwest::Client::new(), &url).await },
+            );
+        ready_rx.await.unwrap();
+        clock_hold.abort();
+        tokio::time::advance(Duration::from_secs(59)).await;
+        assert!(!download.is_finished());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), download)
+                .await
+                .expect("the entire download must stop at 60 seconds")
+                .unwrap()
+                .is_none()
+        );
+        release_tx.send(()).unwrap();
+        server.await.unwrap();
     }
 
     fn redirect_request() -> ImageRequest<'static> {
