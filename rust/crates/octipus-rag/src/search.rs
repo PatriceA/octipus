@@ -63,7 +63,7 @@ macro_rules! iso {
 }
 
 /// `notArchivedNoteSql()`: the chunk's source is not an archived note.
-const NOT_ARCHIVED: &str = "NOT EXISTS (SELECT 1 FROM notes archived_note WHERE archived_note.archived_at IS NOT NULL AND 'note:' || archived_note.id::text = embeddings.source_id)";
+pub(crate) const NOT_ARCHIVED: &str = "NOT EXISTS (SELECT 1 FROM notes archived_note WHERE archived_note.archived_at IS NOT NULL AND 'note:' || archived_note.id::text = embeddings.source_id)";
 
 /// Node's `SearchScope`: optional, additive narrowing of a search.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -167,7 +167,7 @@ pub fn keyword_leg_lexemes(lexemes: &[String]) -> Vec<String> {
 }
 
 /// `[a,b,…]` for `::vector`, after Node's `validateVector`.
-fn vector_literal(v: &[f64]) -> Result<String, Error> {
+pub(crate) fn vector_literal(v: &[f64]) -> Result<String, Error> {
     if v.is_empty() {
         return Err(Error::InvalidVector("Vector must be a non-empty array"));
     }
