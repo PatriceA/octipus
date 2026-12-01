@@ -3,10 +3,12 @@
 //!
 //! - `body`: the URL, provider headers and JSON body each provider sends for
 //!   the same `CompletionOptions`, whole and streamed (JSON compared
-//!   key-order-insensitively; strings such as tool-call `arguments` exactly);
+//!   key-order-insensitively; strings such as tool-call `arguments` exactly;
+//!   headers are `anthropic-beta`, `x-grok-conv-id` and the case's `headers`,
+//!   the API key redacted on both sides);
 //! - `response`: the completion each provider returns for the same scripted
-//!   reply, whole or collected from a stream (reasoning, `providerRaw`, leak
-//!   recovery, errors);
+//!   reply (the case's `status`, 200 by default), whole or collected from a
+//!   stream (reasoning, `providerRaw`, leak recovery, error wording);
 //! - `collect`: `collect` over the same chunks (Node's own leak vectors).
 //!
 //! A case with `rustDeviation` is a Node defect the port fixes (numbered in
@@ -20,9 +22,9 @@ use std::path::Path;
 use std::process::Command;
 
 use octipus_models::{
-    CachePacing, CachePolicy, ChunkStream, ClassifiedError, Completion, Dialect, Media, MediaKind,
-    Message, OllamaOptions, Provider, Request, Role, StreamChunk, ToolCall, ToolCallDelta,
-    ToolChoice, ToolSpec, Usage, collect,
+    CachePacing, CachePolicy, ChunkStream, ClassifiedError, Completion, CustomEndpoint, Dialect,
+    Media, MediaKind, Message, OllamaOptions, Provider, Request, Role, StreamChunk, ToolCall,
+    ToolCallDelta, ToolChoice, ToolSpec, Usage, collect,
 };
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -156,6 +158,7 @@ fn request(o: &Value, fx: &Value) -> Request {
             .collect(),
         session_id: str_of(&o["sessionId"]),
         user_id: str_of(&o["userId"]),
+        endpoint: str_of(&o["endpoint"]),
     }
 }
 
@@ -163,7 +166,10 @@ fn request(o: &Value, fx: &Value) -> Request {
 fn provider(case: &Value, base: Option<&str>) -> Provider {
     let name = case["provider"].as_str().unwrap();
     let (dialect, default_base) = match name {
-        "custom-anthropic" => (Dialect::Anthropic, "https://gw.test/v1"),
+        "custom-anthropic" => (Dialect::Anthropic, "https://gw.test"),
+        "custom-openai" => (Dialect::OpenAi, "https://gw.test"),
+        "custom-gemini" => (Dialect::Gemini, "https://gw.test"),
+        "litellm" => (Dialect::OpenAi, "http://litellm.test"),
         "ollama" => (Dialect::Ollama, "http://ollama.test"),
         other => Provider::preset(other).unwrap(),
     };
@@ -175,6 +181,13 @@ fn provider(case: &Value, base: Option<&str>) -> Provider {
     )
     .unwrap()
     .with_anthropic_native(case["env"]["ANTHROPIC_NATIVE_MESSAGES"] != "0");
+    if name.starts_with("custom-") {
+        let custom = case
+            .get("custom")
+            .cloned()
+            .unwrap_or_else(|| json!({ "auth": { "type": "bearer" } }));
+        p = p.with_custom(CustomEndpoint::from_metadata(&custom));
+    }
     if let Some(o) = case.get("ollama") {
         p = p.with_ollama(OllamaOptions {
             keep_alive: o["keepAlive"].as_str().unwrap_or("10m").into(),
@@ -248,8 +261,8 @@ fn deviation(node: &Value, dev: &Value) -> Value {
 
 // ── scripted HTTP reply ─────────────────────────────────────────────────
 
-/// Answer every request with `reply`; returns the base URL.
-async fn serve(reply: String, content_type: &'static str) -> String {
+/// Answer every request with `status` and `reply`; returns the base URL.
+async fn serve(status: u16, reply: String, content_type: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -277,7 +290,7 @@ async fn serve(reply: String, content_type: &'static str) -> String {
                     }
                 }
                 let head = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    "HTTP/1.1 {status} Scripted\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                     reply.len()
                 );
                 let _ = sock.write_all(head.as_bytes()).await;
@@ -320,14 +333,19 @@ async fn rust_result(case: &Value, fx: &Value) -> Value {
     let stream = case["stream"] == true;
     let reply = case["reply"].as_str().unwrap().to_owned();
     let native_ollama = name == "ollama" && case.get("ollama").is_some();
-    let content_type = if native_ollama {
+    let status = case["status"]
+        .as_u64()
+        .map_or(200, |s| u16::try_from(s).unwrap());
+    let content_type = if status != 200 {
+        "application/json"
+    } else if native_ollama {
         "application/x-ndjson"
     } else if stream {
         "text/event-stream"
     } else {
         "application/json"
     };
-    let base = serve(reply, content_type).await;
+    let base = serve(status, reply, content_type).await;
     let p = provider(case, Some(&base));
     if !stream {
         return outcome(p.complete(&req).await);
@@ -339,14 +357,31 @@ async fn rust_result(case: &Value, fx: &Value) -> Value {
     outcome(collected.await)
 }
 
-fn headers_of(prepared: &octipus_models::PreparedRequest) -> Value {
-    Value::Object(
-        prepared
+/// The compared headers, by lowercase name; repeated names joined like `Headers.get`.
+fn headers_of(prepared: &octipus_models::PreparedRequest, case: &Value) -> Value {
+    let kept = ["anthropic-beta", "x-grok-conv-id"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(
+            case["headers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|h| h.as_str().unwrap().to_lowercase()),
+        );
+    let mut out = Map::new();
+    for name in kept {
+        let values: Vec<&str> = prepared
             .headers
             .iter()
-            .map(|(k, v)| (k.clone(), Value::from(v.as_str())))
-            .collect::<Map<_, _>>(),
-    )
+            .filter(|(k, _)| k.eq_ignore_ascii_case(&name))
+            .map(|(_, v)| v.as_str())
+            .collect();
+        if !values.is_empty() {
+            out.insert(name, values.join(", ").into());
+        }
+    }
+    Value::Object(out)
 }
 
 #[tokio::test]
@@ -364,12 +399,24 @@ async fn providers_match_node() {
             let p = provider(case, None);
             for (key, stream) in [("whole", false), ("stream", true)] {
                 let expected = &node[key];
-                assert!(
-                    expected.get("error").is_none(),
-                    "{name} {key}: Node failed: {expected}"
-                );
-                let prepared = p.prepare(&req, stream).unwrap();
-                let rust = json!({ "url": prepared.url, "headers": headers_of(&prepared), "body": prepared.body });
+                let prepared = match p.prepare(&req, stream) {
+                    Ok(prepared) => {
+                        assert!(
+                            expected.get("error").is_none(),
+                            "{name} {key}: Node failed: {expected}"
+                        );
+                        prepared
+                    }
+                    Err(error) => {
+                        let rust = outcome(Err(error));
+                        assert!(
+                            same_outcome(&rust, expected),
+                            "{name} {key}: rust {rust}, node {expected}"
+                        );
+                        continue;
+                    }
+                };
+                let rust = json!({ "url": prepared.url, "headers": headers_of(&prepared, case), "body": prepared.body });
                 if &rust != expected {
                     failures.push(format!(
                         "{name} ({key})\n  rust: {rust}\n  node: {expected}"
@@ -411,6 +458,15 @@ async fn providers_match_node() {
         failures.len(),
         cases.len(),
         failures.join("\n")
+    );
+    let deviations = cases
+        .iter()
+        .filter(|case| case.get("rustDeviation").is_some())
+        .count();
+    println!(
+        "Provider peer: {} fixtures, {} equal, {deviations} declared deviations",
+        cases.len(),
+        cases.len() - deviations
     );
 }
 

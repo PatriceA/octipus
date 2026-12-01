@@ -4,9 +4,12 @@
  * `fetch` stubbed, and prints one JSON array of results:
  *
  *   - `body`: the request each provider sends, whole and streamed
- *     (`{ url, headers, body }` of the first request);
+ *     (`{ url, headers, body }` of the first request; the API key in the URL
+ *     and headers is shown as `<redacted>`, headers are the case's `headers`
+ *     names plus `anthropic-beta` and `x-grok-conv-id`);
  *   - `response`: the CompletionResult `complete()` returns, or
- *     `collectStream(stream())` for a streamed case, for a scripted reply;
+ *     `collectStream(stream())` for a streamed case, for a scripted reply
+ *     (answered with the case's `status`, 200 by default);
  *   - `collect`: `collectStream` over the case's chunks.
  *
  * Deleted with src/ in phase 6.
@@ -18,6 +21,9 @@ import {
   AnthropicProvider, CustomAnthropicCompatProvider, DeepSeekProvider, GeminiProvider, GrokProvider,
   MetaProvider, MistralProvider, MoonshotProvider, OllamaProvider, OpenAIProvider, OpenRouterProvider, ZaiProvider,
 } from '@/models/providers';
+import { CustomGeminiCompatProvider } from '@/models/providers/custom/gemini-compat-provider';
+import { CustomOpenAICompatProvider } from '@/models/providers/custom/openai-compat-provider';
+import { getLiteLLMClient } from '@/models/litellm-client';
 import type { ModelProvider } from '@/models/providers/interface';
 import { collectStream } from '@/models/stream-collect';
 
@@ -28,8 +34,13 @@ interface Case {
   stream?: boolean;
   env?: Record<string, string>;
   ollama?: { contextLength?: number; keepAlive?: string };
+  /** A custom provider's `metadata.customProvider` (default: bearer auth). */
+  custom?: Record<string, unknown>;
+  /** Header names compared besides `anthropic-beta` and `x-grok-conv-id`. */
+  headers?: string[];
   options: Record<string, unknown>;
   reply?: string;
+  status?: number;
   chunks?: StreamChunk[];
 }
 
@@ -46,8 +57,8 @@ function options(c: Case): CompletionOptions {
   if (typeof o.tools === 'string') o.tools = structuredClone(fixture.toolSets[o.tools]);
   o.messages = (o.messages as Array<Record<string, unknown>>).map((m) => ({ ...m, timestamp: new Date(0) }));
   o.apiKey = 'test-key';
-  if (c.provider === 'custom-anthropic') {
-    o.customProviderOverride = { baseUrl: 'https://gw.test', apiKey: 'test-key', modelId: '', custom: { auth: { type: 'bearer' } } };
+  if (c.provider.startsWith('custom-')) {
+    o.customProviderOverride = { baseUrl: 'https://gw.test', apiKey: 'test-key', modelId: '', custom: c.custom ?? { auth: { type: 'bearer' } } };
   }
   return o as unknown as CompletionOptions;
 }
@@ -57,6 +68,16 @@ function provider(name: string): ModelProvider {
     case 'openai': return new OpenAIProvider();
     case 'anthropic': return new AnthropicProvider();
     case 'custom-anthropic': return new CustomAnthropicCompatProvider();
+    case 'custom-openai': return new CustomOpenAICompatProvider();
+    case 'custom-gemini': return new CustomGeminiCompatProvider();
+    // LiteLLMProvider's request methods without the usage accounting around them (it needs a database).
+    case 'litellm': {
+      const client = getLiteLLMClient() as unknown as {
+        completeProxyRequest(o: CompletionOptions): ReturnType<ModelProvider['complete']>;
+        streamProxyRequest(o: CompletionOptions): ReturnType<ModelProvider['stream']>;
+      };
+      return { name: 'litellm', complete: (o) => client.completeProxyRequest(o), stream: (o) => client.streamProxyRequest(o) } as ModelProvider;
+    }
     case 'deepseek': return new DeepSeekProvider();
     case 'mistral': return new MistralProvider();
     case 'grok': return new GrokProvider();
@@ -71,8 +92,12 @@ function provider(name: string): ModelProvider {
 }
 
 /** A minimal successful answer for a captured request. */
-function genericReply(url: string, stream: boolean): { body: string; type: string } {
-  if (url.endsWith('/messages')) {
+function genericReply(url: string, stream: boolean, provider: string): { body: string; type: string } {
+  if (provider === 'custom-gemini') {
+    const answer = { candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } };
+    return stream ? { type: 'text/event-stream', body: `data: ${JSON.stringify(answer)}\n\n` } : { type: 'application/json', body: JSON.stringify(answer) };
+  }
+  if (url.endsWith('/messages') || provider === 'custom-anthropic') {
     if (!stream) return { type: 'application/json', body: JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'm', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }) };
     const events = [
       { type: 'message_start', message: { id: 'msg_1', model: 'm', usage: { input_tokens: 1, output_tokens: 1 } } },
@@ -92,22 +117,27 @@ function genericReply(url: string, stream: boolean): { body: string; type: strin
 }
 
 const KEPT_HEADERS = ['anthropic-beta', 'x-grok-conv-id'];
-let current: { reply?: string; stream: boolean; requests: Array<Record<string, unknown>> } = { stream: false, requests: [] };
+const redact = (text: string) => text.replaceAll('test-key', '<redacted>');
+let current: { provider: string; kept: string[]; reply?: string; status?: number; stream: boolean; requests: Array<Record<string, unknown>> } = { provider: '', kept: KEPT_HEADERS, stream: false, requests: [] };
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = input instanceof Request ? input.url : String(input);
   const raw = init?.body ?? (input instanceof Request ? await input.text() : undefined);
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   current.requests.push({
-    url,
-    headers: Object.fromEntries(KEPT_HEADERS.filter((h) => headers.has(h)).map((h) => [h, headers.get(h)])),
+    url: redact(url),
+    headers: Object.fromEntries(current.kept.filter((h) => headers.has(h)).map((h) => [h, redact(headers.get(h) as string)])),
     body: typeof raw === 'string' ? JSON.parse(raw) : null,
   });
-  const generic = genericReply(url, current.stream);
+  const generic = genericReply(url, current.stream, current.provider);
   const body = current.reply ?? generic.body;
+  const status = current.status ?? 200;
   const type = current.reply === undefined ? generic.type
+    : status !== 200 ? 'application/json'
     : url.endsWith('/api/chat') ? 'application/x-ndjson' : current.stream ? 'text/event-stream' : 'application/json';
-  return new Response(body, { status: 200, headers: { 'content-type': type } });
+  // An error reply is answered once: the OpenAI SDK's own retries are told off.
+  const extra: Record<string, string> = status === 200 ? {} : { 'x-should-retry': 'false' };
+  return new Response(body, { status, headers: { 'content-type': type, ...extra } });
 }) as typeof fetch;
 
 /** What both sides compare of a completion. */
@@ -139,6 +169,9 @@ async function* replay(chunks: StreamChunk[]): AsyncGenerator<StreamChunk> {
 // The env config needs these to validate; dummy values, nothing is encrypted or signed here.
 for (const key of ['MASTER_KEY', 'JWT_SECRET', 'SESSION_SECRET']) process.env[key] ??= 'provider-peer-placeholder-0123456789abcdef';
 const cfg = getConfig();
+// The LiteLLM client is built on first use from these.
+cfg.litellm.proxyUrl = 'http://litellm.test';
+cfg.litellm.apiKey = 'test-key';
 const results: unknown[] = [];
 for (const c of fixture.cases) {
   const savedEnv: Record<string, string | undefined> = {};
@@ -150,7 +183,7 @@ for (const c of fixture.cases) {
     if (c.kind === 'body') {
       const out: Record<string, unknown> = { name: c.name };
       for (const stream of [false, true]) {
-        current = { stream, requests: [] };
+        current = { provider: c.provider, kept: [...KEPT_HEADERS, ...(c.headers ?? [])], stream, requests: [] };
         const p = provider(c.provider);
         try {
           if (stream) await drain(p.stream(options(c)));
@@ -162,7 +195,7 @@ for (const c of fixture.cases) {
       }
       results.push(out);
     } else if (c.kind === 'response') {
-      current = { stream: !!c.stream, reply: c.reply, requests: [] };
+      current = { provider: c.provider, kept: KEPT_HEADERS, stream: !!c.stream, reply: c.reply, status: c.status, requests: [] };
       const p = provider(c.provider);
       const o = options(c);
       try {

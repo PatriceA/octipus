@@ -10,7 +10,7 @@ use octipus_core::{ClassifiedError, FailoverReason, RawError, RecoveryAction, cl
 use serde_json::{Map, Value};
 
 use crate::args::parse_tool_call_arguments;
-use crate::body::{self, Built, OllamaOptions, Settings};
+use crate::body::{self, Built, CustomAuth, CustomEndpoint, OllamaOptions, Settings};
 use crate::leak::{is_deepseek_template_leak, parse_dsml_tool_calls, strip_json_thinking_leak};
 pub use crate::wire::Dialect;
 use crate::wire::{self, Decoder, fail};
@@ -70,8 +70,8 @@ const MAX_RETRY_AFTER_WAIT: Duration = Duration::from_secs(10);
 impl Retry {
     fn of(provider: &str, wire: Dialect, stream: bool) -> Self {
         match wire {
-            Dialect::Anthropic if stream => Self::Never,
-            Dialect::Anthropic | Dialect::Ollama => Self::AfterHeaderOnce,
+            Dialect::Anthropic | Dialect::Gemini if stream => Self::Never,
+            Dialect::Anthropic | Dialect::Gemini | Dialect::Ollama => Self::AfterHeaderOnce,
             Dialect::OpenAi if provider == "gemini" && !stream => Self::AfterHeaderOnce,
             Dialect::OpenAi => Self::Sdk(if provider == "litellm" { 1 } else { 2 }),
         }
@@ -164,14 +164,74 @@ fn anthropic_native_from_env() -> bool {
     std::env::var("ANTHROPIC_NATIVE_MESSAGES").map_or(true, |v| v != "0" && v != "false")
 }
 
-/// A request as it would be sent, without credentials (for diagnostics and
-/// the Node differential tests).
+/// A request as it would be sent, the API key replaced by [`REDACTED`] (for
+/// diagnostics and the Node differential tests).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreparedRequest {
     pub url: String,
-    /// Non-auth headers a provider adds (`anthropic-beta`, `x-grok-conv-id`).
+    /// Every header but `content-type`, in the order they are sent.
     pub headers: Vec<(String, String)>,
     pub body: Value,
+}
+
+/// What a [`PreparedRequest`] shows in place of the API key.
+pub const REDACTED: &str = "<redacted>";
+
+/// Set `name` to `value`, replacing an entry of exactly that name (a
+/// JavaScript object key) in place.
+fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: String) {
+    match headers.iter_mut().find(|(k, _)| k == name) {
+        Some(entry) => entry.1 = value,
+        None => headers.push((name.to_owned(), value)),
+    }
+}
+
+/// `appendQuery`: parameters added with `?` or `&`, both sides URI-encoded.
+fn append_query(url: &mut String, params: &[(String, String)]) {
+    for (i, (k, v)) in params.iter().enumerate() {
+        let sep = if i == 0 && !url.contains('?') {
+            '?'
+        } else {
+            '&'
+        };
+        url.push(sep);
+        url.push_str(&crate::js::encode_uri_component(k));
+        url.push('=');
+        url.push_str(&crate::js::encode_uri_component(v));
+    }
+}
+
+/// Node's `isUnsupportedStreamUsageError`: a 400 whose message or structured
+/// `error` object names the streaming-usage field.
+fn unsupported_stream_usage(status: u16, message: &str, error: Option<&Value>) -> bool {
+    let detail = match error.filter(|e| !e.is_null()) {
+        Some(e) => format!("{message} {}", crate::js::stringify(e)),
+        None => message.to_owned(),
+    }
+    .to_lowercase();
+    status == 400 && (detail.contains("stream_options") || detail.contains("include_usage"))
+}
+
+/// A failed send: the classified error, and whether it rejected the
+/// streaming-usage request (decided on the raw body, before classification).
+struct Failed {
+    err: ClassifiedError,
+    stream_usage: bool,
+}
+
+impl From<ClassifiedError> for Failed {
+    fn from(err: ClassifiedError) -> Self {
+        Self {
+            err,
+            stream_usage: false,
+        }
+    }
+}
+
+impl From<Failed> for ClassifiedError {
+    fn from(f: Failed) -> Self {
+        f.err
+    }
 }
 
 /// One model endpoint. Holds its API key, so it deliberately has no `Debug`.
@@ -230,7 +290,7 @@ impl Provider {
             .connect_timeout(Duration::from_secs(30))
             .redirect(same_origin_redirects())
             .build()
-            .map_err(|e| transport(&e, &name))?;
+            .map_err(|e| transport(e, &name))?;
         Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             name,
@@ -242,6 +302,7 @@ impl Provider {
             settings: Settings {
                 ollama: OllamaOptions::default(),
                 anthropic_native: anthropic_native_from_env(),
+                custom: None,
             },
             node_retries: false,
         })
@@ -262,8 +323,112 @@ impl Provider {
         self
     }
 
+    /// A custom-provider row (`custom-openai`, `custom-anthropic`,
+    /// `custom-gemini`): the base URL is the row's endpoint, and `custom`
+    /// carries its auth placement, path override and extra headers.
+    #[must_use]
+    pub fn with_custom(mut self, custom: CustomEndpoint) -> Self {
+        self.settings.custom = Some(custom);
+        self
+    }
+
     fn build(&self, req: &Request, stream: bool) -> Result<Built, ClassifiedError> {
         body::build(&self.name, self.dialect, req, stream, &self.settings)
+    }
+
+    /// The custom-row settings in effect: native Gemini is only spoken by
+    /// `custom-gemini`, so it defaults to bearer auth without a row.
+    fn custom(&self) -> Option<CustomEndpoint> {
+        self.settings
+            .custom
+            .clone()
+            .or_else(|| (self.dialect == Dialect::Gemini).then(CustomEndpoint::default))
+    }
+
+    /// The URL and headers (`content-type` aside) of `built`, the credential
+    /// placed as Node's client of the provider places it.
+    fn target(&self, built: &Built) -> Result<(String, Vec<(String, String)>), ClassifiedError> {
+        let mut headers = Vec::new();
+        let mut query = Vec::new();
+        if let Some(custom) = self.custom() {
+            // `BaseCustomProvider.buildHeaders`: extra headers, then the credential.
+            let key = self.api_key.clone().unwrap_or_default();
+            for (k, v) in &custom.extra_headers {
+                set_header(&mut headers, k, v.clone());
+            }
+            match &custom.auth {
+                CustomAuth::Bearer => {
+                    set_header(&mut headers, "Authorization", format!("Bearer {key}"));
+                }
+                CustomAuth::Header(Some(name)) => set_header(&mut headers, name, key.clone()),
+                CustomAuth::Query(Some(name)) => query.push((name.clone(), key.clone())),
+                CustomAuth::Header(None) => {
+                    return Err(fail(
+                        "Custom provider: auth.type='header' requires auth.headerName",
+                        &self.name,
+                    ));
+                }
+                CustomAuth::Query(None) => {
+                    return Err(fail(
+                        "Custom provider: auth.type='query' requires auth.paramName",
+                        &self.name,
+                    ));
+                }
+            }
+            match built.wire {
+                Dialect::Anthropic => {
+                    if !headers.iter().any(|(k, _)| k == "anthropic-version") {
+                        headers.push(("anthropic-version".into(), ANTHROPIC_VERSION.into()));
+                    }
+                    // Messages authenticates with `x-api-key`; a bearer token alone is rejected.
+                    if !headers.iter().any(|(k, _)| k == "x-api-key") {
+                        headers.push(("x-api-key".into(), key));
+                    }
+                }
+                // The `OpenAI` SDK still sends its placeholder key `unused`
+                // when the credential travels in a header or the query.
+                Dialect::OpenAi
+                    if custom.auth != CustomAuth::Bearer
+                        && !headers
+                            .iter()
+                            .any(|(k, _)| k.eq_ignore_ascii_case("authorization")) =>
+                {
+                    headers.push(("Authorization".into(), "Bearer unused".into()));
+                }
+                _ => {}
+            }
+        } else {
+            let key = self.api_key.as_deref().or_else(|| {
+                // Node's Ollama `/v1` client authenticates with the placeholder key `ollama`.
+                (self.dialect == Dialect::Ollama && built.wire == Dialect::OpenAi)
+                    .then_some("ollama")
+            });
+            if let Some(key) = key {
+                headers.push(match built.wire {
+                    Dialect::Anthropic => ("x-api-key".into(), key.to_owned()),
+                    _ => ("Authorization".into(), format!("Bearer {key}")),
+                });
+            }
+            if built.wire == Dialect::Anthropic {
+                headers.push(("anthropic-version".into(), ANTHROPIC_VERSION.into()));
+            }
+        }
+        for (name, value) in &built.headers {
+            set_header(&mut headers, name, value.clone());
+        }
+        query.extend(
+            built
+                .query
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone())),
+        );
+        let mut url = format!(
+            "{}{}",
+            built.base.as_deref().unwrap_or(&self.base_url),
+            built.path
+        );
+        append_query(&mut url, &query);
+        Ok((url, headers))
     }
 
     /// The URL, extra headers and JSON body `req` would be sent with.
@@ -272,12 +437,18 @@ impl Provider {
     /// The request cannot be built (an Ollama prompt over the pinned context window).
     pub fn prepare(&self, req: &Request, stream: bool) -> Result<PreparedRequest, ClassifiedError> {
         let built = self.build(req, stream)?;
+        let (url, headers) = self.target(&built)?;
+        let redact = |text: &str| match self.api_key.as_deref() {
+            Some(key) => text
+                .replace(&crate::js::encode_uri_component(key), REDACTED)
+                .replace(key, REDACTED),
+            None => text.to_owned(),
+        };
         Ok(PreparedRequest {
-            url: format!("{}{}", self.base_url, built.path),
-            headers: built
-                .headers
+            url: redact(&url),
+            headers: headers
                 .iter()
-                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .map(|(k, v)| (k.clone(), redact(v)))
                 .collect(),
             body: built.body,
         })
@@ -311,12 +482,8 @@ impl Provider {
         self.dialect
     }
 
-    async fn send(
-        &self,
-        built: &Built,
-        stream: bool,
-    ) -> Result<reqwest::Response, ClassifiedError> {
-        let url = format!("{}{}", self.base_url, built.path);
+    async fn send(&self, built: &Built, stream: bool) -> Result<reqwest::Response, Failed> {
+        let (url, headers) = self.target(built)?;
         // Node sends `JSON.stringify(body)`: the same bytes, not serde's.
         let mut rb = self
             .http
@@ -326,21 +493,8 @@ impl Provider {
         if !stream {
             rb = rb.timeout(self.request_timeout);
         }
-        let key = self.api_key.as_deref().or_else(|| {
-            // Node's Ollama `/v1` client authenticates with the placeholder key `ollama`.
-            (self.dialect == Dialect::Ollama && built.wire == Dialect::OpenAi).then_some("ollama")
-        });
-        if let Some(key) = key {
-            rb = match built.wire {
-                Dialect::Anthropic => rb.header("x-api-key", key),
-                Dialect::OpenAi | Dialect::Ollama => rb.bearer_auth(key),
-            };
-        }
-        if built.wire == Dialect::Anthropic {
-            rb = rb.header("anthropic-version", ANTHROPIC_VERSION);
-        }
-        for (name, value) in &built.headers {
-            rb = rb.header(*name, value);
+        for (name, value) in &headers {
+            rb = rb.header(name.as_str(), value.as_str());
         }
         let policy = if self.node_retries {
             Retry::of(&self.name, built.wire, stream)
@@ -357,12 +511,13 @@ impl Provider {
                 let resp = match attempt.send().await {
                     Ok(resp) => resp,
                     Err(e) if left > 0 && matches!(policy, Retry::Sdk(_)) => {
-                        tracing::debug!(provider = %self.name, error = %e, "connection failed; retrying");
+                        // `without_url`: a query-auth key must not reach the log.
+                        tracing::debug!(provider = %self.name, error = %e.without_url(), "connection failed; retrying");
                         tokio::time::sleep(sdk_backoff(policy.retries() - left)).await;
                         left -= 1;
                         continue;
                     }
-                    Err(e) => return Err(transport(&e, &self.name)),
+                    Err(e) => return Err(transport(e, &self.name).into()),
                 };
                 if resp.status().is_success() {
                     return Ok(resp);
@@ -376,7 +531,7 @@ impl Provider {
                     left -= 1;
                     continue;
                 }
-                return Err(self.http_error(resp, built.wire).await);
+                return Err(self.http_error(resp, built.wire, stream).await);
             }
         };
         if !stream {
@@ -388,7 +543,7 @@ impl Provider {
         tokio::time::timeout(self.request_timeout, answer)
             .await
             .unwrap_or_else(|_| {
-                Err(classify(
+                Err(Failed::from(classify(
                     &RawError {
                         message: format!(
                             "Request timed out after {}s",
@@ -398,13 +553,13 @@ impl Provider {
                         ..RawError::default()
                     },
                     Some(&self.name),
-                ))
+                )))
             })
     }
 
     /// A non-2xx answer, worded like the Node client of the dialect (the
     /// `OpenAI` SDK's `"{status} {error.message}"`, the raw body otherwise).
-    async fn http_error(&self, resp: reqwest::Response, wire: Dialect) -> ClassifiedError {
+    async fn http_error(&self, resp: reqwest::Response, wire: Dialect, stream: bool) -> Failed {
         let status = resp.status().as_u16();
         let retry_after_ms = resp
             .headers()
@@ -418,32 +573,81 @@ impl Provider {
             .and_then(|e| e["code"].as_str())
             .unwrap_or_default()
             .to_owned();
+        let sdk = || match err.and_then(|e| e["message"].as_str()) {
+            Some(m) => format!("{status} {m}"),
+            None if text.is_empty() => format!("{status} status code (no body)"),
+            None => format!("{status} {text}"),
+        };
         let message = match wire {
-            Dialect::OpenAi => match err.and_then(|e| e["message"].as_str()) {
-                Some(m) => format!("{status} {m}"),
-                None if text.is_empty() => format!("{status} status code (no body)"),
-                None => format!("{status} {text}"),
+            // `GeminiProvider.complete` fetches directly: `error.message` without the status.
+            Dialect::OpenAi if self.name == "gemini" && !stream => match &json {
+                Some(parsed) => {
+                    let obj = match parsed {
+                        Value::Array(a) => a.first().unwrap_or(&Value::Null),
+                        other => other,
+                    };
+                    obj["error"]["message"]
+                        .as_str()
+                        .filter(|m| !m.is_empty())
+                        .map_or_else(|| format!("Gemini API error ({status})"), str::to_owned)
+                }
+                None if text.is_empty() => format!("Gemini API error ({status})"),
+                None => text[..crate::js::utf16_to_byte(&text, 300)].to_owned(),
             },
-            Dialect::Anthropic | Dialect::Ollama => {
+            // `OpenRouterProvider.complete` rewords a rate limit and an empty balance.
+            Dialect::OpenAi
+                if self.name == "openrouter" && !stream && matches!(status, 402 | 429) =>
+            {
+                let raw = err
+                    .and_then(|e| {
+                        [&e["metadata"]["raw"], &e["message"]]
+                            .into_iter()
+                            .find_map(|v| v.as_str().filter(|m| !m.is_empty()))
+                    })
+                    .map_or_else(sdk, str::to_owned);
+                if status == 429 {
+                    let upstream = err
+                        .and_then(|e| e["metadata"]["provider_name"].as_str())
+                        .filter(|p| !p.is_empty())
+                        .map(|p| format!(" (upstream: {p})"))
+                        .unwrap_or_default();
+                    format!("OpenRouter rate limit{upstream}: {raw}")
+                } else {
+                    format!(
+                        "OpenRouter credit exhausted: {raw}. Add credits at https://openrouter.ai/settings/credits"
+                    )
+                }
+            }
+            Dialect::OpenAi => sdk(),
+            // The custom providers' `extractErrorMessage`, else `HTTP {status}`.
+            Dialect::Gemini | Dialect::Anthropic if self.name != "anthropic" => Some(
+                crate::gemini_native::error_message(&text, wire == Dialect::Gemini),
+            )
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| format!("HTTP {status}")),
+            Dialect::Anthropic | Dialect::Gemini | Dialect::Ollama => {
                 let head: String = text.chars().take(ERROR_BODY_CHARS).collect();
                 if !head.is_empty() {
                     head
-                } else if wire == Dialect::Anthropic {
-                    format!("HTTP {status}")
-                } else {
+                } else if wire == Dialect::Ollama {
                     "Ollama native API error".to_owned()
+                } else {
+                    format!("HTTP {status}")
                 }
             }
         };
-        classify(
-            &RawError {
-                message,
-                code,
-                status: Some(status),
-                retry_after_ms,
-            },
-            Some(&self.name),
-        )
+        Failed {
+            stream_usage: unsupported_stream_usage(status, &message, err),
+            err: classify(
+                &RawError {
+                    message,
+                    code,
+                    status: Some(status),
+                    retry_after_ms,
+                },
+                Some(&self.name),
+            ),
+        }
     }
 
     /// Send a built request; an `openai` request whose model rejects an
@@ -465,7 +669,21 @@ impl Provider {
             strip_retention(&mut built.body);
         }
         match self.send(&built, stream).await {
-            Err(e) if retention && has_retention(&built.body) && unsupported_retention(&e) => {
+            // `CustomOpenAICompatProvider.stream`: retried once without the usage request.
+            Err(f)
+                if stream
+                    && self.name == "custom-openai"
+                    && built.body.get("stream_options").is_some()
+                    && f.stream_usage =>
+            {
+                tracing::warn!(provider = %self.name, "upstream rejected stream usage; retrying without stream_options");
+                if let Some(o) = built.body.as_object_mut() {
+                    o.shift_remove("stream_options");
+                }
+                let resp = self.send(&built, stream).await?;
+                Ok((built, resp))
+            }
+            Err(f) if retention && has_retention(&built.body) && unsupported_retention(&f.err) => {
                 NO_EXTENDED_RETENTION
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -474,7 +692,9 @@ impl Provider {
                 let resp = self.send(&built, stream).await?;
                 Ok((built, resp))
             }
-            other => other.map(|resp| (built, resp)),
+            other => other
+                .map(|resp| (built, resp))
+                .map_err(ClassifiedError::from),
         }
     }
 
@@ -488,7 +708,7 @@ impl Provider {
         let (built, resp) = self
             .send_built(self.build(req, false)?, &req.model, false)
             .await?;
-        let text = resp.text().await.map_err(|e| transport(&e, &self.name))?;
+        let text = resp.text().await.map_err(|e| transport(e, &self.name))?;
         let data: Value = serde_json::from_str(&text)
             .map_err(|e| fail(format!("Provider returned invalid JSON: {e}"), &self.name))?;
         wire::completion(built.wire, &self.name, req, &data, elapsed_ms(start)).map(js_arguments)
@@ -584,10 +804,12 @@ fn elapsed_ms(start: Instant) -> u64 {
 }
 
 /// A transport failure with the OS-level code Node's classification keys on.
-fn transport(err: &reqwest::Error, provider: &str) -> ClassifiedError {
+/// The URL is dropped: with query auth it carries the API key.
+fn transport(err: reqwest::Error, provider: &str) -> ClassifiedError {
+    let err = err.without_url();
     let mut chain = vec![err.to_string()];
     let mut code = "";
-    let mut source = std::error::Error::source(err);
+    let mut source = std::error::Error::source(&err);
     while let Some(e) = source {
         let text = e.to_string();
         if let Some(io) = e.downcast_ref::<std::io::Error>() {
@@ -690,7 +912,7 @@ impl ChunkStream {
                     }
                     self.finish();
                 }
-                Ok(Err(e)) => return Some(Err(self.end_with(transport(&e, &self.provider)))),
+                Ok(Err(e)) => return Some(Err(self.end_with(transport(e, &self.provider)))),
                 Err(_) => {
                     let e = fail(
                         format!("Stream idle timeout: no data for {}s", self.idle.as_secs()),
