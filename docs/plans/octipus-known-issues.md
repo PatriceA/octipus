@@ -379,3 +379,17 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - The coordinator can accept a retained verdict and advance the lane without re-running the stage.
 
 **Regression test.** A read-only stage in a git repository rewrites a tracked file with identical bytes and creates ignored build output. The stage passes the gate. A second case changes one byte of the tracked file, and the stage is flagged with exactly 1 file.
+
+## 38. TUI resize e2e test flakes: the final-size frame is sometimes never drawn
+
+**Symptom.** `tests/tui/screen.e2e.test.ts`, case "at 80x24 the composer and status stay pinned through 50 random resizes", fails intermittently during `npm run test:reference` (pipeline item `57a3e842`). The screen still shows a frame drawn for an earlier, narrower size, with the status line missing.
+
+**Evidence.** On 1 Dec 2026 around 21:20 UTC the lane's proposed fix (a `TuiHarness.waitUntil` that waits until the status line is on the last row; patch in `docs/handoffs/57a3e842.md`) was applied to upstream `main` and run 23 times under load average about 24 on 24 cores. It failed 2 times with "Screen did not pin the status to the last row": after 8 s the screen was still the 55-column frame from an earlier resize. `tsc --noEmit` exited 0. So the patch only narrows the test's timing; it does not fix the cause.
+
+**Cause (suspected, not proven).** The last of a burst of resizes is not followed by a redraw at the final size under heavy CPU load. Resize handling lives in `@earendil-works/pi-tui` (`dist/terminal.js`, `process.stdout.on("resize")`) or in the harness's pty resize, not in Octipus backend code.
+
+**Decision.** User decision 1 Dec 2026 21:27 UTC: no upstream PR; keep it as a known flake. The TUIs are frontend and stay TypeScript, so the Rust port does not change this code.
+
+**Required behaviour.** Not a Rust backend requirement. Parity gates must not depend on this test; a failure of this single case in `test:reference` is triaged against this entry, not treated as a port regression.
+
+**Regression test.** When the cause is fixed in the TUI: 50 random resizes followed by a final resize must produce a frame at the final size with the status on the last row, in 100 of 100 runs under a CPU-saturating background load.
