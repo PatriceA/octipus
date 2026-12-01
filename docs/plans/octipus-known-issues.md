@@ -362,3 +362,20 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - The status names the primary error, not only the last failover error.
 
 **Regression test.** A fake primary provider returns `EAI_AGAIN` three times and then succeeds; a fallback provider is marked `auth_failed`. The stage must succeed on the primary, must never call the fallback, and the lane must never show `blocked`. A second case keeps the primary unreachable past the retry window: the lane must show `waiting_for_network` and resume after the fake resolver recovers.
+
+## 37. The read-only stage check counts byte-identical rewrites of tracked files as edits
+
+**Symptom.** After #616 (the fix for #34) was running, pipeline `1b1a42d5` paused again on 1 Dec 2026 at 12:09 UTC with seven lanes blocked by "changed N file(s) in a read-only stage": `098648c9`, `0ec8354b`, `844aa875` and `d11e52d1` at Code Review, and `565b4b25` and `6b9df8ce` at QA Validation, each reported as 1 to 4 files, plus `58c5fd42` at Code Review with 24 files. Every lane worktree had a clean `git status`, and the reviews themselves had completed with a verdict.
+
+**Evidence.** In the review windows, the only non-ignored files with a new mtime were tracked files whose content had not changed: `conformance/coverage.json` (in every lane), `contract/*.json`, `contract/db-schema.sql` and `contract/fixtures/*` (in `58c5fd42`, from the contract capture check), and `docs/handoffs/<id>.md`.
+
+**Cause.** `workspace-snapshot.ts` records `mtime:size` per file. The conformance and contract checks that review and QA stages must run rewrite these tracked files with identical bytes. #616 only exempted paths that git ignores, so these tracked files still counted. There is also no way to accept a retained verdict: `resumeLanes` re-runs the stage, which rewrites the same files and trips the check again.
+
+**Upstream fix.** PR #617 (`fix/snapshot-skip-content-unchanged`): snapshots also record `HEAD` and the tracked files whose content equals it, and a file that is clean on both sides at the same `HEAD` is not counted. The new test fails on `main` and passes with the fix.
+
+**Required Rust behaviour.**
+- Judge read-only violations by content against the starting commit (git tree state or content hashes), never by mtime.
+- A commit made inside a read-only stage always counts.
+- The coordinator can accept a retained verdict and advance the lane without re-running the stage.
+
+**Regression test.** A read-only stage in a git repository rewrites a tracked file with identical bytes and creates ignored build output. The stage passes the gate. A second case changes one byte of the tracked file, and the stage is flagged with exactly 1 file.
