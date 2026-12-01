@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use octipus_models::{CustomEndpoint, Dialect, Message, Provider, Request, collect};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
 struct Server {
@@ -22,6 +22,49 @@ impl Drop for Server {
     }
 }
 
+/// One HTTP/1.1 request: path, lower-cased headers, JSON body.
+async fn read_request(socket: &mut TcpStream) -> (String, BTreeMap<String, String>, Value) {
+    let mut raw = Vec::new();
+    let mut buf = [0_u8; 4096];
+    let (head, body) = loop {
+        let n = socket.read(&mut buf).await.unwrap();
+        assert_ne!(n, 0, "request ended early");
+        raw.extend_from_slice(&buf[..n]);
+        if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8(raw[..end].to_vec()).unwrap();
+            let len = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap();
+            if raw.len() >= end + 4 + len {
+                break (
+                    head,
+                    serde_json::from_slice(&raw[end + 4..end + 4 + len]).unwrap(),
+                );
+            }
+        }
+    };
+    let mut lines = head.lines();
+    let path = lines
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .to_owned();
+    let headers = lines
+        .map(|line| {
+            let (name, value) = line.split_once(':').unwrap();
+            (name.to_lowercase(), value.trim().to_owned())
+        })
+        .collect();
+    (path, headers, body)
+}
+
 impl Server {
     async fn start(dialect: Dialect, stream: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -29,44 +72,7 @@ impl Server {
         let (tx, request) = oneshot::channel();
         let task = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut raw = Vec::new();
-            let mut buf = [0_u8; 4096];
-            let (head, body) = loop {
-                let n = socket.read(&mut buf).await.unwrap();
-                assert_ne!(n, 0, "request ended early");
-                raw.extend_from_slice(&buf[..n]);
-                if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let head = String::from_utf8(raw[..end].to_vec()).unwrap();
-                    let len = head
-                        .lines()
-                        .find_map(|line| {
-                            let (name, value) = line.split_once(':')?;
-                            name.eq_ignore_ascii_case("content-length")
-                                .then(|| value.trim().parse::<usize>().unwrap())
-                        })
-                        .unwrap();
-                    if raw.len() >= end + 4 + len {
-                        break (
-                            head,
-                            serde_json::from_slice(&raw[end + 4..end + 4 + len]).unwrap(),
-                        );
-                    }
-                }
-            };
-            let mut lines = head.lines();
-            let path = lines
-                .next()
-                .unwrap()
-                .split_whitespace()
-                .nth(1)
-                .unwrap()
-                .to_owned();
-            let headers = lines
-                .map(|line| {
-                    let (name, value) = line.split_once(':').unwrap();
-                    (name.to_lowercase(), value.trim().to_owned())
-                })
-                .collect();
+            let (path, headers, body) = read_request(&mut socket).await;
             tx.send((path, headers, body)).unwrap();
             let reply = match (dialect, stream) {
                 (Dialect::Gemini, _) => {
@@ -200,4 +206,86 @@ fn benchmark_custom_request_preparation() {
         "Prepared {count} custom requests in {:?}; informational, no timing threshold",
         started.elapsed()
     );
+}
+
+/// A query-auth key is part of the URL; transport failures must not echo it.
+#[tokio::test]
+async fn transport_errors_do_not_disclose_query_credentials() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    // Public synthetic test value.
+    let provider = Provider::new(
+        "custom-openai",
+        Dialect::OpenAi,
+        &url,
+        Some("qa-secret-key".into()),
+    )
+    .unwrap()
+    .with_custom(CustomEndpoint::from_metadata(
+        &json!({"auth":{"type":"query","paramName":"api_key"}}),
+    ))
+    .with_timeouts(Duration::from_secs(5), Duration::from_secs(5));
+    let req = request();
+    let whole = provider.complete(&req).await.err().unwrap();
+    let stream = provider.stream(&req).await.err().unwrap();
+    for err in [whole, stream] {
+        assert!(!err.message.contains("qa-secret-key"), "{}", err.message);
+        assert!(!err.message.contains("api_key="), "{}", err.message);
+    }
+}
+
+/// Node checks the SDK error's structured `error` object too, so a 400 that
+/// names `stream_options` only in `param` still triggers the one retry.
+#[tokio::test]
+async fn structured_stream_usage_rejection_retries_without_stream_options() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        let mut bodies = Vec::new();
+        for reply in [
+            (
+                "400 Bad Request",
+                "application/json",
+                json!({"error":{"message":"Unrecognized request argument","param":"stream_options","code":null}}).to_string(),
+            ),
+            (
+                "200 OK",
+                "text/event-stream",
+                format!(
+                    "data: {}\n\n",
+                    json!({"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]})
+                ),
+            ),
+        ] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            bodies.push(read_request(&mut socket).await.2);
+            let (status, content_type, payload) = reply;
+            let response = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+        bodies
+    });
+    let provider = Provider::new(
+        "custom-openai",
+        Dialect::OpenAi,
+        &url,
+        Some("test-key".into()),
+    )
+    .unwrap()
+    .with_custom(CustomEndpoint::from_metadata(
+        &json!({"auth":{"type":"bearer"}}),
+    ))
+    .with_timeouts(Duration::from_secs(5), Duration::from_secs(5));
+    let req = request();
+    let result = collect(&mut provider.stream(&req).await.unwrap(), &req, |_| {})
+        .await
+        .unwrap();
+    assert_eq!(result.content, "ok");
+    let bodies = task.await.unwrap();
+    assert!(bodies[0].get("stream_options").is_some());
+    assert!(bodies[1].get("stream_options").is_none());
 }

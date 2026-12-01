@@ -201,10 +201,37 @@ fn append_query(url: &mut String, params: &[(String, String)]) {
     }
 }
 
-/// Node's `isUnsupportedStreamUsageError`: a 400 naming the streaming-usage field.
-fn unsupported_stream_usage(err: &ClassifiedError) -> bool {
-    let lower = err.message.to_lowercase();
-    err.status == Some(400) && (lower.contains("stream_options") || lower.contains("include_usage"))
+/// Node's `isUnsupportedStreamUsageError`: a 400 whose message or structured
+/// `error` object names the streaming-usage field.
+fn unsupported_stream_usage(status: u16, message: &str, error: Option<&Value>) -> bool {
+    let detail = match error.filter(|e| !e.is_null()) {
+        Some(e) => format!("{message} {}", crate::js::stringify(e)),
+        None => message.to_owned(),
+    }
+    .to_lowercase();
+    status == 400 && (detail.contains("stream_options") || detail.contains("include_usage"))
+}
+
+/// A failed send: the classified error, and whether it rejected the
+/// streaming-usage request (decided on the raw body, before classification).
+struct Failed {
+    err: ClassifiedError,
+    stream_usage: bool,
+}
+
+impl From<ClassifiedError> for Failed {
+    fn from(err: ClassifiedError) -> Self {
+        Self {
+            err,
+            stream_usage: false,
+        }
+    }
+}
+
+impl From<Failed> for ClassifiedError {
+    fn from(f: Failed) -> Self {
+        f.err
+    }
 }
 
 /// One model endpoint. Holds its API key, so it deliberately has no `Debug`.
@@ -263,7 +290,7 @@ impl Provider {
             .connect_timeout(Duration::from_secs(30))
             .redirect(same_origin_redirects())
             .build()
-            .map_err(|e| transport(&e, &name))?;
+            .map_err(|e| transport(e, &name))?;
         Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             name,
@@ -455,11 +482,7 @@ impl Provider {
         self.dialect
     }
 
-    async fn send(
-        &self,
-        built: &Built,
-        stream: bool,
-    ) -> Result<reqwest::Response, ClassifiedError> {
+    async fn send(&self, built: &Built, stream: bool) -> Result<reqwest::Response, Failed> {
         let (url, headers) = self.target(built)?;
         // Node sends `JSON.stringify(body)`: the same bytes, not serde's.
         let mut rb = self
@@ -488,12 +511,13 @@ impl Provider {
                 let resp = match attempt.send().await {
                     Ok(resp) => resp,
                     Err(e) if left > 0 && matches!(policy, Retry::Sdk(_)) => {
-                        tracing::debug!(provider = %self.name, error = %e, "connection failed; retrying");
+                        // `without_url`: a query-auth key must not reach the log.
+                        tracing::debug!(provider = %self.name, error = %e.without_url(), "connection failed; retrying");
                         tokio::time::sleep(sdk_backoff(policy.retries() - left)).await;
                         left -= 1;
                         continue;
                     }
-                    Err(e) => return Err(transport(&e, &self.name)),
+                    Err(e) => return Err(transport(e, &self.name).into()),
                 };
                 if resp.status().is_success() {
                     return Ok(resp);
@@ -519,7 +543,7 @@ impl Provider {
         tokio::time::timeout(self.request_timeout, answer)
             .await
             .unwrap_or_else(|_| {
-                Err(classify(
+                Err(Failed::from(classify(
                     &RawError {
                         message: format!(
                             "Request timed out after {}s",
@@ -529,18 +553,13 @@ impl Provider {
                         ..RawError::default()
                     },
                     Some(&self.name),
-                ))
+                )))
             })
     }
 
     /// A non-2xx answer, worded like the Node client of the dialect (the
     /// `OpenAI` SDK's `"{status} {error.message}"`, the raw body otherwise).
-    async fn http_error(
-        &self,
-        resp: reqwest::Response,
-        wire: Dialect,
-        stream: bool,
-    ) -> ClassifiedError {
+    async fn http_error(&self, resp: reqwest::Response, wire: Dialect, stream: bool) -> Failed {
         let status = resp.status().as_u16();
         let retry_after_ms = resp
             .headers()
@@ -617,15 +636,18 @@ impl Provider {
                 }
             }
         };
-        classify(
-            &RawError {
-                message,
-                code,
-                status: Some(status),
-                retry_after_ms,
-            },
-            Some(&self.name),
-        )
+        Failed {
+            stream_usage: unsupported_stream_usage(status, &message, err),
+            err: classify(
+                &RawError {
+                    message,
+                    code,
+                    status: Some(status),
+                    retry_after_ms,
+                },
+                Some(&self.name),
+            ),
+        }
     }
 
     /// Send a built request; an `openai` request whose model rejects an
@@ -648,11 +670,11 @@ impl Provider {
         }
         match self.send(&built, stream).await {
             // `CustomOpenAICompatProvider.stream`: retried once without the usage request.
-            Err(e)
+            Err(f)
                 if stream
                     && self.name == "custom-openai"
                     && built.body.get("stream_options").is_some()
-                    && unsupported_stream_usage(&e) =>
+                    && f.stream_usage =>
             {
                 tracing::warn!(provider = %self.name, "upstream rejected stream usage; retrying without stream_options");
                 if let Some(o) = built.body.as_object_mut() {
@@ -661,7 +683,7 @@ impl Provider {
                 let resp = self.send(&built, stream).await?;
                 Ok((built, resp))
             }
-            Err(e) if retention && has_retention(&built.body) && unsupported_retention(&e) => {
+            Err(f) if retention && has_retention(&built.body) && unsupported_retention(&f.err) => {
                 NO_EXTENDED_RETENTION
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -670,7 +692,9 @@ impl Provider {
                 let resp = self.send(&built, stream).await?;
                 Ok((built, resp))
             }
-            other => other.map(|resp| (built, resp)),
+            other => other
+                .map(|resp| (built, resp))
+                .map_err(ClassifiedError::from),
         }
     }
 
@@ -684,7 +708,7 @@ impl Provider {
         let (built, resp) = self
             .send_built(self.build(req, false)?, &req.model, false)
             .await?;
-        let text = resp.text().await.map_err(|e| transport(&e, &self.name))?;
+        let text = resp.text().await.map_err(|e| transport(e, &self.name))?;
         let data: Value = serde_json::from_str(&text)
             .map_err(|e| fail(format!("Provider returned invalid JSON: {e}"), &self.name))?;
         wire::completion(built.wire, &self.name, req, &data, elapsed_ms(start)).map(js_arguments)
@@ -780,10 +804,12 @@ fn elapsed_ms(start: Instant) -> u64 {
 }
 
 /// A transport failure with the OS-level code Node's classification keys on.
-fn transport(err: &reqwest::Error, provider: &str) -> ClassifiedError {
+/// The URL is dropped: with query auth it carries the API key.
+fn transport(err: reqwest::Error, provider: &str) -> ClassifiedError {
+    let err = err.without_url();
     let mut chain = vec![err.to_string()];
     let mut code = "";
-    let mut source = std::error::Error::source(err);
+    let mut source = std::error::Error::source(&err);
     while let Some(e) = source {
         let text = e.to_string();
         if let Some(io) = e.downcast_ref::<std::io::Error>() {
@@ -886,7 +912,7 @@ impl ChunkStream {
                     }
                     self.finish();
                 }
-                Ok(Err(e)) => return Some(Err(self.end_with(transport(&e, &self.provider)))),
+                Ok(Err(e)) => return Some(Err(self.end_with(transport(e, &self.provider)))),
                 Err(_) => {
                     let e = fail(
                         format!("Stream idle timeout: no data for {}s", self.idle.as_secs()),
