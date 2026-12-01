@@ -1331,4 +1331,71 @@ mod tests {
         assert!(inspect_kubeconfig("/nonexistent-kubeconfig").is_err());
         assert!(inspect_kubeconfig("relative").is_err());
     }
+
+    #[test]
+    fn cli_runtime_tracks_permissions_and_symlink_targets() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let link = dir.path().join("qa-tool");
+        std::fs::write(&target, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&target, &link).unwrap();
+        let path = link.to_str().unwrap();
+        assert!(
+            inspect_cli_runtime(path)
+                .unwrap_err()
+                .starts_with("EACCES:")
+        );
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let result = inspect_cli_runtime(path).unwrap();
+        assert_eq!(
+            result,
+            (
+                "qa-tool".into(),
+                path.into(),
+                target.to_str().unwrap().into()
+            )
+        );
+        for invalid in ["/x/qa-tool\n", "/x/qa-tool\0", "relative"] {
+            assert_eq!(
+                inspect_cli_runtime(invalid).unwrap_err(),
+                "Choose an absolute executable path on the Octipus server."
+            );
+        }
+        std::fs::remove_file(&target).unwrap();
+        assert!(
+            inspect_cli_runtime(path)
+                .unwrap_err()
+                .starts_with("ENOENT:")
+        );
+    }
+
+    #[test]
+    fn kubeconfig_refuses_each_external_file_reference_and_malformed_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config");
+        let path = path.to_str().unwrap();
+        let good = "current-context: c\ncontexts: [{name: c, context: {cluster: k, user: u}}]\nclusters: [{name: k, cluster: {server: 'https://k'}}]\nusers: [{name: u, user: {}}]\n";
+        std::fs::write(path, good).unwrap();
+        assert_eq!(inspect_kubeconfig(path).unwrap()["context"], "c");
+        for (from, to) in [
+            (
+                "server: 'https://k'",
+                "server: 'https://k', certificate-authority: /ca",
+            ),
+            ("user: {}", "user: {client-certificate: /cert}"),
+            ("user: {}", "user: {client-key: /key}"),
+            ("user: {}", "user: {tokenFile: /token}"),
+            ("contexts: [", "contexts: [null, "),
+            ("current-context: c", "current-context: absent"),
+            ("server: 'https://k'", "server: 1"),
+            ("users: [{name: u, user: {}}]", "users: {}"),
+        ] {
+            std::fs::write(path, good.replace(from, to)).unwrap();
+            assert!(inspect_kubeconfig(path).is_err(), "{to}");
+        }
+        std::fs::write(path, good.replace("user: {}", "user: {tokenFile: ''}")).unwrap();
+        assert!(inspect_kubeconfig(path).is_ok());
+    }
 }

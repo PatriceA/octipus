@@ -880,4 +880,65 @@ mod tests {
             "[\n  {\n    \"expected\": \"object\",\n    \"code\": \"invalid_type\",\n    \"path\": [],\n    \"message\": \"Invalid input: expected object, received number\"\n  }\n]"
         );
     }
+
+    fn profile(id: &str) -> Value {
+        json!({"id": id, "name": "QA", "userId": "11111111-1111-4111-8111-111111111111",
+            "backend": "sandbox", "roots": ["/qa"]})
+    }
+
+    #[test]
+    fn environment_limits_count_utf16_and_accept_exact_array_bounds() {
+        let mut p = profile("a");
+        p["id"] = "a".repeat(80).into();
+        p["name"] = "😀".repeat(60).into();
+        p["roots"] = json!(vec!["/qa"; 50]);
+        assert!(environment(Some(&p)).is_ok());
+        p["name"] = "😀".repeat(61).into();
+        assert!(environment(Some(&p)).is_err());
+        p["name"] = "QA".into();
+        p["id"] = "a".repeat(81).into();
+        assert!(environment(Some(&p)).is_err());
+        p["id"] = "a".into();
+        p["roots"] = json!(vec!["/qa"; 51]);
+        assert!(environment(Some(&p)).is_err());
+        p["roots"] = json!([]);
+        assert!(environment(Some(&p)).is_err());
+        let profiles: Vec<Value> = (0..200).map(|i| profile(&format!("env-{i}"))).collect();
+        assert!(environments(Some(&json!(profiles))).is_ok());
+        let mut too_many = profiles;
+        too_many.push(profile("extra"));
+        assert!(environments(Some(&json!(too_many))).is_err());
+    }
+
+    #[test]
+    fn defaults_are_unique_per_owner_workspace_only_when_enabled() {
+        let mut a = profile("a");
+        let mut b = profile("b");
+        a["isDefault"] = true.into();
+        b["isDefault"] = true.into();
+        assert!(environments(Some(&json!([a, b]))).is_err());
+        b["enabled"] = false.into();
+        assert!(environments(Some(&json!([a, b]))).is_ok());
+        b["enabled"] = true.into();
+        b["workspaceId"] = "22222222-2222-4222-8222-222222222222".into();
+        assert!(environments(Some(&json!([a, b]))).is_ok());
+        b["workspaceId"] = Value::Null;
+        b["userId"] = "22222222-2222-4222-8222-222222222222".into();
+        assert!(environments(Some(&json!([a, b]))).is_ok());
+        b["id"] = a["id"].clone();
+        assert!(environments(Some(&json!([a, b]))).is_err());
+    }
+
+    #[test]
+    fn benchmark_environment_validation_without_wall_clock_threshold() {
+        let p = profile("bench");
+        let started = std::time::Instant::now();
+        for _ in 0..1000 {
+            assert!(environment(Some(std::hint::black_box(&p))).is_ok());
+        }
+        eprintln!(
+            "environment validation: 1000 parses in {:?}",
+            started.elapsed()
+        );
+    }
 }

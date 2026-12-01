@@ -3780,3 +3780,240 @@ async fn vault_telephony_delegation_preserves_rows_and_list_is_metadata_only() {
         Some("0".to_owned())
     );
 }
+
+/// Happy writes, optimistic concurrency and account boundaries through the
+/// actual HTTP pipeline; each scenario owns its database and filesystem.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn host_environments_preserve_revision_ownership_and_default_invariants() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer tok-admin")];
+    let alice = [("authorization", "Bearer tok-alice")];
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let link = dir.path().join("alias");
+    std::os::unix::fs::symlink(&root, &link).unwrap();
+    let mut profile = json!({
+        "id": "qa-env", "name": " QA ", "userId": ADMIN,
+        "backend": "sandbox", "roots": [root, link], "isDefault": true
+    });
+    let uri = "/api/settings/execution-environments/qa-env";
+    let started = Instant::now();
+    let (status, response, kind) = w.call_json("PUT", uri, &admin, &profile).await;
+    eprintln!(
+        "environment create HTTP round trip: {:?}",
+        started.elapsed()
+    );
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    let saved = response["environment"].clone();
+    assert_eq!(saved["revision"], 1);
+    assert_eq!(saved["name"], "QA");
+    assert_eq!(saved["roots"], json!([root]));
+    let before = w
+        .scalar("SELECT value FROM settings WHERE key = 'security.executionEnvironments'")
+        .await;
+    let (status, response, kind) = w.call_json("PUT", uri, &admin, &profile).await;
+    assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    assert_eq!(
+        response["error"],
+        "Environment changed. Refresh before saving."
+    );
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'security.executionEnvironments'")
+            .await,
+        before
+    );
+
+    profile = saved;
+    profile["name"] = "changed".into();
+    let (status, response, _) = w.call_json("PUT", uri, &admin, &profile).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["environment"]["revision"], 2);
+
+    let mut second = profile.clone();
+    second["id"] = "qa-second".into();
+    second["revision"] = 0.into();
+    let (status, response, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/execution-environments/qa-second",
+            &admin,
+            &second,
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    let (_, response, _, _) = w
+        .call("GET", "/api/settings/execution-environments", &admin)
+        .await;
+    let all = response["environments"].as_array().unwrap();
+    assert_eq!(
+        all.iter().find(|e| e["id"] == "qa-env").unwrap()["isDefault"],
+        false
+    );
+    assert_eq!(
+        all.iter().find(|e| e["id"] == "qa-second").unwrap()["isDefault"],
+        true
+    );
+
+    let before = w
+        .scalar("SELECT value FROM settings WHERE key = 'security.executionEnvironments'")
+        .await;
+    let (status, _, kind) = w.call_json("PUT", uri, &alice, &profile).await;
+    assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
+    let mut invalid = profile.clone();
+    invalid["userId"] = ALICE.into();
+    let (_, response, kind) = w.call_json("PUT", uri, &admin, &invalid).await;
+    assert_eq!(kind, None);
+    assert_eq!(
+        response["error"],
+        "Choose your own account and the matching environment ID"
+    );
+    invalid = profile.clone();
+    invalid["revision"] = 2.into();
+    invalid["workspaceId"] = "99999999-9999-4999-8999-999999999999".into();
+    let (_, response, _) = w.call_json("PUT", uri, &admin, &invalid).await;
+    assert_eq!(response["error"], "Choose your own personal workspace");
+    invalid = profile.clone();
+    invalid["revision"] = 2.into();
+    invalid["roots"] = json!([root.join("missing")]);
+    let (status, _, kind) = w.call_json("PUT", uri, &admin, &invalid).await;
+    assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'security.executionEnvironments'")
+            .await,
+        before
+    );
+
+    // Disabled profiles may retain absent directories; readiness stays native.
+    invalid["enabled"] = false.into();
+    let (status, response, kind) = w.call_json("PUT", uri, &admin, &invalid).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    let (status, response, kind) = w
+        .call_json(
+            "POST",
+            "/api/settings/execution-environments/qa-env/test",
+            &admin,
+            &json!({}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
+    assert_eq!(response["error"], "Enabled environment not found");
+    let (status, response, _, _) = w.call("DELETE", uri, &admin).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let (_, response, _, _) = w
+        .call("GET", "/api/settings/execution-environments", &admin)
+        .await;
+    assert!(
+        response["environments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["id"] != "qa-env")
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn host_cli_approval_and_companion_scope_follow_saved_filesystem_identity() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer tok-admin")];
+    let dir = tempfile::tempdir().unwrap();
+    let executable = dir.path().join("qa-tool");
+    let target = dir.path().join("target");
+    std::fs::write(&target, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+    symlink(&target, &executable).unwrap();
+    let payload = json!({"path": executable});
+    let (status, response, kind) = w
+        .call_json("PUT", "/api/settings/cli-tools/wrong", &admin, &payload)
+        .await;
+    assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    assert_eq!(
+        response["error"],
+        "Command name must match the executable filename."
+    );
+    let (status, response, kind) = w
+        .call_json("PUT", "/api/settings/cli-tools/qa-tool", &admin, &payload)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    assert_eq!(response["tool"]["resolvedPath"], json!(target));
+    let (_, response, _, _) = w.call("GET", "/api/settings/cli-tools", &admin).await;
+    assert_eq!(
+        response["approved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "qa-tool")
+            .unwrap()["available"],
+        true
+    );
+    // Retargeting an approved path must invalidate its saved filesystem identity.
+    let other = dir.path().join("other");
+    std::fs::write(&other, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::remove_file(&executable).unwrap();
+    symlink(&other, &executable).unwrap();
+    let (_, response, _, _) = w.call("GET", "/api/settings/cli-tools", &admin).await;
+    assert_eq!(
+        response["approved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "qa-tool")
+            .unwrap()["available"],
+        false
+    );
+    let (status, _, _, _) = w
+        .call("DELETE", "/api/settings/cli-tools/qa-tool", &admin)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let scope = json!({"enabled": false, "userId": ALICE, "roots": [dir.path(), dir.path()]});
+    let (status, response, kind) = w
+        .call_json("PUT", "/api/settings/companion-maintenance", &admin, &scope)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    assert_eq!(response["runtime"]["userId"], ADMIN);
+    assert_eq!(
+        response["runtime"]["roots"],
+        json!([std::fs::canonicalize(dir.path()).unwrap()])
+    );
+    let before = w
+        .scalar("SELECT value FROM settings WHERE key = 'security.companionMaintenance'")
+        .await;
+    let (status, _, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/companion-maintenance",
+            &admin,
+            &json!({"enabled": true, "roots": [target]}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'security.companionMaintenance'")
+            .await,
+        before
+    );
+    let (status, response, kind) = w
+        .call_json(
+            "POST",
+            "/api/settings/companion-maintenance/test",
+            &admin,
+            &json!({}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    assert_eq!(
+        response["error"],
+        "Maintenance runtime is unavailable; check saved scope and host prerequisites"
+    );
+}
