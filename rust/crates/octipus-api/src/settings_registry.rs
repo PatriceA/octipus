@@ -147,8 +147,10 @@ fn ported_issue(key: &str, value: &Value) -> Result<Option<String>, NodeChecked>
             .filter_map(Value::as_str)
     };
     // ponytail: `isIP` takes an IPv6 zone (`fe80::1%eth0`), Rust's parser does
-    // not; such a list stays Node's. Port the zone grammar if one is needed.
-    if entries().any(|e| e.contains('%')) {
+    // not; such an address list stays Node's. Port the zone grammar if one is
+    // needed. Key ids never contain '%', so `is_key_id` refuses them natively.
+    let address_list = matches!(key, "security.trustedProxies" | "federation.lanCidrs");
+    if address_list && entries().any(|e| e.contains('%')) {
         return Err(NodeChecked);
     }
     let first =
@@ -424,6 +426,14 @@ mod tests {
                 .set_error(&serde_json::json!([id.to_uppercase()]))
                 .unwrap()
                 .is_some()
+        );
+        // '%' hands over address lists only; a revoked key with one is refused natively.
+        assert_eq!(
+            revoked
+                .set_error(&serde_json::json!([id, "ed25519:%41"]))
+                .unwrap()
+                .unwrap(),
+            "Invalid value for plugins.revokedKeys: a key id, ed25519:<64 hex>"
         );
         assert!(
             reg.def("plugins.registries")
