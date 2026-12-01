@@ -209,19 +209,20 @@ async fn documented_prototype_lookup_deviation_is_explicit() {
     };
     let expected_node = format!(
         "{}|{}",
-        escape_template_value(Some(&json!("function Object() { [native code] }"))),
-        escape_template_value(Some(&json!("[object Object]")))
+        escape_template_value(Some(&json!("function Object() { [native code] }"))).unwrap(),
+        escape_template_value(Some(&json!("[object Object]"))).unwrap()
     );
     assert_eq!(from_node["out"][0], expected_node);
     // Recorded deviation: Rust resolves JSON own properties only. This test
     // documents the difference; it does not count it as parity.
-    assert_eq!(render_template(template, &data, None), "|");
+    assert_eq!(render_template(template, &data, None).unwrap(), "|");
     assert_eq!(
         render_template(
             "{{data.x.constructor}}",
             &json!({"x": {"constructor": "own"}}),
             None
-        ),
+        )
+        .unwrap(),
         "own"
     );
 }
@@ -264,10 +265,10 @@ async fn viewer_token_expiry_boundary_and_invalid_link_ids() {
 async fn minted_tokens_store_only_hash_and_clamp_extreme_ttls() {
     let (_pg, db, _bundles) = seeded().await;
     for (ttl, expected_seconds) in [
-        (i64::MIN, 60),
-        (60, 60),
-        (2_592_000, 2_592_000),
-        (i64::MAX, 2_592_000),
+        (f64::MIN, 60),
+        (60.0, 60),
+        (2_592_000.0, 2_592_000),
+        (f64::MAX, 2_592_000),
     ] {
         let before = clock_ms();
         let minted = mint_share_link(&db, A1, U1, ttl, Some(&Value::Null))
@@ -373,11 +374,13 @@ fn render_throughput_benchmark() {
         .collect::<Vec<_>>();
     let data = json!({"rows": rows});
     let template = "{{#each data.rows}}<p>{{this.text}}</p>{{/each}}";
-    let expected = render_template(template, &data, None);
+    let expected = render_template(template, &data, None).unwrap();
     let start = std::time::Instant::now();
     for _ in 0..1000 {
         assert_eq!(
-            std::hint::black_box(render_template(template, std::hint::black_box(&data), None)),
+            std::hint::black_box(
+                render_template(template, std::hint::black_box(&data), None).unwrap()
+            ),
             expected
         );
     }

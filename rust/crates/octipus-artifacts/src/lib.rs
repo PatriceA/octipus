@@ -32,6 +32,13 @@ pub enum Error {
     InvalidScriptHash,
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    /// JavaScript `String(value)` threw: an object with an own `toString`
+    /// key (never callable in JSON) has no primitive value.
+    #[error("Cannot convert object to primitive value")]
+    NoPrimitive,
+    /// `new Date(Date.now() + ttl * 1000)` is an Invalid Date (NaN TTL).
+    #[error("invalid share-link ttl")]
+    InvalidTtl,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

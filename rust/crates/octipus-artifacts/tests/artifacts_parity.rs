@@ -161,6 +161,21 @@ fn ops() -> Vec<Value> {
         push(json!({"fn": "render", "template": t, "data": data}));
     }
     push(json!({"fn": "render", "template": "{{title}}", "data": {}}));
+    // `String(value)` throws on an own `toString` key; `valueOf` alone does not.
+    for (t, d) in [
+        ("<p>{{data.o}}</p>", json!({"o": {"toString": "x"}})),
+        (
+            "{{#each data.l}}{{this}}{{/each}}",
+            json!({"l": [1, [{"toString": null}]]}),
+        ),
+        (
+            "{{data.o}}|{{data.o.toString}}",
+            json!({"o": {"valueOf": 1, "toString": 2}}),
+        ),
+        ("{{data.o}}", json!({"o": {"valueOf": {"toString": 1}}})),
+    ] {
+        push(json!({"fn": "render", "template": t, "data": d}));
+    }
     for h in [
         "<img src=\"x\"onerror=alert(1)>",
         "<a/onclick=go() href=y>",
@@ -192,6 +207,9 @@ fn ops() -> Vec<Value> {
         json!(false),
         json!([1, "a", null, [2, [3]], {"x": 1}]),
         json!({}),
+        json!({"toString": "x"}),
+        json!([{"toString": 1}]),
+        json!({"valueOf": 1}),
     ] {
         push(json!({"fn": "escape", "value": v}));
     }
@@ -324,6 +342,10 @@ fn ops() -> Vec<Value> {
         json!({"fn": "mintVerify", "artifactId": A2, "userId": U1, "ttl": 99_999_999, "scope": null}),
     );
     push(json!({"fn": "mintVerify", "artifactId": A2, "userId": U2, "ttl": 3600}));
+    // Fractional TTLs are JS numbers: milliseconds kept, clamp applied first.
+    for ttl in [90.6, 59.4, -5.5, 2_592_000.75] {
+        push(json!({"fn": "mintVerify", "artifactId": A2, "userId": U1, "ttl": ttl}));
+    }
     push(
         json!({"fn": "write", "input": {"artifactId": A2, "template": "${vault.key}", "css": "", "changeSummary": "", "userId": U1, "templateProvided": true}}),
     );
@@ -385,17 +407,23 @@ async fn rust(
             let t = op["builtin"]
                 .as_str()
                 .map_or(s(op, "template"), |b| builtin_template(b).unwrap());
-            Value::from(render_template(t, &op["data"], op["title"].as_str()))
+            match render_template(t, &op["data"], op["title"].as_str()) {
+                Ok(html) => Value::from(html),
+                Err(e) => error(&e),
+            }
         }
         "sanitize" => Value::from(sanitize_template(s(op, "html"))),
         "extract" => {
             let x = extract_interactive_script(s(op, "html"));
             json!({"template": x.template, "source": x.source, "warnings": x.warnings})
         }
-        "escape" => json!([
+        "escape" => match (
             escape_html(Some(&op["value"])),
-            escape_template_value(Some(&op["value"]))
-        ]),
+            escape_template_value(Some(&op["value"])),
+        ) {
+            (Ok(a), Ok(b)) => json!([a, b]),
+            (Err(e), _) | (_, Err(e)) => error(&e),
+        },
         "csp" => {
             let i = &op["input"];
             let strings = |k: &str| -> Vec<String> {
@@ -479,7 +507,7 @@ async fn rust(
         "mintVerify" => {
             let before = now_ms();
             let scope = op.get("scope").filter(|v| !v.is_null());
-            let ttl = op["ttl"].as_i64().unwrap();
+            let ttl = op["ttl"].as_f64().unwrap();
             let m = mint_share_link(db, s(op, "artifactId"), s(op, "userId"), ttl, scope)
                 .await
                 .unwrap();

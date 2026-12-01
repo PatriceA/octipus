@@ -18,6 +18,16 @@
     "<scr</script>x",
     "<p>ſcript Status&#32;online&#61;yes</p><ſcript>k</ſcript>",
     "",
+    {
+      "error": "Cannot convert object to primitive value"
+    },
+    {
+      "error": "Cannot convert object to primitive value"
+    },
+    {
+      "error": "Cannot convert object to primitive value"
+    },
+    "[object&#32;Object]",
     "<img src=\"x\">",
     "<a/ href=y>",
     "<p>",
@@ -105,6 +115,16 @@
       "1,a,,2,3,[object Object]",
       "1,a,,2,3,[object&#32;Object]"
     ],
+    [
+      "[object Object]",
+      "[object&#32;Object]"
+    ],
+    {
+      "error": "Cannot convert object to primitive value"
+    },
+    {
+      "error": "Cannot convert object to primitive value"
+    },
     [
       "[object Object]",
       "[object&#32;Object]"
@@ -308,6 +328,46 @@
       }
     },
     {
+      "id": "<id-13>",
+      "tokenShape": true,
+      "ttlSeconds": 91.0,
+      "verified": {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "scope": {},
+        "shareLinkId": "<id-13>"
+      }
+    },
+    {
+      "id": "<id-14>",
+      "tokenShape": true,
+      "ttlSeconds": 60.0,
+      "verified": {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "scope": {},
+        "shareLinkId": "<id-14>"
+      }
+    },
+    {
+      "id": "<id-15>",
+      "tokenShape": true,
+      "ttlSeconds": 60.0,
+      "verified": {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "scope": {},
+        "shareLinkId": "<id-15>"
+      }
+    },
+    {
+      "id": "<id-16>",
+      "tokenShape": true,
+      "ttlSeconds": 2592000.0,
+      "verified": {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "scope": {},
+        "shareLinkId": "<id-16>"
+      }
+    },
+    {
       "error": "Vault interpolation is disabled in general tool arguments and persisted content. Policy credential-boundary blocks general interpolation. Use connections__list and connections__request (or connections__git_fetch/git_push) with a configured connection name; MCP credentials belong in operator-configured credentialConnection bindings. If no profile exists, report missing connection configuration rather than invalid credentials; do not put credential values in commands, files, URLs, plans or notes."
     },
     {
@@ -457,6 +517,30 @@
       {
         "artifactId": "a2000000-0000-4000-8000-000000000002",
         "createdByUserId": "22222222-2222-4222-8222-222222222222",
+        "revoked": false,
+        "scopeJson": {}
+      },
+      {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": false,
+        "scopeJson": {}
+      },
+      {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": false,
+        "scopeJson": {}
+      },
+      {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": false,
+        "scopeJson": {}
+      },
+      {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
         "revoked": false,
         "scopeJson": {}
       }

@@ -52,7 +52,7 @@ try {
     if (process.env.PEER_TRACE) console.error(i, op.fn);
     switch (op.fn) {
       case 'render':
-        out.push(renderTemplate(op.builtin ? BUILTIN_TEMPLATES[op.builtin] : op.template, { data: op.data, title: op.title }));
+        out.push(await guard(async () => renderTemplate(op.builtin ? BUILTIN_TEMPLATES[op.builtin] : op.template, { data: op.data, title: op.title })));
         break;
       case 'sanitize':
         out.push(sanitizeTemplate(op.html));
@@ -61,7 +61,7 @@ try {
         out.push(extractInteractiveScript(op.html));
         break;
       case 'escape':
-        out.push([escapeHtml(op.value), escapeTemplateValue(op.value)]);
+        out.push(await guard(async () => [escapeHtml(op.value), escapeTemplateValue(op.value)]));
         break;
       case 'csp':
         out.push(await guard(async () => {

@@ -12,6 +12,8 @@ use std::sync::LazyLock;
 
 use octipus_models::js;
 use regress::Regex;
+
+use crate::{Error, Result};
 use serde_json::{Map, Value};
 
 fn re(pattern: &str, flags: &str) -> Regex {
@@ -69,9 +71,11 @@ fn replace_all(re: &Regex, s: &str, mut f: impl FnMut(&str, &[Option<&str>]) -> 
     out
 }
 
-/// `String(value)` for a JSON value.
-fn js_string(v: &Value) -> String {
-    match v {
+/// `String(value)` for a JSON value. Fails where JavaScript throws: an
+/// object with an own `toString` key (a JSON value is never callable, and the
+/// inherited `valueOf` returns the object), also inside arrays.
+fn js_string(v: &Value) -> Result<String> {
+    Ok(match v {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => js::number_to_string(n.as_f64().unwrap_or(f64::NAN)),
@@ -81,40 +85,45 @@ fn js_string(v: &Value) -> String {
             .iter()
             .map(|x| {
                 if x.is_null() {
-                    String::new()
+                    Ok(String::new())
                 } else {
                     js_string(x)
                 }
             })
-            .collect::<Vec<_>>()
+            .collect::<Result<Vec<_>>>()?
             .join(","),
+        Value::Object(o) if o.contains_key("toString") => return Err(Error::NoPrimitive),
         Value::Object(_) => "[object Object]".into(),
-    }
+    })
 }
 
 /// `escapeHtml`: the five HTML specials; `None`/null is empty.
-#[must_use]
-pub fn escape_html(value: Option<&Value>) -> String {
+///
+/// # Errors
+/// [`Error::NoPrimitive`] where `String(value)` throws.
+pub fn escape_html(value: Option<&Value>) -> Result<String> {
     let Some(v) = value.filter(|v| !v.is_null()) else {
-        return String::new();
+        return Ok(String::new());
     };
-    js_string(v)
+    Ok(js_string(v)?
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
-        .replace('\'', "&#39;")
+        .replace('\'', "&#39;"))
 }
 
 /// `escapeTemplateValue`: the HTML specials by name, and whitespace, `` ` ``,
 /// `=`, `/` and braces as numeric references, so a value is one opaque run
 /// of text in any position.
-#[must_use]
-pub fn escape_template_value(value: Option<&Value>) -> String {
+///
+/// # Errors
+/// [`Error::NoPrimitive`] where `String(value)` throws.
+pub fn escape_template_value(value: Option<&Value>) -> Result<String> {
     let Some(v) = value.filter(|v| !v.is_null()) else {
-        return String::new();
+        return Ok(String::new());
     };
-    let s = js_string(v);
+    let s = js_string(v)?;
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -132,7 +141,7 @@ pub fn escape_template_value(value: Option<&Value>) -> String {
             c => out.push(c),
         }
     }
-    out
+    Ok(out)
 }
 
 /// `sanitizeTemplate`: strip `<script>` blocks and `on*=` handlers until the
@@ -310,18 +319,32 @@ fn resolve_path<'a>(root: &'a Value, expr: &str) -> Option<&'a Value> {
 
 /// `renderTemplate`: sanitize, expand `{{#each}}` blocks then expressions,
 /// sanitize again. `data` is the snapshot payload per source name.
-#[must_use]
-pub fn render_template(template: &str, data: &Value, title: Option<&str>) -> String {
+///
+/// # Errors
+/// [`Error::NoPrimitive`] where Node's `String(value)` throws on a value.
+pub fn render_template(template: &str, data: &Value, title: Option<&str>) -> Result<String> {
     let mut root = Map::new();
     root.insert("data".into(), data.clone());
     if let Some(t) = title {
         root.insert("title".into(), Value::from(t));
     }
     let root = Value::Object(root);
-    sanitize_template(&expand_template(&sanitize_template(template), &root))
+    Ok(sanitize_template(&expand_template(
+        &sanitize_template(template),
+        &root,
+    )?))
 }
 
-fn expand_template(safe: &str, root: &Value) -> String {
+fn expand_template(safe: &str, root: &Value) -> Result<String> {
+    // `replace_all` callbacks cannot fail; the first error is kept and
+    // returned, as Node's throw aborts the whole render.
+    let failed = std::cell::Cell::new(None);
+    let escape = |v: Option<&Value>| {
+        escape_template_value(v).unwrap_or_else(|e| {
+            failed.set(Some(e));
+            String::new()
+        })
+    };
     let with_each = replace_all(&EACH_RE, safe, |_, g| {
         let Some(Value::Array(list)) = resolve_path(root, js::trim(g[0].unwrap_or(""))) else {
             return String::new();
@@ -333,19 +356,20 @@ fn expand_template(safe: &str, root: &Value) -> String {
                 replace_all(&EXPR_RE, body, |_, e| {
                     let trimmed = js::trim(e[0].unwrap_or(""));
                     if trimmed == "this" {
-                        escape_template_value(Some(item))
+                        escape(Some(item))
                     } else if trimmed.starts_with("this.") {
-                        escape_template_value(resolve_path(&this, trimmed))
+                        escape(resolve_path(&this, trimmed))
                     } else {
-                        escape_template_value(resolve_path(root, trimmed))
+                        escape(resolve_path(root, trimmed))
                     }
                 })
             })
             .collect()
     });
-    replace_all(&EXPR_RE, &with_each, |_, e| {
-        escape_template_value(resolve_path(root, js::trim(e[0].unwrap_or(""))))
-    })
+    let out = replace_all(&EXPR_RE, &with_each, |_, e| {
+        escape(resolve_path(root, js::trim(e[0].unwrap_or(""))))
+    });
+    failed.into_inner().map_or(Ok(out), Err)
 }
 
 /// `BUILTIN_TEMPLATES`: the legacy phase-1 fallbacks (do not extend).
@@ -466,15 +490,37 @@ mod tests {
             "<p title={{data.t}}>{{data.t}}</p>",
             &json!({"t": "a b=c"}),
             None,
-        );
+        )
+        .unwrap();
         assert_eq!(out, "<p title=a&#32;b&#61;c>a&#32;b&#61;c</p>");
         assert_eq!(
-            escape_template_value(Some(&json!([1, null, [2.5, true]]))),
+            escape_template_value(Some(&json!([1, null, [2.5, true]]))).unwrap(),
             "1,,2.5,true"
         );
         assert_eq!(
-            escape_template_value(Some(&json!({"a": 1}))),
+            escape_template_value(Some(&json!({"a": 1}))).unwrap(),
             "[object&#32;Object]"
+        );
+    }
+
+    #[test]
+    fn own_to_string_key_throws_like_node() {
+        for v in [json!({"toString": "x"}), json!([1, [{"toString": null}]])] {
+            assert!(matches!(escape_html(Some(&v)), Err(Error::NoPrimitive)));
+        }
+        // `valueOf` alone is fine: the inherited `toString` answers first.
+        assert_eq!(
+            escape_html(Some(&json!({"valueOf": 1}))).unwrap(),
+            "[object Object]"
+        );
+        let r = render_template(
+            "{{#each data.l}}{{this}}{{/each}}",
+            &json!({"l": [1, {"toString": 2}]}),
+            None,
+        );
+        assert_eq!(
+            r.unwrap_err().to_string(),
+            "Cannot convert object to primitive value"
         );
     }
 
