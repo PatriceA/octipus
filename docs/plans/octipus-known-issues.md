@@ -342,3 +342,23 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - **Required Rust behaviour:** with lanes, a resume names the lane (item id) it applies to; `fromStage` without an item is refused when more than one candidate exists, and a `done` item is never re-entered unless explicitly reopened. A lane blocked by a gate can be resumed from a chosen stage of that lane (e.g. skip a falsely flagged review to Address Review).
 - **Second gap:** when the whole run is paused, `update_pipeline_items resumeLanes` returns `applied: true` but changes nothing: the lane stays `blocked` and the run stays `paused` (30 Nov 21:58 UTC, lane `63e9f04f`). It only works while the run is running. A plain `resume_pipeline` without `fromStage` did restart the blocked lane at its saved stage. Rust: `resumeLanes` on a paused run resumes the run, or refuses with a message saying a run resume is needed.
 - **Regression test:** two fake items; item A completes serially, item B runs in a lane and blocks at stage 3. `resume(fromStage: 4)` without an item → error naming B; `resume(item: B, fromStage: 4)` → B enters stage 4, A has no new attempt.
+
+## 36. A transient DNS outage fails stages over to a provider whose login is broken, and blocks the lanes
+
+**Symptom.** On 1 Dec 2026 between 03:42 and 03:52 UTC, four lanes of pipeline `1b1a42d5` failed within ten minutes: `58c5fd42` and `844aa875` and `d11e52d1` at Implementation, `6b9df8ce` at Address Review. Every one reported `Antigravity failed: authentication failed or timed out`. None of the items had a code problem. The same thing failed the whole run on 30 Nov at 16:36 UTC. The root chat turn also died on `API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)`.
+
+**Evidence.**
+- `dockerd` logged 1,444 and 839 DNS timeouts against the only resolver, `192.168.38.1`, in the 17:00 and 18:00 local hours of 30 Nov. It logged between 779 and 2,081 per hour from 04:00 to 09:29 local on 1 Dec, ending when the VPN reconnected.
+- `~/.octipus/backend.log` holds 33 `EAI_AGAIN` lines from 03:42 to 08:18 UTC.
+- The stage status shows `provider: cli/gemini, quota: auth_failed` on `n1` and `n4`. The `gemini` binary is not on `PATH`, so the fallback could never have worked.
+- 457,710 tokens were billed to the `58c5fd42` attempt before it failed.
+
+**Cause.** The primary provider failed with a network error. The worker classified that as a provider failure and failed over to the next CLI in the role's fallback list. That provider was Antigravity/Gemini, which is not installed and not logged in. The failover's error then became the stage's error, so the lane was blocked. Nothing retried the primary provider after DNS recovered. A provider already recorded as `quota: auth_failed` stays eligible for failover.
+
+**Required Rust behaviour.**
+- Treat resolver and connection errors (`EAI_AGAIN`, `ENOTFOUND`, `ECONNRESET`, connect timeouts) as transient. Retry the same provider with backoff for a bounded window, and do not fail over on them.
+- Never fail over to a provider whose binary is missing or whose last recorded state is `auth_failed`, until a health probe passes.
+- A stage that fails only because every provider was unreachable parks the lane as `waiting_for_network` and resumes it on its own once a probe succeeds. It does not count as a stage failure.
+- The status names the primary error, not only the last failover error.
+
+**Regression test.** A fake primary provider returns `EAI_AGAIN` three times and then succeeds; a fallback provider is marked `auth_failed`. The stage must succeed on the primary, must never call the fallback, and the lane must never show `blocked`. A second case keeps the primary unreachable past the retry window: the lane must show `waiting_for_network` and resume after the fake resolver recovers.
