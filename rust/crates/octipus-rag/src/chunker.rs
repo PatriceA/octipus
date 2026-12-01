@@ -331,11 +331,20 @@ fn last_index_of(hay: &[u16], needle: &[u16], from: usize) -> Option<usize> {
 fn split_long(para: &str, max: usize, first_max: usize) -> Vec<String> {
     const MARKS: [&str; 5] = [". ", "? ", "! ", "; ", "\n"];
     let marks: Vec<Vec<u16>> = MARKS.iter().map(|m| m.encode_utf16().collect()).collect();
+    // One UTF-16 buffer walked by a cursor: re-encoding the remainder per
+    // piece made a long paragraph quadratic. The buffer is trimmed at the end
+    // once, so trimming the remainder only skips leading whitespace.
+    let is_space = |u: u16| char::from_u32(u32::from(u)).is_some_and(is_js_whitespace);
+    let units: Vec<u16> = js_trim(para).encode_utf16().collect();
+    let mut start = 0;
     let mut out: Vec<String> = Vec::new();
-    let mut rest: Vec<u16> = js_trim(para).encode_utf16().collect();
     loop {
+        let rest = &units[start..];
         let room = if out.is_empty() { first_max } else { max };
         if rest.len() <= room {
+            if !rest.is_empty() {
+                out.push(String::from_utf16_lossy(rest));
+            }
             break;
         }
         let window = &rest[..=room];
@@ -351,12 +360,10 @@ fn split_long(para: &str, max: usize, first_max: usize) -> Vec<String> {
             _ => room,
         };
         out.push(js_trim(&String::from_utf16_lossy(&rest[..cut])).to_owned());
-        rest = js_trim(&String::from_utf16_lossy(&rest[cut..]))
-            .encode_utf16()
-            .collect();
-    }
-    if !rest.is_empty() {
-        out.push(String::from_utf16_lossy(&rest));
+        start += cut;
+        while units.get(start).copied().is_some_and(is_space) {
+            start += 1;
+        }
     }
     out
 }
@@ -458,6 +465,17 @@ mod tests {
             split_paragraphs(&s, 1000, 1000)[0],
             format!("{}.", "a".repeat(700))
         );
+    }
+
+    #[test]
+    fn long_paragraph_splits_in_linear_time() {
+        // 2M units: the old re-encode-the-remainder loop took minutes here.
+        let para = format!("{}x", "word ".repeat(400_000));
+        let start = std::time::Instant::now();
+        let pieces = split_paragraphs(&para, 1000, 1000);
+        assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+        assert!(pieces.iter().all(|p| js_len(p) <= 1000 && !p.is_empty()));
+        assert_eq!(pieces.join(" "), js_trim(&para));
     }
 
     #[test]
