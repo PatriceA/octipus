@@ -5515,7 +5515,7 @@ Routes are unchanged. Rows of the item 47 topic table that this item changes:
 | `octipus_task_wakeups`: wakeups of Node's task writes | Node (notification, role-heartbeat mark) | Node files the notification; **Rust** marks the role heartbeat (listener) | — |
 | `octipus_task_wakeups`: wakeups of Rust's task writes | **Rust** (`dispatch`: notification, mark, relay) | **Rust** | no caller until task writes go native: 3j `27ee5cc6` |
 | `kv_queue` `tasks:queue` / events `tasks:events` | Node | not run: no Rust handler, tasks stay queued (consumer engine in `task_queue.rs`) | artifact cleanup / refresh / agent refresh handlers with their group (3k `efc1246d`) |
-| follow-up reminders + `healSeries` (cron sweep) | Node | not run | 3d-5 `0ec8354b` (added by this item) |
+| follow-up reminders + `healSeries` (cron sweep) | Node | **Rust** (`reminders::sweep`, each tick from `cron::run_loop`; ported by 3d-5 `0ec8354b`) | — |
 
 ### Deviations (open)
 
