@@ -171,3 +171,23 @@ exposes no dedicated Docker tool. Remaining new test containers were mapped
 through their process IDs to another lane (`lane-15bff528-7898639b`); no
 containers from this QA run remained. Pre-existing and other-lane containers
 were left untouched, including all `octipus-arena-*` containers.
+
+## Review fix: malformed shapes
+
+serde's derives read a struct from a JSON array and a unit enum from a
+one-key object (`{"done": null}`); Node's zod schemas accept only objects and
+strings. `work_plan.rs` now reads every record field through `record` /
+`records` / `nullable_record` / `present_record` (JSON object required) and
+every enum field through `name` / `present_name` (JSON string required); the
+top-level `from_stored`, `PlanUpdate::parse` and `PlanPatch::parse` require an
+object too. New test `malformed_shapes_are_rejected_like_node` runs 18
+malformed loads, full updates and patches against live Node: before the fix
+12 were accepted by Rust (exit 101), after it all are rejected and equal Node.
+
+| Command (from `rust/`) | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-agent --test work_plan_parity` | 0 | 12 passed, 0 failed |
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo test --workspace --no-fail-fast` | 0 | 1036 passed, 0 failed, 29 ignored |

@@ -570,6 +570,83 @@ fn stored_optional_and_empty_fields_match_node() {
     );
 }
 
+/// serde also reads a struct from a JSON array and a unit enum from a
+/// one-key object; Node's schemas take only objects and strings.
+#[test]
+fn malformed_shapes_are_rejected_like_node() {
+    let first = update(
+        "t0",
+        json!({"revision": 0, "title": "T", "goal": "G", "summary": "S",
+        "steps": [step("a", "A", "pending", "")]}),
+    );
+    let good = run_rust(std::slice::from_ref(&first))[0]["state"].clone();
+    let mut sequence = vec![first];
+    let stored = |path: &[&str], v: Value| {
+        let mut s = good.clone();
+        let mut at = &mut s;
+        for key in path {
+            at = match key.parse::<usize>() {
+                Ok(i) => &mut at[i],
+                Err(_) => &mut at[*key],
+            };
+        }
+        *at = v;
+        json!({"fn": "load", "stored": s})
+    };
+    let full = |steps: Value, extra: Value| {
+        let mut args =
+            json!({"revision": 1, "title": "T", "goal": "G", "summary": "S", "steps": steps});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        update("t1", args)
+    };
+    let patch = |extra: Value| {
+        let mut args = json!({"revision": 1, "summary": "S"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        update("t1", args)
+    };
+    sequence.extend([
+        json!({"fn": "load", "stored": [1, null, []]}),
+        stored(&["current"], json!(["x", 1, "T", "G", [], "t", [], []])),
+        stored(&["previous"], json!([["x", 1, "T", "G", [], "t", [], []]])),
+        stored(&["current", "steps", "0"], json!([null, null, "a", "A", "pending", ""])),
+        stored(&["current", "steps", "0", "status"], json!({"done": null})),
+        stored(&["current", "steps", "0", "pipelineSnapshot"], json!(["A", "done", ""])),
+        stored(&["current", "kind"], json!({"proposal": null})),
+        stored(&["current", "history", "0"], json!([1, "S", "t0"])),
+        stored(&["current", "feedback"], json!([["f", "x", "t", "pending"]])),
+        stored(&["current", "feedback"],
+            json!([{"id": "f", "text": "x", "createdAt": "t", "status": {"applied": null}}])),
+        full(json!([[null, null, "a", "A", "pending", ""]]), json!({})),
+        full(json!([{"id": "a", "title": "A", "status": {"working": null}}]), json!({})),
+        full(json!([step("a", "A", "pending", "")]), json!({"kind": {"proposal": null}})),
+        full(json!([step("a", "A", "pending", "")]),
+            json!({"feedbackResponses": [["f", "applied", "ok"]]})),
+        patch(json!({"stepUpdates": [["a", "A", "done", "e"]]})),
+        patch(json!({"stepUpdates": [{"id": "a", "status": {"done": null}}]})),
+        patch(json!({"kind": {"proposal": null}})),
+        patch(json!({"feedbackResponses": [{"id": "f", "status": {"applied": null}, "response": "ok"}]})),
+        // The state is still the first one: every malformed op failed.
+        json!({"fn": "format"}),
+    ]);
+    let actual = run_rust(&sequence);
+    assert!(
+        actual[1..actual.len() - 1]
+            .iter()
+            .all(|r| r.get("state").is_none()),
+        "a malformed op was accepted: {actual:?}"
+    );
+    assert_ops_equal(
+        &actual,
+        &node(&sequence),
+        &sequence,
+        "Node malformed shapes",
+    );
+}
+
 /// Large details are checked locally without exceeding argv's per-argument
 /// limit in the Node peer. Updates trim details; persisted details do not.
 #[test]

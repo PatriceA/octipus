@@ -15,9 +15,9 @@
 //! Errors are strings. What Node reports as a `ZodError` starts with
 //! `Invalid ` here; every other message is Node's text.
 
-use serde::de::Error as _;
+use serde::de::{DeserializeOwned, Error as _, IntoDeserializer as _};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::text::js_slice;
 use octipus_models::js::utf16_len;
@@ -25,6 +25,44 @@ use octipus_models::js::utf16_len;
 /// zod's `.optional()`: an absent key is `None`, an explicit `null` fails.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
+}
+
+/// A zod object: serde's derive would also read a struct from an array.
+fn record<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<T, D::Error> {
+    T::deserialize(Value::Object(Map::deserialize(d)?)).map_err(D::Error::custom)
+}
+
+fn records<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    Vec::<Map<String, Value>>::deserialize(d)?
+        .into_iter()
+        .map(|m| T::deserialize(Value::Object(m)).map_err(D::Error::custom))
+        .collect()
+}
+
+fn nullable_record<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    Option::<Map<String, Value>>::deserialize(d)?
+        .map(|m| T::deserialize(Value::Object(m)).map_err(D::Error::custom))
+        .transpose()
+}
+
+fn present_record<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    record(d).map(Some)
+}
+
+/// A zod enum: serde's derive would also read a unit variant from `{"done": null}`.
+fn name<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<T, D::Error> {
+    let s = String::deserialize(d)?;
+    T::deserialize(s.into_deserializer()).map_err(|e: serde::de::value::Error| D::Error::custom(e))
+}
+
+fn present_name<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    name(d).map(Some)
 }
 
 /// `z.number().int().nonnegative()`: `2.0` counts as an integer.
@@ -91,12 +129,13 @@ pub struct PlanStep {
     pub pipeline_item_id: Option<String>,
     #[serde(
         default,
-        deserialize_with = "present",
+        deserialize_with = "present_record",
         skip_serializing_if = "Option::is_none"
     )]
     pub pipeline_snapshot: Option<Snapshot>,
     pub id: String,
     pub title: String,
+    #[serde(deserialize_with = "name")]
     pub status: StepStatus,
     #[serde(default)]
     pub evidence: String,
@@ -124,6 +163,7 @@ pub struct PlanFeedback {
     pub id: String,
     pub text: String,
     pub created_at: String,
+    #[serde(deserialize_with = "name")]
     pub status: FeedbackStatus,
     #[serde(
         default,
@@ -147,7 +187,7 @@ pub struct WorkPlan {
     pub id: String,
     #[serde(deserialize_with = "js_int")]
     pub revision: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "name")]
     pub kind: PlanKind,
     #[serde(
         default,
@@ -163,9 +203,12 @@ pub struct WorkPlan {
         skip_serializing_if = "Option::is_none"
     )]
     pub details: Option<String>,
+    #[serde(deserialize_with = "records")]
     pub steps: Vec<PlanStep>,
     pub updated_at: String,
+    #[serde(deserialize_with = "records")]
     pub feedback: Vec<PlanFeedback>,
+    #[serde(deserialize_with = "records")]
     pub history: Vec<HistoryEntry>,
 }
 
@@ -211,8 +254,9 @@ impl PlanStep {
 pub struct WorkPlanState {
     #[serde(deserialize_with = "js_int")]
     pub revision: u64,
-    #[serde(deserialize_with = "Option::deserialize")]
+    #[serde(deserialize_with = "nullable_record")]
     pub current: Option<WorkPlan>,
+    #[serde(deserialize_with = "records")]
     pub previous: Vec<WorkPlan>,
 }
 
@@ -227,7 +271,7 @@ impl WorkPlanState {
             || Ok(Self::default()),
             |v| {
                 let mut state =
-                    Self::deserialize(v).map_err(|e| format!("Invalid stored work plan: {e}"))?;
+                    record::<_, Self>(v).map_err(|e| format!("Invalid stored work plan: {e}"))?;
                 if state.previous.len() > 20 {
                     return Err("Invalid stored work plan: more than 20 previous plans".into());
                 }
@@ -568,6 +612,7 @@ pub fn project_pipeline_plan(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FeedbackResponse {
     pub id: String,
+    #[serde(deserialize_with = "name")]
     pub status: FeedbackStatus,
     pub response: String,
 }
@@ -606,15 +651,16 @@ pub struct PlanUpdate {
     pub revision: u64,
     #[serde(default)]
     pub new_plan: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "name")]
     pub kind: PlanKind,
     pub title: String,
     pub goal: String,
     #[serde(default, deserialize_with = "present")]
     pub details: Option<String>,
+    #[serde(deserialize_with = "records")]
     pub steps: Vec<PlanStep>,
     pub summary: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "records")]
     pub feedback_responses: Vec<FeedbackResponse>,
     /// Steps whose evidence a patch set explicitly (Node's
     /// `explicitEvidenceUpdates`, never read from model input).
@@ -628,7 +674,7 @@ impl PlanUpdate {
     /// # Errors
     /// What the schema rejects.
     pub fn parse(v: &Value) -> Result<Self, String> {
-        let mut u = Self::deserialize(v).map_err(|e| format!("Invalid work plan update: {e}"))?;
+        let mut u = record::<_, Self>(v).map_err(|e| format!("Invalid work plan update: {e}"))?;
         u.check()?;
         Ok(u)
     }
@@ -655,7 +701,7 @@ pub struct StepUpdate {
     pub id: String,
     #[serde(default, deserialize_with = "present")]
     pub title: Option<String>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "present_name")]
     pub status: Option<StepStatus>,
     #[serde(default, deserialize_with = "present")]
     pub evidence: Option<String>,
@@ -671,7 +717,7 @@ pub struct PlanPatch {
     #[serde(deserialize_with = "js_int")]
     pub revision: u64,
     pub summary: String,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "present_name")]
     pub kind: Option<PlanKind>,
     #[serde(default, deserialize_with = "present")]
     pub title: Option<String>,
@@ -679,9 +725,9 @@ pub struct PlanPatch {
     pub goal: Option<String>,
     #[serde(default, deserialize_with = "present")]
     pub details: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "records")]
     pub step_updates: Vec<StepUpdate>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "records")]
     pub feedback_responses: Vec<FeedbackResponse>,
 }
 
@@ -691,7 +737,7 @@ impl PlanPatch {
     /// # Errors
     /// What the schema rejects (unknown keys included).
     pub fn parse(v: &Value) -> Result<Self, String> {
-        let mut p = Self::deserialize(v).map_err(|e| format!("Invalid work plan patch: {e}"))?;
+        let mut p = record::<_, Self>(v).map_err(|e| format!("Invalid work plan patch: {e}"))?;
         if p.new_plan == Some(true) {
             return Err("Invalid work plan patch: newPlan must be false".into());
         }
