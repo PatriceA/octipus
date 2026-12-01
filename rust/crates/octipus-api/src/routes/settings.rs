@@ -846,3 +846,71 @@ pub(crate) async fn setup_complete(
     c.settle().await;
     Ok(Reply::ok(json!({ "success": true })))
 }
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn settings_secret_handover_keeps_invalid_values_native_for_refusal() {
+        let reg = registry().unwrap();
+        for value in [
+            json!("test-fixture"),
+            json!(""),
+            Value::Null,
+            json!(1),
+            json!(true),
+            json!([]),
+            json!({}),
+        ] {
+            assert!(!node_writes(reg, "litellm.apiKey", &value), "{value}");
+        }
+        for key in [ENVIRONMENTS_SETTING, MODULES_SETTING] {
+            assert!(!node_writes(reg, key, &json!({"invalid": true})), "{key}");
+        }
+    }
+
+    #[test]
+    fn settings_artifact_host_handover_distinguishes_empty_from_wrong_type() {
+        let reg = registry().unwrap();
+        for value in [json!(""), Value::Null] {
+            assert!(!node_writes(reg, ARTIFACT_HOST, &value));
+        }
+        for value in [
+            json!("example.test"),
+            json!(" "),
+            json!(0),
+            json!(false),
+            json!([]),
+            json!({}),
+        ] {
+            assert!(node_writes(reg, ARTIFACT_HOST, &value), "{value}");
+        }
+    }
+
+    #[test]
+    fn settings_root_path_handover_uses_segments_not_substrings() {
+        for path in ["", ".", "relative", "../dir", "/a/../b", "/..", "/a/..//b"] {
+            assert!(lexical_path(path), "{path:?}");
+        }
+        for path in ["/", "/a", "/a/./b", "/a/.../b", "/a/..hidden", "//a//b"] {
+            assert!(!lexical_path(path), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn settings_body_buffer_limit_is_inclusive() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(bufferable(&headers), None);
+        for (text, expected) in [
+            ("0", Some(0)),
+            ("1048576", Some(BODY_LIMIT)),
+            ("1048577", None),
+            ("-1", None),
+            ("invalid", None),
+        ] {
+            headers.insert(header::CONTENT_LENGTH, text.parse().unwrap());
+            assert_eq!(bufferable(&headers), expected, "{text}");
+        }
+    }
+}

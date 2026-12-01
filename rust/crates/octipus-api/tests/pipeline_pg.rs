@@ -4233,3 +4233,220 @@ async fn host_cli_approval_and_companion_scope_follow_saved_filesystem_identity(
         "Maintenance runtime is unavailable; check saved scope and host prerequisites"
     );
 }
+
+async fn assert_settings_secret_invalid_values(w: &World, admin: &[(&str, &str)]) {
+    for value in [Value::Null, json!(1), json!(false), json!([]), json!({})] {
+        let (status, body, kind) = w
+            .call_json(
+                "PUT",
+                "/api/settings/litellm.apiKey",
+                admin,
+                &json!({"value": value}),
+            )
+            .await;
+        assert_eq!(
+            (status, body, kind),
+            (
+                StatusCode::OK,
+                json!({"error": "Secret value must be a string"}),
+                None
+            )
+        );
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM vault")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM settings WHERE key = 'litellm.apiKey'")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+}
+
+async fn assert_settings_secret_counts(w: &World, accesses: i64, created: i64, updated: i64) {
+    let counts: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT access_count::bigint,
+            (SELECT count(*) FROM audit_log WHERE action = 'credential_accessed'),
+            (SELECT count(*) FROM audit_log WHERE action = 'credential_created'),
+            (SELECT count(*) FROM audit_log WHERE action = 'credential_updated')
+         FROM vault WHERE name = 'litellm_api_key' AND user_id = 'system'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (accesses, accesses, created, updated));
+}
+
+async fn assert_settings_secret_reads(w: &World, admin: &[(&str, &str)]) {
+    for (index, uri) in [
+        "/api/settings/litellm.apiKey",
+        "/api/settings/category/litellm",
+        "/api/settings",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (status, body, kind, _) = w.call("GET", uri, admin).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{uri}");
+        assert!(!body.to_string().contains("qa-settings-first"), "{uri}");
+        if index == 0 {
+            assert_eq!(body["value"], json!("••••••••"));
+        }
+        assert_settings_secret_counts(w, i64::try_from(index + 2).unwrap(), 1, 0).await;
+    }
+}
+
+#[tokio::test]
+async fn settings_secret_lifecycle_counts_access_and_keeps_empty_update_ciphertext() {
+    // Synthetic key and values belong only to this disposable database.
+    const MASTER: &str = "vault-test-master-key-0123456789abcdef";
+    let (_pg, pool) = start().await;
+    let home = tempfile::tempdir().unwrap();
+    let w = World::new(
+        pool.clone(),
+        &[
+            ("MASTER_KEY", MASTER),
+            ("HOME", home.path().to_str().unwrap()),
+        ],
+    );
+    seed(&w).await;
+    w.session("settings-secret-admin", ADMIN, 3_600_000, 0)
+        .await;
+    let admin = [("authorization", "Bearer settings-secret-admin")];
+    let keys = octipus_security::vault::VaultKeys::new(MASTER).unwrap();
+    let started = Instant::now();
+
+    assert_settings_secret_invalid_values(&w, &admin).await;
+
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/litellm.apiKey",
+            &admin,
+            &json!({"value": "qa-settings-first"}),
+        )
+        .await;
+    assert_eq!(
+        (status, body, kind),
+        (
+            StatusCode::OK,
+            json!({"success": true, "key": "litellm.apiKey"}),
+            None
+        )
+    );
+    let id = w.scalar("SELECT id::text FROM vault WHERE user_id = 'system' AND name = 'litellm_api_key' AND scope = 'system'").await.unwrap();
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "qa-settings-first");
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'litellm.apiKey'")
+            .await
+            .as_deref(),
+        Some("litellm_api_key")
+    );
+    assert_settings_secret_counts(&w, 1, 1, 0).await;
+
+    assert_settings_secret_reads(&w, &admin).await;
+
+    // Empty update changes metadata/settings, preserving the existing secret.
+    let before = w.scalar("SELECT encrypted_value || ':' || encryption_iv || ':' || encryption_auth_tag FROM vault WHERE name = 'litellm_api_key'").await;
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/litellm.apiKey",
+            &admin,
+            &json!({"value": ""}),
+        )
+        .await;
+    assert_eq!(
+        (status, body["success"].clone(), kind),
+        (StatusCode::OK, json!(true), None)
+    );
+    assert_eq!(w.scalar("SELECT encrypted_value || ':' || encryption_iv || ':' || encryption_auth_tag FROM vault WHERE name = 'litellm_api_key'").await, before);
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "qa-settings-first");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM vault WHERE name = 'litellm_api_key'")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    assert_settings_secret_counts(&w, 5, 1, 1).await;
+
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/settings/litellm.apiKey/reset",
+            &admin,
+            &json!({}),
+        )
+        .await;
+    assert_eq!(
+        (status, body, kind),
+        (
+            StatusCode::OK,
+            json!({"success": true, "key": "litellm.apiKey", "value": ""}),
+            None
+        )
+    );
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "qa-settings-first");
+    assert_settings_secret_counts(&w, 6, 1, 1).await;
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'litellm.apiKey'")
+            .await
+            .as_deref(),
+        Some("")
+    );
+    eprintln!(
+        "settings secret lifecycle (8 writes/reset, 3 reads): {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn settings_secret_delegated_batch_has_no_vault_or_setting_side_effects() {
+    const MASTER: &str = "vault-test-master-key-0123456789abcdef";
+    let (_pg, pool) = start().await;
+    let home = tempfile::tempdir().unwrap();
+    let w = World::new(
+        pool,
+        &[
+            ("MASTER_KEY", MASTER),
+            ("HOME", home.path().to_str().unwrap()),
+        ],
+    );
+    seed(&w).await;
+    w.session("settings-secret-batch-admin", ADMIN, 3_600_000, 0)
+        .await;
+    let admin = [("authorization", "Bearer settings-secret-batch-admin")];
+    let before = settings_rows(&w.pool).await;
+    let audits = w.scalar("SELECT count(*)::text FROM audit_log").await;
+
+    let (status, _, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/batch",
+            &admin,
+            &json!({"settings": {
+                "litellm.apiKey": "qa-settings-batch",
+                "artifacts.host": "example.test"
+            }}),
+        )
+        .await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    assert_eq!(settings_rows(&w.pool).await, before);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM vault")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM audit_log").await,
+        audits
+    );
+}
