@@ -1874,8 +1874,22 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
     // Hand-overs: no native step runs, Node (absent here) answers 502.
     let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
     for (method, uri, body) in [
-        ("PUT", "/api/settings/litellm.apiKey", json!({"value": "k"})),
         ("PUT", "/api/settings/n8n.url", json!({"value": "http://x"})),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "relative/dir"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "/tmp/../tmp"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/security.trustedProxies",
+            json!({"value": ["fe80::1%eth0"]}),
+        ),
         (
             "PUT",
             "/api/settings/artifacts.host",
@@ -1899,7 +1913,6 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
             "/api/settings/execution-environments/e1/test",
             json!({"command": 5}),
         ),
-        ("POST", "/api/settings/n8n.url/reset", json!({})),
     ] {
         let (status, _, kind) = w.call_json(method, uri, &admin, &body).await;
         assert_eq!((status, kind), proxied, "{method} {uri} {body}");
@@ -1932,9 +1945,56 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
             None
         )
     );
-    // A vault secret's presence is native until the row exists.
-    let (_, body, kind, _) = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
-    assert_eq!((body["value"].clone(), kind), (json!(""), None));
+    // Native now: checks Rust reproduces, resets of Node-checked keys,
+    // workspace paths it can check, an empty artifact host.
+    for (method, uri, body, want) in [
+        (
+            "PUT",
+            "/api/settings/security.trustedProxies",
+            json!({"value": ["10.0.0.0/8", "x"]}),
+            json!({"error": "Invalid value for security.trustedProxies: must be an IP address or CIDR range (e.g. 127.0.0.1, 10.0.0.0/8, fd00::/8)"}),
+        ),
+        (
+            "POST",
+            "/api/settings/n8n.url/reset",
+            json!({}),
+            json!({"error": "Invalid value for n8n.url: Invalid URL"}),
+        ),
+        (
+            "POST",
+            "/api/settings/security.egressPolicy/reset",
+            json!({}),
+            json!({"success": true, "key": "security.egressPolicy", "value": {"default": "allow", "rules": [], "tools": {}, "roles": {}, "requireEnforcement": false}}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "/nonexistent-settings-dir"}),
+            json!({"error": "Invalid path: /nonexistent-settings-dir (does not exist or is not a directory)"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "/tmp"}),
+            json!({"success": true, "key": "workspace.rootPath"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/artifacts.host",
+            json!({"value": ""}),
+            json!({"success": true, "key": "artifacts.host"}),
+        ),
+    ] {
+        let (status, got, kind) = w.call_json(method, uri, &admin, &body).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{method} {uri}");
+        if uri.ends_with("egressPolicy/reset") {
+            assert_eq!(got["success"], json!(true), "{got}");
+        } else {
+            assert_eq!(got, want, "{method} {uri}");
+        }
+    }
+    // A vault secret no key decrypts reads as absent, natively, like
+    // `getSystemSecret`'s catch (vault reads: `vault_writes_are_native…`).
     w.exec(
         "INSERT INTO vault (user_id, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag, scope)
          VALUES ('system', 'litellm_api_key', 'api_key', 'x', 'x', 'x', 'system')",
@@ -1946,10 +2006,10 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
         "/api/settings",
     ] {
         let (status, _, kind, _) = w.call("GET", uri, &admin).await;
-        assert_eq!((status, kind), proxied, "{uri}");
+        assert_eq!((status, kind), (StatusCode::OK, None), "{uri}");
     }
-    let (_, _, kind, _) = w.call("GET", "/api/settings/category/agent", &admin).await;
-    assert_eq!(kind, None);
+    let (_, body, _, _) = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
+    assert_eq!(body["value"], json!(""));
 }
 
 #[tokio::test]
@@ -2112,7 +2172,7 @@ async fn settings_rejections_and_delegated_batches_leave_no_partial_writes() {
         (
             &admin,
             "/api/settings/batch",
-            json!({"settings": {"logging.level": "error", "litellm.apiKey": "test-only"}}),
+            json!({"settings": {"logging.level": "error", "artifacts.host": "a.example"}}),
             true,
         ),
     ] {
@@ -3673,6 +3733,81 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
     assert_eq!(
         (r.0, r.1),
         (StatusCode::OK, json!({"error": "Credential not found"}))
+    );
+
+    // Settings vault secrets (item fb310266): `setSystemSecret`, the vault
+    // name through `set`, and masked reads that count the access.
+    let r = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
+    assert_eq!((r.1["value"].clone(), r.2), (json!(""), None));
+    let r = w
+        .call_json(
+            "PUT",
+            "/api/settings/litellm.apiKey",
+            &admin,
+            &json!({"value": " sk-1 "}),
+        )
+        .await;
+    assert_eq!(
+        (r.1, r.2),
+        (json!({"success": true, "key": "litellm.apiKey"}), None)
+    );
+    let id = w
+        .scalar("SELECT id::text FROM vault WHERE user_id = 'system' AND scope = 'system' AND name = 'litellm_api_key' AND is_active")
+        .await
+        .unwrap();
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "sk-1");
+    assert_eq!(
+        w.scalar(&format!("SELECT credential_type::text || ' ' || array_to_string(tags, ',') || ' ' || (description IS NOT NULL)::text FROM vault WHERE id = '{id}'")).await,
+        Some("api_key system,settings-ui true".to_owned())
+    );
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'litellm.apiKey'")
+            .await,
+        Some("litellm_api_key".to_owned())
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT details::text FROM audit_log WHERE resource_id = '{id}' AND action = 'credential_created'")).await,
+        Some(r#"{"name": "litellm_api_key", "scope": "system", "credentialType": "api_key"}"#.to_owned())
+    );
+    for uri in [
+        "/api/settings/litellm.apiKey",
+        "/api/settings/category/litellm",
+        "/api/settings",
+    ] {
+        let r = w.call("GET", uri, &admin).await;
+        assert_eq!((r.0, r.2), (StatusCode::OK, None), "{uri}");
+    }
+    let r = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
+    assert_eq!(r.1["value"], json!("••••••••"));
+    assert_eq!(
+        w.scalar(&format!("SELECT access_count || ' ' || (SELECT count(*) FROM audit_log WHERE resource_id = '{id}' AND action = 'credential_accessed') FROM vault WHERE id = '{id}'")).await,
+        Some("5 5".to_owned())
+    );
+    // An empty value keeps the ciphertext (`if (updates.value)`); the row is updated in place.
+    let r = w
+        .call_json(
+            "PUT",
+            "/api/settings/batch",
+            &admin,
+            &json!({"settings": {"litellm.apiKey": "", "openai.apiKey": 5}}),
+        )
+        .await;
+    assert_eq!(
+        (r.1, r.2),
+        (
+            json!({"updated": ["litellm.apiKey"], "errors": {"openai.apiKey": "Secret value must be a string"}}),
+            None
+        )
+    );
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "sk-1");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM vault WHERE name = 'litellm_api_key'")
+            .await,
+        Some("1".to_owned())
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT count(*)::text FROM audit_log WHERE resource_id = '{id}' AND action = 'credential_updated'")).await,
+        Some("1".to_owned())
     );
 }
 

@@ -514,7 +514,7 @@ type Sealed = Option<VaultCiphertext>;
 
 /// `vault.update(user, id, …)` past the reserved and Login checks: the
 /// updated row, or `None` when no row of the user's inferred scope has the id.
-async fn update_row(
+pub(crate) async fn update_row(
     db: &PgPool,
     user: &str,
     id: &str,
@@ -735,12 +735,57 @@ pub(crate) async fn create(
             }
         }
     }
+    let stored = store(
+        db,
+        &keys,
+        Owner {
+            user: owner,
+            scope,
+            workspace,
+        },
+        name,
+        value,
+        kind,
+        description,
+        [tags, tools, agents],
+    )
+    .await?;
+    Ok(stored.map_or_else(login_conflict, Reply::ok))
+}
+
+/// Where [`store`] writes: the owner, its scope and (workspace scope) workspace.
+pub(crate) struct Owner<'a> {
+    pub(crate) user: &'a str,
+    pub(crate) scope: &'a str,
+    pub(crate) workspace: Option<&'a str>,
+}
+
+/// `vault.store` of a non-Login secret: the value trimmed and sealed, the row
+/// inserted under the name's advisory lock and audited. `None` when an active
+/// Login of that name exists in the scope (`VaultLoginError('duplicate_name')`).
+#[allow(clippy::too_many_arguments)] // `vault.store`'s options, flattened
+pub(crate) async fn store(
+    db: &PgPool,
+    keys: &VaultKeys,
+    to: Owner<'_>,
+    name: &str,
+    value: &str,
+    kind: &str,
+    description: Option<&str>,
+    lists: [Option<Vec<String>>; 3],
+) -> Result<Option<Value>, Failure> {
+    let Owner {
+        user: owner,
+        scope,
+        workspace,
+    } = to;
+    let [tags, tools, agents] = lists;
     let row = VaultKeyRow {
         scope,
         user_id: owner,
         workspace_id: workspace,
     };
-    let ct = sealed(&keys, row, value, true)?;
+    let ct = sealed(keys, row, value, true)?;
     let mut tx = db.begin().await?;
     let lock = format!(
         "vault-login:{owner}:{scope}:{}:{name}",
@@ -761,7 +806,7 @@ pub(crate) async fn create(
     .fetch_optional(&mut *tx)
     .await?;
     if duplicate.as_deref() == Some("login") {
-        return Ok(login_conflict());
+        return Ok(None);
     }
     let text: String = sqlx::query_scalar(AssertSqlSafe(format!(
         "INSERT INTO vault AS v (user_id, scope, workspace_id, name, credential_type, encrypted_value,
@@ -795,7 +840,7 @@ pub(crate) async fn create(
         Some(json!({ "name": name, "credentialType": kind, "scope": scope })),
     )
     .await?;
-    Ok(Reply::ok(row))
+    Ok(Some(row))
 }
 
 /// `PATCH /api/vault/{id}` `{ value?, description?, tags?, allowedTools?, allowedAgents? }`:
