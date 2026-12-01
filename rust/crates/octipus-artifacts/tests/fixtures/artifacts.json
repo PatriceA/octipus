@@ -1,0 +1,587 @@
+{
+  "out": [
+    "<section class=\"artifact-dashboard\">\n  <h1>T&#32;&lt;1&gt;&#32;&amp;&#32;&quot;2&quot;</h1>\n  <pre data-bind=\"default\">&#123;&#123;data.secret&#125;&#125;</pre>\n</section>",
+    "<section class=\"artifact-news\">\n  <h1>T&#32;&lt;1&gt;&#32;&amp;&#32;&quot;2&quot;</h1>\n  <ul>\n    \n      <li><a href=\"https:&#47;&#47;x.test&#47;?a&#61;1&amp;b&#61;2\">A&#32;&amp;&#32;B</a><br><small>Mon</small><p>&lt;b&gt;hi&lt;&#47;b&gt;</p></li>\n    \n      <li><a href=\"&#47;c\">C</a><br><small></small><p></p></li>\n    \n  </ul>\n</section>",
+    "<section class=\"artifact-table\">\n  <h1>T&#32;&lt;1&gt;&#32;&amp;&#32;&quot;2&quot;</h1>\n  <table>\n    <tbody>\n      \n        <tr><td>1</td></tr>\n      \n        <tr><td>2.5</td></tr>\n      \n        <tr><td>0</td></tr>\n      \n        <tr><td>1e+21</td></tr>\n      \n        <tr><td>1.5e-7</td></tr>\n      \n        <tr><td>true</td></tr>\n      \n        <tr><td></td></tr>\n      \n        <tr><td>1,2,</td></tr>\n      \n        <tr><td>[object&#32;Object]</td></tr>\n      \n        <tr><td>x&#32;y</td></tr>\n      \n    </tbody>\n  </table>\n</section>",
+    "<p>Status&#32;online&#61;yes</p>",
+    "<pre>&lt;button&#32;onclick&#61;go()&gt;Go&lt;&#47;button&gt;&#32;done</pre>",
+    "<a href=Status&#32;online&#61;yes title='&lt;button&#32;onclick&#61;go()&gt;Go&lt;&#47;button&gt;&#32;done'>x</a>",
+    "second|second|second|deep||",
+    "<i>deep/Status&#32;online&#61;yes/[object&#32;Object]</i><i>second/Status&#32;online&#61;yes/[object&#32;Object]</i>",
+    "[1][2.5][0][1e+21][1.5e-7][true][][1,2,][[object&#32;Object]][x&#32;y]",
+    "|",
+    "[object&#32;Object]|[object&#32;Object]||a&#160;b&#8232;c&#65279;de&#9;f|&#123;&#123;data.secret&#125;&#125;",
+    "<scrStatus&#32;online&#61;yesipt>alert(1)</script>",
+    "<img src=x Status&#32;online&#61;yes>",
+    "<div/>t</div><svg/>",
+    "<p>keep</p>",
+    "<scr</script>x",
+    "<p>ſcript Status&#32;online&#61;yes</p><ſcript>k</ſcript>",
+    "",
+    "<img src=\"x\">",
+    "<a/ href=y>",
+    "<p>",
+    "x  y",
+    "<b on=1 on-y=3>",
+    {
+      "source": "",
+      "template": "<p>no js</p>",
+      "warnings": []
+    },
+    {
+      "source": "function go(){}\nfunction __octiBind(id, ev, fn) {\n  var els = document.querySelectorAll('[data-octi-h=\"' + id + '\"]');\n  for (var i = 0; i < els.length; i++) els[i].addEventListener(ev, fn);\n}\n__octiBind(\"h0\", \"click\", function (event) {\ngo(\"x\", 'y' && <z>)\n});",
+      "template": "<button data-octi-h=\"h0\">Go</button>",
+      "warnings": []
+    },
+    {
+      "source": "a()",
+      "template": "",
+      "warnings": [
+        "A script block of type application/json was dropped — only JavaScript is supported, and feeding a non-JS block to the bundler would break every other script on the page. Put the data in the markup or in a data source instead.",
+        "A script block of type text/template was dropped — only JavaScript is supported, and feeding a non-JS block to the bundler would break every other script on the page. Put the data in the markup or in a data source instead."
+      ]
+    },
+    {
+      "source": "function __octiBind(id, ev, fn) {\n  var els = document.querySelectorAll('[data-octi-h=\"' + id + '\"]');\n  for (var i = 0; i < els.length; i++) els[i].addEventListener(ev, fn);\n}\n__octiBind(\"h0\", \"click\", function (event) {\nf()\n});",
+      "template": "<p data-octi-h=\"h0\">x</p>",
+      "warnings": [
+        "A `<script src=\"…\">` was dropped — an artifact may only run its own inline JS (no third-party scripts). Inline the code instead."
+      ]
+    },
+    {
+      "source": "",
+      "template": "<script src=x></script>",
+      "warnings": [
+        "A `<script src=\"…\">` was dropped — an artifact may only run its own inline JS (no third-party scripts). Inline the code instead."
+      ]
+    },
+    {
+      "source": "",
+      "template": "<script type=\"text/<b>evil</b>\">x</script>",
+      "warnings": [
+        "A script block of type text/b was dropped — only JavaScript is supported, and feeding a non-JS block to the bundler would break every other script on the page. Put the data in the markup or in a data source instead."
+      ]
+    },
+    {
+      "source": "unterminated\nfunction __octiBind(id, ev, fn) {\n  var els = document.querySelectorAll('[data-octi-h=\"' + id + '\"]');\n  for (var i = 0; i < els.length; i++) els[i].addEventListener(ev, fn);\n}\n__octiBind(\"h0\", \"CLICK\", function (event) {\na()\n});\n__octiBind(\"h1\", \"KeyDown\", function (event) {\nb()\n});",
+      "template": "<div data-octi-h=\"h0\" data-octi-h=\"h1\"></div>",
+      "warnings": []
+    },
+    {
+      "source": "function __octiBind(id, ev, fn) {\n  var els = document.querySelectorAll('[data-octi-h=\"' + id + '\"]');\n  for (var i = 0; i < els.length; i++) els[i].addEventListener(ev, fn);\n}\n__octiBind(\"h0\", \"error\", function (event) {\nboom()\n});",
+      "template": "<img data-octi-h=\"h0\">",
+      "warnings": []
+    },
+    {
+      "source": "x",
+      "template": "",
+      "warnings": []
+    },
+    [
+      "",
+      ""
+    ],
+    [
+      "a&amp;b&lt;c&gt;d&quot;e&#39;f`g=h/i{j}k l\tm n﻿op",
+      "a&amp;b&lt;c&gt;d&quot;e&#39;f&#96;g&#61;h&#47;i&#123;j&#125;k&#32;l&#9;m&#160;n&#65279;op"
+    ],
+    [
+      "1",
+      "1"
+    ],
+    [
+      "0.1",
+      "0.1"
+    ],
+    [
+      "123456789012345680000",
+      "123456789012345680000"
+    ],
+    [
+      "false",
+      "false"
+    ],
+    [
+      "1,a,,2,3,[object Object]",
+      "1,a,,2,3,[object&#32;Object]"
+    ],
+    [
+      "[object Object]",
+      "[object&#32;Object]"
+    ],
+    {
+      "csp": "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+      "header": "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts"
+    },
+    {
+      "csp": "default-src 'none'; connect-src 'self' wss://gw.example.com; script-src 'self' 'sha256-ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8=' 'sha256-ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-ancestors 'self' https://a.example https://*.b.example:8443 http://localhost:3000; base-uri 'none'; form-action 'none'",
+      "header": "default-src 'none'; connect-src 'self' wss://gw.example.com; script-src 'self' 'sha256-ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8=' 'sha256-ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-ancestors 'self' https://a.example https://*.b.example:8443 http://localhost:3000; base-uri 'none'; form-action 'none'; sandbox allow-scripts"
+    },
+    {
+      "csp": "default-src 'none'; connect-src 'none'; script-src 'self' 'sha256-ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8='; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+      "header": "default-src 'none'; connect-src 'none'; script-src 'self' 'sha256-ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8='; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts"
+    },
+    {
+      "csp": "default-src 'none'; connect-src 'self'; script-src 'self' 'sha256-ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+      "header": "default-src 'none'; connect-src 'self'; script-src 'self' 'sha256-ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts"
+    },
+    {
+      "error": "csp: invalid sha256 hex (expect 64 hex chars)"
+    },
+    {
+      "error": "csp: invalid sha256 hex (expect 64 hex chars)"
+    },
+    true,
+    true,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    "hello-world",
+    "cafe-u-ber-report-2026",
+    "full-width-12",
+    "finance-dz-i-stanbul",
+    "",
+    "a-b",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "",
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"><channel>\n<title>T&amp;&lt;&gt;</title>\n<link>https://x/?a&amp;b</link>\n<item>\n  <title>a&lt;</title>\n  <link>l&amp;</link>\n  <pubDate>d&gt;</pubDate>\n  <description>s&amp;</description>\n</item>\n<item>\n  <title>b</title>\n  <link>m</link>\n  \n  <description></description>\n</item>\n<item>\n  <title>c</title>\n  <link>n</link>\n  \n  <description></description>\n</item>\n</channel></rss>",
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"><channel>\n<title>empty</title>\n<link>e</link>\n\n</channel></rss>",
+    "report-3",
+    "report-3",
+    "report-4",
+    "gone-2",
+    "fresh-2",
+    "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr-2",
+    null,
+    null,
+    "report-4",
+    {
+      "code": "slug_taken",
+      "error": "slug \"report\" is already used in this workspace",
+      "slug": "report",
+      "suggestedSlug": "report-3"
+    },
+    {
+      "code": "slug_taken",
+      "error": "slug \"report\" is already used in this workspace",
+      "slug": "report",
+      "suggestedSlug": "report-4"
+    },
+    {
+      "code": "public_slug_taken",
+      "error": "slug \"report-3\" is already the public link of an artifact in another workspace; a public artifact needs a slug of its own",
+      "slug": "report-3",
+      "suggestedSlug": "report-4"
+    },
+    null,
+    {
+      "code": "public_slug_taken",
+      "error": "slug \"news\" is already the public link of an artifact in another workspace; a public artifact needs a slug of its own",
+      "slug": "news",
+      "suggestedSlug": "news-2"
+    },
+    null,
+    {
+      "buildSource": null,
+      "bundleCopied": true,
+      "versionId": "<id-0>",
+      "warnings": []
+    },
+    {
+      "buildSource": null,
+      "bundleCopied": true,
+      "versionId": "<id-1>",
+      "warnings": []
+    },
+    {
+      "buildSource": null,
+      "bundleCopied": false,
+      "versionId": "<id-2>",
+      "warnings": []
+    },
+    {
+      "buildSource": "function go(){}\nfunction __octiBind(id, ev, fn) {\n  var els = document.querySelectorAll('[data-octi-h=\"' + id + '\"]');\n  for (var i = 0; i < els.length; i++) els[i].addEventListener(ev, fn);\n}\n__octiBind(\"h0\", \"click\", function (event) {\ngo()\n});",
+      "bundleCopied": false,
+      "versionId": "<id-3>",
+      "warnings": []
+    },
+    {
+      "buildSource": null,
+      "bundleCopied": false,
+      "versionId": "<id-4>",
+      "warnings": []
+    },
+    {
+      "buildSource": "answer()",
+      "bundleCopied": false,
+      "versionId": "<id-5>",
+      "warnings": []
+    },
+    {
+      "buildSource": null,
+      "bundleCopied": true,
+      "versionId": "<id-6>",
+      "warnings": [
+        "A `<script src=\"…\">` was dropped — an artifact may only run its own inline JS (no third-party scripts). Inline the code instead.",
+        "A script block of type text/plain was dropped — only JavaScript is supported, and feeding a non-JS block to the bundler would break every other script on the page. Put the data in the markup or in a data source instead."
+      ]
+    },
+    {
+      "error": "Vault interpolation is disabled in general tool arguments and persisted content. Policy credential-boundary blocks general interpolation. Use connections__list and connections__request (or connections__git_fetch/git_push) with a configured connection name; MCP credentials belong in operator-configured credentialConnection bindings. If no profile exists, report missing connection configuration rather than invalid credentials; do not put credential values in commands, files, URLs, plans or notes."
+    },
+    {
+      "buildSource": null,
+      "bundleCopied": false,
+      "versionId": "<id-7>",
+      "warnings": []
+    },
+    {
+      "bundleCopied": true,
+      "versionId": "<id-8>"
+    },
+    {
+      "bundleCopied": false,
+      "versionId": "<id-9>"
+    },
+    {
+      "artifactId": "a1000000-0000-4000-8000-000000000001",
+      "scope": {
+        "rows": [
+          1.0,
+          2.0
+        ]
+      },
+      "shareLinkId": "e1000000-0000-4000-8000-000000000001"
+    },
+    null,
+    null,
+    null,
+    null,
+    {
+      "id": "<id-10>",
+      "tokenShape": true,
+      "ttlSeconds": 60.0,
+      "verified": {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "scope": {
+          "a": [
+            1.0,
+            {
+              "b": null
+            }
+          ]
+        },
+        "shareLinkId": "<id-10>"
+      }
+    },
+    {
+      "id": "<id-11>",
+      "tokenShape": true,
+      "ttlSeconds": 2592000.0,
+      "verified": {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "scope": {},
+        "shareLinkId": "<id-11>"
+      }
+    },
+    {
+      "id": "<id-12>",
+      "tokenShape": true,
+      "ttlSeconds": 3600.0,
+      "verified": {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "scope": {},
+        "shareLinkId": "<id-12>"
+      }
+    },
+    {
+      "error": "Vault interpolation is disabled in general tool arguments and persisted content. Policy credential-boundary blocks general interpolation. Use connections__list and connections__request (or connections__git_fetch/git_push) with a configured connection name; MCP credentials belong in operator-configured credentialConnection bindings. If no profile exists, report missing connection configuration rather than invalid credentials; do not put credential values in commands, files, URLs, plans or notes."
+    },
+    {
+      "artifactId": "a1000000-0000-4000-8000-000000000001",
+      "payload": {
+        "aid": "a1000000-0000-4000-8000-000000000001",
+        "aud": "artifact:a1000000-0000-4000-8000-000000000001",
+        "exp": 4102444800.0,
+        "iat": 1700000000.0,
+        "scope": "view",
+        "wid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+      }
+    },
+    null,
+    {
+      "artifactId": "a1000000-0000-4000-8000-000000000001",
+      "payload": {
+        "aid": "a1000000-0000-4000-8000-000000000001",
+        "aud": "artifact:a1000000-0000-4000-8000-000000000001",
+        "exp": 4102444800.0,
+        "iat": 1700000000.0,
+        "scope": "view",
+        "slid": "e1000000-0000-4000-8000-000000000001",
+        "wid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+      }
+    },
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    {
+      "artifactId": "a1000000-0000-4000-8000-000000000001",
+      "payload": {
+        "aid": "a1000000-0000-4000-8000-000000000001",
+        "aud": "artifact:a1000000-0000-4000-8000-000000000001",
+        "exp": 4102444800.0,
+        "iat": 4102444790.0,
+        "scope": "view",
+        "wid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+      }
+    },
+    {
+      "artifactId": "a2000000-0000-4000-8000-000000000002",
+      "payload": {
+        "aid": "a2000000-0000-4000-8000-000000000002",
+        "aud": "artifact:a2000000-0000-4000-8000-000000000002",
+        "exp": 4102444800.0,
+        "iat": 1700000000.0,
+        "scope": "view",
+        "wid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+      }
+    }
+  ],
+  "state": {
+    "artifacts": [
+      {
+        "currentVersionId": "<id-9>",
+        "deleted": false,
+        "id": "a1000000-0000-4000-8000-000000000001",
+        "slug": "report",
+        "touched": true
+      },
+      {
+        "currentVersionId": null,
+        "deleted": false,
+        "id": "a2000000-0000-4000-8000-000000000002",
+        "slug": "report-2",
+        "touched": false
+      },
+      {
+        "currentVersionId": null,
+        "deleted": false,
+        "id": "a3000000-0000-4000-8000-000000000003",
+        "slug": "report-5",
+        "touched": false
+      },
+      {
+        "currentVersionId": null,
+        "deleted": false,
+        "id": "a4000000-0000-4000-8000-000000000004",
+        "slug": "report-3",
+        "touched": false
+      },
+      {
+        "currentVersionId": null,
+        "deleted": false,
+        "id": "a5000000-0000-4000-8000-000000000005",
+        "slug": "news",
+        "touched": false
+      },
+      {
+        "currentVersionId": null,
+        "deleted": true,
+        "id": "a6000000-0000-4000-8000-000000000006",
+        "slug": "gone",
+        "touched": false
+      }
+    ],
+    "links": [
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": false,
+        "scopeJson": {
+          "rows": [
+            1.0,
+            2.0
+          ]
+        }
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": true,
+        "scopeJson": {}
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": false,
+        "scopeJson": {}
+      },
+      {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": false,
+        "scopeJson": {
+          "a": [
+            1.0,
+            {
+              "b": null
+            }
+          ]
+        }
+      },
+      {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": false,
+        "scopeJson": {}
+      },
+      {
+        "artifactId": "a2000000-0000-4000-8000-000000000002",
+        "createdByUserId": "22222222-2222-4222-8222-222222222222",
+        "revoked": false,
+        "scopeJson": {}
+      }
+    ],
+    "versions": [
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "first",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": "b{color:red}",
+        "htmlTemplate": "<button data-octi-h=\"h0\">Go</button>",
+        "id": "f1000000-0000-4000-8000-000000000001",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "refresh",
+        "createdByUserId": null,
+        "css": "",
+        "htmlTemplate": "<p>{{data.x}}</p>",
+        "id": "f2000000-0000-4000-8000-000000000002",
+        "jsBundleSha256": "abababababababababababababababababababababababababababababababab",
+        "schemaJson": "{\"origin\":\"agent-refresh\"}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "edit",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": ".c{}",
+        "htmlTemplate": "<p>css only</p>",
+        "id": "<id-0>",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "edit",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": ".c{}",
+        "htmlTemplate": "<button data-octi-h=\"h0\">Go</button>",
+        "id": "<id-1>",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "edit",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": ".c{}",
+        "htmlTemplate": "<p>plain</p>",
+        "id": "<id-2>",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "edit",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": ".c{}",
+        "htmlTemplate": "<button data-octi-h=\"h0\">Go</button>",
+        "id": "<id-3>",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "edit",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": ".c{}",
+        "htmlTemplate": "<p>x</p>",
+        "id": "<id-4>",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "edit",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": ".c{}",
+        "htmlTemplate": "<p>x</p>",
+        "id": "<id-5>",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "edit",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": ".c{}",
+        "htmlTemplate": "<script src=x></script><script type=text/plain>t</script>",
+        "id": "<id-6>",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "edit",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": ".c{}",
+        "htmlTemplate": "<p>ok</p>",
+        "id": "<id-7>",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "restore from f1000000-0000-4000-8000-000000000001",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": "b{color:red}",
+        "htmlTemplate": "<button data-octi-h=\"h0\">Go</button>",
+        "id": "<id-8>",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "restore from f2000000-0000-4000-8000-000000000002",
+        "createdByUserId": "22222222-2222-4222-8222-222222222222",
+        "css": "",
+        "htmlTemplate": "<p>{{data.x}}</p>",
+        "id": "<id-9>",
+        "jsBundleSha256": "abababababababababababababababababababababababababababababababab",
+        "schemaJson": "{}"
+      }
+    ]
+  }
+}
