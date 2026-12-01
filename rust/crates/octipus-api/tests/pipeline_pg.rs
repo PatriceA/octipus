@@ -2596,10 +2596,19 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
         ids[0]
     ))
     .await;
-    let (_, _, kind, _) = w
-        .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
-        .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    // Every spelling Postgres reads as the same uuid is owed the same ticks;
+    // a malformed id owes nothing and stays native.
+    for id in [
+        ids[0],
+        "C1C1C1C1-C1C1-41C1-81C1-C1C1C1C1C1C1",
+        "c1c1c1c1c1c141c181c1c1c1c1c1c1c1",
+        "c1c1-c1c1-c1c1-41c1-81c1-c1c1-c1c1-c1c1",
+    ] {
+        let (_, _, kind, _) = w.call("GET", &format!("/api/notes/{id}"), &alice).await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{id}");
+    }
+    let (_, _, kind, _) = w.call("GET", "/api/notes/not-a-uuid", &alice).await;
+    assert_eq!(kind, None);
     // With an embedding model, indexing writes and suggestions are Node's.
     w.exec(
         "INSERT INTO model_config (name, provider, model_id, topics, is_enabled)

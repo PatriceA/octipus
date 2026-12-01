@@ -170,14 +170,21 @@ async fn daily_marked(db: &PgPool, day: &str) -> Result<bool, sqlx::Error> {
 }
 
 /// `pendingLinksOfNote`: ticks the note's lines are owed by their to-dos.
+/// The id is cast with Postgres' own uuid parser, so every spelling it
+/// accepts (braces, no or odd hyphens, upper case) matches and the index on
+/// `note_id` is usable; an id it rejects owes nothing.
 async fn owed_ticks(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM task_note_links WHERE note_id::text = lower($1)
+    let owed = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM task_note_links WHERE note_id = $1::uuid
            AND anchor IS NOT NULL AND pending_checked IS NOT NULL)",
     )
     .bind(id)
     .fetch_one(db)
-    .await
+    .await;
+    match owed {
+        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("22P02") => Ok(false),
+        other => other,
+    }
 }
 
 fn today() -> String {
