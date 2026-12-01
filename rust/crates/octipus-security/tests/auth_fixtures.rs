@@ -909,3 +909,68 @@ fn auth_verification_benchmark_without_timing_assertions() {
         start.elapsed()
     );
 }
+
+/// `contract/fixtures/saml.json` `spRequests`: samlify's `getMetadata()` and
+/// `createLoginRequest(idp, 'redirect')` for the route's SP/IdP.
+#[test]
+fn saml_sp_metadata_and_redirect_match_samlify() {
+    use std::io::Read as _;
+
+    let f = fixture("saml");
+    let public_url = f["inputs"]["publicUrl"].as_str();
+    let slug = s(&f, &["inputs", "orgSlug"]);
+    let req = &f["spRequests"];
+    let (id, instant) = (s(req, &["requestId"]), s(req, &["issueInstant"]));
+    let cases = req["cases"].as_object().unwrap();
+    assert_eq!(cases.len(), 6);
+    for (name, case) in cases {
+        let sp = Sp::for_org(public_url, case["host"].as_str(), slug);
+        assert_eq!(
+            sp.metadata_xml(),
+            s(case, &["metadata"]),
+            "{name}: metadata"
+        );
+        let idp = Idp::from_config(&OrgSamlConfig {
+            saml_enabled: true,
+            saml_entity_id: Some("urn:idp".to_owned()),
+            saml_sso_url: case["ssoUrl"].as_str().map(str::to_owned),
+            saml_x509_cert: None,
+            saml_attribute_map: Map::new(),
+        })
+        .unwrap();
+        let got = sp.login_request_redirect_url(&idp, id, instant);
+        let login = &case["login"];
+        if login["ok"] == json!(false) {
+            assert_eq!(got.unwrap_err().0, s(login, &["error"]), "{name}");
+            continue;
+        }
+        let url = got.unwrap();
+        let node_url = s(login, &["redirectUrl"]);
+        let split = |u: &str| {
+            let (head, tail) = u.rsplit_once("SAMLRequest=").unwrap();
+            (head.to_owned(), tail.to_owned())
+        };
+        let ((head, encoded), (node_head, _)) = (split(&url), split(node_url));
+        assert_eq!(head, node_head, "{name}: URL before SAMLRequest");
+        assert!(
+            encoded
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '%'),
+            "{name}: URI-encoded base64"
+        );
+        let b64 = encoded
+            .replace("%2B", "+")
+            .replace("%2F", "/")
+            .replace("%3D", "=");
+        let mut xml = String::new();
+        flate2::read::DeflateDecoder::new(STANDARD.decode(b64).unwrap().as_slice())
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert_eq!(xml, s(login, &["authnRequest"]), "{name}: AuthnRequest");
+        // A fresh ID/IssueInstant changes those two attributes only.
+        let other = sp
+            .login_request_redirect_url(&idp, "_other", "2030-01-01T00:00:00.000Z")
+            .unwrap();
+        assert_ne!(other, url, "{name}");
+    }
+}

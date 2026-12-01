@@ -2249,6 +2249,7 @@ dependencies = [
  "argon2",
  "base64 0.22.1",
  "ciborium",
+ "flate2",
  "getrandom 0.3.4",
  "hkdf 0.12.4",
  "hmac 0.12.1",
