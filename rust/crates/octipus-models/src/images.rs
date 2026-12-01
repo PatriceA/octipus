@@ -452,26 +452,35 @@ impl ImageBackend {
         })
     }
 
-    /// An image a server returned by URL: only from the server already called.
-    /// Node fetches any other origin through the SSRF guard
-    /// (`fetchGuarded`), which lives in `octipus-api` here.
-    // ponytail: foreign-origin image URLs are skipped; fetch them through the SSRF guard once it moves to a shared crate.
+    /// An image a server returned by URL (`fetchImageUrl`): from the server
+    /// already called (a local one too), or through the SSRF guard from
+    /// anywhere else; capped while streaming, stopped after a minute.
     async fn fetch_image_url(&self, http: &reqwest::Client, url: &str) -> Option<ImageData> {
+        tokio::time::timeout(Duration::from_mins(1), self.fetch_image_body(http, url))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn fetch_image_body(&self, http: &reqwest::Client, url: &str) -> Option<ImageData> {
         let origin = |u: &str| {
             url::Url::parse(u)
                 .ok()
                 .map(|u| u.origin().ascii_serialization())
         };
-        let same = origin(url).is_some_and(|o| Some(o) == origin(&self.base_url));
-        if !same {
-            return None;
-        }
-        let mut res = http
-            .get(url)
-            .timeout(Duration::from_mins(1))
-            .send()
-            .await
-            .ok()?;
+        let same = origin(url)?;
+        let mut res = if Some(same) == origin(&self.base_url) {
+            http.get(url).send().await.ok()?
+        } else {
+            let get = crate::ssrf::Request {
+                method: "GET".into(),
+                headers: Vec::new(),
+                body: None,
+            };
+            crate::ssrf::fetch_guarded_response(url, &get, 5, &crate::ssrf::system_resolve)
+                .await
+                .ok()?
+        };
         if !res.status().is_success()
             || res
                 .content_length()
@@ -838,8 +847,15 @@ mod tests {
     async fn peer(
         reply: impl Fn(&str) -> String + Send + 'static,
     ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        peer_at("127.0.0.1", reply).await
+    }
+
+    async fn peer_at(
+        ip: &str,
+        reply: impl Fn(&str) -> String + Send + 'static,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = hits.clone();
@@ -913,6 +929,72 @@ mod tests {
             0,
             "the redirect target received a request"
         );
+    }
+
+    /// A docker bridge whose gateway holds a public (non-reserved) address on
+    /// this host, so the SSRF guard lets a fetch reach a local listener.
+    struct PublicNet(String);
+
+    impl Drop for PublicNet {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("docker")
+                .args(["network", "rm", &self.0])
+                .output();
+        }
+    }
+
+    /// `fetchImageUrl`: a URL answer from another origin goes through the
+    /// guard. A public address is fetched; loopback and private ones are
+    /// refused before any connection.
+    #[tokio::test]
+    async fn foreign_image_urls_go_through_the_ssrf_guard() {
+        let net = PublicNet(format!("octipus-models-test-net-39-{}", std::process::id()));
+        let made = std::process::Command::new("docker")
+            .args(["network", "create", "--label", "octipus-rust-test=1"])
+            .args([
+                "--subnet",
+                "11.222.39.0/24",
+                "--gateway",
+                "11.222.39.1",
+                &net.0,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let gif = |_: &str| {
+            "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nGIF89a\x04\x00\x03\x00"
+                .to_owned()
+        };
+        let (public, public_hits) = peer_at("11.222.39.1", gif).await;
+        let (loopback, loopback_hits) = peer(gif).await;
+        let loopback = loopback.replace("127.0.0.1", "127.0.0.2");
+        let urls = [
+            format!("{public}/a.gif"),
+            format!("{loopback}/b.gif"),
+            "http://10.0.0.1:9/c.gif".to_owned(),
+        ];
+        let (server, _) = peer(move |_| {
+            let body = json!({ "data": urls.iter().map(|u| json!({ "url": u })).collect::<Vec<_>>() }).to_string();
+            format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+        })
+        .await;
+        let result = redirect_backend(&server)
+            .generate(&redirect_request())
+            .await
+            .unwrap();
+        assert_eq!(
+            result.images,
+            vec![ImageData {
+                data: b"GIF89a\x04\x00\x03\x00".to_vec(),
+                mime_type: "image/gif".to_owned(),
+            }]
+        );
+        assert_eq!(public_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(loopback_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     fn redirect_request() -> ImageRequest<'static> {
