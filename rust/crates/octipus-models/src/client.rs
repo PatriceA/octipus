@@ -51,6 +51,114 @@ fn unsupported_retention(err: &ClassifiedError) -> bool {
         && (lower.contains("prompt_cache_retention") || lower.contains("prompt_cache_options"))
 }
 
+/// How Node's client for a wire retries a failed request before answering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Retry {
+    /// Plain `fetch`: Anthropic's native stream.
+    Never,
+    /// `fetchWithRetryAfter`: one retry of a 429 that names a `Retry-After`,
+    /// waiting at most 10 s (Anthropic native and Gemini whole calls, Ollama native).
+    AfterHeaderOnce,
+    /// The `OpenAI` SDK's `maxRetries` (2; the `LiteLLM` provider 1): 408, 409,
+    /// 429, 5xx and connection failures, unless `x-should-retry` says otherwise.
+    Sdk(u32),
+}
+
+/// `MAX_RETRY_AFTER_WAIT_MS` in `http-retry.ts`.
+const MAX_RETRY_AFTER_WAIT: Duration = Duration::from_secs(10);
+
+impl Retry {
+    fn of(provider: &str, wire: Dialect, stream: bool) -> Self {
+        match wire {
+            Dialect::Anthropic if stream => Self::Never,
+            Dialect::Anthropic | Dialect::Ollama => Self::AfterHeaderOnce,
+            Dialect::OpenAi if provider == "gemini" && !stream => Self::AfterHeaderOnce,
+            Dialect::OpenAi => Self::Sdk(if provider == "litellm" { 1 } else { 2 }),
+        }
+    }
+
+    const fn retries(self) -> u32 {
+        match self {
+            Self::Never => 0,
+            Self::AfterHeaderOnce => 1,
+            Self::Sdk(n) => n,
+        }
+    }
+
+    /// The wait before retrying `resp`, or `None` to answer with it.
+    fn wait(self, resp: &reqwest::Response, done: u32) -> Option<Duration> {
+        let status = resp.status().as_u16();
+        let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok());
+        match self {
+            Self::Never => None,
+            Self::AfterHeaderOnce => (status == 429)
+                .then(|| header("retry-after").and_then(retry_after_ms))
+                .flatten()
+                .map(|ms| Duration::from_millis(ms).min(MAX_RETRY_AFTER_WAIT)),
+            Self::Sdk(_) => {
+                let retry = match header("x-should-retry") {
+                    Some("true") => true,
+                    Some("false") => false,
+                    _ => matches!(status, 408 | 409 | 429) || status >= 500,
+                };
+                retry.then(|| {
+                    sdk_retry_after(header("retry-after-ms"), header("retry-after"))
+                        .unwrap_or_else(|| sdk_backoff(done))
+                })
+            }
+        }
+    }
+}
+
+/// Milliseconds until an HTTP date (negative when past).
+#[allow(clippy::cast_precision_loss)]
+fn until_date(text: &str) -> Option<f64> {
+    let date = chrono::DateTime::parse_from_rfc2822(text.trim()).ok()?;
+    Some((date.timestamp_millis() - chrono::Utc::now().timestamp_millis()) as f64)
+}
+
+/// `parseRetryAfterMs`: `Number(header)` seconds, else an HTTP date.
+fn retry_after_ms(header: &str) -> Option<u64> {
+    if header.is_empty() {
+        return None;
+    }
+    let ms = match crate::js::string_to_number(header).filter(|s| s.is_finite()) {
+        Some(s) => s * 1000.0,
+        None => until_date(header)?,
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some(ms.max(0.0) as u64)
+}
+
+/// JavaScript's `parseFloat`: the longest numeric prefix.
+fn parse_float(text: &str) -> Option<f64> {
+    let t = crate::js::trim(text);
+    let end = t
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-')))
+        .unwrap_or(t.len());
+    (1..=end).rev().find_map(|i| t[..i].parse::<f64>().ok())
+}
+
+/// The SDK's wait: `retry-after-ms` (`parseFloat`), else `retry-after`
+/// seconds (`parseFloat`) or an HTTP date; used only within 0..=60 s.
+fn sdk_retry_after(ms: Option<&str>, after: Option<&str>) -> Option<Duration> {
+    let millis = ms
+        .filter(|m| !m.is_empty())
+        .and_then(parse_float)
+        .or_else(|| {
+            let a = after.filter(|a| !a.is_empty())?;
+            parse_float(a).map(|s| s * 1000.0).or_else(|| until_date(a))
+        })?;
+    (millis.is_finite() && (0.0..=60_000.0).contains(&millis))
+        .then(|| Duration::from_secs_f64(millis / 1000.0))
+}
+
+/// `calculateDefaultRetryTimeoutMillis` after `done` retries, without its jitter.
+// ponytail: no jitter (the SDK takes up to 25% off); add it when many clients retry in lockstep.
+fn sdk_backoff(done: u32) -> Duration {
+    Duration::from_secs_f64((0.5 * 2f64.powi(i32::try_from(done).unwrap_or(4))).min(8.0))
+}
+
 /// Node's `anthropicNativeMessagesEnabled`.
 fn anthropic_native_from_env() -> bool {
     std::env::var("ANTHROPIC_NATIVE_MESSAGES").map_or(true, |v| v != "0" && v != "false")
@@ -78,6 +186,8 @@ pub struct Provider {
     request_timeout: Duration,
     idle_timeout: Duration,
     settings: Settings,
+    /// Retry like Node's client of the wire ([`Provider::with_node_retries`]).
+    node_retries: bool,
 }
 
 impl Provider {
@@ -133,6 +243,7 @@ impl Provider {
                 ollama: OllamaOptions::default(),
                 anthropic_native: anthropic_native_from_env(),
             },
+            node_retries: false,
         })
     }
 
@@ -170,6 +281,16 @@ impl Provider {
                 .collect(),
             body: built.body,
         })
+    }
+
+    /// Retry failed requests as Node's client of the wire does before
+    /// answering (`fetchWithRetryAfter`, the `OpenAI` SDK's `maxRetries`).
+    /// Off by default: callers that count requests or retry on their own
+    /// (the agent loop) keep one request per call until they opt in.
+    #[must_use]
+    pub const fn with_node_retries(mut self) -> Self {
+        self.node_retries = true;
+        self
     }
 
     /// Override the whole-request timeout and the per-chunk stream idle timeout.
@@ -221,12 +342,42 @@ impl Provider {
         for (name, value) in &built.headers {
             rb = rb.header(*name, value);
         }
+        let policy = if self.node_retries {
+            Retry::of(&self.name, built.wire, stream)
+        } else {
+            Retry::Never
+        };
         let answer = async {
-            let resp = rb.send().await.map_err(|e| transport(&e, &self.name))?;
-            if resp.status().is_success() {
-                return Ok(resp);
+            let mut left = policy.retries();
+            loop {
+                // The body is bytes, so the builder always clones.
+                let attempt = rb
+                    .try_clone()
+                    .ok_or_else(|| fail("request body cannot be resent", &self.name))?;
+                let resp = match attempt.send().await {
+                    Ok(resp) => resp,
+                    Err(e) if left > 0 && matches!(policy, Retry::Sdk(_)) => {
+                        tracing::debug!(provider = %self.name, error = %e, "connection failed; retrying");
+                        tokio::time::sleep(sdk_backoff(policy.retries() - left)).await;
+                        left -= 1;
+                        continue;
+                    }
+                    Err(e) => return Err(transport(&e, &self.name)),
+                };
+                if resp.status().is_success() {
+                    return Ok(resp);
+                }
+                if left > 0
+                    && let Some(wait) = policy.wait(&resp, policy.retries() - left)
+                {
+                    tracing::warn!(provider = %self.name, wait_ms = wait.as_millis(), status = resp.status().as_u16(), "retrying provider request");
+                    drop(resp);
+                    tokio::time::sleep(wait).await;
+                    left -= 1;
+                    continue;
+                }
+                return Err(self.http_error(resp, built.wire).await);
             }
-            Err(self.http_error(resp, built.wire).await)
         };
         if !stream {
             // reqwest's per-request timeout already covers headers and body.
