@@ -33,6 +33,11 @@ import { FilesystemTool } from '@/tools/filesystem';
 
 type Ctx = { userId: string; sessionId?: string; workspaceId?: string | null };
 type Op = { tool: string; args: Record<string, unknown>; ctx: Ctx; answers?: ('approve' | 'deny')[] };
+/** One `text` case; each `fn` reads only its own fields. */
+type Case = {
+  fn: string; source: string; text: string; head: string; notice: string; tail: string; max: number; marker: string;
+  path: string; limit: number; spill: { id: string; path: string } | { error: string }; id: string; ctx: Ctx;
+};
 
 const context = (c: Ctx) => ({
   id: 'agent-1', userId: c.userId, sessionId: c.sessionId ?? '', workspaceId: c.workspaceId ?? null,
@@ -71,7 +76,7 @@ try {
     out = answer === 'approve' ? await pm.approve(id, userId) : await pm.deny(id, userId, 'not now');
   } else if (mode === 'text') {
     const results: unknown[] = [];
-    for (const c of JSON.parse(await input()) as Record<string, any>[]) {
+    for (const c of JSON.parse(await input()) as Case[]) {
       switch (c.fn) {
         case 'wrap': results.push(wrapUntrusted(c.source, c.text)); break;
         case 'sanitize': results.push(sanitizeSource(c.source)); break;

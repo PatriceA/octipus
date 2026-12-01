@@ -85,6 +85,8 @@ pub fn spill_tool_output(
     if js_len(text) <= THRESHOLD {
         return None;
     }
+    // Node tests the source for truthiness: an empty one means none.
+    let untrusted_source = untrusted_source.filter(|s| !s.is_empty());
     let saved = untrusted_source.map_or_else(
         || text.to_owned(),
         |s| octipus_agent::wrap_untrusted(s, text),
@@ -117,6 +119,8 @@ pub fn mcp_envelope(
     spill: Result<(&str, &str), &str>,
     untrusted_source: Option<&str>,
 ) -> String {
+    // Node tests the source for truthiness: an empty one means none.
+    let untrusted_source = untrusted_source.filter(|s| !s.is_empty());
     let mut meta = serde_json::Map::new();
     meta.insert("truncated".into(), true.into());
     meta.insert("totalChars".into(), js_len(text).into());
@@ -168,6 +172,8 @@ pub fn spill_mcp_result(
     if js_len(text) <= limit {
         return None;
     }
+    // Node tests the source for truthiness: an empty one means none.
+    let untrusted_source = untrusted_source.filter(|s| !s.is_empty());
     let saved = untrusted_source.map_or_else(
         || text.to_owned(),
         |s| octipus_agent::wrap_untrusted(s, text),

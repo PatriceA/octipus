@@ -447,6 +447,10 @@ fn cases() -> Vec<Value> {
         json!({"fn": "spillMcp", "text": "{\"a\":1}".repeat(10_000), "id": "mcp-1", "ctx": ctx, "limit": 65_536, "source": "mcp:srv"}),
         json!({"fn": "spillMcp", "text": "{\"a\":1}".repeat(10_000), "id": "mcp/2", "ctx": ctx, "limit": 65_536}),
         json!({"fn": "spillMcp", "text": "short", "id": "mcp-3", "ctx": ctx, "limit": 65_536}),
+        // An empty source is no source in Node (truthiness): no envelope.
+        json!({"fn": "mcpEnvelope", "text": json_text, "limit": 2000, "spill": {"id": "c1", "path": "/w/c1.txt"}, "source": ""}),
+        json!({"fn": "spill", "text": long, "id": "call-empty", "ctx": ctx, "source": ""}),
+        json!({"fn": "spillMcp", "text": "{\"a\":1}".repeat(10_000), "id": "mcp-empty", "ctx": ctx, "limit": 65_536, "source": ""}),
     ]
 }
 
