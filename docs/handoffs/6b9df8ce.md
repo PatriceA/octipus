@@ -84,3 +84,90 @@ untracked build output only).
   parity peers need a built `mcp-server/dist` that a new lane worktree does
   not have. Both make a lane's first full workspace run fail for reasons
   unrelated to its item.
+
+## QA: boundary regressions
+
+Added eight tests in `rust/crates/octipus-agent/tests/work_plan_parity.rs`:
+
+- Schema string boundaries use astral Unicode characters: exact limit and
+  one extra for title, goal, summary, step id, step title and evidence, with
+  live Node comparisons of both response and complete stored-state shape.
+- Feedback cap (50), exact 2000-UTF-16-unit feedback, and atomic rejection of
+  a valid reply followed by an invalid reply; retry at the same revision.
+- History retention (100) and archived-plan retention (20), including which
+  oldest entries are discarded, compared with Node.
+- Completed evidence rejects over-2000-UTF-16-unit additions both when
+  concatenated and when the addition already contains the old evidence.
+- Stored collection limits at their exact boundary and one past it, with
+  live Node comparisons; formatting after rejection checks preserved state.
+- Missing required nullable `current` and empty stored details, including
+  full and compact terminal output, compared with Node.
+- Details limit (50,000 Unicode code points), one extra, and the difference
+  between update trimming and untrimmed stored details. This large-input
+  test runs locally to avoid the Node peer's argv size limit.
+- Informational benchmark: 1000 patch/revise/compact-format iterations on
+  a 20-step plan, revision and bounded history asserted; no timing threshold.
+
+Found and fixed four parity defects in `work_plan.rs`:
+
+1. Medium: schema limits counted UTF-16 units, rejecting emoji strings that
+   installed Zod accepts. Schema limits now count Unicode code points;
+   explicit JavaScript length guards still count UTF-16 units.
+2. Medium: the completed-evidence guard ran only after concatenation,
+   missing replacement/contained additions. It now checks every explicit
+   nonblank evidence update after merging, as Node does.
+3. Medium: absent `current` was accepted as null. A present nullable field
+   is now required, matching `workPlanStateSchema`.
+4. Low: empty stored details produced an extra terminal section. Empty
+   details are now omitted, matching Node's truthiness check.
+
+Reproduce with `cargo test -p octipus-agent --test work_plan_parity` from
+`rust/`. First boundary run exited 101 (5 passed, 1 failed, Unicode title
+accepted by Node and rejected by Rust); the missing-current regression run
+exited 101 (9 passed, 1 failed, Node rejected while Rust accepted). Final
+targeted command `cargo test -p octipus-agent --test work_plan_parity --
+--nocapture` exited 0: 11 passed, 0 failed. Its observational debug-build
+benchmark took 64.413709 ms for 1000 iterations. Baseline before QA was
+3 passed, 0 failed (exit 0).
+
+No Node reference or recorded fixture changed. Known issue 24 remains
+deferred. No routes, tools, database integration or proxy ownership changed.
+New live-Node boundary comparisons need retained expectations or conversion
+when the Node reference is deleted in Phase 6. No instrumented Rust line or
+branch coverage measured.
+
+Conformance commands from `conformance/`:
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `npm test` | 0 | 259 passed, 0 failed (also passed after dependency installation) |
+| `npm run lint` | 0 | 62 files checked; existing Biome schema/CLI version advisory |
+| `npm run typecheck` (initial) | 1 | TS2307: missing `@modelcontextprotocol/sdk/client/index.js` and `client/stdio.js` |
+| `npm ci` | 0 | installed missing local dependencies; 0 vulnerabilities |
+| `npm run typecheck` (after installation) | 0 | no TypeScript errors |
+| `npm run coverage` | 0 | HTTP 218/797 (27.4%); client WS 26/26; server WS 24/24; MCP 88/88 |
+
+MCP workspace preparation: `npm ci --prefix mcp-server` and
+`npm run build --prefix mcp-server` both exited 0. npm reported an existing
+unknown `store-dir` config; conformance installation also reported an
+unapproved esbuild install script, but required commands above ran successfully.
+
+Final Rust gates, from this lane's `rust/`:
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | no formatting differences |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | no warnings |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo test --workspace --no-fail-fast` | 0 | 1035 passed, 0 failed, 29 ignored, summed across 95 target/doc-test result lines |
+
+Full-run stdout/stderr is retained locally in
+`rust/target/work-plan-qa-workspace.log`; the runner's captured exit code is
+`rust/target/work-plan-qa-workspace.exit` (0). These are ignored build output.
+The run started after the two initially active workspace runs exited. All
+previously failing cron, browser and CLI-agent targets passed in this run.
+Container inspection used the authorized host Docker CLI because this worker
+exposes no dedicated Docker tool. Remaining new test containers were mapped
+through their process IDs to another lane (`lane-15bff528-7898639b`); no
+containers from this QA run remained. Pre-existing and other-lane containers
+were left untouched, including all `octipus-arena-*` containers.

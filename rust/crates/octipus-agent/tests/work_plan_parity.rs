@@ -19,7 +19,8 @@ use std::path::PathBuf;
 
 use common::{node_command, repo_root};
 use octipus_agent::work_plan::{
-    WorkPlanState, add_plan_feedback, format_work_plan, parse_work_plan_input, revise_work_plan,
+    PlanUpdate, WorkPlanState, add_plan_feedback, format_work_plan, parse_work_plan_input,
+    revise_work_plan,
 };
 use serde_json::{Value, json};
 
@@ -346,4 +347,282 @@ fn fixture_is_not_degenerate() {
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
+}
+
+/// Installed Zod measures schema strings in Unicode code points.
+#[test]
+fn unicode_update_boundaries_match_node() {
+    for (field, limit) in [("title", 240), ("goal", 2000), ("summary", 1000)] {
+        let mut valid = json!({"revision": 0, "title": "T", "goal": "G",
+            "summary": "S", "steps": [step("a", "A", "pending", "")]});
+        valid[field] = json!("😀".repeat(limit));
+        let mut invalid = valid.clone();
+        invalid[field] = json!(format!("{}x", valid[field].as_str().unwrap()));
+        let sequence = vec![update("t0", invalid), update("t1", valid)];
+        let actual = run_rust(&sequence);
+        assert_eq!(actual[0], json!({"invalid": true}), "{field}");
+        assert_eq!(actual[1]["state"]["revision"], 1, "{field}");
+        assert_ops_equal(&actual, &node(&sequence), &sequence, field);
+    }
+    for (field, limit) in [("id", 80), ("title", 240), ("evidence", 2000)] {
+        let mut valid = json!({"revision": 0, "title": "T", "goal": "G",
+            "summary": "S", "steps": [step("a", "A", "pending", "")]});
+        valid["steps"][0][field] = json!("😀".repeat(limit));
+        let mut invalid = valid.clone();
+        invalid["steps"][0][field] =
+            json!(format!("{}x", valid["steps"][0][field].as_str().unwrap()));
+        let sequence = vec![update("t0", invalid), update("t1", valid)];
+        let actual = run_rust(&sequence);
+        assert_eq!(actual[0], json!({"invalid": true}), "step {field}");
+        assert_eq!(actual[1]["state"]["revision"], 1, "step {field}");
+        assert_ops_equal(&actual, &node(&sequence), &sequence, field);
+    }
+}
+
+/// Rejected replies cannot partially apply an earlier valid reply or step edit.
+#[test]
+fn feedback_failure_is_atomic_and_limit_matches_node() {
+    let mut sequence = vec![update(
+        "t0",
+        json!({"revision": 0, "title": "T",
+        "goal": "G", "summary": "S", "steps": [step("a", "A", "pending", "")]}),
+    )];
+    for i in 0..50 {
+        sequence.push(json!({"fn": "feedback", "now": format!("t{i}"),
+            "text": if i == 0 { "😀".repeat(1000) } else { format!("feedback-{i}") }}));
+    }
+    sequence.push(json!({"fn": "feedback", "now": "limit", "text": "overflow"}));
+    sequence.push(update(
+        "bad",
+        json!({"revision": 51, "summary": "must fail",
+        "stepUpdates": [{"id": "a", "status": "done"}],
+        "feedbackResponses": [
+            {"id": "id-2", "status": "applied", "response": "valid first"},
+            {"id": "missing", "status": "applied", "response": "invalid second"}]}),
+    ));
+    sequence.push(update(
+        "good",
+        json!({"revision": 51, "summary": "retry",
+        "feedbackResponses": [{"id": "id-2", "status": "applied", "response": "accepted"}]}),
+    ));
+    let actual = run_rust(&sequence);
+    assert_eq!(
+        actual[51],
+        json!({"error": "This plan has reached its feedback limit."})
+    );
+    assert_eq!(
+        actual[52],
+        json!({"error": "Feedback is missing or already handled."})
+    );
+    let current = &actual[53]["state"]["current"];
+    assert_eq!(actual[53]["state"]["revision"], 52);
+    assert_eq!(current["steps"][0]["status"], "pending");
+    assert_eq!(current["feedback"][0]["status"], "applied");
+    assert_eq!(current["feedback"][1]["status"], "pending");
+    assert_eq!(current["feedback"].as_array().unwrap().len(), 50);
+    assert_ops_equal(&actual, &node(&sequence), &sequence, "Node feedback limits");
+}
+
+/// Retention drops oldest entries, preserving revision and newest evidence.
+#[test]
+fn history_and_previous_retention_match_node() {
+    let mut sequence = vec![update(
+        "t0",
+        json!({"revision": 0, "title": "T",
+        "goal": "G", "summary": "initial", "steps": [step("a", "A", "pending", "")]}),
+    )];
+    for revision in 1..=101 {
+        sequence.push(update(
+            "t",
+            json!({"revision": revision,
+            "summary": format!("revision-{revision}")}),
+        ));
+    }
+    for revision in 102..=123 {
+        sequence.push(update(
+            "new",
+            json!({"revision": revision, "newPlan": true,
+            "title": "T", "goal": "G", "summary": "new",
+            "steps": [step("a", "A", "pending", "")]}),
+        ));
+    }
+    let actual = run_rust(&sequence);
+    let history = actual[101]["state"]["current"]["history"]
+        .as_array()
+        .unwrap();
+    assert_eq!(history.len(), 100);
+    assert_eq!(history[0]["summary"], "revision-2");
+    assert_eq!(history[99]["summary"], "revision-101");
+    let state = &actual.last().unwrap()["state"];
+    assert_eq!(state["revision"], 124);
+    assert_eq!(state["previous"].as_array().unwrap().len(), 20);
+    assert_eq!(state["previous"][0]["id"], "id-3");
+    assert_eq!(state["current"]["id"], "id-23");
+    assert_ops_equal(&actual, &node(&sequence), &sequence, "Node retention");
+}
+
+/// A schema-valid astral string can still exceed Node's explicit JS guard.
+#[test]
+fn completed_evidence_uses_utf16_even_without_concatenation() {
+    for evidence in ["😀".repeat(1001), format!("old{}", "😀".repeat(999))] {
+        let sequence = vec![
+            update(
+                "t0",
+                json!({"revision": 0, "title": "T", "goal": "G",
+                "summary": "S", "steps": [step("a", "A", "done", "old")]}),
+            ),
+            update(
+                "bad",
+                json!({"revision": 1, "summary": "append",
+                "stepUpdates": [{"id": "a", "evidence": evidence}]}),
+            ),
+            update("retry", json!({"revision": 1, "summary": "unchanged"})),
+        ];
+        let actual = run_rust(&sequence);
+        assert_eq!(
+            actual[1],
+            json!({"error":
+            "Step \"a\" evidence exceeds 2000 characters. Add a follow-up step instead."})
+        );
+        assert_eq!(actual[2]["state"]["current"]["steps"][0]["evidence"], "old");
+        assert_ops_equal(&actual, &node(&sequence), &sequence, "Node evidence guard");
+    }
+}
+
+/// Stored state accepts exact collection caps and rejects one extra atomically.
+#[test]
+fn stored_collection_boundaries_match_node() {
+    let initial = run_rust(&[update(
+        "t0",
+        json!({"revision": 0, "title": "T",
+        "goal": "G", "summary": "S", "steps": [step("a", "A", "pending", "")]}),
+    )]);
+    let base = initial[0]["state"].clone();
+    for (field, limit, entry) in [
+        ("steps", 20, step("a", "A", "pending", "")),
+        (
+            "feedback",
+            50,
+            json!({"id": "f", "text": "F", "createdAt": "t", "status": "pending"}),
+        ),
+        (
+            "history",
+            100,
+            json!({"revision": 1, "summary": "S", "at": "t"}),
+        ),
+    ] {
+        let mut valid = base.clone();
+        valid["current"][field] = json!(vec![entry.clone(); limit]);
+        let mut invalid = valid.clone();
+        invalid["current"][field]
+            .as_array_mut()
+            .unwrap()
+            .push(entry);
+        let sequence = vec![
+            json!({"fn": "load", "stored": valid}),
+            json!({"fn": "load", "stored": invalid}),
+            json!({"fn": "format"}),
+        ];
+        let actual = run_rust(&sequence);
+        assert!(actual[0].get("state").is_some(), "{field}");
+        assert_eq!(actual[1], json!({"invalid": true}), "{field}");
+        assert_ops_equal(&actual, &node(&sequence), &sequence, field);
+    }
+    let mut valid = base.clone();
+    valid["previous"] = json!(vec![base["current"].clone(); 20]);
+    let mut invalid = valid.clone();
+    invalid["previous"]
+        .as_array_mut()
+        .unwrap()
+        .push(base["current"].clone());
+    let sequence = vec![
+        json!({"fn": "load", "stored": valid}),
+        json!({"fn": "load", "stored": invalid}),
+    ];
+    let actual = run_rust(&sequence);
+    assert!(actual[0].get("state").is_some());
+    assert_eq!(actual[1], json!({"invalid": true}));
+    assert_ops_equal(&actual, &node(&sequence), &sequence, "previous plans");
+}
+
+/// Required nullable current is distinct from an absent key; empty stored
+/// details must not introduce a terminal section that Node does not show.
+#[test]
+fn stored_optional_and_empty_fields_match_node() {
+    let initial = run_rust(&[update(
+        "t0",
+        json!({"revision": 0, "title": "T",
+        "goal": "G", "summary": "S", "steps": [step("a", "A", "pending", "")]}),
+    )]);
+    let mut stored = initial[0]["state"].clone();
+    stored["current"]["details"] = json!("");
+    let sequence = vec![
+        json!({"fn": "load", "stored": {"revision": 0, "previous": []}}),
+        json!({"fn": "load", "stored": stored}),
+        json!({"fn": "format"}),
+        json!({"fn": "format", "compact": true}),
+    ];
+    assert_ops_equal(
+        &run_rust(&sequence),
+        &node(&sequence),
+        &sequence,
+        "Node stored fields",
+    );
+}
+
+/// Large details are checked locally without exceeding argv's per-argument
+/// limit in the Node peer. Updates trim details; persisted details do not.
+#[test]
+fn details_limits_and_trim_are_distinct_for_updates_and_storage() {
+    let mut args = json!({"revision": 0, "title": "T", "goal": "G", "summary": "S",
+        "details": "😀".repeat(50_000), "steps": [step("a", "A", "pending", "")]});
+    let parsed = PlanUpdate::parse(&args).unwrap();
+    let state = revise_work_plan(&WorkPlanState::default(), parsed, "t", || "id".into()).unwrap();
+    let mut stored = serde_json::to_value(state).unwrap();
+    assert!(WorkPlanState::from_stored(Some(&stored)).is_ok());
+    args["details"] = json!(format!("{}x", "😀".repeat(50_000)));
+    assert!(PlanUpdate::parse(&args).is_err());
+    stored["current"]["details"] = args["details"].clone();
+    assert!(WorkPlanState::from_stored(Some(&stored)).is_err());
+    args["details"] = json!(" \n ");
+    assert!(PlanUpdate::parse(&args).is_err());
+    stored["current"]["details"] = args["details"].clone();
+    assert!(WorkPlanState::from_stored(Some(&stored)).is_ok());
+    args["details"] = json!(" \nkept\t ");
+    assert_eq!(
+        PlanUpdate::parse(&args).unwrap().details.as_deref(),
+        Some("kept")
+    );
+}
+
+/// Informational benchmark: bounded-size patch/revision/format flow. Timing is
+/// reported, never used as a flaky wall-clock assertion.
+#[test]
+fn benchmark_maximum_step_plan() {
+    let initial = update(
+        "t0",
+        json!({"revision": 0, "title": "T", "goal": "G",
+        "summary": "S", "steps": (0..20).map(|i| step(&format!("s{i}"), "A", "pending", "")).collect::<Vec<_>>()}),
+    );
+    let mut state = WorkPlanState::default();
+    let mut ids = 0;
+    assert!(rust(&mut state, &mut ids, &initial).get("state").is_some());
+    let start = std::time::Instant::now();
+    for revision in 1..=1000 {
+        let input = parse_work_plan_input(
+            &state,
+            &json!({"revision": revision,
+            "summary": "benchmark", "stepUpdates": [{"id": "s19", "status": "working"}]}),
+        )
+        .unwrap();
+        state =
+            revise_work_plan(&state, input, "t", || panic!("existing plan needs no id")).unwrap();
+        assert!(format_work_plan(&state, true).contains("0/20 steps done"));
+    }
+    eprintln!(
+        "1000 maximum-step patch/revision/compact-format iterations: {:?}",
+        start.elapsed()
+    );
+    assert_eq!(state.revision, 1001);
+    assert_eq!(state.current.unwrap().history.len(), 100);
 }

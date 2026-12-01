@@ -41,8 +41,10 @@ fn js_int<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
         .ok_or_else(|| D::Error::custom("expected a nonnegative integer"))
 }
 
+// Installed Zod counts Unicode code points for schema string limits. Explicit
+// JavaScript `.length` guards (feedback and evidence merging) use UTF-16 below.
 fn at_most(field: &str, s: &str, max: usize) -> Result<(), String> {
-    if utf16_len(s) > max {
+    if s.chars().count() > max {
         return Err(format!("Invalid work plan {field}"));
     }
     Ok(())
@@ -179,7 +181,7 @@ impl WorkPlan {
         let too_long = self
             .details
             .as_deref()
-            .is_some_and(|d| utf16_len(d) > 50_000)
+            .is_some_and(|d| d.chars().count() > 50_000)
             || self.steps.len() > 20
             || self.feedback.len() > 50
             || self.history.len() > 100;
@@ -196,7 +198,7 @@ impl WorkPlan {
 impl PlanStep {
     /// `planStepSchema`'s checks; trims the title in place.
     fn check(&mut self) -> Result<(), String> {
-        let id = utf16_len(&self.id);
+        let id = self.id.chars().count();
         if id == 0 || id > 80 {
             return Err("Invalid work plan step id".into());
         }
@@ -209,6 +211,7 @@ impl PlanStep {
 pub struct WorkPlanState {
     #[serde(deserialize_with = "js_int")]
     pub revision: u64,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub current: Option<WorkPlan>,
     pub previous: Vec<WorkPlan>,
 }
@@ -305,7 +308,7 @@ fn queued<'a>(pipeline: &'a PipelineView, item: &PlanItemView) -> Option<&'a Val
 
 fn trimmed(field: &str, s: &str, max: usize) -> Result<String, String> {
     let t = octipus_models::js::trim(s);
-    if t.is_empty() || t.encode_utf16().count() > max {
+    if t.is_empty() || t.chars().count() > max {
         return Err(format!("Invalid work plan {field}"));
     }
     Ok(t.to_owned())
@@ -706,7 +709,7 @@ impl PlanPatch {
             return Err("Invalid work plan stepUpdates".into());
         }
         for u in &mut p.step_updates {
-            let id = utf16_len(&u.id);
+            let id = u.id.chars().count();
             if id == 0 || id > 80 {
                 return Err("Invalid work plan step id".into());
             }
@@ -859,12 +862,14 @@ pub fn revise_work_plan(
             sent.evidence.clone_from(&step.evidence);
         } else if !sent.evidence.contains(step.evidence.as_str()) {
             sent.evidence = format!("{}\n\n{}", step.evidence, sent.evidence);
-            if utf16_len(&sent.evidence) > 2000 {
-                return Err(format!(
-                    "Step \"{}\" evidence exceeds 2000 characters. Add a follow-up step instead.",
-                    step.id
-                ));
-            }
+        }
+        // Unlike Zod's string limits, this explicit Node `.length` guard
+        // counts UTF-16 units, including when the addition contains old text.
+        if explicit && utf16_len(&sent.evidence) > 2000 {
+            return Err(format!(
+                "Step \"{}\" evidence exceeds 2000 characters. Add a follow-up step instead.",
+                step.id
+            ));
         }
     }
     let mut feedback = old.map(|o| o.feedback.clone()).unwrap_or_default();
@@ -1018,7 +1023,7 @@ pub fn format_work_plan(state: &WorkPlanState, compact: bool) -> String {
             }
         ));
     }
-    if let Some(details) = &plan.details {
+    if let Some(details) = plan.details.as_ref().filter(|d| !d.is_empty()) {
         let block = details
             .replace("\r\n", "\n")
             .replace('\r', "\n")
