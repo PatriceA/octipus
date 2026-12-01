@@ -383,13 +383,17 @@ pub fn record_access(db: &PgPool, ids: Vec<String>) {
     });
 }
 
-/// `withFilteredVectorScan('embeddings', …)`'s transaction settings: with a
-/// valid HNSW index on `embeddings`, pgvector ≥ 0.8 scans iteratively in
-/// strict order, older versions widen `ef_search`; an optional statement
-/// timeout. Node caches the index list for five minutes; this reads it per
-/// search (one catalog query).
-async fn filtered_vector_scan(
+/// `withFilteredVectorScan(table, …)`'s transaction settings: with a valid
+/// HNSW index on `table`, pgvector ≥ 0.8 scans iteratively in strict order,
+/// older versions widen `ef_search`; an optional statement timeout. Node
+/// caches the index list for five minutes; this reads it per search (one
+/// catalog query). Run it first inside the transaction of the vector query.
+///
+/// # Errors
+/// A failed catalog read or `SET LOCAL`.
+pub async fn filtered_vector_scan(
     tx: &mut sqlx::PgConnection,
+    table: &str,
     timeout: Option<Duration>,
 ) -> Result<(), sqlx::Error> {
     if let Some(t) = timeout {
@@ -406,8 +410,9 @@ async fn filtered_vector_scan(
            JOIN pg_class c ON c.oid = i.indexrelid
            JOIN pg_class t ON t.oid = i.indrelid
            JOIN pg_am am ON am.oid = c.relam
-          WHERE am.amname = 'hnsw' AND i.indisvalid AND t.relname = 'embeddings')",
+          WHERE am.amname = 'hnsw' AND i.indisvalid AND t.relname = $1)",
     )
+    .bind(table)
     .fetch_optional(&mut *tx)
     .await?
     .flatten();
@@ -609,7 +614,7 @@ pub async fn hybrid_search(
     .push_bind(limit);
 
     let mut tx = db.begin().await?;
-    filtered_vector_scan(&mut tx, None).await?;
+    filtered_vector_scan(&mut tx, "embeddings", None).await?;
     let rows = qb.build().fetch_all(&mut *tx).await?;
     tx.commit().await?;
 
@@ -804,7 +809,7 @@ pub async fn hybrid_search_any_term(
     push_cap_close(&mut qb, cap, limit);
 
     let mut tx = db.begin().await?;
-    filtered_vector_scan(&mut tx, options.timeout).await?;
+    filtered_vector_scan(&mut tx, "embeddings", options.timeout).await?;
     let rows = qb.build().fetch_all(&mut *tx).await?;
     tx.commit().await?;
 

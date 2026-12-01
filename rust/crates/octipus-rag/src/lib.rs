@@ -16,8 +16,8 @@ mod search;
 pub use scope::{GuestKnowledge, KnowledgeScope, PRODUCT_DOCS_SOURCE, posix_join, slugify};
 pub use search::{
     AnyTermCandidate, AnyTermOptions, AnyTermSearch, MAX_KEYWORD_LEXEMES, SearchResult,
-    SearchScope, fts_search, hybrid_search, hybrid_search_any_term, keyword_leg_lexemes,
-    query_lexemes, record_access, vector_search,
+    SearchScope, filtered_vector_scan, fts_search, hybrid_search, hybrid_search_any_term,
+    keyword_leg_lexemes, query_lexemes, record_access, vector_search,
 };
 
 /// A failed search.
