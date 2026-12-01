@@ -413,9 +413,10 @@ async fn huge_gate_timeout_neither_panics_nor_stops_the_worker() {
         }),
     );
     let gate = json!({"kind": "command", "cmd": "true", "timeoutMs": 1e308});
-    // Higher priority pops first (score = now - 1000 * priority): the gated
-    // task is settled before the single worker takes the plain one, so the
-    // check below never sees it mid-gate (popped, not yet re-queued).
+    // Higher priority pops first (score = now - 1000 * priority), so the
+    // worker normally settles the gated task before the plain one. The wait
+    // below does not rely on that order: a gated task that is popped but not
+    // yet ran or re-queued is mid-gate, not lost, so it is waited for too.
     for (score, task) in [
         (
             1,
@@ -428,29 +429,42 @@ async fn huge_gate_timeout_neither_panics_nor_stops_the_worker() {
             .unwrap();
     }
     let worker = tokio::spawn(Consumer::new(db.clone(), handlers).run(1));
+    // The gated task either ran (gate exited 0 within 1 ms) or was deferred
+    // back onto the queue for 30 s (killed after 1 ms); it is never lost.
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !ran.lock().unwrap().contains(&"plain".to_owned()) {
+    loop {
+        // Read the handler log first: a task that already ran is never
+        // queued again, so the count below cannot race with it. Only the
+        // deferred copy carries `consecutiveDriftSkips`, not the pushed one.
+        let (plain_ran, gated_ran) = {
+            let ran = ran.lock().unwrap();
+            (
+                ran.contains(&"plain".to_owned()),
+                ran.contains(&"gated".to_owned()),
+            )
+        };
+        let requeued: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM kv_queue WHERE queue = 'tasks:queue'
+               AND payload::jsonb->>'id' = 'gated' AND payload::jsonb ? 'consecutiveDriftSkips'",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert!(!(gated_ran && requeued > 0), "gated ran and is queued");
+        if plain_ran && (gated_ran || requeued == 1) {
+            break;
+        }
         assert!(
             !worker.is_finished(),
             "worker stopped: {:?}",
             ran.lock().unwrap()
         );
-        assert!(Instant::now() < deadline, "plain task never ran");
+        assert!(
+            Instant::now() < deadline,
+            "plain ran={plain_ran}, gated ran={gated_ran} requeued={requeued}"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    // The gated task either ran (gate exited 0 within 1 ms) or was deferred
-    // back onto the queue (killed after 1 ms); it is never lost.
-    let requeued: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM kv_queue WHERE queue = 'tasks:queue' AND payload::jsonb->>'id' = 'gated'",
-    )
-    .fetch_one(&db)
-    .await
-    .unwrap();
-    let gated_ran = ran.lock().unwrap().contains(&"gated".to_owned());
-    assert!(
-        gated_ran ^ (requeued == 1),
-        "ran={gated_ran} requeued={requeued}"
-    );
     worker.abort();
     db.close().await;
 }
