@@ -13,6 +13,9 @@
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
 
+#[path = "cases/edge_cases.rs"]
+mod edge_cases;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
