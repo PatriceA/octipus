@@ -16,6 +16,7 @@ import nodeCrypto, { createHash, createPrivateKey, createPublicKey, sign } from 
 import { readFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { applyContractEnv, CONTRACT_ENV, REPO_ROOT, report, writeStable, writeText } from './lib';
 
 // ── Deterministic randomness ────────────────────────────────────────────────
@@ -647,10 +648,54 @@ const samlResults: Record<string, unknown> = {};
 for (const [name, xml] of Object.entries(samlCases)) {
   samlResults[name] = { samlResponse: Buffer.from(xml).toString('base64'), node: await samlVerdict(xml) };
 }
-fixture('saml', 'SAML login responses for one org (src/api/routes/saml.ts, samlify 2.15.1 parseLoginResponse over xml-crypto 6.4, POST binding), signed by a test IdP key with exclusive C14N, and samlify\'s verdict for each with the SP and IdP built as the route builds them. Node ran the checks at capture time; every time window in the cases is decided the same way at validAt.', {
+// GET /metadata (sp.getMetadata()) and GET /login (sp.createLoginRequest(idp,
+// 'redirect')) for SP/IdP built as the route builds them, with generateID
+// fixed and the clock held at REG_AT so the AuthnRequest is reproducible.
+const SAML_REQUEST_ID = '_contract-request-1';
+async function samlSpOutputs(host: string, ssoUrl: string | null): Promise<unknown> {
+  const base = config.oauth?.publicUrl ?? `https://${host}`;
+  // generateID is an entity setting samlify honours but ServiceProviderSettings
+  // does not declare, so the options go through a variable (no excess check).
+  const spOptions = {
+    entityID: `${base}/api/saml/${SAML_SLUG}/metadata`,
+    assertionConsumerService: [{ Binding: samlify.Constants.namespace.binding.post, Location: `${base}/api/saml/${SAML_SLUG}/acs` }],
+    nameIDFormat: [samlify.Constants.namespace.format.emailAddress],
+    wantAssertionsSigned: true,
+    allowCreate: true,
+    generateID: () => SAML_REQUEST_ID,
+  };
+  const sp = samlify.ServiceProvider(spOptions);
+  const idp = samlify.IdentityProvider({
+    entityID: orgSso.samlEntityId ?? 'urn:idp',
+    singleSignOnService: [{ Binding: samlify.Constants.namespace.binding.redirect, Location: ssoUrl ?? '' }],
+    signingCert: orgSso.samlX509Cert ?? undefined,
+    wantAuthnRequestsSigned: false,
+  });
+  return atRegAt(async () => {
+    const metadata = sp.getMetadata();
+    try {
+      const { context: redirectUrl } = sp.createLoginRequest(idp, 'redirect') as { context: string };
+      const encoded = /[?&]SAMLRequest=([^&]*)/.exec(redirectUrl)?.[1] ?? '';
+      const authnRequest = inflateRawSync(Buffer.from(decodeURIComponent(encoded), 'base64')).toString('utf-8');
+      return { host, ssoUrl, metadata, login: { ok: true, redirectUrl, authnRequest } };
+    } catch (err) {
+      return { host, ssoUrl, metadata, login: { ok: false, error: (err as Error).message } };
+    }
+  });
+}
+const samlSpCases: Record<string, unknown> = {
+  'contract-org': await samlSpOutputs(SAML_HOST, orgSso.samlSsoUrl),
+  'escaped-values': await samlSpOutputs('a&b"<\'>{x}é.example', 'https://idp.contract.example/sso?tenant=1&x={2}&amp;'),
+  'white-space-in-values': await samlSpOutputs('h\tx\r\ny  z ', ' https://idp.contract.example/s\tso\r\nx '),
+  'sso-url-with-fragment': await samlSpOutputs(SAML_HOST, 'https://idp.contract.example/sso#frag'),
+  'sso-url-with-empty-query': await samlSpOutputs(SAML_HOST, 'https://idp.contract.example/sso?'),
+  'no-sso-url': await samlSpOutputs(SAML_HOST, null),
+};
+fixture('saml', 'SAML login responses for one org (src/api/routes/saml.ts, samlify 2.15.1 parseLoginResponse over xml-crypto 6.4, POST binding), signed by a test IdP key with exclusive C14N, and samlify\'s verdict for each with the SP and IdP built as the route builds them. Node ran the checks at capture time; every time window in the cases is decided the same way at validAt. spRequests: the SP metadata XML (sp.getMetadata()) and the HTTP-Redirect AuthnRequest URL (sp.createLoginRequest(idp, \'redirect\'), raw deflate + base64, inflated back as authnRequest) for the route\'s SP/IdP per host and SSO URL, with generateID fixed to requestId and the clock at issueInstant.', {
   inputs: { host: SAML_HOST, orgSlug: SAML_SLUG, publicUrl: config.oauth?.publicUrl ?? null, orgSsoConfig: { ...orgSso, samlX509Cert: 'saml-keys/idp-cert.pem' }, validAt: '2026-06-01T00:00:00.000Z' },
   outputs: { spEntityId: SP_ENTITY, acsUrl: ACS },
   cases: samlResults,
+  spRequests: { requestId: SAML_REQUEST_ID, issueInstant: REG_AT_ISO, cases: samlSpCases },
 });
 
 // ── Plugin manifests ────────────────────────────────────────────────────────
