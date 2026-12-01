@@ -21,6 +21,7 @@ mod native;
 pub mod oauth;
 pub mod pipeline;
 mod proxy;
+pub mod reminders;
 mod routes;
 pub mod schedule_fire;
 mod settings_registry;
