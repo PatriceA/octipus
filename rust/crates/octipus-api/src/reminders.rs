@@ -769,6 +769,62 @@ mod tests {
     }
 
     #[test]
+    fn normalize_repeat_boundaries_and_invalid_inputs() {
+        let z = zones();
+        for interval in [1, 365] {
+            let rule = normalize_repeat(&json!({"unit": "day", "interval": interval}), &z)
+                .unwrap()
+                .unwrap();
+            assert_eq!(rule.interval, interval);
+        }
+        for interval in [
+            json!(0),
+            json!(366),
+            json!(-1),
+            json!(1.5),
+            json!("1"),
+            Value::Null,
+        ] {
+            assert_eq!(
+                normalize_repeat(&json!({"unit": "day", "interval": interval}), &z),
+                Err("repeat interval must be a whole number from 1 to 365".to_owned()),
+                "{interval}"
+            );
+        }
+        for days in [
+            json!([-1]),
+            json!([7]),
+            json!([1.5]),
+            json!(["1"]),
+            json!(false),
+        ] {
+            assert_eq!(
+                normalize_repeat(&json!({"unit": "week", "weekdays": days}), &z),
+                Err("repeat weekdays must be numbers 0 (Sunday) to 6 (Saturday)".to_owned()),
+                "{days}"
+            );
+        }
+        for days in [json!([]), Value::Null] {
+            assert_eq!(
+                normalize_repeat(&json!({"unit": "week", "weekdays": days}), &z)
+                    .unwrap()
+                    .unwrap()
+                    .weekdays,
+                None
+            );
+        }
+        for anchor in [json!(0), json!(32), json!(1.5), json!("31"), Value::Null] {
+            assert_eq!(
+                normalize_repeat(&json!({"unit": "month", "anchorDay": anchor}), &z)
+                    .unwrap()
+                    .unwrap()
+                    .anchor_day,
+                None
+            );
+        }
+    }
+
+    #[test]
     fn steps_follow_node() {
         let rule = |unit, interval, weekdays: Option<Vec<u32>>, anchor_day| Repeat {
             unit,

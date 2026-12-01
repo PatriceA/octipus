@@ -23,7 +23,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use common::{Node, start_pg};
 use octipus_api::reminders;
 use sqlx::PgPool;
@@ -500,4 +500,120 @@ async fn each_reminder_fires_once_with_rust_owner() {
         "{}",
         node.log_text()
     );
+}
+
+#[tokio::test]
+async fn reminder_cutoff_limit_and_invalid_limit_preserve_pending_rows() {
+    let (_pg, _url, db) = start_pg().await;
+    exec(
+        &db,
+        &format!("INSERT INTO users (id, username) VALUES ('{U}', 'cutoff')"),
+    )
+    .await;
+    let now: DateTime<Utc> = "2026-03-29T01:00:00.123Z".parse().unwrap();
+    for (n, delta) in [(100, -1_i64), (101, 0), (102, 1)] {
+        sqlx::query(
+            "INSERT INTO tasks (id, user_id, title, remind_at)
+             VALUES ($1::uuid, $2::uuid, $1, $3::timestamptz)",
+        )
+        .bind(id(n))
+        .bind(U)
+        .bind((now + chrono::Duration::milliseconds(delta)).to_rfc3339())
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    assert_eq!(reminders::fire_due_reminders(&db, now, 0).await.unwrap(), 0);
+    assert!(reminders::fire_due_reminders(&db, now, -1).await.is_err());
+    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE reminded_at IS NULL")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(pending, 3);
+
+    assert_eq!(reminders::fire_due_reminders(&db, now, 1).await.unwrap(), 1);
+    let claimed: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM tasks WHERE reminded_at IS NOT NULL")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        claimed,
+        vec![id(100)],
+        "oldest eligible reminder must claim first"
+    );
+    assert_eq!(
+        reminders::fire_due_reminders(&db, now, 100).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        reminders::fire_due_reminders(&db, now, 100).await.unwrap(),
+        0
+    );
+    assert_eq!(
+        reminders::fire_due_reminders(&db, now + chrono::Duration::milliseconds(1), 100)
+            .await
+            .unwrap(),
+        1
+    );
+    let counts: (i64, i64) =
+        sqlx::query_as("SELECT count(*), count(DISTINCT metadata->>'taskId') FROM notifications")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(counts, (3, 3));
+}
+
+#[tokio::test]
+async fn series_batch_bound_and_failed_spawn_are_recoverable() {
+    let (_pg, _url, db) = start_pg().await;
+    exec(
+        &db,
+        &format!("INSERT INTO users (id, username) VALUES ('{U}', 'batch')"),
+    )
+    .await;
+    // Future dates remove dependence on the day this test runs.
+    sqlx::query(
+        "INSERT INTO tasks (user_id, title, status, repeat, due_at)
+         SELECT $1::uuid, 'batch-' || n, 'done', '{\"unit\":\"day\"}'::jsonb,
+                '2099-01-01T10:00:00Z'::timestamptz
+         FROM generate_series(1, 51) n",
+    )
+    .bind(U)
+    .execute(&db)
+    .await
+    .unwrap();
+    // Force insertion failure after claiming repeat_next_id. Transaction must
+    // roll back the claim so a later tick can heal the same finished rows.
+    exec(
+        &db,
+        "ALTER TABLE tasks ADD CONSTRAINT qa_reject_spawn CHECK (status <> 'open') NOT VALID",
+    )
+    .await;
+    assert_eq!(reminders::heal_series(&db).await.unwrap(), 0);
+    let claimed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM tasks WHERE repeat_next_id IS NOT NULL")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        claimed, 0,
+        "failed insert must roll back repeat_next_id claim"
+    );
+    exec(&db, "ALTER TABLE tasks DROP CONSTRAINT qa_reject_spawn").await;
+    let started = Instant::now();
+    assert_eq!(reminders::heal_series(&db).await.unwrap(), 50);
+    eprintln!(
+        "heal_series benchmark: 50 occurrences in {:?}",
+        started.elapsed()
+    );
+    assert_eq!(reminders::heal_series(&db).await.unwrap(), 1);
+    assert_eq!(reminders::heal_series(&db).await.unwrap(), 0);
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(DISTINCT repeat_next_id) FROM tasks WHERE status = 'done'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(counts, (51, 51));
 }
