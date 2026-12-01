@@ -464,42 +464,76 @@ async fn each_reminder_fires_once_with_rust_owner() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(counts(&db).await, (0, 0), "Node swept with workers off");
 
+    // Phases are joined so the totals do not depend on timing: a healed
+    // occurrence's reminder may already be due (S1 daily: today 06:00 UTC),
+    // and a run that fires after another run healed would claim it.
     let now = Utc::now();
-    let mut runs = Vec::new();
-    for _ in 0..4 {
-        let db = db.clone();
-        runs.push(tokio::spawn(async move {
-            let sent = reminders::fire_due_reminders(&db, now, reminders::REMINDERS_PER_TICK)
-                .await
-                .unwrap();
-            (sent, reminders::heal_series(&db).await.unwrap())
-        }));
+    let fire = |at: DateTime<Utc>| {
+        let runs: Vec<_> = (0..4)
+            .map(|_| {
+                let db = db.clone();
+                tokio::spawn(async move {
+                    reminders::fire_due_reminders(&db, at, reminders::REMINDERS_PER_TICK)
+                        .await
+                        .unwrap()
+                })
+            })
+            .collect();
+        async move {
+            let mut sent = 0;
+            for run in runs {
+                sent += run.await.unwrap();
+            }
+            sent
+        }
+    };
+    assert_eq!(fire(now).await, 5);
+    let heals: Vec<_> = (0..4)
+        .map(|_| {
+            let db = db.clone();
+            tokio::spawn(async move { reminders::heal_series(&db).await.unwrap() })
+        })
+        .collect();
+    let mut made = 0;
+    for heal in heals {
+        made += heal.await.unwrap();
     }
-    let (mut sent, mut made) = (0, 0);
-    for run in runs {
-        let (s, m) = run.await.unwrap();
-        sent += s;
-        made += m;
-    }
-    assert_eq!((sent, made), (5, 4));
-    let per_task: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT metadata->>'taskId', count(*) FROM notifications GROUP BY 1 ORDER BY 1",
+    assert_eq!(made, 4);
+
+    // Reminders of the new occurrences that are already due fire once too.
+    let later = Utc::now();
+    let healed_due: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM tasks WHERE reminded_at IS NULL AND remind_at <= timestamptz 'epoch' + $1::bigint * interval '1 millisecond'
+            AND id IN (SELECT repeat_next_id FROM tasks)",
     )
-    .fetch_all(&db)
+    .bind(later.timestamp_millis())
+    .fetch_one(&db)
     .await
     .unwrap();
-    assert!(per_task.iter().all(|(_, n)| *n == 1), "{per_task:?}");
-    assert_eq!(counts(&db).await, (NOTIFICATIONS, MADE));
+    assert!((0..=2).contains(&healed_due), "{healed_due}");
+    assert_eq!(i64::try_from(fire(later).await).unwrap(), healed_due);
+
+    let check = || async {
+        let per_task: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT metadata->>'taskId', count(*) FROM notifications GROUP BY 1 ORDER BY 1",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        assert!(per_task.iter().all(|(_, n)| *n == 1), "{per_task:?}");
+        assert_eq!(
+            counts(&db).await,
+            (NOTIFICATIONS + healed_due, MADE),
+            "{}",
+            node.log_text()
+        );
+    };
+    check().await;
 
     // A later sweep finds nothing; neither does Node.
-    assert!(reminders::sweep(&db, Utc::now()).await);
+    assert!(reminders::sweep(&db, later).await);
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(
-        counts(&db).await,
-        (NOTIFICATIONS, MADE),
-        "{}",
-        node.log_text()
-    );
+    check().await;
 }
 
 #[tokio::test]
