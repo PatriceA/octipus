@@ -1,0 +1,503 @@
+//! Plan item 3d-5: the cron tick's follow-up sweep
+//! ([`octipus_api::reminders`]) beside a real Node backend.
+//!
+//! - `rust_sweep_leaves_the_rows_node_leaves`: the same due reminders and
+//!   orphaned series in two databases; Node (workers on, its boot tick)
+//!   sweeps one, Rust the other. Notifications, the tasks (the new
+//!   occurrences, their steps, stars and note links) and the reminder stamps
+//!   come out equal.
+//! - `each_reminder_fires_once_with_rust_owner`: Node on
+//!   `OCTIPUS_BACKGROUND_WORKERS=off` sweeps nothing; four concurrent Rust
+//!   sweeps file each reminder once and make each next occurrence once.
+//!
+//! Needs Docker and the repository's `node_modules`; containers carry the
+//! label `octipus-rust-test=1` and are removed on drop.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::type_complexity
+)]
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use common::{Node, start_pg};
+use octipus_api::reminders;
+use sqlx::PgPool;
+
+const U: &str = "00000000-0000-4000-8000-0000000035a1";
+const U2: &str = "00000000-0000-4000-8000-0000000035a2";
+const GUEST: &str = "00000000-0000-4000-8000-0000000035a3";
+const OUTSIDER: &str = "00000000-0000-4000-8000-0000000035a4";
+const SPACE: &str = "00000000-0000-4000-8000-0000000035b1";
+
+fn id(n: u32) -> String {
+    format!("00000000-0000-4000-8000-00000035{n:04}")
+}
+
+async fn exec(db: &PgPool, sql: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(db)
+        .await
+        .unwrap_or_else(|e| panic!("{e}: {sql}"));
+}
+
+/// Users, a space, the reminder scenarios and the series scenarios.
+async fn seed(db: &PgPool) {
+    exec(
+        db,
+        &format!(
+            "INSERT INTO users (id, username, preferences) VALUES
+               ('{U}', 'rem-u', '{{\"timezone\": \"Europe/Berlin\"}}'),
+               ('{U2}', 'rem-u2', '{{}}'), ('{GUEST}', 'rem-guest', '{{}}'),
+               ('{OUTSIDER}', 'rem-out', '{{}}');
+             INSERT INTO workspaces (id, slug, name, files_dir, kind)
+               VALUES ('{SPACE}', 'rem-space', 'Rem space', 'rem-space', 'shared');
+             INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES
+               ('{SPACE}', '{U}', 'owner', NULL), ('{SPACE}', '{U2}', 'editor', NULL),
+               ('{SPACE}', '{GUEST}', 'guest', '{{}}');
+             INSERT INTO cases (id, user_id, title) VALUES ('{c}', '{U}', 'Case A');",
+            c = id(900)
+        ),
+    )
+    .await;
+    // (n, owner, space, title, status, assignee user, remind_at, reminded, due)
+    let reminders: &[(
+        u32,
+        &str,
+        bool,
+        &str,
+        &str,
+        Option<&str>,
+        &str,
+        bool,
+        Option<&str>,
+    )] = &[
+        (
+            1,
+            U,
+            false,
+            "R1 open",
+            "open",
+            None,
+            "2026-11-01T10:00:00.500Z",
+            false,
+            Some("2026-12-24T17:00:00.123Z"),
+        ),
+        (
+            2,
+            U,
+            false,
+            "R2 assigned",
+            "in_progress",
+            Some(U2),
+            "2026-11-01T09:00:00Z",
+            false,
+            None,
+        ),
+        (
+            3,
+            U,
+            false,
+            "R3 done",
+            "done",
+            None,
+            "2026-11-01T10:00:00.500Z",
+            false,
+            None,
+        ),
+        (
+            4,
+            U,
+            false,
+            "R4 later",
+            "open",
+            None,
+            "2099-01-01T00:00:00Z",
+            false,
+            None,
+        ),
+        (
+            5,
+            U,
+            false,
+            "R5 reminded",
+            "open",
+            None,
+            "2026-11-01T10:00:00.500Z",
+            true,
+            None,
+        ),
+        (
+            6,
+            U,
+            true,
+            "R6 guest assignee",
+            "open",
+            Some(GUEST),
+            "2026-10-31T08:00:00.001Z",
+            false,
+            None,
+        ),
+        (
+            7,
+            OUTSIDER,
+            true,
+            "R7 nobody",
+            "open",
+            None,
+            "2026-11-01T10:00:00.500Z",
+            false,
+            None,
+        ),
+        (
+            8,
+            U2,
+            true,
+            "R8 space assignee",
+            "open",
+            Some(U2),
+            "2026-10-30T08:00:00Z",
+            false,
+            None,
+        ),
+        (
+            9,
+            U,
+            false,
+            "R9 \"quoted\" case",
+            "open",
+            None,
+            "2026-10-29T08:00:00Z",
+            false,
+            None,
+        ),
+    ];
+    for (n, owner, space, title, status, assignee, remind, reminded, due) in reminders {
+        sqlx::query(
+            "INSERT INTO tasks (id, user_id, workspace_id, title, status, assignee_kind, assignee_ref,
+                                remind_at, reminded_at, due_at, sort_order)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8::timestamptz,
+                     CASE WHEN $9 THEN now() END, $10::timestamptz, -100)",
+        )
+        .bind(id(*n))
+        .bind(owner)
+        .bind(space.then_some(SPACE))
+        .bind(title)
+        .bind(status)
+        .bind(assignee.map(|_| "user"))
+        .bind(assignee)
+        .bind(remind)
+        .bind(reminded)
+        .bind(due)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    exec(
+        db,
+        &format!(
+            "INSERT INTO case_links (case_id, entity_type, entity_id) VALUES ('{}', 'task', '{}')",
+            id(900),
+            id(9)
+        ),
+    )
+    .await;
+    // (n, title, status, repeat, due, remind, updated ago, repeat_next_id set)
+    let series: &[(
+        u32,
+        &str,
+        &str,
+        &str,
+        Option<&str>,
+        Option<&str>,
+        &str,
+        bool,
+    )] = &[
+        (
+            20,
+            "S1 daily Berlin",
+            "done",
+            r#"{"unit":"day","interval":1,"tz":"Europe/Berlin"}"#,
+            Some("2026-10-20T07:00:00.250Z"),
+            Some("2026-10-20T06:00:00.250Z"),
+            "1 hour",
+            false,
+        ),
+        (
+            21,
+            "S2 monthly 31st",
+            "archived",
+            r#"{"unit":"month","interval":1,"anchorDay":31}"#,
+            None,
+            Some("2026-01-31T08:30:00Z"),
+            "1 day",
+            false,
+        ),
+        (
+            22,
+            "S3 biweekly",
+            "done",
+            r#"{"unit":"week","interval":2,"weekdays":[4,2,2]}"#,
+            Some("2026-03-28T23:59:59.999Z"),
+            None,
+            "2 days",
+            false,
+        ),
+        (
+            23,
+            "S4 stale",
+            "done",
+            r#"{"unit":"day","interval":1}"#,
+            None,
+            None,
+            "10 days",
+            false,
+        ),
+        (
+            24,
+            "S5 bad rule",
+            "done",
+            r#"{"unit":"hour"}"#,
+            None,
+            None,
+            "1 hour",
+            false,
+        ),
+        (
+            25,
+            "S6 already made",
+            "done",
+            r#"{"unit":"day","interval":1}"#,
+            None,
+            None,
+            "1 hour",
+            true,
+        ),
+        (
+            26,
+            "S7 still open",
+            "open",
+            r#"{"unit":"day","interval":1}"#,
+            None,
+            None,
+            "1 hour",
+            false,
+        ),
+        (
+            27,
+            "S8 yearly preset",
+            "done",
+            r#""yearly""#,
+            Some("2024-02-29T12:00:00Z"),
+            None,
+            "1 hour",
+            false,
+        ),
+    ];
+    for (n, title, status, repeat, due, remind, ago, linked) in series {
+        sqlx::query(
+            "INSERT INTO tasks (id, user_id, title, status, notes, priority, category, estimate, repeat,
+                                due_at, remind_at, repeat_next_id, source, source_ref, sort_order,
+                                updated_at)
+             VALUES ($1::uuid, $2::uuid, $3, $4, 'notes', 2, 'House', 'M', $5::jsonb,
+                     $6::timestamptz, $7::timestamptz, CASE WHEN $8 THEN $1::uuid END, 'agent',
+                     '{\"url\": \"x\"}', -1234.5, now() - $9::interval)",
+        )
+        .bind(id(*n))
+        .bind(U)
+        .bind(title)
+        .bind(status)
+        .bind(repeat)
+        .bind(due)
+        .bind(remind)
+        .bind(linked)
+        .bind(ago)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    // S1's steps (one done, one deleted), stars and note links.
+    exec(
+        db,
+        &format!(
+            "INSERT INTO tasks (id, user_id, title, status, parent_id, sort_order) VALUES
+               ('{s1}', '{U}', 'step done', 'done', '{p}', 1),
+               ('{s2}', '{U}', 'step deleted', 'archived', '{p}', 2);
+             INSERT INTO task_user_state (task_id, user_id, important, sort_order)
+               VALUES ('{p}', '{U}', true, 7), ('{p}', '{U2}', false, NULL);
+             INSERT INTO notes (id, user_id, slug, title, body_sha256) VALUES
+               ('{n1}', '{U}', 'n1', 'N1', 'x'), ('{n2}', '{U}', 'n2', 'N2', 'y');
+             INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES
+               ('{p}', '{n1}', NULL, '{U}'), ('{p}', '{n2}', 'line-1', '{U}');",
+            p = id(20),
+            s1 = id(30),
+            s2 = id(31),
+            n1 = id(40),
+            n2 = id(41),
+        ),
+    )
+    .await;
+}
+
+/// Everything the sweep may write, without ids or clock values.
+async fn snapshot(db: &PgPool) -> Vec<String> {
+    let mut out: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' | ', 'notification', user_id, workspace_id, type, title, body, metadata::text)
+           FROM notifications",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    // A task by its title and its parent's, so random ids drop out.
+    let tasks: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' | ', 'task', t.title, p.title, t.user_id, t.workspace_id, t.status, t.notes,
+                t.priority, t.category, t.estimate, t.repeat::text, t.due_at, t.remind_at,
+                t.reminded_at IS NOT NULL, t.repeat_next_id IS NOT NULL, n.title, t.source,
+                t.source_ref::text, t.sort_order, t.assignee_kind, t.assignee_ref)
+           FROM tasks t LEFT JOIN tasks p ON p.id = t.parent_id
+           LEFT JOIN tasks n ON n.id = t.repeat_next_id AND n.id <> t.id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    out.extend(tasks);
+    let states: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' | ', 'star', t.title, t.status, s.user_id, s.important, s.sort_order)
+           FROM task_user_state s JOIN tasks t ON t.id = s.task_id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    out.extend(states);
+    let links: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' | ', 'link', t.title, t.status, l.note_id, l.anchor, l.created_by)
+           FROM task_note_links l JOIN tasks t ON t.id = l.task_id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    out.extend(links);
+    out.sort();
+    out
+}
+
+/// Notifications and next occurrences the seed's sweep makes.
+const NOTIFICATIONS: i64 = 5;
+const MADE: i64 = 4;
+
+async fn counts(db: &PgPool) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM notifications),
+                (SELECT count(*) FROM tasks WHERE repeat IS NOT NULL AND parent_id IS NULL
+                   AND status = 'open' AND title <> 'S7 still open')",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rust_sweep_leaves_the_rows_node_leaves() {
+    let (_pg_node, url_node, db_node) = start_pg().await;
+    let (_pg_rust, _url_rust, db_rust) = start_pg().await;
+    seed(&db_node).await;
+    seed(&db_rust).await;
+
+    let node = Node::start(&url_node, None);
+    let deadline = Instant::now() + Duration::from_mins(1);
+    while counts(&db_node).await != (NOTIFICATIONS, MADE) {
+        assert!(
+            Instant::now() < deadline,
+            "Node's sweep: {:?}\n{}",
+            counts(&db_node).await,
+            node.log_text()
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    // Let a slower write of the same sweep land before reading.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    drop(node);
+
+    let sent = reminders::fire_due_reminders(&db_rust, Utc::now(), reminders::REMINDERS_PER_TICK)
+        .await
+        .unwrap();
+    let made = reminders::heal_series(&db_rust).await.unwrap();
+    assert_eq!(
+        (i64::try_from(sent).unwrap(), i64::try_from(made).unwrap()),
+        (NOTIFICATIONS, MADE)
+    );
+
+    let (node_rows, rust_rows) = (snapshot(&db_node).await, snapshot(&db_rust).await);
+    let only = |a: &[String], b: &[String]| -> Vec<String> {
+        a.iter().filter(|r| !b.contains(r)).cloned().collect()
+    };
+    assert_eq!(
+        rust_rows,
+        node_rows,
+        "only Rust: {:#?}\nonly Node: {:#?}",
+        only(&rust_rows, &node_rows),
+        only(&node_rows, &rust_rows)
+    );
+    // Spot checks that the comparison saw the work.
+    let joined = rust_rows.join("\n");
+    for needle in [
+        "Follow-up: R9 \"quoted\" case",
+        &format!("\"caseIds\": [\"{}\"]", id(900)),
+        "Due 2026-12-24T17:00:00.123Z",
+        "link | S1 daily Berlin | open",
+        "step done | S1 daily Berlin",
+    ] {
+        assert!(joined.contains(needle), "{needle} missing in\n{joined}");
+    }
+    assert!(!joined.contains("Follow-up: R7"), "{joined}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_reminder_fires_once_with_rust_owner() {
+    let (_pg, url, db) = start_pg().await;
+    seed(&db).await;
+    let node = Node::start(&url, Some("off"));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(counts(&db).await, (0, 0), "Node swept with workers off");
+
+    let now = Utc::now();
+    let mut runs = Vec::new();
+    for _ in 0..4 {
+        let db = db.clone();
+        runs.push(tokio::spawn(async move {
+            let sent = reminders::fire_due_reminders(&db, now, reminders::REMINDERS_PER_TICK)
+                .await
+                .unwrap();
+            (sent, reminders::heal_series(&db).await.unwrap())
+        }));
+    }
+    let (mut sent, mut made) = (0, 0);
+    for run in runs {
+        let (s, m) = run.await.unwrap();
+        sent += s;
+        made += m;
+    }
+    assert_eq!((sent, made), (5, 4));
+    let per_task: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT metadata->>'taskId', count(*) FROM notifications GROUP BY 1 ORDER BY 1",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert!(per_task.iter().all(|(_, n)| *n == 1), "{per_task:?}");
+    assert_eq!(counts(&db).await, (NOTIFICATIONS, MADE));
+
+    // A later sweep finds nothing; neither does Node.
+    assert!(reminders::sweep(&db, Utc::now()).await);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        counts(&db).await,
+        (NOTIFICATIONS, MADE),
+        "{}",
+        node.log_text()
+    );
+}
