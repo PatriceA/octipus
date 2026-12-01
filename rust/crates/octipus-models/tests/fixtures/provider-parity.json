@@ -3190,6 +3190,478 @@
     ]
    },
    "status": 429
+  },
+  {
+   "name": "custom-openai rejects missing header name",
+   "kind": "body",
+   "provider": "custom-openai",
+   "custom": {
+    "auth": {
+     "type": "header"
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-openai rejects missing query name",
+   "kind": "body",
+   "provider": "custom-openai",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": ""
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-openai query encoding and existing query",
+   "kind": "body",
+   "provider": "custom-openai",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": "key name/&"
+    },
+    "pathOverride": "/gateway?tenant=qa",
+    "extraHeaders": {
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "anthropic-version",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic rejects missing header name",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "custom": {
+    "auth": {
+     "type": "header"
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic rejects missing query name",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": ""
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic query encoding and existing query",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": "key name/&"
+    },
+    "pathOverride": "/gateway?tenant=qa",
+    "extraHeaders": {
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "anthropic-version",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini rejects missing header name",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "custom": {
+    "auth": {
+     "type": "header"
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini rejects missing query name",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": ""
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini query encoding and existing query",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": "key name/&"
+    },
+    "pathOverride": "/gateway?tenant=qa",
+    "extraHeaders": {
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "anthropic-version",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-openai credential overrides same-name extra header",
+   "kind": "body",
+   "provider": "custom-openai",
+   "custom": {
+    "auth": {
+     "type": "header",
+     "headerName": "x-api-key"
+    },
+    "extraHeaders": {
+     "x-api-key": "ignored",
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic credential overrides same-name extra header",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "custom": {
+    "auth": {
+     "type": "header",
+     "headerName": "x-api-key"
+    },
+    "extraHeaders": {
+     "x-api-key": "ignored",
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "gemini error truncates at 300 UTF16 units",
+   "kind": "response",
+   "provider": "gemini",
+   "reply": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀tail",
+   "status": 503,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic error truncates at 300 UTF16 units",
+   "kind": "response",
+   "provider": "custom-anthropic",
+   "reply": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀tail",
+   "status": 503,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini error truncates at 300 UTF16 units",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "reply": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀tail",
+   "status": 503,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini rejects empty candidates",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "reply": "{\"candidates\": []}",
+   "status": 200,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini maps max token finish",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "reply": "{\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"partial\"}]}, \"finishReason\": \"MAX_TOKENS\"}]}",
+   "status": 200,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini empty tool args",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "reply": "{\"candidates\": [{\"content\": {\"parts\": [{\"functionCall\": {\"name\": \"f\", \"args\": null}}]}, \"finishReason\": \"STOP\"}]}",
+   "status": 200,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "openrouter 402 metadata raw wins",
+   "kind": "response",
+   "provider": "openrouter",
+   "reply": "{\"error\": {\"message\": \"outer\", \"metadata\": {\"raw\": \"raw quota\"}}}",
+   "status": 402,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "openrouter 429 empty metadata falls back",
+   "kind": "response",
+   "provider": "openrouter",
+   "reply": "{\"error\": {\"message\": \"outer\", \"metadata\": {\"raw\": \"\", \"provider_name\": \"\"}}}",
+   "status": 429,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm json mode keeps thinking object",
+   "kind": "response",
+   "provider": "litellm",
+   "reply": "{\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"message\": {\"content\": \"  {\\\"thought\\\":\\\"keep\\\"}  \"}, \"finish_reason\": \"stop\"}]}",
+   "status": 200,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ],
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "litellm stream literal less-than prefix",
+   "kind": "response",
+   "provider": "litellm",
+   "reply": "data: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"a<\"}}]}\n\ndata: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"b>tail\"}}]}\n\ndata: [DONE]\n\n",
+   "status": 200,
+   "stream": true,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm stream consecutive think blocks",
+   "kind": "response",
+   "provider": "litellm",
+   "reply": "data: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"<think>one</think>\"}}]}\n\ndata: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"<think>two</think>answer\"}}]}\n\ndata: [DONE]\n\n",
+   "status": 200,
+   "stream": true,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm stream split unclosed think",
+   "kind": "response",
+   "provider": "litellm",
+   "reply": "data: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"visible<th\"}}]}\n\ndata: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"ink>secret\"}}]}\n\ndata: [DONE]\n\n",
+   "status": 200,
+   "stream": true,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
   }
  ]
 }

@@ -399,11 +399,23 @@ async fn providers_match_node() {
             let p = provider(case, None);
             for (key, stream) in [("whole", false), ("stream", true)] {
                 let expected = &node[key];
-                assert!(
-                    expected.get("error").is_none(),
-                    "{name} {key}: Node failed: {expected}"
-                );
-                let prepared = p.prepare(&req, stream).unwrap();
+                let prepared = match p.prepare(&req, stream) {
+                    Ok(prepared) => {
+                        assert!(
+                            expected.get("error").is_none(),
+                            "{name} {key}: Node failed: {expected}"
+                        );
+                        prepared
+                    }
+                    Err(error) => {
+                        let rust = outcome(Err(error));
+                        assert!(
+                            same_outcome(&rust, expected),
+                            "{name} {key}: rust {rust}, node {expected}"
+                        );
+                        continue;
+                    }
+                };
                 let rust = json!({ "url": prepared.url, "headers": headers_of(&prepared, case), "body": prepared.body });
                 if &rust != expected {
                     failures.push(format!(
@@ -446,6 +458,15 @@ async fn providers_match_node() {
         failures.len(),
         cases.len(),
         failures.join("\n")
+    );
+    let deviations = cases
+        .iter()
+        .filter(|case| case.get("rustDeviation").is_some())
+        .count();
+    println!(
+        "Provider peer: {} fixtures, {} equal, {deviations} declared deviations",
+        cases.len(),
+        cases.len() - deviations
     );
 }
 
