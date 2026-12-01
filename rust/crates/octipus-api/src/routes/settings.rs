@@ -852,6 +852,30 @@ mod qa_tests {
     use super::*;
 
     #[test]
+    fn settings_percent_handover_is_limited_to_address_lists() {
+        let reg = registry().unwrap();
+        for key in ["security.trustedProxies", "federation.lanCidrs"] {
+            for value in [json!(["fe80::1%eth0"]), json!(["127.0.0.1", "%"])] {
+                assert!(node_writes(reg, key, &value), "{key} {value}");
+            }
+            for value in [json!([]), json!(["127.0.0.1"]), json!([1, "%"])] {
+                assert!(!node_writes(reg, key, &value), "{key} {value}");
+            }
+        }
+        let valid = format!("ed25519:{}", "ab".repeat(32));
+        for value in [
+            json!([]),
+            json!([valid]),
+            json!(["%"]),
+            json!(["ed25519:%41"]),
+            json!([valid, "ed25519:%41"]),
+            json!([1, "%"]),
+        ] {
+            assert!(!node_writes(reg, "plugins.revokedKeys", &value), "{value}");
+        }
+    }
+
+    #[test]
     fn settings_secret_handover_keeps_invalid_values_native_for_refusal() {
         let reg = registry().unwrap();
         for value in [

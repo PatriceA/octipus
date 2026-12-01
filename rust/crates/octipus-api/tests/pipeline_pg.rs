@@ -4450,3 +4450,88 @@ async fn settings_secret_delegated_batch_has_no_vault_or_setting_side_effects() 
         audits
     );
 }
+
+/// A percent in a revoked key must reach native validation, whereas IPv6
+/// zones still delegate the whole request before any settings side effect.
+#[tokio::test]
+async fn settings_percent_values_preserve_native_refusals_and_address_handover() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("settings-percent-admin", ADMIN, 3_600_000, 0)
+        .await;
+    let admin = [("authorization", "Bearer settings-percent-admin")];
+    let valid = format!("ed25519:{}", "ab".repeat(32));
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/plugins.revokedKeys",
+            &admin,
+            &json!({"value": [valid]}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body, json!({"success": true, "key": "plugins.revokedKeys"}));
+    let before = settings_rows(&w.pool).await;
+    let audit_query = "SELECT count(*)::text FROM audit_log WHERE action = 'settings_changed'";
+    let audits = w.scalar(audit_query).await;
+    let started = Instant::now();
+    let error = "Invalid value for plugins.revokedKeys: a key id, ed25519:<64 hex>";
+
+    for invalid in [
+        json!(["%"]),
+        json!(["ed25519:%41"]),
+        json!([valid, "ed25519:%41"]),
+        json!(["ed25519:%41", valid]),
+        json!([format!("ed25519:{}", "a".repeat(63))]),
+        json!([format!("ed25519:{}", "a".repeat(65))]),
+        json!([valid.to_uppercase()]),
+    ] {
+        for (uri, request, want) in [
+            (
+                "/api/settings/plugins.revokedKeys",
+                json!({"value": invalid}),
+                json!({"error": error}),
+            ),
+            (
+                "/api/settings/batch",
+                json!({"settings": {"plugins.revokedKeys": invalid}}),
+                json!({"updated": [], "errors": {"plugins.revokedKeys": error}}),
+            ),
+        ] {
+            let (status, body, kind) = w.call_json("PUT", uri, &admin, &request).await;
+            assert_eq!((status, kind), (StatusCode::OK, None), "{uri} {request}");
+            assert_eq!(body, want, "{uri} {request}");
+        }
+    }
+    eprintln!(
+        "settings revoked-key validation (14 API requests): {:?}",
+        started.elapsed()
+    );
+
+    for key in ["security.trustedProxies", "federation.lanCidrs"] {
+        for (uri, request) in [
+            (
+                format!("/api/settings/{key}"),
+                json!({"value": ["fe80::1%eth0"]}),
+            ),
+            (
+                "/api/settings/batch".to_owned(),
+                json!({"settings": {"logging.level": "warn", key: ["fe80::1%eth0"]}}),
+            ),
+        ] {
+            let (status, _, kind) = w.call_json("PUT", &uri, &admin, &request).await;
+            assert_eq!(
+                (status, kind),
+                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+                "{uri} {request}"
+            );
+        }
+    }
+    assert_eq!(settings_rows(&w.pool).await, before);
+    assert_eq!(w.scalar(audit_query).await, audits);
+    let (_, body, kind, _) = w
+        .call("GET", "/api/settings/plugins.revokedKeys", &admin)
+        .await;
+    assert_eq!((body["value"].clone(), kind), (json!([valid]), None));
+}
