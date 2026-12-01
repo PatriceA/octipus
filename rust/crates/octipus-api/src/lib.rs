@@ -16,6 +16,7 @@
 //! (`DATABASE_URL` unset) they are proxied like everything else.
 
 pub mod cron;
+mod host_schema;
 mod native;
 pub mod oauth;
 pub mod pipeline;
@@ -268,6 +269,62 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/settings/setup-status", settings),
             get(routes::settings::setup_status),
+        ),
+        (
+            route("GET", "/api/settings/egress", settings),
+            get(routes::settings_host::egress),
+        ),
+        (
+            route("GET", "/api/settings/execution-environments", settings),
+            get(routes::settings_host::environments),
+        ),
+        (
+            route("PUT", "/api/settings/execution-environments/{id}", settings),
+            put(routes::settings_host::put_environment),
+        ),
+        (
+            route(
+                "DELETE",
+                "/api/settings/execution-environments/{id}",
+                settings,
+            ),
+            delete(routes::settings_host::delete_environment),
+        ),
+        (
+            route(
+                "POST",
+                "/api/settings/execution-environments/{id}/test",
+                settings,
+            ),
+            post(routes::settings_host::test_environment),
+        ),
+        (
+            route("GET", "/api/settings/companion-maintenance", settings),
+            get(routes::settings_host::companion),
+        ),
+        (
+            route("PUT", "/api/settings/companion-maintenance", settings),
+            put(routes::settings_host::put_companion),
+        ),
+        (
+            route("POST", "/api/settings/companion-maintenance/test", settings),
+            post(routes::settings_host::test_companion),
+        ),
+        (
+            route("GET", "/api/settings/cli-tools", settings),
+            get(routes::settings_host::cli_tools),
+        ),
+        (
+            route("PUT", "/api/settings/cli-tools-kubeconfig", settings),
+            put(routes::settings_host::put_kubeconfig),
+        ),
+        (
+            route("PUT", "/api/settings/cli-tools/{name}", settings),
+            put(routes::settings_host::put_cli_tool),
+        ),
+        (
+            route("DELETE", "/api/settings/cli-tools/{name}", settings),
+            delete(routes::settings_host::delete_cli_tool),
         ),
         (
             route("GET", "/api/settings/{key}", settings),
