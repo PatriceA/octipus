@@ -1,10 +1,11 @@
 //! Model provider clients for the Octipus Rust backend.
 //!
-//! Every provider in `src/models/providers` speaks one of three wire dialects
+//! Every provider in `src/models/providers` speaks one of four wire dialects
 //! ([`Dialect`]): OpenAI-compatible chat completions (`openai`, `gemini`,
 //! `deepseek`, `mistral`, `grok`, `openrouter`, `moonshot`, `zai`, `meta`,
-//! `litellm`, Ollama `/v1`, custom endpoints), Anthropic Messages, or Ollama's
-//! native `/api/chat`.
+//! `litellm`, Ollama `/v1`, `custom-openai`), Anthropic Messages (`anthropic`,
+//! `custom-anthropic`), Ollama's native `/api/chat`, or native Gemini
+//! (`custom-gemini`).
 //! [`Provider`] sends a [`Request`] in its dialect, either whole
 //! ([`Provider::complete`]) or streamed ([`Provider::stream`], SSE or NDJSON),
 //! and [`collect`] folds a stream into the [`Completion`] `complete` returns,
@@ -18,6 +19,7 @@ mod capabilities;
 mod client;
 mod cost;
 mod failover;
+mod gemini_native;
 pub mod image_lane;
 pub mod images;
 pub mod js;
@@ -35,7 +37,7 @@ pub mod vision;
 mod wire;
 
 pub use args::{parse_tool_call_arguments, repair_truncated_json};
-pub use body::OllamaOptions;
+pub use body::{CustomAuth, CustomEndpoint, OllamaOptions};
 pub use breaker::{
     BreakerConfig, BreakerRegistry, BreakerStatus, CircuitOpenError, CircuitState, Clock,
 };
@@ -43,7 +45,7 @@ pub use capabilities::{
     DetectedInputs, Detection, detect_inputs, detect_ollama_inputs, infer_inputs_from_family,
     upgrade_flags,
 };
-pub use client::{ChunkStream, Dialect, PreparedRequest, Provider, collect};
+pub use client::{ChunkStream, Dialect, PreparedRequest, Provider, REDACTED, collect};
 pub use cost::{
     CostEntry, Funding, PricingModel, UsageOptions, billable_tokens, cost_entry, estimate_cost,
     pick_pricing_model,
@@ -221,6 +223,9 @@ pub struct Request {
     /// Routing / cache affinity (hashed before it is sent).
     pub session_id: Option<String>,
     pub user_id: Option<String>,
+    /// Node's per-call `options.endpoint`: the Ollama instance to call instead
+    /// of the provider's base URL.
+    pub endpoint: Option<String>,
 }
 
 impl Request {

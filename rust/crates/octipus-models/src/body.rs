@@ -4,7 +4,10 @@
 //! `meta-provider.ts`, `openrouter-provider.ts`, `gemini-provider.ts`,
 //! `ollama-provider.ts` (`/v1` and native `/api/chat`),
 //! `anthropic-provider.ts` (native Messages and the `ANTHROPIC_NATIVE_MESSAGES=0`
-//! OpenAI-compatible fallback) and `custom/anthropic-compat-provider.ts`.
+//! OpenAI-compatible fallback), the custom endpoints of `providers/custom/`
+//! (`anthropic-compat-provider.ts`, `openai-compat-provider.ts`, and
+//! `gemini-compat-provider.ts` in `gemini_native.rs`) and the `LiteLLM` proxy
+//! (`litellm-client.ts`).
 //! Where a Node provider leaves a field out of one path (several omit
 //! `response_format` when streaming), so does its builder here.
 
@@ -14,6 +17,7 @@ use octipus_core::ClassifiedError;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
+use crate::gemini_native;
 use crate::leak::coerce_deepseek_tool_choice;
 use crate::prompt_cache::{
     self, CachePolicy, build_cached_blocks, cache_affinity_key, cache_control, cache_ttls_for,
@@ -42,21 +46,81 @@ impl Default for OllamaOptions {
     }
 }
 
+/// How a custom endpoint takes its key (Node's `customProvider.auth`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CustomAuth {
+    /// `Authorization: Bearer <key>`.
+    #[default]
+    Bearer,
+    /// The key in the named header (`auth.headerName`); `None` fails like Node.
+    Header(Option<String>),
+    /// The key as the named query parameter (`auth.paramName`); `None` fails like Node.
+    Query(Option<String>),
+}
+
+/// A custom-provider row's endpoint settings (`metadata.customProvider`):
+/// the `custom-openai`, `custom-anthropic` and `custom-gemini` providers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CustomEndpoint {
+    pub auth: CustomAuth,
+    /// Replaces the provider's default path under the endpoint.
+    pub path_override: Option<String>,
+    /// Sent with every request, before the credential.
+    pub extra_headers: Vec<(String, String)>,
+}
+
+impl CustomEndpoint {
+    /// From a row's `metadata.customProvider` object. An unknown or missing
+    /// `auth.type` is `bearer`, the schema default.
+    #[must_use]
+    pub fn from_metadata(custom: &Value) -> Self {
+        let auth = &custom["auth"];
+        let name = |key: &str| {
+            auth[key]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+        };
+        Self {
+            auth: match auth["type"].as_str() {
+                Some("header") => CustomAuth::Header(name("headerName")),
+                Some("query") => CustomAuth::Query(name("paramName")),
+                _ => CustomAuth::Bearer,
+            },
+            path_override: custom["pathOverride"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned),
+            extra_headers: custom["extraHeaders"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
+                .collect(),
+        }
+    }
+}
+
 /// Per-provider settings a body depends on.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Settings {
     pub ollama: OllamaOptions,
     /// `ANTHROPIC_NATIVE_MESSAGES` is not `0`/`false`.
     pub anthropic_native: bool,
+    /// A custom-provider row's endpoint settings.
+    pub custom: Option<CustomEndpoint>,
 }
 
 /// What to send: the dialect actually spoken (Ollama may answer on `/v1`,
-/// Anthropic on its OpenAI-compatible endpoint), the path under the base URL,
+/// Anthropic on its OpenAI-compatible endpoint), the base URL when the request
+/// overrides it, the path under it, query parameters after the credential's,
 /// extra headers and the JSON body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Built {
     pub wire: Dialect,
-    pub path: &'static str,
+    pub base: Option<String>,
+    pub path: String,
+    pub query: Vec<(&'static str, String)>,
     pub headers: Vec<(&'static str, String)>,
     pub body: Value,
 }
@@ -302,7 +366,19 @@ fn call_turn(provider: &str, m: &Message, model: &str, reasoning_model: bool) ->
             }
             o
         }
-        "deepseek" => {
+        // `custom-openai`: empty text stays `""`, string arguments travel as given.
+        "custom-openai" => call_message(
+            m,
+            m.content.clone().into(),
+            |_, c| c.id.clone(),
+            |c| {
+                c.arguments
+                    .as_str()
+                    .map_or_else(|| stringify_args(c), str::to_owned)
+            },
+        ),
+        // The `LiteLLM` proxy forwards `reasoning_content` to `DeepSeek` upstreams.
+        "deepseek" | "litellm" => {
             let mut o = call_message(m, content_or_null(m), |_, c| c.id.clone(), stringify_args);
             let r = m
                 .reasoning_content
@@ -354,7 +430,7 @@ fn plain_turn(provider: &str, role: Role, m: &Message, model: &str, reasoning_mo
             o.extend(role_content(m));
             o
         }
-        "deepseek" => {
+        "deepseek" | "litellm" => {
             let mut o = role_content(m);
             put(&mut o, "reasoning_content", reasoning.cloned());
             o
@@ -420,7 +496,7 @@ const JSON_SCHEMA_META_KEYS: [&str; 8] = [
 
 /// `sanitizeSchemaForGemini`: drop keywords Gemini rejects, give arrays and
 /// objects the minimum shape it needs.
-fn gemini_schema(schema: &Value) -> Value {
+pub(crate) fn gemini_schema(schema: &Value) -> Value {
     match schema {
         Value::Array(a) => a.iter().map(gemini_schema).collect(),
         Value::Object(o) => {
@@ -543,6 +619,82 @@ fn compat_body(provider: &str, req: &Request, stream: bool, s: &Settings) -> Obj
         );
     }
     b
+}
+
+/// The `LiteLLM` proxy (`completeProxyRequest` / `streamProxyRequest`) and
+/// `custom-openai` (`CustomOpenAICompatProvider`): the plain body
+/// (`response_format` only on whole requests), then the gateway policy —
+/// Claude cache breakpoints unless caching is off, the tool policy (the
+/// proxy coerces a forced call on a `DeepSeek` reasoner), the caller's extra
+/// body, and the Claude rules after it.
+fn gateway_body(provider: &str, req: &Request, stream: bool) -> Obj {
+    let mut b = Obj::new();
+    b.insert("model".into(), req.model.clone().into());
+    b.insert("messages".into(), openai_messages(provider, req).into());
+    put_num(&mut b, "temperature", req.temperature);
+    put(&mut b, "max_tokens", req.max_tokens);
+    put_num(&mut b, "top_p", req.top_p);
+    put(&mut b, "stop", req.stop.clone());
+    if !stream {
+        put(&mut b, "response_format", req.response_format.clone());
+    }
+    b.insert("stream".into(), stream.into());
+    if stream {
+        b.insert("stream_options".into(), json!({ "include_usage": true }));
+    }
+    let claude = is_anthropic_family(&req.model);
+    if claude
+        && req.cache_policy != Some(CachePolicy::Off)
+        && let Some(Value::Array(messages)) = b.get_mut("messages")
+    {
+        prompt_cache::apply_anthropic_cache_control(
+            messages,
+            req.cache_scope.as_deref().is_some_and(|s| !s.is_empty()),
+            req.history_cache,
+            cache_ttls_for(req.cache_policy, None),
+        );
+    }
+    if !req.tools.is_empty() {
+        let choice = if claude {
+            claude_tool_choice(req.tool_choice)
+        } else if provider == "litellm" {
+            choice_str(
+                coerce_deepseek_tool_choice(&req.model, req.tool_choice)
+                    .unwrap_or(ToolChoice::Auto),
+            )
+        } else {
+            choice_str(req.tool_choice.unwrap_or(ToolChoice::Auto))
+        };
+        b.insert("tools".into(), openai_tools(req));
+        b.insert("tool_choice".into(), choice.into());
+    }
+    b.extend(req.extra_body.clone());
+    if claude {
+        drop_claude_sampling(&mut b);
+    }
+    b
+}
+
+/// `custom-openai`'s path: the `OpenAI` SDK requests `{baseURL}/chat/completions`,
+/// with `baseURL` the path override (default `/v1/chat/completions`) less a
+/// trailing `/chat/completions`; a query in `baseURL` stays at the end.
+fn custom_openai_path(custom: &CustomEndpoint) -> String {
+    let path = custom
+        .path_override
+        .as_deref()
+        .unwrap_or("/v1/chat/completions");
+    let prefix = path
+        .strip_suffix("/chat/completions/")
+        .or_else(|| path.strip_suffix("/chat/completions"))
+        .unwrap_or(path);
+    let (prefix, query) = prefix
+        .split_once('?')
+        .map_or((prefix, None), |(p, q)| (p, Some(q)));
+    let prefix = prefix.strip_suffix('/').unwrap_or(prefix);
+    match query {
+        Some(q) => format!("{prefix}/chat/completions?{q}"),
+        None => format!("{prefix}/chat/completions"),
+    }
 }
 
 fn affinity(req: &Request, scope: Option<&str>) -> Option<String> {
@@ -1189,10 +1341,13 @@ pub(crate) fn build(
     s: &Settings,
 ) -> Result<Built, ClassifiedError> {
     let mut headers = Vec::new();
+    let mut query = Vec::new();
+    let mut base = None;
+    let custom_path = s.custom.as_ref().and_then(|c| c.path_override.clone());
     let (wire, path, body) = match dialect {
         Dialect::Anthropic if provider == "anthropic" && !s.anthropic_native => (
             Dialect::OpenAi,
-            "/chat/completions",
+            "/chat/completions".to_owned(),
             anthropic_compat_body(req, stream),
         ),
         Dialect::Anthropic => {
@@ -1200,27 +1355,56 @@ pub(crate) fn build(
             if beta {
                 headers.push(("anthropic-beta", THINKING_BINDING_BETA.to_owned()));
             }
-            (Dialect::Anthropic, "/messages", b)
+            // A custom row's endpoint is the host; its path defaults to `/v1/messages`.
+            let path = match &s.custom {
+                Some(_) => custom_path.unwrap_or_else(|| "/v1/messages".into()),
+                None => "/messages".into(),
+            };
+            (Dialect::Anthropic, path, b)
         }
-        Dialect::Ollama if ollama_uses_native(req, s) => {
-            // A native-mode stream is answered whole (Node's `completeNative`).
-            let whole = ollama_native_requested(req);
-            (
-                Dialect::Ollama,
-                "/api/chat",
-                ollama_native_body(req, stream && !whole, s)?,
-            )
+        Dialect::Gemini => {
+            if stream {
+                // `:streamGenerateContent` answers SSE only with `alt=sse`.
+                query.push(("alt", "sse".to_owned()));
+            }
+            let path = custom_path.unwrap_or_else(|| {
+                let action = if stream {
+                    "streamGenerateContent"
+                } else {
+                    "generateContent"
+                };
+                format!(
+                    "/v1beta/models/{}:{action}",
+                    js::encode_uri_component(&req.model)
+                )
+            });
+            (Dialect::Gemini, path, gemini_native::body(req, stream))
         }
-        Dialect::Ollama => (
-            Dialect::OpenAi,
-            "/v1/chat/completions",
-            compat_body("ollama", req, stream, s),
-        ),
+        Dialect::Ollama => {
+            // Node's per-call `options.endpoint` (another Ollama instance).
+            base.clone_from(&req.endpoint);
+            if ollama_uses_native(req, s) {
+                // A native-mode stream is answered whole (Node's `completeNative`).
+                let whole = ollama_native_requested(req);
+                (
+                    Dialect::Ollama,
+                    "/api/chat".to_owned(),
+                    ollama_native_body(req, stream && !whole, s)?,
+                )
+            } else {
+                (
+                    Dialect::OpenAi,
+                    "/v1/chat/completions".to_owned(),
+                    compat_body("ollama", req, stream, s),
+                )
+            }
+        }
         Dialect::OpenAi => {
             let body = match provider {
                 "openai" => openai_body(req, stream),
                 "openrouter" => openrouter_body(req, stream),
                 "gemini" => gemini_body(req, stream),
+                "litellm" | "custom-openai" => gateway_body(provider, req, stream),
                 "grok" => {
                     if let Some(id) = affinity(req, req.cache_scope.as_deref())
                         .filter(|_| req.cache_policy != Some(CachePolicy::Off))
@@ -1231,12 +1415,18 @@ pub(crate) fn build(
                 }
                 _ => compat_body(provider, req, stream, s),
             };
-            (Dialect::OpenAi, "/chat/completions", body)
+            let path = match &s.custom {
+                Some(c) => custom_openai_path(c),
+                None => "/chat/completions".to_owned(),
+            };
+            (Dialect::OpenAi, path, body)
         }
     };
     Ok(Built {
         wire,
+        base,
         path,
+        query,
         headers,
         body: Value::Object(body),
     })

@@ -159,7 +159,7 @@ fn assert_usage(p: &Provider, c: &Completion) {
 fn assert_id(p: &Provider, call: &ToolCall) {
     let prefix = match p.dialect() {
         Dialect::Anthropic => "toolu_",
-        Dialect::OpenAi | Dialect::Ollama => "call_",
+        Dialect::OpenAi | Dialect::Ollama | Dialect::Gemini => "call_",
     };
     assert!(call.id.starts_with(prefix), "{}: {}", p.name(), call.id);
 }
@@ -181,13 +181,31 @@ async fn assert_errors(p: &Provider, wire: Dialect, stream: bool) {
             "{ctx}: {err:?}"
         );
         assert_eq!(err.provider_hint.as_deref(), Some(p.name()));
-        let expected = match wire {
-            Dialect::OpenAi => format!("{status} {error}"),
-            Dialect::Anthropic | Dialect::Ollama => {
+        // Node's whole Gemini and OpenRouter calls word some errors their own way.
+        let expected = match (wire, p.name(), status) {
+            (Dialect::OpenAi, "gemini", _) if !stream => (*error).to_owned(),
+            (Dialect::OpenAi, "openrouter", 429) if !stream => {
+                format!("OpenRouter rate limit: {error}")
+            }
+            (Dialect::OpenAi, "openrouter", 402) if !stream => format!(
+                "OpenRouter credit exhausted: {error}. Add credits at https://openrouter.ai/settings/credits"
+            ),
+            (Dialect::OpenAi, ..) => format!("{status} {error}"),
+            (Dialect::Anthropic | Dialect::Ollama | Dialect::Gemini, ..) => {
                 format!(r#"{{"error":{{"type":"scripted_error","message":"{error}"}}}}"#)
             }
         };
         assert_eq!(err.message, expected, "{ctx}");
+    }
+}
+
+/// The fake provider's name for the API a wire speaks.
+fn fake_api(wire: Dialect) -> &'static str {
+    match wire {
+        Dialect::OpenAi => "openai",
+        Dialect::Anthropic => "anthropic",
+        Dialect::Ollama => "ollama",
+        Dialect::Gemini => unreachable!("native Gemini is not in the fake provider matrix"),
     }
 }
 
@@ -212,7 +230,7 @@ async fn matrix_on(name: &str, dialect: Dialect, wire: Dialect) {
     let fake = Fake::start().await;
     let base = match dialect {
         Dialect::Ollama => fake.url.clone(),
-        Dialect::OpenAi | Dialect::Anthropic => format!("{}/v1", fake.url),
+        Dialect::OpenAi | Dialect::Anthropic | Dialect::Gemini => format!("{}/v1", fake.url),
     };
     let p = provider_on(name, dialect, wire, base);
     let tool_finish = if wire == Dialect::Ollama {
@@ -307,11 +325,7 @@ async fn matrix_on(name: &str, dialect: Dialect, wire: Dialect) {
     }
 
     let report = fake.finish().await;
-    let api = match wire {
-        Dialect::OpenAi => "openai",
-        Dialect::Anthropic => "anthropic",
-        Dialect::Ollama => "ollama",
-    };
+    let api = fake_api(wire);
     let log = report["log"].as_array().unwrap();
     assert_eq!(log.len(), 2 * (5 + ERRORS.len()));
     assert!(

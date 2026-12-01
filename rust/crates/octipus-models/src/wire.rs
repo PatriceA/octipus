@@ -12,9 +12,15 @@ use octipus_core::{ClassifiedError, FailoverReason, RawError, RecoveryAction, cl
 use serde_json::{Map, Value, json};
 
 use crate::args::parse_tool_call_arguments;
-use crate::leak::{is_deepseek_template_leak, parse_dsml_tool_calls};
+use crate::leak::{is_deepseek_template_leak, parse_dsml_tool_calls, strip_json_thinking_leak};
 use crate::prompt_cache::remember_provider;
 use crate::{Completion, Request, StreamChunk, ToolCall, ToolCallDelta, js, usage};
+
+/// `<think>`, `<thinking>` and `<reasoning>` blocks the `LiteLLM` client strips.
+static THINK_BLOCK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"<(?:think|thinking|reasoning)>[\s\S]*?</(?:think|thinking|reasoning)>")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
 
 /// The wire dialect a provider speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +33,9 @@ pub enum Dialect {
     /// `POST {base}/api/chat` (NDJSON) for `think: false`, JSON mode or a
     /// pinned context window.
     Ollama,
+    /// Native Gemini (`custom-gemini`): `POST {base}/v1beta/models/{model}:generateContent`,
+    /// `:streamGenerateContent?alt=sse` when streaming.
+    Gemini,
 }
 
 /// A plain-message failure, classified like Node's `classifyError(new Error(msg))`.
@@ -81,6 +90,30 @@ pub(crate) fn completion(
         Dialect::OpenAi => openai_completion(provider, req, data, latency_ms),
         Dialect::Anthropic => Ok(anthropic_completion(req, data, latency_ms)),
         Dialect::Ollama => ollama_completion(provider, req, data, latency_ms),
+        Dialect::Gemini => crate::gemini_native::completion(req, data, latency_ms),
+    }
+}
+
+/// Each Node class's words for an answer without choices.
+fn no_choices(provider: &str, model: &str) -> String {
+    match provider {
+        "openrouter" => format!(
+            "OpenRouter returned empty response (no choices) for model {model}. The model may be unavailable or overloaded."
+        ),
+        "gemini" => "Gemini returned no choices".to_owned(),
+        "custom-openai" => format!("Custom provider returned no choices for model '{model}'"),
+        _ => format!("Provider returned empty response (no choices) for model {model}"),
+    }
+}
+
+/// The `LiteLLM` client's whole answer text: thinking blocks stripped and
+/// trimmed, then a JSON thinking leak (unless JSON mode was asked for).
+fn litellm_content(req: &Request, content: &str) -> String {
+    let text = js::trim(&THINK_BLOCK.replace_all(content, "")).to_owned();
+    if req.response_type() == Some("json_object") {
+        text
+    } else {
+        strip_json_thinking_leak(&text)
     }
 }
 
@@ -97,24 +130,16 @@ fn openai_completion(
         );
     }
     let Some(choice) = data["choices"].as_array().and_then(|c| c.first()) else {
-        let message = match provider {
-            "openrouter" => format!(
-                "OpenRouter returned empty response (no choices) for model {}. The model may be unavailable or overloaded.",
-                req.model
-            ),
-            "gemini" => "Gemini returned no choices".to_owned(),
-            _ => format!(
-                "Provider returned empty response (no choices) for model {}",
-                req.model
-            ),
-        };
-        return Err(fail(message, provider));
+        return Err(fail(no_choices(provider, &req.model), provider));
     };
     let message = &choice["message"];
-    let content = message["content"].as_str().unwrap_or_default().to_owned();
+    let mut content = message["content"].as_str().unwrap_or_default().to_owned();
+    if provider == "litellm" {
+        content = litellm_content(req, &content);
+    }
     let calls = message["tool_calls"].as_array().filter(|c| !c.is_empty());
     let reasoning_content = match provider {
-        "deepseek" | "mistral" => s(message.get("reasoning_content")),
+        "deepseek" | "mistral" | "litellm" => s(message.get("reasoning_content")),
         "moonshot" | "zai" | "meta" => message["reasoning_content"].as_str().map(str::to_owned),
         "ollama" => message["reasoning"]
             .as_str()
@@ -153,11 +178,18 @@ fn openai_completion(
         reasoning_content,
         provider_raw,
     };
-    if provider == "deepseek" && calls.is_none() && is_deepseek_template_leak(&result.content) {
+    if matches!(provider, "deepseek" | "litellm")
+        && calls.is_none()
+        && is_deepseek_template_leak(&result.content)
+    {
         let recovered = parse_dsml_tool_calls(&result.content);
         if recovered.is_empty() {
             return Err(template_leak_error(
-                "DeepSeek chat-template leak: tool-call markup emitted as content, unrecoverable",
+                if provider == "litellm" {
+                    "DeepSeek chat-template leak via litellm: tool-call markup emitted as content, unrecoverable"
+                } else {
+                    "DeepSeek chat-template leak: tool-call markup emitted as content, unrecoverable"
+                },
                 provider,
             ));
         }
@@ -296,6 +328,8 @@ pub(crate) struct OpenAiStream {
     /// By `index`, in first-seen order.
     calls: Vec<(u64, CallBuffer)>,
     done: bool,
+    /// `LiteLLM`: `<think>` blocks dropped from the streamed text.
+    think: Option<ThinkFilter>,
     /// `DeepSeek`: the content so far, checked for a template leak at the end.
     content: String,
     reasoning: String,
@@ -303,6 +337,59 @@ pub(crate) struct OpenAiStream {
     details: Vec<(String, Map<String, Value>)>,
     /// Gemini: the raw tool calls of the turn, for `providerRaw`.
     raw_calls: Vec<Value>,
+}
+
+/// `createThinkStreamFilter`: drops `<think>…</think>` from streamed text,
+/// tags split across chunks included. An unclosed block is released as text
+/// at the end, never swallowed.
+#[derive(Debug, Default)]
+pub(crate) struct ThinkFilter {
+    carry: String,
+    inside: bool,
+}
+
+const THINK_OPEN: &str = "<think>";
+const THINK_CLOSE: &str = "</think>";
+
+impl ThinkFilter {
+    fn push(&mut self, text: &str) -> String {
+        self.carry.push_str(text);
+        let mut out = String::new();
+        loop {
+            if self.inside {
+                let Some(close) = self.carry.find(THINK_CLOSE) else {
+                    break;
+                };
+                self.carry.drain(..close + THINK_CLOSE.len());
+                self.inside = false;
+                continue;
+            }
+            let Some(open) = self.carry.find(THINK_OPEN) else {
+                // Hold back a tail that may be the start of an open tag (ASCII, so byte-safe).
+                let keep = (1..THINK_OPEN.len().min(self.carry.len() + 1))
+                    .rev()
+                    .find(|&n| {
+                        self.carry.is_char_boundary(self.carry.len() - n)
+                            && THINK_OPEN.starts_with(&self.carry[self.carry.len() - n..])
+                    })
+                    .unwrap_or(0);
+                out.extend(self.carry.drain(..self.carry.len() - keep));
+                break;
+            };
+            out.push_str(&self.carry[..open]);
+            self.carry.drain(..open + THINK_OPEN.len());
+            self.inside = true;
+        }
+        out
+    }
+
+    fn flush(&mut self) -> String {
+        if self.inside {
+            tracing::warn!("stream ended inside an unclosed <think> block; emitting it as content");
+        }
+        self.inside = false;
+        std::mem::take(&mut self.carry)
+    }
 }
 
 /// Anthropic Messages stream state (`parseAnthropicSseStream`).
@@ -322,6 +409,7 @@ pub(crate) struct AnthropicStream {
 pub(crate) enum Decoder {
     OpenAi(Box<OpenAiStream>),
     Anthropic(Box<AnthropicStream>),
+    Gemini(Box<crate::gemini_native::GeminiStream>),
     Ollama {
         turn: u128,
         next_call: usize,
@@ -340,6 +428,7 @@ impl Decoder {
                     .flatten(),
                 calls: Vec::new(),
                 done: false,
+                think: (provider == "litellm").then(ThinkFilter::default),
                 content: String::new(),
                 reasoning: String::new(),
                 details: Vec::new(),
@@ -354,6 +443,7 @@ impl Decoder {
                 model: String::new(),
                 request_id: None,
             })),
+            Dialect::Gemini => Self::Gemini(Box::default()),
             Dialect::Ollama => Self::Ollama {
                 turn: stamp(),
                 next_call: 0,
@@ -367,7 +457,7 @@ impl Decoder {
         match self {
             Self::OpenAi(st) => st.done,
             Self::Ollama { done, .. } => *done,
-            Self::Anthropic(_) => false,
+            Self::Anthropic(_) | Self::Gemini(_) => false,
         }
     }
 
@@ -379,6 +469,7 @@ impl Decoder {
         match self {
             Self::OpenAi(st) => st.event(payload),
             Self::Anthropic(st) => st.event(payload, provider),
+            Self::Gemini(st) => Ok(st.event(payload)),
             Self::Ollama {
                 turn,
                 next_call,
@@ -389,9 +480,14 @@ impl Decoder {
 
     /// Chunks owed when the body ends: Anthropic reports usage, the stop
     /// reason and the replayable blocks only once it has seen `message_delta`.
+    /// Gemini sends its terminal chunk then; the `LiteLLM` think filter
+    /// releases what it still holds when no finish reason came.
     pub(crate) fn finish(&mut self) -> Vec<StreamChunk> {
-        let Self::Anthropic(st) = self else {
-            return Vec::new();
+        let st = match self {
+            Self::Anthropic(st) => st,
+            Self::Gemini(st) => return st.finish(),
+            Self::OpenAi(st) => return st.flush_think().into_iter().collect(),
+            Self::Ollama { .. } => return Vec::new(),
         };
         let Some(finish_reason) = st.finish.take() else {
             return Vec::new();
@@ -617,10 +713,16 @@ impl OpenAiStream {
             if provider == "deepseek" {
                 self.content.push_str(&text);
             }
-            out.push(StreamChunk {
-                content: Some(text),
-                ..StreamChunk::default()
-            });
+            let text = match &mut self.think {
+                Some(filter) => filter.push(&text),
+                None => text,
+            };
+            if !text.is_empty() {
+                out.push(StreamChunk {
+                    content: Some(text),
+                    ..StreamChunk::default()
+                });
+            }
         } else if provider == "ollama"
             && let Some(r) = s(d.get("reasoning"))
         {
@@ -702,8 +804,17 @@ impl OpenAiStream {
         })
     }
 
+    /// What the think filter still holds, as a text chunk.
+    pub(crate) fn flush_think(&mut self) -> Option<StreamChunk> {
+        let text = self.think.as_mut()?.flush();
+        (!text.is_empty()).then(|| StreamChunk {
+            content: Some(text),
+            ..StreamChunk::default()
+        })
+    }
+
     fn finish_chunks(&mut self, reason: String) -> Vec<StreamChunk> {
-        let mut out = Vec::new();
+        let mut out: Vec<StreamChunk> = self.flush_think().into_iter().collect();
         let mut finish = StreamChunk {
             finish_reason: Some(reason),
             ..StreamChunk::default()

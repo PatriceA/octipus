@@ -182,16 +182,23 @@ async fn invalid_whole_response_is_classified_for_every_dialect() {
 #[tokio::test]
 async fn native_error_body_truncates_unicode_at_character_boundary() {
     let text = "é".repeat(501);
-    for dialect in [Dialect::Anthropic, Dialect::Ollama] {
+    // First-party Anthropic and Ollama keep 500 characters; any other name on
+    // the Anthropic wire is custom-anthropic (`extractErrorMessage`: 300).
+    for (name, dialect, kept) in [
+        ("anthropic", Dialect::Anthropic, 500),
+        ("p", Dialect::Ollama, 500),
+        ("p", Dialect::Anthropic, 300),
+    ] {
         let (url, _) = serve(
             503,
             "content-type: text/plain\r\n",
             vec![text.as_bytes().to_vec()],
         )
         .await;
-        let e = provider(&url, dialect).complete(&req()).await.unwrap_err();
-        assert_eq!((e.reason, e.status), (F::ProviderDown, Some(503)));
-        assert_eq!(e.message, "é".repeat(500));
+        let p = native_ollama(Provider::new(name, dialect, url, None).unwrap());
+        let e = p.complete(&req()).await.unwrap_err();
+        assert_eq!((e.reason, e.status), (F::ProviderDown, Some(503)), "{name}");
+        assert_eq!(e.message, "é".repeat(kept), "{name}");
     }
 }
 
