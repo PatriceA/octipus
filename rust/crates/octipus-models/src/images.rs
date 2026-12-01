@@ -940,8 +940,13 @@ mod tests {
         /// Takes `11.222.39.0/24`, or the next free /24 after it: other lanes
         /// run the same fixtures at once, and Docker refuses an overlapping pool.
         fn create() -> Self {
+            static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             for octet in (39..=u8::MAX).chain(0..39) {
-                let name = format!("octipus-models-test-net-{octet}-{}", std::process::id());
+                let name = format!(
+                    "octipus-models-test-net-{octet}-{}-{id}",
+                    std::process::id()
+                );
                 let gateway = format!("11.222.{octet}.1");
                 let out = std::process::Command::new("docker")
                     .args(["network", "create", "--label", "octipus-rust-test=1"])
@@ -1078,6 +1083,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn foreign_image_redirect_budget_is_inclusive() {
+        let net = PublicNet::create();
+        let backend = redirect_backend("http://127.0.0.1:1");
+        let started = std::time::Instant::now();
+        for redirects in [5, 6] {
+            let (url, hits) = peer_at(&net.1, move |line| {
+                let index: usize = line
+                    .strip_prefix("GET /")
+                    .unwrap()
+                    .strip_suffix(" HTTP/1.1")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                if index < redirects {
+                    format!("HTTP/1.1 302 Found\r\nlocation: /{}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", index + 1)
+                } else {
+                    "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nGIF89a\x04\x00\x03\x00".to_owned()
+                }
+            }).await;
+            let result = backend
+                .fetch_image_url(&reqwest::Client::new(), &format!("{url}/0"))
+                .await;
+            if redirects == 5 {
+                let image = result.expect("five vetted public redirects must be accepted");
+                assert_eq!(image.data, b"GIF89a\x04\x00\x03\x00");
+                assert_eq!(image.mime_type, "image/gif");
+            } else {
+                assert!(
+                    result.is_none(),
+                    "a sixth redirect exceeds the guard budget"
+                );
+            }
+            assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 6);
+        }
+        eprintln!(
+            "12 guarded public HTTP hops: {:?} (observational)",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn foreign_image_download_rejects_truncated_bodies() {
+        let net = PublicNet::create();
+        let backend = redirect_backend("http://127.0.0.1:1");
+        for header in ["content-length: 20", "transfer-encoding: chunked"] {
+            let (url, hits) = peer_at(&net.1, move |_| {
+                let body = if header.starts_with("transfer") {
+                    // A valid image chunk, but no terminating zero chunk.
+                    "a\r\nGIF89a\x04\x00\x03\x00\r\n"
+                } else {
+                    // Valid image bytes, but fewer than the declared length.
+                    "GIF89a\x04\x00\x03\x00"
+                };
+                format!("HTTP/1.1 200 OK\r\n{header}\r\nconnection: close\r\n\r\n{body}")
+            })
+            .await;
+            assert!(
+                backend
+                    .fetch_image_url(&reqwest::Client::new(), &url)
+                    .await
+                    .is_none(),
+                "incomplete framing must fail even with a sniffable image: {header}"
+            );
+            assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
     async fn image_downloads_reject_invalid_urls_and_non_http_schemes() {
         let backend = redirect_backend("http://127.0.0.1:1");
         for url in [
@@ -1098,6 +1171,16 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn image_download_deadline_includes_a_stalled_body() {
+        assert_stalled_image_deadline("127.0.0.1", true).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn foreign_image_download_deadline_includes_a_stalled_body() {
+        let net = PublicNet::create();
+        assert_stalled_image_deadline(&net.1, false).await;
+    }
+
+    async fn assert_stalled_image_deadline(ip: &str, same_origin: bool) {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         // Keep Tokio from auto-advancing virtual time while real socket I/O
         // establishes the request. Host scheduling cannot consume the budget.
@@ -1106,11 +1189,13 @@ mod tests {
                 tokio::task::yield_now().await;
             }
         });
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .unwrap();
+        let listener = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
         let url = format!("http://{}/image", listener.local_addr().unwrap());
-        let backend = redirect_backend(&url);
+        let backend = redirect_backend(if same_origin {
+            &url
+        } else {
+            "http://127.0.0.1:1"
+        });
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
