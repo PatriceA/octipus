@@ -511,7 +511,9 @@ async fn save_environment(
             let revision = previous.map_or(0.0, |e| {
                 e.get("revision").and_then(Value::as_f64).unwrap_or(0.0)
             });
-            if Some(revision) != profile.get("revision").and_then(Value::as_f64) {
+            if previous.is_some()
+                && Some(revision) != profile.get("revision").and_then(Value::as_f64)
+            {
                 return Err("Environment changed. Refresh before saving.".into());
             }
             let mut next = profile.clone();
@@ -844,7 +846,8 @@ pub(crate) async fn put_cli_tool(
                 .filter(|e| str_of(e, "name") != Some(tool_name.as_str()))
                 .collect();
             all.push(tool.clone());
-            Ok(Value::Array(all))
+            host_schema::cli_runtimes(Some(&Value::Array(all)))
+                .map_err(|issues| host_schema::setting_error(CLI_RUNTIMES, &issues))
         })
         .await?;
     c.settle().await;

@@ -830,6 +830,73 @@ pub(crate) fn companion(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
     .result()
 }
 
+// ── CLI runtimes ─────────────────────────────────────────────────────────
+
+static CLI_NAME: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new("^[a-zA-Z0-9][a-zA-Z0-9._+-]*$").ok());
+static NO_CONTROL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^[^\x00-\x1f]+$").ok());
+
+fn cli_path(v: Option<&Value>) -> Parsed {
+    string(
+        v,
+        &[
+            S::StartsWith("/"),
+            S::Regex(&NO_CONTROL, r"/^[^\x00-\x1f]+$/"),
+        ],
+    )
+}
+
+/// The boot schema of `security.cliRuntimes`.
+pub(crate) fn cli_runtimes(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
+    array(
+        v,
+        None,
+        Some(200),
+        |e| {
+            object(
+                e,
+                &[
+                    (
+                        "name",
+                        Field::Required(|v| {
+                            string(v, &[S::Regex(&CLI_NAME, "/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/")])
+                        }),
+                    ),
+                    ("path", Field::Required(cli_path)),
+                    ("resolvedPath", Field::Required(cli_path)),
+                ],
+                |_| vec![],
+            )
+        },
+        |entries| {
+            let names: Vec<&str> = entries
+                .iter()
+                .map(|e| e.get("name").and_then(Value::as_str).unwrap_or_default())
+                .collect();
+            if names
+                .iter()
+                .enumerate()
+                .any(|(i, n)| names[..i].contains(n))
+            {
+                vec![custom("CLI names must be unique")]
+            } else {
+                vec![]
+            }
+        },
+    )
+    .result()
+}
+
+/// `SettingsService.update`'s refusal: the first issue's message.
+pub(crate) fn setting_error(key: &str, issues: &[Issue]) -> String {
+    let message = issues
+        .first()
+        .and_then(|i| i.head.iter().chain(&i.tail).find(|(k, _)| *k == "message"))
+        .and_then(|(_, m)| m.as_str())
+        .unwrap_or("invalid value");
+    format!("Invalid value for {key}: {message}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

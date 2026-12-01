@@ -3858,6 +3858,22 @@ async fn host_environments_preserve_revision_ownership_and_default_invariants() 
         all.iter().find(|e| e["id"] == "qa-second").unwrap()["isDefault"],
         true
     );
+    // Node checks the revision only against an existing entry: a new ID
+    // saves whatever revision the client sent, as revision 1.
+    let mut third = second.clone();
+    third["id"] = "qa-third".into();
+    third["revision"] = 7.into();
+    third["isDefault"] = false.into();
+    let (status, response, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/execution-environments/qa-third",
+            &admin,
+            &third,
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    assert_eq!(response["environment"]["revision"], 1);
 
     let before = w
         .scalar("SELECT value FROM settings WHERE key = 'security.executionEnvironments'")
@@ -3975,6 +3991,39 @@ async fn host_cli_approval_and_companion_scope_follow_saved_filesystem_identity(
         .call("DELETE", "/api/settings/cli-tools/qa-tool", &admin)
         .await;
     assert_eq!(status, StatusCode::OK);
+
+    // `SettingsService.update` runs the boot schema on the whole list: a
+    // 201st entry is refused and nothing is written.
+    let full: Vec<Value> = (0..200)
+        .map(|i| json!({"name": format!("t{i}"), "path": "/bin/t", "resolvedPath": "/bin/t"}))
+        .collect();
+    w.set_setting(
+        "security.cliRuntimes",
+        &Value::Array(full.clone()).to_string(),
+        "json",
+        Value::Array(full),
+    )
+    .await;
+    std::fs::remove_file(&executable).unwrap();
+    symlink(&target, &executable).unwrap();
+    let before = w
+        .scalar("SELECT value FROM settings WHERE key = 'security.cliRuntimes'")
+        .await;
+    let (status, response, kind) = w
+        .call_json("PUT", "/api/settings/cli-tools/qa-tool", &admin, &payload)
+        .await;
+    assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    assert_eq!(
+        response["error"],
+        "Invalid value for security.cliRuntimes: Too big: expected array to have <=200 items"
+    );
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'security.cliRuntimes'")
+            .await,
+        before
+    );
+    w.set_setting("security.cliRuntimes", "[]", "json", json!([]))
+        .await;
 
     let scope = json!({"enabled": false, "userId": ALICE, "roots": [dir.path(), dir.path()]});
     let (status, response, kind) = w
