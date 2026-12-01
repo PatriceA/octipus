@@ -5,7 +5,8 @@
 //! (`src/core/artifacts/token.ts`), session tokens and cookies
 //! (`src/api/session-cookie.ts`) and personal API tokens
 //! (`src/security/api-tokens.ts`), TOTP records (`src/security/auth/totp.ts`),
-//! passkey assertions (`src/security/auth/passkey.ts`) and SAML login
+//! passkey registration, option JSON and assertions
+//! (`src/security/auth/passkey.ts`) and SAML login
 //! responses (`src/api/routes/saml.ts` with samlify).
 //!
 //! Every format is pinned by `contract/fixtures/*.json`; the tests in

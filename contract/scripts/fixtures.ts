@@ -245,6 +245,256 @@ fixture('passkey', 'Passkey credential record as stored in users.passkey_credent
   checks: { verified: verification.verified, newCounter: verification.authenticationInfo.newCounter, credentialId: verification.authenticationInfo.credentialID },
 });
 
+// ── Passkey registration ────────────────────────────────────────────────────
+
+// PasskeyAuth builds the options and the stored credential record itself; its
+// challenge cache runs on the embedded (in-memory) storage provider. The
+// attestation and refusal cases call verifyRegistrationResponse with the
+// arguments PasskeyAuth.verifyRegistration passes. The clock is held at REG_AT
+// for the record's createdAt and the x5c validity window.
+const { initializeStorage } = await import('@/db/storage');
+const { getPasskeyAuth } = await import('@/security/auth/passkey');
+const { verifyRegistrationResponse } = await import('@simplewebauthn/server');
+const x509 = await import('@peculiar/x509');
+initializeStorage({ mode: 'embedded' });
+const REG_AT_ISO = '2026-06-01T00:00:00.000Z';
+const REG_AT = Date.parse(REG_AT_ISO);
+const RealDate = Date;
+class FixedDate extends RealDate {
+  constructor(...args: unknown[]) {
+    if (args.length === 0) super(REG_AT);
+    else super(...(args as [string]));
+  }
+  static override now(): number {
+    return REG_AT;
+  }
+}
+async function atRegAt<T>(fn: () => Promise<T>): Promise<T> {
+  globalThis.Date = FixedDate as DateConstructor;
+  try {
+    return await fn();
+  } finally {
+    globalThis.Date = RealDate;
+  }
+}
+const ed25519Key = (label: string) => {
+  const seedBytes = createHash('sha256').update(label).digest();
+  const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seedBytes]), format: 'der', type: 'pkcs8' });
+  const raw = Buffer.from(createPublicKey(key).export({ format: 'jwk' }).x as string, 'base64url');
+  const cose = Buffer.from(isoCBOR.encode(new Map<number, number | Uint8Array>([[1, 1], [3, -8], [-1, 6], [-2, new Uint8Array(raw)]])));
+  return { key, seedHex: seedBytes.toString('hex'), cose };
+};
+const existingCredentials = [credential, { id: isoBase64URL.fromBuffer(new Uint8Array(createHash('sha256').update('contract-passkey-id-2').digest().subarray(0, 16))), publicKey: credential.publicKey, counter: 3, createdAt: '2026-02-01T00:00:00.000Z' }];
+const passkeyUser = { id: USER_ID, username: 'contract-user', passkeyCredentials: existingCredentials as unknown[] };
+let storedCredentials: unknown[] = [];
+repo.findById = async (id: string) => (id === USER_ID ? { ...passkeyUser } : null);
+repo.update = async (_id: string, patch: Record<string, unknown>) => {
+  storedCredentials = patch.passkeyCredentials as unknown[];
+  return passkeyUser;
+};
+
+seed('passkey-registration-options');
+const registrationOptions = (await getPasskeyAuth().generateRegistrationOptions(USER_ID, passkeyUser.username)).options;
+const regChallenge = registrationOptions.challenge;
+const regKey = ed25519Key('contract-passkey-registration-seed');
+const regCredentialId = createHash('sha256').update('contract-passkey-registration-id').digest().subarray(0, 16);
+const AAGUID = createHash('sha256').update('contract-aaguid').digest().subarray(0, 16);
+type RegParts = {
+  flags?: number;
+  aaguid?: Buffer;
+  cose?: Buffer;
+  clientData?: Record<string, unknown>;
+  fmt?: string;
+  attStmt?: (signed: Buffer) => unknown;
+  rawId?: string;
+};
+const regResponse = (p: RegParts = {}) => {
+  const flags = p.flags ?? 0x45;
+  const attested = flags & 0x40 ? Buffer.concat([p.aaguid ?? AAGUID, Buffer.from([0, regCredentialId.length]), regCredentialId, p.cose ?? regKey.cose]) : Buffer.alloc(0);
+  const authData = Buffer.concat([createHash('sha256').update(rpId).digest(), Buffer.from([flags, 0, 0, 0, 0]), attested]);
+  const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: regChallenge, origin, crossOrigin: false, ...p.clientData }));
+  const signed = Buffer.concat([authData, createHash('sha256').update(clientData).digest()]);
+  const attStmt = p.attStmt ? p.attStmt(signed) : new Map();
+  const attestationObject = isoCBOR.encode(new Map<string, unknown>([['fmt', p.fmt ?? 'none'], ['attStmt', attStmt], ['authData', new Uint8Array(authData)]]) as never);
+  const id = isoBase64URL.fromBuffer(new Uint8Array(regCredentialId));
+  return {
+    id,
+    rawId: p.rawId ?? id,
+    type: 'public-key' as const,
+    response: { clientDataJSON: clientData.toString('base64url'), attestationObject: Buffer.from(attestationObject).toString('base64url'), transports: ['internal', 'hybrid'] as never },
+    clientExtensionResults: {},
+    authenticatorAttachment: 'platform' as const,
+  };
+};
+const edSig = (signed: Buffer) => new Uint8Array(sign(null, signed, regKey.key));
+const flip = (sig: Uint8Array) => sig.map((b, i) => (i === 10 ? b ^ 1 : b));
+
+// Packed full attestation: a self-signed RSA certificate (the SAML test IdP
+// key; RSASSA-PKCS1-v1_5 is deterministic) with the id-fido-gen-ce-aaguid
+// extension. Node passes no root certificates for packed, so the chain is
+// not validated, only the certificate fields and the signature.
+const attPem = readFileSync(join(REPO_ROOT, 'contract/fixtures/saml-keys/idp-key.pem'), 'utf-8');
+const rsaAlg = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+const attKeys = {
+  privateKey: await globalThis.crypto.subtle.importKey('pkcs8', createPrivateKey(attPem).export({ type: 'pkcs8', format: 'der' }), rsaAlg, false, ['sign']),
+  publicKey: await globalThis.crypto.subtle.importKey('spki', createPublicKey(attPem).export({ type: 'spki', format: 'der' }), rsaAlg, true, ['verify']),
+};
+const attCert = async (ou: string, aaguid: Buffer, notAfter: string) =>
+  new Uint8Array(
+    (
+      await x509.X509CertificateGenerator.createSelfSigned({
+        serialNumber: '01',
+        name: `C=DE, O=Octipus Contract, OU=${ou}, CN=Contract Authenticator`,
+        notBefore: new RealDate('2026-01-01T00:00:00.000Z'),
+        notAfter: new RealDate(notAfter),
+        signingAlgorithm: rsaAlg,
+        keys: attKeys,
+        extensions: [new x509.BasicConstraintsExtension(false), new x509.Extension('1.3.6.1.4.1.45724.1.1.4', false, new Uint8Array([0x04, aaguid.length, ...aaguid]))],
+      })
+    ).rawData,
+  );
+const goodCert = await attCert('Authenticator Attestation', AAGUID, '2126-01-01T00:00:00.000Z');
+const x5cStmt = (cert: Uint8Array, tamper = false) => (signed: Buffer) => {
+  const sig = new Uint8Array(sign('sha256', signed, attPem));
+  return new Map<string, unknown>([['alg', -257], ['sig', tamper ? flip(sig) : sig], ['x5c', [cert]]]);
+};
+// The leaf certificate cut short inside its outer SEQUENCE: AsnParser.parse
+// refuses it, so the library never reaches the field checks.
+const derLen = (n: number) => (n < 0x80 ? [n] : n < 0x100 ? [0x81, n] : [0x82, n >> 8, n & 0xff]);
+const tlvEnd = (b: Uint8Array, off: number) => {
+  const l = b[off + 1];
+  if (l < 0x80) return off + 2 + l;
+  let len = 0;
+  for (let i = 0; i < (l & 0x7f); i++) len = len * 256 + b[off + 2 + i];
+  return off + 2 + (l & 0x7f) + len;
+};
+const certStart = 2 + (goodCert[1] & 0x80 ? goodCert[1] & 0x7f : 0);
+const certCut = (end: number) => new Uint8Array([0x30, ...derLen(end - certStart), ...goodCert.subarray(certStart, end)]);
+const tbsEnd = tlvEnd(goodCert, certStart);
+// The outer signatureAlgorithm emptied to `30 00`: its AlgorithmIdentifier lacks the required OID.
+const certEmptyAlg = (() => {
+  const body = [...goodCert.subarray(certStart, tbsEnd), 0x30, 0x00, ...goodCert.subarray(tlvEnd(goodCert, tbsEnd))];
+  return new Uint8Array([0x30, ...derLen(body.length), ...body]);
+})();
+// Replace one AlgorithmIdentifier while retaining valid enclosing DER lengths.
+// The certificate signature is not checked for packed (no trusted roots).
+const certWithSignatureAlgorithm = (outer: boolean, algorithm: number[]) => {
+  const start = (off: number) => off + 2 + (goodCert[off + 1] & 0x80 ? goodCert[off + 1] & 0x7f : 0);
+  let body: number[];
+  if (outer) {
+    body = [...goodCert.subarray(certStart, tbsEnd), ...algorithm, ...goodCert.subarray(tlvEnd(goodCert, tbsEnd))];
+  } else {
+    const tbsStart = start(certStart);
+    const signatureStart = tlvEnd(goodCert, tlvEnd(goodCert, tbsStart)); // version, serial
+    const tbs = [...goodCert.subarray(tbsStart, signatureStart), ...algorithm, ...goodCert.subarray(tlvEnd(goodCert, signatureStart), tbsEnd)];
+    body = [0x30, ...derLen(tbs.length), ...tbs, ...goodCert.subarray(tbsEnd)];
+  }
+  return new Uint8Array([0x30, ...derLen(body.length), ...body]);
+};
+const es384Cose = Buffer.from(isoCBOR.encode(new Map<number, number | Uint8Array>([[1, 2], [3, -35], [-1, 2], [-2, new Uint8Array(48).fill(1)], [-3, new Uint8Array(48).fill(2)]])));
+const registrationCases: Array<{ name: string; parts?: RegParts; expectedRpId?: string }> = [
+  { name: 'none' },
+  { name: 'none-backed-up', parts: { flags: 0x5d } },
+  { name: 'packed-self', parts: { fmt: 'packed', attStmt: (s) => new Map<string, unknown>([['alg', -8], ['sig', edSig(s)]]) } },
+  { name: 'packed-self-bad-signature', parts: { fmt: 'packed', attStmt: (s) => new Map<string, unknown>([['alg', -8], ['sig', flip(edSig(s))]]) } },
+  { name: 'packed-x5c', parts: { fmt: 'packed', attStmt: x5cStmt(goodCert) } },
+  { name: 'packed-x5c-bad-signature', parts: { fmt: 'packed', attStmt: x5cStmt(goodCert, true) } },
+  { name: 'packed-x5c-wrong-ou', parts: { fmt: 'packed', attStmt: x5cStmt(await attCert('Other Unit', AAGUID, '2126-01-01T00:00:00.000Z')) } },
+  { name: 'packed-x5c-aaguid-mismatch', parts: { fmt: 'packed', attStmt: x5cStmt(await attCert('Authenticator Attestation', Buffer.alloc(16, 7), '2126-01-01T00:00:00.000Z')) } },
+  { name: 'packed-x5c-expired', parts: { fmt: 'packed', attStmt: x5cStmt(await attCert('Authenticator Attestation', AAGUID, '2026-03-01T00:00:00.000Z')) } },
+  { name: 'packed-missing-sig', parts: { fmt: 'packed', attStmt: () => new Map<string, unknown>([['alg', -8]]) } },
+  { name: 'packed-missing-alg', parts: { fmt: 'packed', attStmt: (s) => new Map<string, unknown>([['sig', edSig(s)]]) } },
+  { name: 'packed-invalid-alg', parts: { fmt: 'packed', attStmt: (s) => new Map<string, unknown>([['alg', -1], ['sig', edSig(s)]]) } },
+  { name: 'none-with-statement', parts: { attStmt: () => new Map<string, unknown>([['sig', new Uint8Array([1])]]) } },
+  { name: 'unknown-format', parts: { fmt: 'contract-format' } },
+  { name: 'none-null-statement', parts: { attStmt: () => null } },
+  { name: 'packed-null-statement', parts: { fmt: 'packed', attStmt: () => null } },
+  { name: 'packed-x5c-certificate-tbs-only', parts: { fmt: 'packed', attStmt: x5cStmt(certCut(tbsEnd)) } },
+  { name: 'packed-x5c-certificate-without-signature', parts: { fmt: 'packed', attStmt: x5cStmt(certCut(tlvEnd(goodCert, tbsEnd))) } },
+  { name: 'packed-x5c-certificate-empty-signature-algorithm', parts: { fmt: 'packed', attStmt: x5cStmt(certEmptyAlg) } },
+  { name: 'packed-x5c-certificate-empty-outer-oid', parts: { fmt: 'packed', attStmt: x5cStmt(certWithSignatureAlgorithm(true, [0x30, 0x02, 0x06, 0x00])) } },
+  { name: 'packed-x5c-certificate-empty-tbs-algorithm', parts: { fmt: 'packed', attStmt: x5cStmt(certWithSignatureAlgorithm(false, [0x30, 0x00])) } },
+  { name: 'packed-x5c-certificate-empty-tbs-oid', parts: { fmt: 'packed', attStmt: x5cStmt(certWithSignatureAlgorithm(false, [0x30, 0x02, 0x06, 0x00])) } },
+  { name: 'packed-x5c-certificate-unknown-outer-oid', parts: { fmt: 'packed', attStmt: x5cStmt(certWithSignatureAlgorithm(true, [0x30, 0x03, 0x06, 0x01, 0x2a])) } },
+  { name: 'wrong-origin', parts: { clientData: { origin: 'https://evil.example' } } },
+  { name: 'wrong-challenge', parts: { clientData: { challenge: 'b3RoZXItY2hhbGxlbmdl' } } },
+  { name: 'wrong-type', parts: { clientData: { type: 'webauthn.get' } } },
+  { name: 'wrong-rp-id', expectedRpId: 'other.example' },
+  { name: 'token-binding-status', parts: { clientData: { tokenBinding: { status: 'bogus' } } } },
+  { name: 'raw-id-mismatch', parts: { rawId: 'AAAA' } },
+  { name: 'user-not-present', parts: { flags: 0x44 } },
+  { name: 'user-not-verified', parts: { flags: 0x41 } },
+  { name: 'no-attested-credential', parts: { flags: 0x05 } },
+  { name: 'backed-up-without-eligibility', parts: { flags: 0x55 } },
+  { name: 'unsupported-key-alg', parts: { cose: es384Cose } },
+];
+const registrationOutcomes = [];
+for (const c of registrationCases) {
+  const response = regResponse(c.parts);
+  let outcome: Record<string, unknown>;
+  try {
+    const v = await atRegAt(() => verifyRegistrationResponse({ response, expectedChallenge: regChallenge, expectedOrigin: origin, expectedRPID: c.expectedRpId ?? rpId }));
+    const info = v.registrationInfo;
+    outcome = info
+      ? {
+          verified: v.verified,
+          registrationInfo: {
+            fmt: info.fmt,
+            aaguid: info.aaguid,
+            credentialId: info.credential.id,
+            publicKey: Buffer.from(info.credential.publicKey).toString('base64'),
+            counter: info.credential.counter,
+            userVerified: info.userVerified,
+            credentialDeviceType: info.credentialDeviceType,
+            credentialBackedUp: info.credentialBackedUp,
+            origin: info.origin,
+            rpID: info.rpID,
+          },
+        }
+      : { verified: v.verified };
+  } catch (err) {
+    outcome = { error: (err as Error).message };
+  }
+  registrationOutcomes.push({ name: c.name, expectedRpId: c.expectedRpId ?? rpId, response, outcome });
+}
+
+// The stored record, through PasskeyAuth (it consumes the cached challenge).
+const registrationResponse = regResponse();
+const registrationVerification = await atRegAt(() => getPasskeyAuth().verifyRegistration(USER_ID, registrationResponse, 'Contract laptop'));
+const registeredRecord = storedCredentials[storedCredentials.length - 1];
+
+seed('passkey-authentication-options');
+const authOptionsUser = (await getPasskeyAuth().generateAuthenticationOptions(USER_ID)).options;
+seed('passkey-authentication-options-anonymous');
+const authOptionsAnonymous = (await getPasskeyAuth().generateAuthenticationOptions()).options;
+const challengeHex = (c: string) => Buffer.from(c, 'base64url').toString('hex');
+fixture('passkey-registration', 'Passkey registration (src/security/auth/passkey.ts with @simplewebauthn/server 14.1): the option JSON PasskeyAuth.generateRegistrationOptions / generateAuthenticationOptions return (challenge = 32 random bytes; pubKeyCredParams = the library default on a runtime with ML-DSA-44 WebCrypto support), the credential record PasskeyAuth.verifyRegistration appends to users.passkey_credentials for a fmt "none" response (createdAt = the clock, held at registrationAt), and verifyRegistrationResponse outcomes for fmt none, packed self attestation, packed x5c (self-signed test certificate from fixtures/saml-keys/idp-key.pem; Node configures no packed root certificates) and refusals with the library\'s messages. Credential keys are Ed25519 so signatures are deterministic.', {
+  inputs: {
+    rpId,
+    rpName: config.security.passkeyRpName,
+    origin,
+    userId: USER_ID,
+    userName: passkeyUser.username,
+    existingCredentials,
+    deviceName: 'Contract laptop',
+    registrationAt: REG_AT_ISO,
+    registrationAtMs: REG_AT,
+    privateKeySeedHex: regKey.seedHex,
+    aaguidHex: AAGUID.toString('hex'),
+  },
+  outputs: {
+    registrationOptions,
+    registrationChallengeHex: challengeHex(regChallenge),
+    registrationResponse,
+    credentialRecord: registeredRecord,
+    authenticationOptions: {
+      user: { options: authOptionsUser, challengeHex: challengeHex(authOptionsUser.challenge) },
+      anonymous: { options: authOptionsAnonymous, challengeHex: challengeHex(authOptionsAnonymous.challenge) },
+    },
+  },
+  checks: { verified: registrationVerification.verified, cases: registrationOutcomes },
+});
+
 // ── SAML ────────────────────────────────────────────────────────────────────
 
 // SAML responses signed with xml-crypto (as an IdP would) and the verdict of

@@ -14,6 +14,18 @@
 //! Replay: the challenge is single-use (the caller deletes it before
 //! verifying, as Node does), and a counter that does not increase is refused
 //! once either side is non-zero.
+//!
+//! Registration (`verifyRegistrationResponse`) and the option builders live
+//! in [`registration`] and are re-exported here.
+
+mod registration;
+
+pub use registration::{
+    AuthenticationOptions, AuthenticatorSelection, CredentialDescriptor, CredentialParameter,
+    Extensions, RegistrationInfo, RegistrationOptions, RegistrationVerification, RelyingParty,
+    SUPPORTED_ALGORITHM_IDS, User, authentication_options, registration_options,
+    verify_registration,
+};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -206,7 +218,7 @@ pub fn verify_authentication(
         return fail("Credential public key was missing numeric alg");
     }
     let (credential_device_type, credential_backed_up) = backup_flags(parsed.flags)?;
-    let verified = key.verify(&signature, &signed)?;
+    let verified = key.verify(&signature, &signed, None)?;
     Ok(AuthenticationVerification {
         verified,
         info: AuthenticationInfo {
@@ -234,7 +246,20 @@ struct AuthenticatorData {
     rp_id_hash: Vec<u8>,
     flags: Flags,
     counter: u32,
+    /// Attested credential data, present when the AT flag is set.
+    aaguid: Option<Vec<u8>>,
+    credential_id: Option<Vec<u8>>,
+    /// The `COSE_Key` decoded and encoded again, as the library keeps it.
+    credential_public_key: Option<Vec<u8>>,
 }
+
+/// `{1: "OKP", 3: -8, -1: "Ed25519"}` with a map header of three entries
+/// although a fourth (`-2`, the key) follows; some early authenticators wrote
+/// this, and the library reads it as a four-entry map.
+const BAD_EDDSA_CBOR: [u8; 17] = [
+    0xa3, 0x01, 0x63, 0x4f, 0x4b, 0x50, 0x03, 0x27, 0x20, 0x67, 0x45, 0x64, 0x32, 0x35, 0x35, 0x31,
+    0x39,
+];
 
 /// `parseAuthenticatorData`: 37 fixed bytes, optional attested credential
 /// data and extensions (one CBOR item each), no leftover bytes.
@@ -254,19 +279,36 @@ fn parse_authenticator_data(data: &[u8]) -> PResult<AuthenticatorData> {
     };
     let counter = u32::from_be_bytes([data[33], data[34], data[35], data[36]]);
     let mut rest = &data[37..];
+    let (mut aaguid, mut credential_id, mut credential_public_key) = (None, None, None);
     if f & (1 << 6) != 0 {
         // aaguid (16) + credential id length (2) + id + COSE key.
         if rest.len() < 18 {
             return fail("Authenticator data attested credential data is truncated");
         }
         let id_len = usize::from(u16::from_be_bytes([rest[16], rest[17]]));
-        rest = rest
-            .get(18 + id_len..)
-            .ok_or_else(|| PasskeyError("Authenticator data credential ID is truncated".into()))?;
-        rest = skip_cbor_item(rest)?;
+        aaguid = Some(rest[..16].to_vec());
+        let id_end = 18 + id_len;
+        credential_id = Some(
+            rest.get(18..id_end)
+                .ok_or_else(|| {
+                    PasskeyError("Authenticator data credential ID is truncated".into())
+                })?
+                .to_vec(),
+        );
+        rest = &rest[id_end..];
+        let key = if rest.starts_with(&BAD_EDDSA_CBOR) {
+            let mut patched = rest.to_vec();
+            patched[0] = 0xa4;
+            reencode_first_cbor(&patched)?
+        } else {
+            reencode_first_cbor(rest)?
+        };
+        rest = advance(rest, key.len());
+        credential_public_key = Some(key);
     }
     if f & (1 << 7) != 0 {
-        rest = skip_cbor_item(rest)?;
+        let extensions = reencode_first_cbor(rest)?;
+        rest = advance(rest, extensions.len());
     }
     if !rest.is_empty() {
         return fail("Leftover bytes detected while parsing authenticator data");
@@ -275,12 +317,26 @@ fn parse_authenticator_data(data: &[u8]) -> PResult<AuthenticatorData> {
         rp_id_hash: data[..32].to_vec(),
         flags,
         counter,
+        aaguid,
+        credential_id,
+        credential_public_key,
     })
 }
 
-fn skip_cbor_item(mut bytes: &[u8]) -> PResult<&[u8]> {
-    ciborium::from_reader::<Cbor, _>(&mut bytes).or_else(|e| fail(format!("CBOR: {e}")))?;
-    Ok(bytes)
+/// `isoCBOR.encode(isoCBOR.decodeFirst(bytes))`. The library moves its
+/// pointer by the length of this re-encoding, not by the bytes it read, so
+/// the callers do too.
+fn reencode_first_cbor(mut bytes: &[u8]) -> PResult<Vec<u8>> {
+    let item: Cbor = ciborium::from_reader(&mut bytes).or_else(|e| fail(format!("CBOR: {e}")))?;
+    let mut out = Vec::new();
+    ciborium::into_writer(&item, &mut out).or_else(|e| fail(format!("CBOR: {e}")))?;
+    Ok(out)
+}
+
+/// `rest[n..]`, or nothing when `n` runs past the end (a pointer beyond the
+/// end leaves no leftover bytes in the library either).
+fn advance(rest: &[u8], n: usize) -> &[u8] {
+    rest.get(n..).unwrap_or_default()
 }
 
 /// `parseBackupFlags`.
@@ -333,7 +389,9 @@ impl CoseKey {
     }
 
     /// `isoCrypto.verify`: OKP (Ed25519), EC2 (P-256/P-384) and RSA keys.
-    fn verify(&self, signature: &[u8], data: &[u8]) -> PResult<bool> {
+    /// `hash_override` is the `shaHashOverride` a packed attestation passes:
+    /// its COSE alg picks the hash in place of the key's own alg.
+    fn verify(&self, signature: &[u8], data: &[u8], hash_override: Option<i64>) -> PResult<bool> {
         let alg = self.int(3).unwrap_or_default();
         match self.int(1) {
             // OKP
@@ -367,12 +425,15 @@ impl CoseKey {
                 let (Some(x), Some(y)) = (self.bytes(-2), self.bytes(-3)) else {
                     return fail("Public key was missing x or y (EC2)");
                 };
-                let algorithm: &dyn signature::VerificationAlgorithm = match (crv, alg) {
-                    (1, -7) => &signature::ECDSA_P256_SHA256_FIXED,
-                    (2, -35) => &signature::ECDSA_P384_SHA384_FIXED,
-                    // ponytail: only the COSE-registered pairs ES256/P-256 and
-                    // ES384/P-384; ring has no P-521. WebCrypto also accepts
-                    // mixed curve/hash pairs and P-521. Add a p521 verifier if
+                let mut hash = hash_bits(alg)?;
+                if let Some(over) = hash_override {
+                    hash = hash_bits(over)?;
+                }
+                let algorithm: &dyn signature::VerificationAlgorithm = match (crv, hash) {
+                    (1, 256) => &signature::ECDSA_P256_SHA256_FIXED,
+                    (2, 384) => &signature::ECDSA_P384_SHA384_FIXED,
+                    // ponytail: ring has no P-521 and no fixed-width verifier for
+                    // mixed curve/hash pairs, which WebCrypto accepts. Add a p521 verifier if
                     // such a key shows up in stored credentials.
                     _ => return fail(format!("Unsupported EC2 key (crv {crv}, alg {alg})")),
                 };
@@ -395,14 +456,20 @@ impl CoseKey {
                 let e = self
                     .bytes(-2)
                     .ok_or_else(|| PasskeyError("Public key was missing e (RSA)".into()))?;
-                let params: &signature::RsaParameters = match alg {
-                    -257 => &signature::RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY,
-                    -258 => &signature::RSA_PKCS1_2048_8192_SHA384,
-                    -259 => &signature::RSA_PKCS1_1024_8192_SHA512_FOR_LEGACY_USE_ONLY,
-                    -65535 => &signature::RSA_PKCS1_1024_8192_SHA1_FOR_LEGACY_USE_ONLY,
-                    -37 => &signature::RSA_PSS_2048_8192_SHA256,
-                    -38 => &signature::RSA_PSS_2048_8192_SHA384,
-                    -39 => &signature::RSA_PSS_2048_8192_SHA512,
+                let pss = match alg {
+                    -257 | -258 | -259 | -65535 => false,
+                    -39..=-37 => true,
+                    _ => return fail(format!("Unexpected RSA key algorithm {alg}")),
+                };
+                let hash = hash_bits(hash_override.unwrap_or(alg))?;
+                let params: &signature::RsaParameters = match (pss, hash) {
+                    (false, 1) => &signature::RSA_PKCS1_1024_8192_SHA1_FOR_LEGACY_USE_ONLY,
+                    (false, 256) => &signature::RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY,
+                    (false, 384) => &signature::RSA_PKCS1_2048_8192_SHA384,
+                    (false, 512) => &signature::RSA_PKCS1_1024_8192_SHA512_FOR_LEGACY_USE_ONLY,
+                    (true, 256) => &signature::RSA_PSS_2048_8192_SHA256,
+                    (true, 384) => &signature::RSA_PSS_2048_8192_SHA384,
+                    (true, 512) => &signature::RSA_PSS_2048_8192_SHA512,
                     _ => return fail(format!("Unexpected RSA key algorithm {alg}")),
                 };
                 Ok(RsaPublicKeyComponents { n, e }
@@ -414,6 +481,20 @@ impl CoseKey {
                 kty.map_or_else(|| "undefined".to_owned(), |k| k.to_string())
             )),
         }
+    }
+}
+
+/// `mapCoseAlgToWebCryptoHashAlgName`, as the digest size in bits (1 for
+/// SHA-1).
+fn hash_bits(alg: i64) -> PResult<u16> {
+    match alg {
+        -65535 => Ok(1),
+        -7 | -37 | -257 => Ok(256),
+        -35 | -38 | -258 => Ok(384),
+        -36 | -39 | -259 | -8 => Ok(512),
+        _ => fail(format!(
+            "Could not map COSE alg value of {alg} to a WebCrypto hash alg name"
+        )),
     }
 }
 
@@ -451,10 +532,13 @@ fn unwrap_ec2_signature(der: &[u8], len: usize) -> PResult<Vec<u8>> {
 
 /// One DER TLV with the given tag: `(contents, rest)`.
 pub(crate) fn der_take(input: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
-    let (&t, rest) = input.split_first()?;
-    if t != tag {
-        return None;
-    }
+    let (t, contents, rest) = der_next(input)?;
+    (t == tag).then_some((contents, rest))
+}
+
+/// The next DER TLV, whatever its tag: `(tag, contents, rest)`.
+pub(crate) fn der_next(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (&tag, rest) = input.split_first()?;
     let (&first, rest) = rest.split_first()?;
     let (len, rest) = if first < 0x80 {
         (usize::from(first), rest)
@@ -468,7 +552,10 @@ pub(crate) fn der_take(input: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
             .fold(0usize, |acc, &b| (acc << 8) | usize::from(b));
         (len, &rest[n..])
     };
-    (rest.len() >= len).then(|| rest.split_at(len))
+    (rest.len() >= len).then(|| {
+        let (contents, rest) = rest.split_at(len);
+        (tag, contents, rest)
+    })
 }
 
 /// `isoBase64URL.isBase64URL`: padding removed, only the URL alphabet left.
