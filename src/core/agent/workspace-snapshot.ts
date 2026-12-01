@@ -198,6 +198,14 @@ export interface WorkspaceSnapshot {
    * everything beneath it. Empty when the root is not a git work tree.
    */
   ignored?: string[];
+  /**
+   * Tracked files whose content matches `head`, and that commit. A check that
+   * regenerates a tracked file byte-for-byte (`coverage.json`, a contract
+   * capture) moves its mtime without editing it; with both sides at the same
+   * HEAD and the file clean on both, the diff skips it. Absent outside git.
+   */
+  head?: string;
+  clean?: string[];
 }
 
 /** How one snapshot is taken. */
@@ -289,7 +297,7 @@ export async function snapshotWorkspace(
   }
 
   await walk(root);
-  return { files, truncated, ignored: await gitIgnoredPaths(root) };
+  return { files, truncated, ignored: await gitIgnoredPaths(root), ...(await gitCleanTracked(root)) };
 }
 
 const execFileAsync = promisify(execFile);
@@ -309,6 +317,21 @@ async function gitIgnoredPaths(root: string): Promise<string[]> {
     return stdout.split('\0').filter(Boolean);
   } catch {
     return [];
+  }
+}
+
+/** HEAD and the tracked files whose content still equals it. Not git → `{}`. */
+async function gitCleanTracked(root: string): Promise<{ head?: string; clean?: string[] }> {
+  try {
+    const git = (args: string[]) => execFileAsync('git', ['-C', root, ...args], { maxBuffer: 64 * 1024 * 1024 });
+    const head = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    // `git diff HEAD` re-hashes a file whose stat changed, so a byte-identical
+    // rewrite is not listed; staged and unstaged edits both are.
+    const dirty = new Set((await git(['diff', '--name-only', '-z', 'HEAD'])).stdout.split('\0').filter(Boolean));
+    const clean = (await git(['ls-files', '-z'])).stdout.split('\0').filter((p) => p && !dirty.has(p));
+    return { head, clean };
+  } catch {
+    return {};
   }
 }
 
@@ -336,10 +359,15 @@ export function countChangedFiles(
   // directory is in `before`'s.
   const ignored = countIgnored ? [] : [...(before.ignored ?? []), ...(after.ignored ?? [])];
 
+  // Same commit on both sides and content equal to it on both: only the mtime moved.
+  const unchanged = before.head && before.head === after.head && before.clean && after.clean
+    ? new Set(before.clean.filter(new Set(after.clean).has, new Set(after.clean))) : new Set<string>();
+
   let changed = 0;
   for (const [path, stamp] of after.files) {
     if (before.files.get(path) === stamp) continue;
     if (ignored.length > 0 && isIgnored(path, ignored)) continue;
+    if (unchanged.has(path.split(sep).join('/'))) continue;
     // A package the stage CREATED is exempt for a non-producing stage; one that
     // already existed and changed is not. The distinction is the whole point:
     // a verification stage builds a new wheel on its way to an isolated
