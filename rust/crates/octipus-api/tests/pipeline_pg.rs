@@ -578,6 +578,38 @@ async fn knowledge_read_isolation_audit_and_boundaries() {
             assert_eq!(audit["details"]["purpose"], "document");
         }
     }
+    // Stats with an embedding model bound: native, scoped like the list,
+    // archived-note rows counted (Node's getStats has no archive filter).
+    w.exec("INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('kb-embed', 'openai', 'qa', '{\"embedding\":\"primary\"}')").await;
+    let (status, kb_stats, kind, _) = w.call("GET", "/api/knowledge/stats", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        kb_stats,
+        json!({
+            "total": 3, "byPurpose": {"document": 3}, "models": ["qa"], "avgContentLength": 5,
+            "oldestEntry": "2026-01-01 00:00:01+00", "newestEntry": "2026-01-01 00:00:07+00",
+            "ageDistribution": {"last24h": 0, "last7d": 0, "last30d": 0, "older": 3},
+            "abstractCoverage": {"withAbstract": 0, "withoutAbstract": 3},
+        })
+    );
+    let (status, kb_stats, _, _) = w
+        .call("GET", "/api/knowledge/stats?scope=install", &admin)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(kb_stats["total"], 7);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM audit_log WHERE details->>'op' = 'stats'")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    let (status, body, _, _) = w
+        .call("GET", "/api/knowledge/stats?scope=install", &alice)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, json!({"error":"Install scope requires an admin"}));
+    w.exec("DELETE FROM model_config WHERE name = 'kb-embed'")
+        .await;
     let begin = Instant::now();
     for _ in 0..50 {
         assert_eq!(
@@ -718,7 +750,13 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
         w.exec(change).await;
         for path in ["/api/knowledge/readiness", "/api/knowledge/stats"] {
             let (status, body, kind, _) = w.call("GET", path, &alice).await;
-            if enabled {
+            if enabled && path.ends_with("stats") {
+                // DB only: native whatever the self-check would say.
+                assert_eq!((status, kind), (StatusCode::OK, None), "{change}");
+                assert_eq!(body["total"], 0);
+                assert_eq!(body["byPurpose"], json!({}));
+                assert_eq!(body["oldestEntry"], Value::Null);
+            } else if enabled {
                 assert_eq!(
                     (status, kind),
                     (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),

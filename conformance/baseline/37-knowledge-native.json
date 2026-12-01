@@ -1722,6 +1722,1028 @@
   },
   {
    "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/topics/embedding/binding",
+   "request": {
+    "primaryModel": "conf-kb-embed"
+   },
+   "response": {
+    "backupModel": null,
+    "primaryModel": "conf-kb-embed",
+    "topic": "embedding"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/readiness",
+   "request": null,
+   "response": {
+    "checks": {
+     "db": {
+      "ok": true
+     },
+     "embeddingModel": {
+      "detail": "vector length 512",
+      "modelId": "fake-embed",
+      "ok": true
+     },
+     "vectorWrite": {
+      "detail": "insert+delete probe round-tripped",
+      "ok": true
+     }
+    },
+    "lastCheckedAt": "<time>",
+    "ready": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/readiness",
+   "request": null,
+   "response": {
+    "lastCheckedAt": "<time>",
+    "ready": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/stats",
+   "request": null,
+   "response": {
+    "abstractCoverage": {
+     "withAbstract": 9,
+     "withoutAbstract": 4
+    },
+    "ageDistribution": {
+     "last24h": 8,
+     "last30d": 0,
+     "last7d": 0,
+     "older": 5
+    },
+    "avgContentLength": 43,
+    "byPurpose": {
+     "document": 4,
+     "lesson": 1,
+     "memory": "<num>",
+     "note": 7
+    },
+    "models": [
+     "conf-embed",
+     "fake-embed"
+    ],
+    "newestEntry": "<ts>",
+    "oldestEntry": "<ts>",
+    "total": 13
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/stats?scope=personal",
+   "request": null,
+   "response": {
+    "abstractCoverage": {
+     "withAbstract": 9,
+     "withoutAbstract": 4
+    },
+    "ageDistribution": {
+     "last24h": 8,
+     "last30d": 0,
+     "last7d": 0,
+     "older": 5
+    },
+    "avgContentLength": 43,
+    "byPurpose": {
+     "document": 4,
+     "lesson": 1,
+     "memory": "<num>",
+     "note": 7
+    },
+    "models": [
+     "conf-embed",
+     "fake-embed"
+    ],
+    "newestEntry": "<ts>",
+    "oldestEntry": "<ts>",
+    "total": 13
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/stats?scope=install",
+   "request": null,
+   "response": {
+    "abstractCoverage": {
+     "withAbstract": 11,
+     "withoutAbstract": 8
+    },
+    "ageDistribution": {
+     "last24h": 10,
+     "last30d": 0,
+     "last7d": 0,
+     "older": 9
+    },
+    "avgContentLength": 36,
+    "byPurpose": {
+     "document": 7,
+     "lesson": 1,
+     "memory": "<num>",
+     "note": 9
+    },
+    "models": [
+     "conf-embed",
+     "fake-embed"
+    ],
+    "newestEntry": "<ts>",
+    "oldestEntry": "<ts>",
+    "total": 19
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/stats",
+   "request": null,
+   "response": {
+    "abstractCoverage": {
+     "withAbstract": 1,
+     "withoutAbstract": 4
+    },
+    "ageDistribution": {
+     "last24h": 0,
+     "last30d": 0,
+     "last7d": 0,
+     "older": 5
+    },
+    "avgContentLength": 30,
+    "byPurpose": {
+     "document": 4,
+     "memory": "<num>"
+    },
+    "models": [
+     "conf-embed"
+    ],
+    "newestEntry": "<ts>",
+    "oldestEntry": "<ts>",
+    "total": 5
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/stats?scope=all",
+   "request": null,
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/stats",
+   "request": null,
+   "response": {
+    "abstractCoverage": {
+     "withAbstract": 2,
+     "withoutAbstract": 2
+    },
+    "ageDistribution": {
+     "last24h": 2,
+     "last30d": 0,
+     "last7d": 0,
+     "older": 2
+    },
+    "avgContentLength": 24,
+    "byPurpose": {
+     "document": 2,
+     "note": 2
+    },
+    "models": [
+     "conf-embed",
+     "fake-embed"
+    ],
+    "newestEntry": "<ts>",
+    "oldestEntry": "<ts>",
+    "total": 4
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/stats",
+   "request": null,
+   "response": {
+    "abstractCoverage": {
+     "withAbstract": 0,
+     "withoutAbstract": 2
+    },
+    "ageDistribution": {
+     "last24h": 0,
+     "last30d": 0,
+     "last7d": 0,
+     "older": 2
+    },
+    "avgContentLength": 18,
+    "byPurpose": {
+     "document": 1,
+     "memory": "<num>"
+    },
+    "models": [
+     "conf-embed"
+    ],
+    "newestEntry": "<ts>",
+    "oldestEntry": "<ts>",
+    "total": 2
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/knowledge/stats?scope=install",
+   "request": null,
+   "response": {
+    "error": "Install scope requires an admin"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "query": "guide admin indexed"
+   },
+   "response": {
+    "minSimilarity": 0.3,
+    "mode": "hybrid",
+    "query": "guide admin indexed",
+    "results": [
+     {
+      "abstract": "Guide",
+      "ageDays": 0,
+      "content": "A guide the admin indexed before workspaces.",
+      "headingLevel": null,
+      "id": "<uuid:1>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "fileName": "guide.md"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.7745967373011552,
+      "sourceId": "/conf/kb/guide.md"
+     },
+     {
+      "abstract": "## Tasks\n\n- <hh:mm> captured [[Alpha plan]] #inbox\n- <hh:mm> second capture",
+      "ageDays": 0,
+      "content": "## Tasks\n\n- <hh:mm> captured [[Alpha plan]] #inbox\n- <hh:mm> second capture",
+      "headingLevel": 2,
+      "id": "<uuid:20>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 95,
+       "title": "2026-03-04",
+       "totalChunks": 1
+      },
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": [
+       "2026-03-04",
+       "Tasks"
+      ],
+      "similarity": 0.40824828768516463,
+      "sourceId": "note:<uuid:21>"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "semantic",
+    "query": "guide admin indexed"
+   },
+   "response": {
+    "minSimilarity": 0.35,
+    "mode": "semantic",
+    "query": "guide admin indexed",
+    "results": [
+     {
+      "abstract": "Guide",
+      "ageDays": 0,
+      "content": "A guide the admin indexed before workspaces.",
+      "headingLevel": null,
+      "id": "<uuid:1>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "fileName": "guide.md"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.7745967373011552,
+      "sourceId": "/conf/kb/guide.md"
+     },
+     {
+      "abstract": "## Tasks\n\n- <hh:mm> captured [[Alpha plan]] #inbox\n- <hh:mm> second capture",
+      "ageDays": 0,
+      "content": "## Tasks\n\n- <hh:mm> captured [[Alpha plan]] #inbox\n- <hh:mm> second capture",
+      "headingLevel": 2,
+      "id": "<uuid:20>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 95,
+       "title": "2026-03-04",
+       "totalChunks": 1
+      },
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": [
+       "2026-03-04",
+       "Tasks"
+      ],
+      "similarity": 0.40824828768516463,
+      "sourceId": "note:<uuid:21>"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "workspace"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "workspace",
+    "results": [
+     {
+      "abstract": null,
+      "content": "In the default workspace.",
+      "headingLevel": null,
+      "id": "<uuid:2>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "/conf/kb/default.md"
+     },
+     {
+      "abstract": "Guide",
+      "content": "A guide the admin indexed before workspaces.",
+      "headingLevel": null,
+      "id": "<uuid:1>",
+      "metadata": {
+       "chunkIndex": 0,
+       "fileName": "guide.md"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "/conf/kb/guide.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "zebra"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "zebra",
+    "results": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "minSimilarity": 0.99,
+    "query": "workspace"
+   },
+   "response": {
+    "minSimilarity": 0.99,
+    "mode": "hybrid",
+    "query": "workspace",
+    "results": [
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "In the default workspace.",
+      "headingLevel": null,
+      "id": "<uuid:2>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.7071067901583552,
+      "sourceId": "/conf/kb/default.md"
+     },
+     {
+      "abstract": "Guide",
+      "ageDays": 0,
+      "content": "A guide the admin indexed before workspaces.",
+      "headingLevel": null,
+      "id": "<uuid:1>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "fileName": "guide.md"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.44721360347311534,
+      "sourceId": "/conf/kb/guide.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "limit": 20,
+    "minSimilarity": 0,
+    "mode": "semantic",
+    "query": "workspace"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "semantic",
+    "query": "workspace",
+    "results": [
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "In the default workspace.",
+      "headingLevel": null,
+      "id": "<uuid:2>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.7071067901583552,
+      "sourceId": "/conf/kb/default.md"
+     },
+     {
+      "abstract": "Guide",
+      "ageDays": 0,
+      "content": "A guide the admin indexed before workspaces.",
+      "headingLevel": null,
+      "id": "<uuid:1>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "fileName": "guide.md"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.44721360347311534,
+      "sourceId": "/conf/kb/guide.md"
+     },
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "Product documentation.",
+      "headingLevel": null,
+      "id": "<uuid:4>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0,
+      "sourceId": "docs/README.md"
+     },
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "Remember the conformance run.",
+      "headingLevel": null,
+      "id": "<uuid:3>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "memory",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0,
+      "sourceId": "session:conf"
+     },
+     {
+      "abstract": "Links to [[Home]] and #conformance",
+      "ageDays": 0,
+      "content": "Links to [[Home]] and #conformance",
+      "headingLevel": null,
+      "id": "<uuid:22>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 34,
+       "title": "Conformance MCP note",
+       "totalChunks": 1
+      },
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0,
+      "sourceId": "note:<uuid:23>"
+     },
+     {
+      "abstract": "## Tasks\n\n- <hh:mm> captured over MCP",
+      "ageDays": 0,
+      "content": "## Tasks\n\n- <hh:mm> captured over MCP",
+      "headingLevel": 2,
+      "id": "<uuid:24>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 59,
+       "title": "2026-01-02",
+       "totalChunks": 1
+      },
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": [
+       "2026-01-02",
+       "Tasks"
+      ],
+      "similarity": 0,
+      "sourceId": "note:<uuid:25>"
+     },
+     {
+      "abstract": "## Tasks\n\n- <hh:mm> captured [[Alpha plan]] #inbox\n- <hh:mm> second capture",
+      "ageDays": 0,
+      "content": "## Tasks\n\n- <hh:mm> captured [[Alpha plan]] #inbox\n- <hh:mm> second capture",
+      "headingLevel": 2,
+      "id": "<uuid:20>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 95,
+       "title": "2026-03-04",
+       "totalChunks": 1
+      },
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": [
+       "2026-03-04",
+       "Tasks"
+      ],
+      "similarity": 0,
+      "sourceId": "note:<uuid:21>"
+     },
+     {
+      "abstract": "Learned something",
+      "ageDays": 0,
+      "content": "Learned something",
+      "headingLevel": null,
+      "id": "<uuid:26>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 17,
+       "title": "Lesson one",
+       "totalChunks": 1
+      },
+      "purpose": "lesson",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0,
+      "sourceId": "note:<uuid:27>"
+     },
+     {
+      "abstract": "From a session",
+      "ageDays": 0,
+      "content": "From a session",
+      "headingLevel": null,
+      "id": "<uuid:28>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 14,
+       "title": "Session learning",
+       "totalChunks": 1
+      },
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0,
+      "sourceId": "note:<uuid:29>"
+     },
+     {
+      "abstract": "Grüße aus Frankfurt",
+      "ageDays": 0,
+      "content": "Grüße aus Frankfurt",
+      "headingLevel": null,
+      "id": "<uuid:30>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 19,
+       "title": "Ünïcødé 😀 note",
+       "totalChunks": 1
+      },
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0,
+      "sourceId": "note:<uuid:31>"
+     },
+     {
+      "abstract": "Beta body with 100% of _the_ words. #project\nSecond line.",
+      "ageDays": 0,
+      "content": "Beta body with 100% of _the_ words. #project\nSecond line.",
+      "headingLevel": null,
+      "id": "<uuid:32>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 57,
+       "title": "Beta notes",
+       "totalChunks": 1
+      },
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0,
+      "sourceId": "note:<uuid:33>"
+     },
+     {
+      "abstract": "# Alpha plan\n\nSee [[Beta notes]] and [[user-level]]. #Project #alpha\n\n- [ ] write the draft ^todo-<anchor:34>\n- [ ] review it ^todo-<anchor:35>\n- [x] done a",
+      "ageDays": 0,
+      "content": "# Alpha plan\n\nSee [[Beta notes]] and [[user-level]]. #Project #alpha\n\n- [ ] write the draft ^todo-<anchor:34>\n- [ ] review it ^todo-<anchor:35>\n- [x] done already\n\nMore text.",
+      "headingLevel": 1,
+      "id": "<uuid:36>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "originalLength": 169,
+       "title": "Alpha plan",
+       "totalChunks": 1
+      },
+      "purpose": "note",
+      "repoId": null,
+      "sectionPath": [
+       "Alpha plan"
+      ],
+      "similarity": 0,
+      "sourceId": "note:<uuid:37>"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "limit": 1,
+    "minSimilarity": 0,
+    "mode": "semantic",
+    "query": "workspace"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "semantic",
+    "query": "workspace",
+    "results": [
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "In the default workspace.",
+      "headingLevel": null,
+      "id": "<uuid:2>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.7071067901583552,
+      "sourceId": "/conf/kb/default.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "minSimilarity": 0,
+    "purpose": "memory",
+    "query": "conformance run"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "hybrid",
+    "query": "conformance run",
+    "results": [
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "Remember the conformance run.",
+      "headingLevel": null,
+      "id": "<uuid:3>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "memory",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.8164965997038245,
+      "sourceId": "session:conf"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "archived note chunk"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "archived note chunk",
+    "results": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "product documentation"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "product documentation",
+    "results": [
+     {
+      "abstract": null,
+      "content": "Product documentation.",
+      "headingLevel": null,
+      "id": "<uuid:4>",
+      "metadata": {
+       "source": "octipus-docs"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "docs/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "query": "guide",
+    "repoIds": []
+   },
+   "response": {
+    "minSimilarity": 0.3,
+    "mode": "hybrid",
+    "query": "guide",
+    "results": [
+     {
+      "abstract": "Guide",
+      "ageDays": 0,
+      "content": "A guide the admin indexed before workspaces.",
+      "headingLevel": null,
+      "id": "<uuid:1>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {
+       "chunkIndex": 0,
+       "fileName": "guide.md"
+      },
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.44721360347311534,
+      "sourceId": "/conf/kb/guide.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "query": "guide",
+    "repoIds": [
+     "<uuid:13>"
+    ]
+   },
+   "response": {
+    "error": "Unknown or unavailable repository id"
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search?scope=install",
+   "request": {
+    "mode": "keyword",
+    "query": "install row"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "install row",
+    "results": [
+     {
+      "abstract": null,
+      "content": "An install row.",
+      "headingLevel": null,
+      "id": "<uuid:7>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "/conf/kb/install.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "personal workspace"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "personal workspace",
+    "results": [
+     {
+      "abstract": null,
+      "content": "In another personal workspace.",
+      "headingLevel": null,
+      "id": "<uuid:6>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "/conf/kb/other.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "team space"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "team space",
+    "results": [
+     {
+      "abstract": null,
+      "content": "In the team space.",
+      "headingLevel": null,
+      "id": "<uuid:5>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "/conf/kb/space.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "remembers"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "remembers",
+    "results": [
+     {
+      "abstract": null,
+      "content": "Bob remembers.",
+      "headingLevel": null,
+      "id": "<uuid:8>",
+      "metadata": {},
+      "purpose": "memory",
+      "repoId": null,
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "session:bob"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search?scope=install",
+   "request": {
+    "query": "x"
+   },
+   "response": {
+    "error": "Install scope requires an admin"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/topics/embedding/binding",
+   "request": {
+    "primaryModel": null
+   },
+   "response": {
+    "backupModel": null,
+    "primaryModel": null,
+    "topic": "embedding"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
    "method": "POST",
    "path": "/api/knowledge/index",
    "request": {
@@ -1877,7 +2899,7 @@
       "dryRun": false,
       "duplicates": 0,
       "durationMs": "<num>",
-      "id": "<uuid:20>",
+      "id": "<uuid:38>",
       "orphanedDocuments": 0,
       "shortEntries": 3,
       "staleAgentOutputs": 0,
@@ -1891,7 +2913,7 @@
       "dryRun": true,
       "duplicates": 0,
       "durationMs": "<num>",
-      "id": "<uuid:21>",
+      "id": "<uuid:39>",
       "orphanedDocuments": 0,
       "shortEntries": 4,
       "staleAgentOutputs": 0,
@@ -1933,7 +2955,128 @@
    "status": 200
   }
  ],
- "provider": [],
+ "provider": [
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  }
+ ],
  "scenario": "knowledge-native",
  "tests": [
   {
@@ -2339,6 +3482,171 @@
   {
    "error": null,
    "name": "space: search",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embed the seeded chunks",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding model bound",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "catch-up indexing settled",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: readiness",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: embedding: readiness",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: stats",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: stats, personal scope",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: stats, install scope",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: stats, another personal workspace",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: stats, unknown scope",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: space stats",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: embedding: stats",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: embedding: stats, install scope refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search hybrid (default)",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search semantic",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search keyword",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search keyword, no match",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search hybrid, keyword hit below the bar",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search semantic, everything",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search semantic, limit",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search purpose",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search archived note left out",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search product docs",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search no repo ids",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search unknown repo id",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search install scope",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search another personal workspace",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search space",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: embedding: search",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: embedding: search, install scope refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: install-scope audit rows",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding model unbound",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "restore the seeded chunks",
    "passed": true
   },
   {
