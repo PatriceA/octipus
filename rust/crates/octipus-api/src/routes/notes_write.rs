@@ -1590,6 +1590,23 @@ mod tests {
     }
 
     #[test]
+    fn credential_template_detection_handles_nested_keys_and_js_whitespace() {
+        for value in [
+            json!({"frontmatter": [{"nested": [null, {"{{\u{feff}SeCrEt\u{00a0}:key": false}]}]}),
+            json!({"body": "prefix ${\u{00a0}VaUlT\u{feff}.entry} suffix"}),
+        ] {
+            assert!(carries_template(&value), "{value}");
+        }
+        for value in [
+            json!({"body": "{{secrets:key}} ${vaults.entry}"}),
+            json!({"body": "{secret:key} $vault.entry"}),
+            json!({"frontmatter": [null, false, 0, {}, []]}),
+        ] {
+            assert!(!carries_template(&value), "{value}");
+        }
+    }
+
+    #[test]
     fn credential_templates_and_base36() {
         assert!(carries_template(&json!({ "body": "x {{ Secret :a}}" })));
         assert!(carries_template(

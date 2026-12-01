@@ -2754,6 +2754,231 @@ async fn notes_validation_archive_and_delegation_boundaries() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // isolated database, ordered note lifecycle
+async fn notes_write_conflicts_lifecycle_and_owner_isolation() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("notes-write-alice", ALICE, 3_600_000, 0).await;
+    w.session("notes-write-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer notes-write-alice")];
+    let bob = [("authorization", "Bearer notes-write-bob")];
+    let input = json!({"title": "QA lifecycle", "slug": "qa-lifecycle", "body": "Original #qa"});
+    let (status, body, kind) = w.call_json("POST", "/api/notes", &alice, &input).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    let id = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'qa-lifecycle'")
+        .await
+        .unwrap();
+    let path = format!("/api/notes/{id}");
+    let snapshot = "SELECT to_jsonb(n)::text FROM notes n WHERE slug = 'qa-lifecycle'";
+    let before = w.scalar(snapshot).await;
+
+    // Both optimistic-concurrency refusals preserve the entire stored row.
+    for rejected in [
+        json!({"title": "Changed", "slug": "qa-lifecycle", "body": "Lost", "createOnly": true}),
+        json!({"id": id, "title": "Changed", "body": "Lost", "ifSha256": "0".repeat(64)}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", "/api/notes", &alice, &rejected).await;
+        assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+        assert_eq!(w.scalar(snapshot).await, before);
+    }
+    // Invalid inputs and cross-owner mutations cannot alter Alice's note.
+    for invalid in [
+        json!({}),
+        json!({"title": 1}),
+        json!({"title": "x", "tags": [1]}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", "/api/notes", &alice, &invalid).await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    for (method, endpoint, payload) in [
+        ("POST", format!("{path}/move"), json!({"slug": "stolen"})),
+        ("POST", format!("{path}/restore"), json!({})),
+        ("DELETE", path.clone(), json!({})),
+    ] {
+        let (status, _, kind) = w.call_json(method, &endpoint, &bob, &payload).await;
+        assert_eq!((status, kind), (StatusCode::NOT_FOUND, None), "{endpoint}");
+        assert_eq!(w.scalar(snapshot).await, before);
+    }
+
+    let sha = w
+        .scalar("SELECT body_sha256 FROM notes WHERE slug = 'qa-lifecycle'")
+        .await;
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"id": id, "title": "QA lifecycle", "body": "Updated #qa", "ifSha256": sha}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT body FROM notes WHERE slug = 'qa-lifecycle'")
+            .await
+            .unwrap(),
+        "Updated #qa"
+    );
+
+    for slug in [String::new(), "a".repeat(301)] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                &format!("{path}/move"),
+                &alice,
+                &json!({"slug": slug}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            &format!("{path}/move"),
+            &alice,
+            &json!({"slug": "qa-renamed"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT frontmatter->'movedFrom'->>0 FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "qa-lifecycle"
+    );
+
+    let (status, _, kind, _) = w.call("DELETE", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT (archived_at IS NOT NULL)::text FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "true"
+    );
+    let (status, _, kind) = w
+        .call_json("POST", &format!("{path}/restore"), &alice, &json!({}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT (archived_at IS NULL)::text FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "true"
+    );
+
+    // Fixed workload reports latency without a flaky wall-clock threshold.
+    let started = Instant::now();
+    for _ in 0..16 {
+        let (status, body, kind, _) = w.call("GET", &path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["body"], "Updated #qa");
+    }
+    eprintln!(
+        "notes read benchmark: 16 authenticated DB-backed requests in {:?}",
+        started.elapsed()
+    );
+    let (status, _, kind, _) = w.call("DELETE", &format!("{path}?hard=true"), &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let (status, _, kind, _) = w.call("GET", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "0"
+    );
+}
+
+#[tokio::test]
+async fn notes_daily_leap_day_capture_and_archived_restore() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("notes-daily-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer notes-daily-alice")];
+    for endpoint in ["/api/notes/daily", "/api/notes/capture"] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                endpoint,
+                &alice,
+                &json!({"date": "2025-02-29", "text": "invalid day"}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM notes").await.unwrap(),
+        "0"
+    );
+    let day = json!({"date": "2024-02-29"});
+    let (status, _, kind) = w.call_json("POST", "/api/notes/daily", &alice, &day).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let id = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'daily/2024-02-29'")
+        .await
+        .unwrap();
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes/capture",
+            &alice,
+            &json!({"date": "2024-02-29", "text": "Captured once"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let body = w
+        .scalar("SELECT body FROM notes WHERE slug = 'daily/2024-02-29'")
+        .await
+        .unwrap();
+    assert_eq!(body.matches("Captured once").count(), 1);
+    let (status, _, kind, _) = w.call("DELETE", &format!("/api/notes/{id}"), &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let snapshot = "SELECT to_jsonb(n)::text FROM notes n WHERE slug = 'daily/2024-02-29'";
+    let before = w.scalar(snapshot).await;
+    for endpoint in ["/api/notes/daily", "/api/notes/capture"] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                endpoint,
+                &alice,
+                &json!({"date": "2024-02-29", "text": "Must not append"}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+        assert_eq!(w.scalar(snapshot).await, before);
+    }
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes/daily",
+            &alice,
+            &json!({"date": "2024-02-29", "restore": true}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT id::text FROM notes WHERE slug = 'daily/2024-02-29'")
+            .await
+            .unwrap(),
+        id
+    );
+    assert_eq!(
+        w.scalar("SELECT body FROM notes WHERE slug = 'daily/2024-02-29'")
+            .await
+            .unwrap(),
+        body
+    );
+    assert_eq!(
+        w.scalar("SELECT (archived_at IS NULL)::text FROM notes WHERE slug = 'daily/2024-02-29'")
+            .await
+            .unwrap(),
+        "true"
+    );
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, one ordered scenario
 async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
     let (_pg, pool) = start().await;
