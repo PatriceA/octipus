@@ -2,20 +2,91 @@
 //! (`src/shared/work-plan.ts` `reviseWorkPlan` and
 //! `src/db/repositories/pipeline-work-plan.ts` `projectPipelinePlan`).
 //!
-//! Only the projection path is ported here (what plan-item writes need):
-//! coordinator patches, feedback and the terminal formatter stay with the
-//! rest of item 3b-3.
+//! Besides the pipeline projection it holds the coordinator's revisions
+//! (`planUpdateSchema`, `planPatchSchema`, `expandWorkPlanPatch`,
+//! `reviseWorkPlan`), user feedback (`addPlanFeedback`) and the terminal view
+//! (`formatWorkPlan`).
 //!
 //! Stored state is read the way `workPlanStateSchema.parse` reads it: unknown
-//! keys are dropped, `kind` defaults to `execution`, `evidence` to `""`, and
-//! an unknown status fails. Length limits of stored plans are not re-checked
-//! (ponytail: every writer of `sessions.metadata.workPlan` validates them;
-//! add the checks when a non-validating writer appears).
+//! keys are dropped, `kind` defaults to `execution`, `evidence` to `""`, step
+//! titles are trimmed, and an unknown status, `null` for an optional key or a
+//! length limit fails.
+//!
+//! Errors are strings. What Node reports as a `ZodError` starts with
+//! `Invalid ` here; every other message is Node's text.
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::de::{DeserializeOwned, Error as _, IntoDeserializer as _};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 
 use crate::text::js_slice;
+use octipus_models::js::utf16_len;
+
+/// zod's `.optional()`: an absent key is `None`, an explicit `null` fails.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+/// A zod object: serde's derive would also read a struct from an array.
+fn record<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<T, D::Error> {
+    T::deserialize(Value::Object(Map::deserialize(d)?)).map_err(D::Error::custom)
+}
+
+fn records<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    Vec::<Map<String, Value>>::deserialize(d)?
+        .into_iter()
+        .map(|m| T::deserialize(Value::Object(m)).map_err(D::Error::custom))
+        .collect()
+}
+
+fn nullable_record<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    Option::<Map<String, Value>>::deserialize(d)?
+        .map(|m| T::deserialize(Value::Object(m)).map_err(D::Error::custom))
+        .transpose()
+}
+
+fn present_record<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    record(d).map(Some)
+}
+
+/// A zod enum: serde's derive would also read a unit variant from `{"done": null}`.
+fn name<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<T, D::Error> {
+    let s = String::deserialize(d)?;
+    T::deserialize(s.into_deserializer()).map_err(|e: serde::de::value::Error| D::Error::custom(e))
+}
+
+fn present_name<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    name(d).map(Some)
+}
+
+/// `z.number().int().nonnegative()`: `2.0` counts as an integer.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // range-checked
+fn js_int<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    let n = serde_json::Number::deserialize(d)?;
+    n.as_u64()
+        .filter(|v| *v < 1 << 53)
+        .or_else(|| {
+            n.as_f64()
+                .filter(|f| f.fract() == 0.0 && *f >= 0.0 && *f < 9_007_199_254_740_992.0)
+                .map(|f| f as u64)
+        })
+        .ok_or_else(|| D::Error::custom("expected a nonnegative integer"))
+}
+
+// Installed Zod counts Unicode code points for schema string limits. Explicit
+// JavaScript `.length` guards (feedback and evidence merging) use UTF-16 below.
+fn at_most(field: &str, s: &str, max: usize) -> Result<(), String> {
+    if s.chars().count() > max {
+        return Err(format!("Invalid work plan {field}"));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -50,12 +121,21 @@ impl StepStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanStep {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub pipeline_item_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_record",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub pipeline_snapshot: Option<Snapshot>,
     pub id: String,
     pub title: String,
+    #[serde(deserialize_with = "name")]
     pub status: StepStatus,
     #[serde(default)]
     pub evidence: String,
@@ -83,8 +163,13 @@ pub struct PlanFeedback {
     pub id: String,
     pub text: String,
     pub created_at: String,
+    #[serde(deserialize_with = "name")]
     pub status: FeedbackStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub response: Option<String>,
 }
 
@@ -100,18 +185,30 @@ pub struct HistoryEntry {
 #[serde(rename_all = "camelCase")]
 pub struct WorkPlan {
     pub id: String,
+    #[serde(deserialize_with = "js_int")]
     pub revision: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "name")]
     pub kind: PlanKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub source_pipeline_id: Option<String>,
     pub title: String,
     pub goal: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub details: Option<String>,
+    #[serde(deserialize_with = "records")]
     pub steps: Vec<PlanStep>,
     pub updated_at: String,
+    #[serde(deserialize_with = "records")]
     pub feedback: Vec<PlanFeedback>,
+    #[serde(deserialize_with = "records")]
     pub history: Vec<HistoryEntry>,
 }
 
@@ -121,12 +218,45 @@ impl WorkPlan {
             .iter()
             .any(|f| f.status == FeedbackStatus::Pending)
     }
+
+    /// `storedPlanSchema`'s limits (and its step-title trim).
+    fn check_stored(&mut self) -> Result<(), String> {
+        let too_long = self
+            .details
+            .as_deref()
+            .is_some_and(|d| d.chars().count() > 50_000)
+            || self.steps.len() > 20
+            || self.feedback.len() > 50
+            || self.history.len() > 100;
+        if too_long {
+            return Err("Invalid stored work plan: a length limit is exceeded".into());
+        }
+        for step in &mut self.steps {
+            step.check()?;
+        }
+        Ok(())
+    }
+}
+
+impl PlanStep {
+    /// `planStepSchema`'s checks; trims the title in place.
+    fn check(&mut self) -> Result<(), String> {
+        let id = self.id.chars().count();
+        if id == 0 || id > 80 {
+            return Err("Invalid work plan step id".into());
+        }
+        self.title = trimmed("step title", &self.title, 240)?;
+        at_most("step evidence", &self.evidence, 2000)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct WorkPlanState {
+    #[serde(deserialize_with = "js_int")]
     pub revision: u64,
+    #[serde(deserialize_with = "nullable_record")]
     pub current: Option<WorkPlan>,
+    #[serde(deserialize_with = "records")]
     pub previous: Vec<WorkPlan>,
 }
 
@@ -139,7 +269,17 @@ impl WorkPlanState {
     pub fn from_stored(v: Option<&Value>) -> Result<Self, String> {
         v.map_or_else(
             || Ok(Self::default()),
-            |v| Self::deserialize(v).map_err(|e| format!("Invalid stored work plan: {e}")),
+            |v| {
+                let mut state =
+                    record::<_, Self>(v).map_err(|e| format!("Invalid stored work plan: {e}"))?;
+                if state.previous.len() > 20 {
+                    return Err("Invalid stored work plan: more than 20 previous plans".into());
+                }
+                for plan in state.current.iter_mut().chain(&mut state.previous) {
+                    plan.check_stored()?;
+                }
+                Ok(state)
+            },
         )
     }
 }
@@ -212,7 +352,7 @@ fn queued<'a>(pipeline: &'a PipelineView, item: &PlanItemView) -> Option<&'a Val
 
 fn trimmed(field: &str, s: &str, max: usize) -> Result<String, String> {
     let t = octipus_models::js::trim(s);
-    if t.is_empty() || t.encode_utf16().count() > max {
+    if t.is_empty() || t.chars().count() > max {
         return Err(format!("Invalid work plan {field}"));
     }
     Ok(t.to_owned())
@@ -466,6 +606,495 @@ pub fn project_pipeline_plan(
             history: last(&history, 100),
         }),
     }))
+}
+
+/// A coordinator's answer to one feedback entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FeedbackResponse {
+    pub id: String,
+    #[serde(deserialize_with = "name")]
+    pub status: FeedbackStatus,
+    pub response: String,
+}
+
+impl FeedbackResponse {
+    fn check(&mut self) -> Result<(), String> {
+        if self.status == FeedbackStatus::Pending {
+            return Err("Invalid work plan feedback response status".into());
+        }
+        self.response = trimmed("feedback response", &self.response, 1000)?;
+        Ok(())
+    }
+}
+
+fn check_replies(replies: &mut [FeedbackResponse]) -> Result<(), String> {
+    if replies.len() > 50 {
+        return Err("Invalid work plan feedbackResponses".into());
+    }
+    replies.iter_mut().try_for_each(FeedbackResponse::check)
+}
+
+fn unique<'a>(mut ids: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    if ids.all(|id| seen.insert(id)) {
+        Ok(())
+    } else {
+        Err("Invalid work plan: Step IDs must be unique".into())
+    }
+}
+
+/// A full revision (`planUpdateSchema` plus the patch provenance).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanUpdate {
+    #[serde(deserialize_with = "js_int")]
+    pub revision: u64,
+    #[serde(default)]
+    pub new_plan: bool,
+    #[serde(default, deserialize_with = "name")]
+    pub kind: PlanKind,
+    pub title: String,
+    pub goal: String,
+    #[serde(default, deserialize_with = "present")]
+    pub details: Option<String>,
+    #[serde(deserialize_with = "records")]
+    pub steps: Vec<PlanStep>,
+    pub summary: String,
+    #[serde(default, deserialize_with = "records")]
+    pub feedback_responses: Vec<FeedbackResponse>,
+    /// Steps whose evidence a patch set explicitly (Node's
+    /// `explicitEvidenceUpdates`, never read from model input).
+    #[serde(skip)]
+    pub explicit_evidence_updates: Vec<String>,
+}
+
+impl PlanUpdate {
+    /// `planUpdateSchema.parse(v)`.
+    ///
+    /// # Errors
+    /// What the schema rejects.
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        let mut u = record::<_, Self>(v).map_err(|e| format!("Invalid work plan update: {e}"))?;
+        u.check()?;
+        Ok(u)
+    }
+
+    fn check(&mut self) -> Result<(), String> {
+        self.title = trimmed("title", &self.title, 240)?;
+        self.goal = trimmed("goal", &self.goal, 2000)?;
+        if let Some(d) = &self.details {
+            self.details = Some(trimmed("details", d, 50_000)?);
+        }
+        self.summary = trimmed("summary", &self.summary, 1000)?;
+        if self.steps.is_empty() || self.steps.len() > 20 {
+            return Err("Invalid work plan steps".into());
+        }
+        self.steps.iter_mut().try_for_each(PlanStep::check)?;
+        check_replies(&mut self.feedback_responses)?;
+        unique(self.steps.iter().map(|s| s.id.as_str()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepUpdate {
+    pub id: String,
+    #[serde(default, deserialize_with = "present")]
+    pub title: Option<String>,
+    #[serde(default, deserialize_with = "present_name")]
+    pub status: Option<StepStatus>,
+    #[serde(default, deserialize_with = "present")]
+    pub evidence: Option<String>,
+}
+
+/// `planPatchSchema`: patch existing steps; omitted fields are preserved.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanPatch {
+    /// Only `false` is accepted.
+    #[serde(default, deserialize_with = "present")]
+    pub new_plan: Option<bool>,
+    #[serde(deserialize_with = "js_int")]
+    pub revision: u64,
+    pub summary: String,
+    #[serde(default, deserialize_with = "present_name")]
+    pub kind: Option<PlanKind>,
+    #[serde(default, deserialize_with = "present")]
+    pub title: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub goal: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub details: Option<String>,
+    #[serde(default, deserialize_with = "records")]
+    pub step_updates: Vec<StepUpdate>,
+    #[serde(default, deserialize_with = "records")]
+    pub feedback_responses: Vec<FeedbackResponse>,
+}
+
+impl PlanPatch {
+    /// `planPatchSchema.parse(v)`.
+    ///
+    /// # Errors
+    /// What the schema rejects (unknown keys included).
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        let mut p = record::<_, Self>(v).map_err(|e| format!("Invalid work plan patch: {e}"))?;
+        if p.new_plan == Some(true) {
+            return Err("Invalid work plan patch: newPlan must be false".into());
+        }
+        p.summary = trimmed("summary", &p.summary, 1000)?;
+        for (field, value, max) in [
+            ("title", &mut p.title, 240),
+            ("goal", &mut p.goal, 2000),
+            ("details", &mut p.details, 50_000),
+        ] {
+            if let Some(v) = value {
+                *v = trimmed(field, v, max)?;
+            }
+        }
+        if p.step_updates.len() > 20 {
+            return Err("Invalid work plan stepUpdates".into());
+        }
+        for u in &mut p.step_updates {
+            let id = u.id.chars().count();
+            if id == 0 || id > 80 {
+                return Err("Invalid work plan step id".into());
+            }
+            if let Some(t) = &u.title {
+                u.title = Some(trimmed("step title", t, 240)?);
+            }
+            if let Some(e) = &u.evidence {
+                at_most("step evidence", e, 2000)?;
+            }
+        }
+        check_replies(&mut p.feedback_responses)?;
+        unique(p.step_updates.iter().map(|u| u.id.as_str()))?;
+        Ok(p)
+    }
+}
+
+fn check_revision(state: &WorkPlanState, revision: u64) -> Result<(), String> {
+    if revision == state.revision {
+        return Ok(());
+    }
+    let r = state.revision;
+    Err(format!(
+        "Plan changed: the current revision is {r}. Resend with revision {r}."
+    ))
+}
+
+/// `expandWorkPlanPatch`: the full revision a patch stands for.
+///
+/// # Errors
+/// A stale revision, no plan yet, an unknown step, or a merged plan the
+/// update schema rejects.
+pub fn expand_work_plan_patch(
+    state: &WorkPlanState,
+    patch: PlanPatch,
+) -> Result<PlanUpdate, String> {
+    check_revision(state, patch.revision)?;
+    let plan = state
+        .current
+        .as_ref()
+        .ok_or("Publish a full plan before patching steps.")?;
+    if let Some(u) = patch
+        .step_updates
+        .iter()
+        .find(|u| !plan.steps.iter().any(|s| s.id == u.id))
+    {
+        return Err(format!(
+            "Unknown plan step \"{}\". Read the plan or submit a full update to add steps.",
+            u.id
+        ));
+    }
+    let steps = plan
+        .steps
+        .iter()
+        .map(|step| {
+            let mut step = step.clone();
+            if let Some(u) = patch.step_updates.iter().find(|u| u.id == step.id) {
+                step.title = u.title.clone().unwrap_or(step.title);
+                step.status = u.status.unwrap_or(step.status);
+                step.evidence = u.evidence.clone().unwrap_or(step.evidence);
+            }
+            step
+        })
+        .collect();
+    let mut update = PlanUpdate {
+        revision: patch.revision,
+        new_plan: false,
+        kind: patch.kind.unwrap_or(plan.kind),
+        title: patch.title.unwrap_or_else(|| plan.title.clone()),
+        goal: patch.goal.unwrap_or_else(|| plan.goal.clone()),
+        details: patch.details.or_else(|| plan.details.clone()),
+        steps,
+        summary: patch.summary,
+        feedback_responses: patch.feedback_responses,
+        explicit_evidence_updates: patch
+            .step_updates
+            .into_iter()
+            .filter(|u| u.evidence.is_some())
+            .map(|u| u.id)
+            .collect(),
+    };
+    update.check()?;
+    Ok(update)
+}
+
+/// The `update_work_plan` arguments as the tool reads them: a patch unless
+/// they carry `steps` or `newPlan: true`.
+///
+/// # Errors
+/// See [`PlanPatch::parse`], [`expand_work_plan_patch`], [`PlanUpdate::parse`].
+pub fn parse_work_plan_input(state: &WorkPlanState, args: &Value) -> Result<PlanUpdate, String> {
+    if args.get("steps").is_none() && args.get("newPlan") != Some(&Value::Bool(true)) {
+        expand_work_plan_patch(state, PlanPatch::parse(args)?)
+    } else {
+        PlanUpdate::parse(args)
+    }
+}
+
+/// `reviseWorkPlan`: apply an explicit revision, keeping completed steps and
+/// feedback. `now` is the ISO time of the revision; `new_id` names a new plan.
+///
+/// # Errors
+/// A stale revision, pending feedback on `newPlan`, a dropped or reopened
+/// completed step, over-long merged evidence, or an unknown feedback reply.
+pub fn revise_work_plan(
+    state: &WorkPlanState,
+    input: PlanUpdate,
+    now: &str,
+    new_id: impl FnOnce() -> String,
+) -> Result<WorkPlanState, String> {
+    check_revision(state, input.revision)?;
+    let old = if input.new_plan {
+        None
+    } else {
+        state.current.as_ref()
+    };
+    if input.new_plan
+        && state
+            .current
+            .as_ref()
+            .is_some_and(WorkPlan::has_pending_feedback)
+    {
+        return Err("Handle pending feedback before starting a new plan.".into());
+    }
+    let old_steps = old.map_or(&[][..], |o| o.steps.as_slice());
+    let mut steps = input.steps;
+    for s in &mut steps {
+        if let Some(p) = old_steps.iter().find(|p| p.id == s.id) {
+            s.pipeline_item_id = p.pipeline_item_id.clone().or(s.pipeline_item_id.take());
+            s.pipeline_snapshot = p.pipeline_snapshot.clone().or(s.pipeline_snapshot.take());
+        }
+    }
+    // A completed step stays as recorded: still present, still done, its
+    // stored title and evidence winning over the resend's wording. Explicit
+    // evidence patches may append new observations.
+    for step in old_steps.iter().filter(|s| s.status == StepStatus::Done) {
+        let sent = steps
+            .iter_mut()
+            .find(|s| s.id == step.id)
+            .filter(|s| s.status == StepStatus::Done)
+            .ok_or_else(|| {
+                format!(
+                    "Step \"{}\" is completed and must stay in the plan as done, with its evidence. Add a follow-up step for further work instead.",
+                    step.id
+                )
+            })?;
+        sent.title.clone_from(&step.title);
+        let explicit = input.explicit_evidence_updates.contains(&step.id)
+            && !octipus_models::js::trim(&sent.evidence).is_empty();
+        if !explicit || step.evidence.contains(sent.evidence.as_str()) {
+            sent.evidence.clone_from(&step.evidence);
+        } else if !sent.evidence.contains(step.evidence.as_str()) {
+            sent.evidence = format!("{}\n\n{}", step.evidence, sent.evidence);
+        }
+        // Unlike Zod's string limits, this explicit Node `.length` guard
+        // counts UTF-16 units, including when the addition contains old text.
+        if explicit && utf16_len(&sent.evidence) > 2000 {
+            return Err(format!(
+                "Step \"{}\" evidence exceeds 2000 characters. Add a follow-up step instead.",
+                step.id
+            ));
+        }
+    }
+    let mut feedback = old.map(|o| o.feedback.clone()).unwrap_or_default();
+    for reply in input.feedback_responses {
+        let item = feedback
+            .iter_mut()
+            .find(|f| f.id == reply.id)
+            .filter(|f| f.status == FeedbackStatus::Pending)
+            .ok_or("Feedback is missing or already handled.")?;
+        item.status = reply.status;
+        item.response = Some(reply.response);
+    }
+    // Explicit coordinator revisions take ownership: `source_pipeline_id` is
+    // not copied; the pipeline projection sets it again.
+    let revision = state.revision + 1;
+    let mut history = old.map(|o| o.history.clone()).unwrap_or_default();
+    history.push(HistoryEntry {
+        revision: revision.into(),
+        summary: input.summary,
+        at: now.into(),
+    });
+    let previous = match (&state.current, input.new_plan) {
+        (Some(c), true) => {
+            let mut p = state.previous.clone();
+            p.push(c.clone());
+            last(&p, 20)
+        }
+        _ => state.previous.clone(),
+    };
+    Ok(WorkPlanState {
+        revision,
+        previous,
+        current: Some(WorkPlan {
+            id: old.map_or_else(new_id, |o| o.id.clone()),
+            revision,
+            kind: input.kind,
+            source_pipeline_id: None,
+            title: input.title,
+            goal: input.goal,
+            details: input
+                .details
+                .or_else(|| old.and_then(|o| o.details.clone())),
+            steps,
+            updated_at: now.into(),
+            feedback,
+            history: last(&history, 100),
+        }),
+    })
+}
+
+/// `addPlanFeedback`: record user feedback as pending. `id` names the entry,
+/// `now` is its ISO creation time.
+///
+/// # Errors
+/// A different plan or revision, empty or over-long text, or 50 entries.
+pub fn add_plan_feedback(
+    state: &WorkPlanState,
+    plan_id: &str,
+    revision: u64,
+    text: &str,
+    now: &str,
+    id: String,
+) -> Result<WorkPlanState, String> {
+    let current = state
+        .current
+        .as_ref()
+        .filter(|c| c.id == plan_id && state.revision == revision)
+        .ok_or("Plan changed. Refresh and try again.")?;
+    let text = octipus_models::js::trim(text);
+    if text.is_empty() || utf16_len(text) > 2000 {
+        return Err("Feedback must contain 1–2000 characters.".into());
+    }
+    if current.feedback.len() >= 50 {
+        return Err("This plan has reached its feedback limit.".into());
+    }
+    let mut current = current.clone();
+    current.revision = state.revision + 1;
+    current.feedback.push(PlanFeedback {
+        id,
+        text: text.into(),
+        created_at: now.into(),
+        status: FeedbackStatus::Pending,
+        response: None,
+    });
+    Ok(WorkPlanState {
+        revision: current.revision,
+        current: Some(current),
+        previous: state.previous.clone(),
+    })
+}
+
+/// `formatWorkPlan`: plain text for terminal clients, no control characters.
+#[must_use]
+pub fn format_work_plan(state: &WorkPlanState, compact: bool) -> String {
+    let Some(plan) = &state.current else {
+        return "No plan published yet.".into();
+    };
+    let control = |c: char| matches!(c, '\0'..='\x1f' | '\x7f'..='\u{9f}');
+    let clean = |t: &str| t.replace(control, " ");
+    let done = plan
+        .steps
+        .iter()
+        .filter(|s| s.status == StepStatus::Done)
+        .count();
+    let current = plan
+        .steps
+        .iter()
+        .find(|s| matches!(s.status, StepStatus::Working | StepStatus::Blocked));
+    let summary = format!(
+        "{done}/{} steps done{}",
+        plan.steps.len(),
+        current.map_or_else(String::new, |c| format!(
+            " · {}: {}",
+            c.status.as_str(),
+            clean(&c.title)
+        ))
+    );
+    let label = match plan.kind {
+        PlanKind::Proposal => "Proposed",
+        PlanKind::Execution => "Execution",
+    };
+    let head = format!(
+        "{label} · {} · revision {}",
+        clean(&plan.title),
+        state.revision
+    );
+    if compact {
+        return format!("{head} · {summary}");
+    }
+    let mut lines = vec![head, clean(&plan.goal), summary, String::new()];
+    for step in &plan.steps {
+        let mark = match step.status {
+            StepStatus::Done => "[x]",
+            StepStatus::Working => "[>]",
+            StepStatus::Blocked => "[!]",
+            StepStatus::Skipped => "[-]",
+            StepStatus::Pending => "[ ]",
+        };
+        let evidence = clean(&step.evidence);
+        lines.push(format!(
+            "{mark} {} ({})",
+            clean(&step.title),
+            step.status.as_str()
+        ));
+        lines.push(format!(
+            "    {}",
+            if evidence.is_empty() {
+                "No evidence or checks recorded yet."
+            } else {
+                &evidence
+            }
+        ));
+    }
+    if let Some(details) = plan.details.as_ref().filter(|d| !d.is_empty()) {
+        let block = details
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace(|c| control(c) && !matches!(c, '\t' | '\n' | '\r'), " ");
+        lines.extend([String::new(), "Detailed plan:".into(), block]);
+    }
+    for f in &plan.feedback {
+        let status = match f.status {
+            FeedbackStatus::Pending => "pending",
+            FeedbackStatus::Applied => "applied",
+            FeedbackStatus::NeedsClarification => "needs_clarification",
+        };
+        lines.push(String::new());
+        lines.push(format!("Feedback ({status}): {}", clean(&f.text)));
+        if let Some(r) = f.response.as_deref().filter(|r| !r.is_empty()) {
+            lines.push(clean(r));
+        }
+    }
+    lines.extend([
+        String::new(),
+        "Steps report work progress, not independent verification.".into(),
+        "/plan-feedback <change> to give feedback. /plan on to explore before implementation."
+            .into(),
+    ]);
+    lines.join("\n")
 }
 
 #[cfg(test)]

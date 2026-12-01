@@ -1,0 +1,946 @@
+[
+  {
+    "error": "Publish a full plan before patching steps."
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "state": {
+      "revision": 1,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 1,
+        "kind": "execution",
+        "title": "Review retries",
+        "goal": "Handle timeouts",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts"
+          },
+          {
+            "id": "fix",
+            "title": "Fix",
+            "status": "working",
+            "evidence": ""
+          },
+          {
+            "id": "check",
+            "title": "Check \u001b[2J",
+            "status": "pending",
+            "evidence": ""
+          }
+        ],
+        "updatedAt": "t1",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "text": "Execution · Review retries · revision 1 · 1/3 steps done · working: Fix"
+  },
+  {
+    "text": "Execution · Review retries · revision 1\nHandle timeouts\n1/3 steps done · working: Fix\n\n[x] Inspect code (done)\n    Read retry.ts\n[>] Fix (working)\n    No evidence or checks recorded yet.\n[ ] Check  [2J (pending)\n    No evidence or checks recorded yet.\n\nDetailed plan:\n# Plan\n\tUse  backoff\n\nSteps report work progress, not independent verification.\n/plan-feedback <change> to give feedback. /plan on to explore before implementation."
+  },
+  {
+    "error": "Plan changed: the current revision is 1. Resend with revision 1."
+  },
+  {
+    "error": "Unknown plan step \"missing\". Read the plan or submit a full update to add steps."
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "error": "Step \"inspect\" is completed and must stay in the plan as done, with its evidence. Add a follow-up step for further work instead."
+  },
+  {
+    "error": "Step \"inspect\" is completed and must stay in the plan as done, with its evidence. Add a follow-up step for further work instead."
+  },
+  {
+    "state": {
+      "revision": 2,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 2,
+        "kind": "proposal",
+        "title": "Review retries",
+        "goal": "Handle timeouts",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts"
+          },
+          {
+            "id": "fix",
+            "title": "Fix",
+            "status": "working",
+            "evidence": ""
+          }
+        ],
+        "updatedAt": "t2",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          },
+          {
+            "revision": 2,
+            "summary": "Resend",
+            "at": "t2"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "state": {
+      "revision": 3,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 3,
+        "kind": "proposal",
+        "title": "Review retries",
+        "goal": "All approved",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts"
+          },
+          {
+            "id": "fix",
+            "title": "Fix retries",
+            "status": "done",
+            "evidence": "cargo test exit 0"
+          }
+        ],
+        "updatedAt": "t3",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          },
+          {
+            "revision": 2,
+            "summary": "Resend",
+            "at": "t2"
+          },
+          {
+            "revision": 3,
+            "summary": "Progress",
+            "at": "t3"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "state": {
+      "revision": 4,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 4,
+        "kind": "proposal",
+        "title": "Review retries",
+        "goal": "All approved",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts\n\nReview passed"
+          },
+          {
+            "id": "fix",
+            "title": "Fix retries",
+            "status": "done",
+            "evidence": "cargo test exit 0"
+          }
+        ],
+        "updatedAt": "t4",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          },
+          {
+            "revision": 2,
+            "summary": "Resend",
+            "at": "t2"
+          },
+          {
+            "revision": 3,
+            "summary": "Progress",
+            "at": "t3"
+          },
+          {
+            "revision": 4,
+            "summary": "Review",
+            "at": "t4"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "state": {
+      "revision": 5,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 5,
+        "kind": "proposal",
+        "title": "Review retries",
+        "goal": "All approved",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts\n\nReview passed"
+          },
+          {
+            "id": "fix",
+            "title": "Fix retries",
+            "status": "done",
+            "evidence": "cargo test exit 0"
+          }
+        ],
+        "updatedAt": "t5",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          },
+          {
+            "revision": 2,
+            "summary": "Resend",
+            "at": "t2"
+          },
+          {
+            "revision": 3,
+            "summary": "Progress",
+            "at": "t3"
+          },
+          {
+            "revision": 4,
+            "summary": "Review",
+            "at": "t4"
+          },
+          {
+            "revision": 5,
+            "summary": "Retry",
+            "at": "t5"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "state": {
+      "revision": 6,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 6,
+        "kind": "proposal",
+        "title": "Review retries",
+        "goal": "All approved",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts\n\nReview passed"
+          },
+          {
+            "id": "fix",
+            "title": "Fix retries",
+            "status": "done",
+            "evidence": "cargo test exit 0; clippy exit 0"
+          }
+        ],
+        "updatedAt": "t6",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          },
+          {
+            "revision": 2,
+            "summary": "Resend",
+            "at": "t2"
+          },
+          {
+            "revision": 3,
+            "summary": "Progress",
+            "at": "t3"
+          },
+          {
+            "revision": 4,
+            "summary": "Review",
+            "at": "t4"
+          },
+          {
+            "revision": 5,
+            "summary": "Retry",
+            "at": "t5"
+          },
+          {
+            "revision": 6,
+            "summary": "Superset",
+            "at": "t6"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "state": {
+      "revision": 7,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 7,
+        "kind": "proposal",
+        "title": "Review retries",
+        "goal": "All approved",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts\n\nReview passed"
+          },
+          {
+            "id": "fix",
+            "title": "Fix retries",
+            "status": "done",
+            "evidence": "cargo test exit 0; clippy exit 0"
+          }
+        ],
+        "updatedAt": "t7",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          },
+          {
+            "revision": 2,
+            "summary": "Resend",
+            "at": "t2"
+          },
+          {
+            "revision": 3,
+            "summary": "Progress",
+            "at": "t3"
+          },
+          {
+            "revision": 4,
+            "summary": "Review",
+            "at": "t4"
+          },
+          {
+            "revision": 5,
+            "summary": "Retry",
+            "at": "t5"
+          },
+          {
+            "revision": 6,
+            "summary": "Superset",
+            "at": "t6"
+          },
+          {
+            "revision": 7,
+            "summary": "Blank",
+            "at": "t7"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "error": "Step \"inspect\" evidence exceeds 2000 characters. Add a follow-up step instead."
+  },
+  {
+    "error": "Feedback must contain 1–2000 characters."
+  },
+  {
+    "error": "Feedback must contain 1–2000 characters."
+  },
+  {
+    "error": "Plan changed. Refresh and try again."
+  },
+  {
+    "error": "Plan changed. Refresh and try again."
+  },
+  {
+    "state": {
+      "revision": 8,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 8,
+        "kind": "proposal",
+        "title": "Review retries",
+        "goal": "All approved",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts\n\nReview passed"
+          },
+          {
+            "id": "fix",
+            "title": "Fix retries",
+            "status": "done",
+            "evidence": "cargo test exit 0; clippy exit 0"
+          }
+        ],
+        "updatedAt": "t7",
+        "feedback": [
+          {
+            "id": "id-2",
+            "text": "Keep the API \u0007",
+            "createdAt": "f1",
+            "status": "pending"
+          }
+        ],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          },
+          {
+            "revision": 2,
+            "summary": "Resend",
+            "at": "t2"
+          },
+          {
+            "revision": 3,
+            "summary": "Progress",
+            "at": "t3"
+          },
+          {
+            "revision": 4,
+            "summary": "Review",
+            "at": "t4"
+          },
+          {
+            "revision": 5,
+            "summary": "Retry",
+            "at": "t5"
+          },
+          {
+            "revision": 6,
+            "summary": "Superset",
+            "at": "t6"
+          },
+          {
+            "revision": 7,
+            "summary": "Blank",
+            "at": "t7"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "state": {
+      "revision": 9,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 9,
+        "kind": "proposal",
+        "title": "Review retries",
+        "goal": "All approved",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts\n\nReview passed"
+          },
+          {
+            "id": "fix",
+            "title": "Fix retries",
+            "status": "done",
+            "evidence": "cargo test exit 0; clippy exit 0"
+          }
+        ],
+        "updatedAt": "t7",
+        "feedback": [
+          {
+            "id": "id-2",
+            "text": "Keep the API \u0007",
+            "createdAt": "f1",
+            "status": "pending"
+          },
+          {
+            "id": "id-3",
+            "text": "Drop step check",
+            "createdAt": "f2",
+            "status": "pending"
+          }
+        ],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          },
+          {
+            "revision": 2,
+            "summary": "Resend",
+            "at": "t2"
+          },
+          {
+            "revision": 3,
+            "summary": "Progress",
+            "at": "t3"
+          },
+          {
+            "revision": 4,
+            "summary": "Review",
+            "at": "t4"
+          },
+          {
+            "revision": 5,
+            "summary": "Retry",
+            "at": "t5"
+          },
+          {
+            "revision": 6,
+            "summary": "Superset",
+            "at": "t6"
+          },
+          {
+            "revision": 7,
+            "summary": "Blank",
+            "at": "t7"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "error": "Handle pending feedback before starting a new plan."
+  },
+  {
+    "error": "Feedback is missing or already handled."
+  },
+  {
+    "state": {
+      "revision": 10,
+      "previous": [],
+      "current": {
+        "id": "id-1",
+        "revision": 10,
+        "kind": "proposal",
+        "title": "Review retries",
+        "goal": "All approved",
+        "details": "# Plan\r\n\tUse\u0007 backoff",
+        "steps": [
+          {
+            "id": "inspect",
+            "title": "Inspect code",
+            "status": "done",
+            "evidence": "Read retry.ts\n\nReview passed"
+          },
+          {
+            "id": "fix",
+            "title": "Fix retries",
+            "status": "done",
+            "evidence": "cargo test exit 0; clippy exit 0"
+          }
+        ],
+        "updatedAt": "t8",
+        "feedback": [
+          {
+            "id": "id-2",
+            "text": "Keep the API \u0007",
+            "createdAt": "f1",
+            "status": "applied",
+            "response": "Kept"
+          },
+          {
+            "id": "id-3",
+            "text": "Drop step check",
+            "createdAt": "f2",
+            "status": "needs_clarification",
+            "response": "Which check?"
+          }
+        ],
+        "history": [
+          {
+            "revision": 1,
+            "summary": "Initial",
+            "at": "t1"
+          },
+          {
+            "revision": 2,
+            "summary": "Resend",
+            "at": "t2"
+          },
+          {
+            "revision": 3,
+            "summary": "Progress",
+            "at": "t3"
+          },
+          {
+            "revision": 4,
+            "summary": "Review",
+            "at": "t4"
+          },
+          {
+            "revision": 5,
+            "summary": "Retry",
+            "at": "t5"
+          },
+          {
+            "revision": 6,
+            "summary": "Superset",
+            "at": "t6"
+          },
+          {
+            "revision": 7,
+            "summary": "Blank",
+            "at": "t7"
+          },
+          {
+            "revision": 10,
+            "summary": "Replies",
+            "at": "t8"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "error": "Feedback is missing or already handled."
+  },
+  {
+    "text": "Proposed · Review retries · revision 10\nAll approved\n2/2 steps done\n\n[x] Inspect code (done)\n    Read retry.ts  Review passed\n[x] Fix retries (done)\n    cargo test exit 0; clippy exit 0\n\nDetailed plan:\n# Plan\n\tUse  backoff\n\nFeedback (applied): Keep the API  \nKept\n\nFeedback (needs_clarification): Drop step check\nWhich check?\n\nSteps report work progress, not independent verification.\n/plan-feedback <change> to give feedback. /plan on to explore before implementation."
+  },
+  {
+    "state": {
+      "revision": 11,
+      "previous": [
+        {
+          "id": "id-1",
+          "revision": 10,
+          "kind": "proposal",
+          "title": "Review retries",
+          "goal": "All approved",
+          "details": "# Plan\r\n\tUse\u0007 backoff",
+          "steps": [
+            {
+              "id": "inspect",
+              "title": "Inspect code",
+              "status": "done",
+              "evidence": "Read retry.ts\n\nReview passed"
+            },
+            {
+              "id": "fix",
+              "title": "Fix retries",
+              "status": "done",
+              "evidence": "cargo test exit 0; clippy exit 0"
+            }
+          ],
+          "updatedAt": "t8",
+          "feedback": [
+            {
+              "id": "id-2",
+              "text": "Keep the API \u0007",
+              "createdAt": "f1",
+              "status": "applied",
+              "response": "Kept"
+            },
+            {
+              "id": "id-3",
+              "text": "Drop step check",
+              "createdAt": "f2",
+              "status": "needs_clarification",
+              "response": "Which check?"
+            }
+          ],
+          "history": [
+            {
+              "revision": 1,
+              "summary": "Initial",
+              "at": "t1"
+            },
+            {
+              "revision": 2,
+              "summary": "Resend",
+              "at": "t2"
+            },
+            {
+              "revision": 3,
+              "summary": "Progress",
+              "at": "t3"
+            },
+            {
+              "revision": 4,
+              "summary": "Review",
+              "at": "t4"
+            },
+            {
+              "revision": 5,
+              "summary": "Retry",
+              "at": "t5"
+            },
+            {
+              "revision": 6,
+              "summary": "Superset",
+              "at": "t6"
+            },
+            {
+              "revision": 7,
+              "summary": "Blank",
+              "at": "t7"
+            },
+            {
+              "revision": 10,
+              "summary": "Replies",
+              "at": "t8"
+            }
+          ]
+        }
+      ],
+      "current": {
+        "id": "id-4",
+        "revision": 11,
+        "kind": "execution",
+        "title": "Next",
+        "goal": "g",
+        "steps": [
+          {
+            "id": "n",
+            "title": "N",
+            "status": "blocked",
+            "evidence": "waiting"
+          }
+        ],
+        "updatedAt": "t9",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 11,
+            "summary": "s",
+            "at": "t9"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "text": "Execution · Next · revision 11\ng\n0/1 steps done · blocked: N\n\n[!] N (blocked)\n    waiting\n\nSteps report work progress, not independent verification.\n/plan-feedback <change> to give feedback. /plan on to explore before implementation."
+  },
+  {
+    "state": {
+      "revision": 7,
+      "current": {
+        "id": "pipe-1",
+        "revision": 7,
+        "kind": "execution",
+        "sourcePipelineId": "pipe-1",
+        "title": "Pipe",
+        "goal": "Goal",
+        "details": "- [done] A\n",
+        "steps": [
+          {
+            "pipelineItemId": "item-a",
+            "pipelineSnapshot": {
+              "title": "A",
+              "status": "done",
+              "evidence": "ok"
+            },
+            "id": "item-a",
+            "title": "A",
+            "status": "done",
+            "evidence": "ok"
+          },
+          {
+            "pipelineItemId": "item-b",
+            "id": "item-b",
+            "title": "B",
+            "status": "pending",
+            "evidence": ""
+          }
+        ],
+        "updatedAt": "t0",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 7,
+            "summary": "Updated from pipeline execution.",
+            "at": "t0"
+          }
+        ]
+      },
+      "previous": []
+    }
+  },
+  {
+    "state": {
+      "revision": 8,
+      "previous": [],
+      "current": {
+        "id": "pipe-1",
+        "revision": 8,
+        "kind": "execution",
+        "title": "Pipe",
+        "goal": "Goal",
+        "details": "- [done] A",
+        "steps": [
+          {
+            "pipelineItemId": "item-a",
+            "pipelineSnapshot": {
+              "title": "A",
+              "status": "done",
+              "evidence": "ok"
+            },
+            "id": "item-a",
+            "title": "A",
+            "status": "done",
+            "evidence": "ok"
+          },
+          {
+            "pipelineItemId": "item-b",
+            "id": "item-b",
+            "title": "B",
+            "status": "skipped",
+            "evidence": "dup"
+          }
+        ],
+        "updatedAt": "u1",
+        "feedback": [],
+        "history": [
+          {
+            "revision": 7,
+            "summary": "Updated from pipeline execution.",
+            "at": "t0"
+          },
+          {
+            "revision": 8,
+            "summary": "Coordinator",
+            "at": "u1"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "state": {
+      "revision": 1,
+      "current": null,
+      "previous": []
+    }
+  },
+  {
+    "state": {
+      "revision": 2,
+      "current": {
+        "id": "x",
+        "revision": 2,
+        "kind": "execution",
+        "title": "t",
+        "goal": "g",
+        "steps": [
+          {
+            "id": "a",
+            "title": "t",
+            "status": "done",
+            "evidence": ""
+          }
+        ],
+        "updatedAt": "u",
+        "feedback": [],
+        "history": []
+      },
+      "previous": []
+    }
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  },
+  {
+    "invalid": true
+  }
+]
