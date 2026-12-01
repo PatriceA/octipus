@@ -2212,8 +2212,10 @@ name = "octipus-rag"
 version = "0.1.0"
 dependencies = [
  "octipus-db",
+ "regress",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "thiserror",
  "tokio",

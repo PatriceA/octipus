@@ -9,9 +9,24 @@
 //! Embedding a query is the caller's job (the model client): the searches
 //! take the query vector, or its absence, which selects Node's keyword-only
 //! fallback. Not wired to routes yet.
+//!
+//! Writing: the chunkers (`chunker`) and indexing (`index`): Node's
+//! chunk boundaries and stored rows (`tests/rag_index_parity.rs`).
 
+mod chunker;
+mod index;
 mod scope;
 mod search;
+
+pub use chunker::{
+    CODE_NOT_INDEXED_MESSAGE, SOFT_MAX_CHARS, StructuralChunk, chunk_markdown, chunk_text,
+    is_code_file, looks_like_markdown, split_paragraphs,
+};
+pub use index::{
+    ABSTRACT_SYSTEM_PROMPT, AncestorHeading, EmbeddingModel, IndexRequest, Indexed, KnowledgeOwner,
+    Structural, ancestor_headings, embed_prefix_tag, generate_abstracts, has_readable_rows,
+    index_text, sha256_hex, store,
+};
 
 pub use scope::{GuestKnowledge, KnowledgeScope, PRODUCT_DOCS_SOURCE, posix_join, slugify};
 pub use search::{
@@ -28,4 +43,10 @@ pub enum Error {
     /// Node's `validateVector`: empty, or a component that is not finite.
     #[error("invalid query vector: {0}")]
     InvalidVector(&'static str),
+    /// `CodeFileNotIndexableError`: purpose `code`, raw code is never indexed.
+    #[error("Refusing to index raw code file \"{0}\". {msg}", msg = chunker::CODE_NOT_INDEXED_MESSAGE)]
+    CodeFileNotIndexable(String),
+    /// Every chunk of an `index_text` failed; Node's message, with the first failure.
+    #[error("{0}")]
+    IndexFailed(String),
 }

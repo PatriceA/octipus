@@ -126,14 +126,18 @@ fn push_guest_rows(qb: &mut QueryBuilder<Postgres>, workspace_id: &str, guest: &
     qb.push(")");
 }
 
+/// JavaScript's `\s` and `trim`: Unicode `White_Space` plus U+FEFF minus
+/// U+0085 (NEL); Rust's `char::is_whitespace` is plain `White_Space`.
+pub(crate) fn is_js_whitespace(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
 /// `slugify` of src/core/knowledge/wikilink.ts: trimmed, lower-cased,
 /// whitespace runs to `-`, everything but `[a-z0-9/_-]` dropped, `-` and `/`
 /// runs collapsed, leading/trailing `-` and `/` stripped.
 #[must_use]
 pub fn slugify(input: &str) -> String {
-    // JavaScript's `\s` and `trim` are Unicode White_Space plus U+FEFF minus
-    // U+0085 (NEL); Rust's `char::is_whitespace` is plain White_Space.
-    let ws = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
+    let ws = is_js_whitespace;
     let mut dashed = String::new();
     let mut in_ws = false;
     for c in input.trim_matches(ws).to_lowercase().chars() {
