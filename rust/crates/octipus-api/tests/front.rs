@@ -362,9 +362,11 @@ async fn method_path_and_query_bytes_reach_the_upstream_unchanged() {
 
 #[tokio::test]
 async fn dead_upstream_is_a_502_with_json_error_and_a_metric() {
-    let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // Bound but never listening: connects get RST, and unlike a dropped
+    // listener no concurrent test or lane can take the port meanwhile.
+    let dead = tokio::net::TcpSocket::new_v4().unwrap();
+    dead.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let dead_addr = dead.local_addr().unwrap();
-    drop(dead);
     let addr = front(dead_addr, None).await;
     let res = raw(
         addr,

@@ -916,16 +916,35 @@ fn rust(ops: &[Value], dir: &Path) -> Value {
     normalize(&Value::Array(answers), port, &pages)
 }
 
-/// Chromium processes still running with a profile of `prefix`.
+/// Chromium processes of this run still alive with a profile of `prefix`.
+/// Only this process's descendants count: callers run in a watchdog child
+/// (a subreaper, so orphans reparent here), and a host-wide scan would see
+/// Chromiums of concurrent lanes or a running Octipus.
 fn leftover(prefix: &str) -> Vec<String> {
-    let out = Command::new("pgrep")
-        .args(["-af", prefix])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| l.contains("chrome") && !l.contains("pgrep"))
-        .map(str::to_owned)
+    let all = procs();
+    let mut ours = vec![i32::try_from(std::process::id()).unwrap()];
+    loop {
+        let before = ours.len();
+        for p in &all {
+            if ours.contains(&p.ppid) && !ours.contains(&p.pid) {
+                ours.push(p.pid);
+            }
+        }
+        if ours.len() == before {
+            break;
+        }
+    }
+    all.iter()
+        .filter(|p| ours[1..].contains(&p.pid))
+        .filter_map(|p| {
+            let cmd = std::fs::read(format!("/proc/{}/cmdline", p.pid)).ok()?;
+            let line = format!(
+                "{} {}",
+                p.pid,
+                String::from_utf8_lossy(&cmd).replace('\0', " ")
+            );
+            (line.contains(prefix) && line.contains("chrome")).then_some(line)
+        })
         .collect()
 }
 

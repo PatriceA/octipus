@@ -933,7 +933,31 @@ mod tests {
 
     /// A docker bridge whose gateway holds a public (non-reserved) address on
     /// this host, so the SSRF guard lets a fetch reach a local listener.
-    struct PublicNet(String);
+    /// Fields: network name, gateway address.
+    struct PublicNet(String, String);
+
+    impl PublicNet {
+        /// Takes `11.222.39.0/24`, or the next free /24 after it: other lanes
+        /// run the same fixtures at once, and Docker refuses an overlapping pool.
+        fn create() -> Self {
+            for octet in (39..=u8::MAX).chain(0..39) {
+                let name = format!("octipus-models-test-net-{octet}-{}", std::process::id());
+                let gateway = format!("11.222.{octet}.1");
+                let out = std::process::Command::new("docker")
+                    .args(["network", "create", "--label", "octipus-rust-test=1"])
+                    .args(["--subnet", &format!("11.222.{octet}.0/24")])
+                    .args(["--gateway", &gateway, &name])
+                    .output()
+                    .unwrap();
+                if out.status.success() {
+                    return Self(name, gateway);
+                }
+                let err = String::from_utf8_lossy(&out.stderr);
+                assert!(err.contains("overlaps"), "docker network create: {err}");
+            }
+            panic!("no free 11.222.x.0/24 for a test network");
+        }
+    }
 
     impl Drop for PublicNet {
         fn drop(&mut self) {
@@ -948,28 +972,12 @@ mod tests {
     /// refused before any connection.
     #[tokio::test]
     async fn foreign_image_urls_go_through_the_ssrf_guard() {
-        let net = PublicNet(format!("octipus-models-test-net-39-{}", std::process::id()));
-        let made = std::process::Command::new("docker")
-            .args(["network", "create", "--label", "octipus-rust-test=1"])
-            .args([
-                "--subnet",
-                "11.222.39.0/24",
-                "--gateway",
-                "11.222.39.1",
-                &net.0,
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            made.status.success(),
-            "{}",
-            String::from_utf8_lossy(&made.stderr)
-        );
+        let net = PublicNet::create();
         let gif = |_: &str| {
             "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nGIF89a\x04\x00\x03\x00"
                 .to_owned()
         };
-        let (public, public_hits) = peer_at("11.222.39.1", gif).await;
+        let (public, public_hits) = peer_at(&net.1, gif).await;
         let (loopback, loopback_hits) = peer(gif).await;
         let urls = [
             format!("{public}/a.gif"),
@@ -997,7 +1005,7 @@ mod tests {
 
         // A public first hop must not let a redirect bypass the guard.
         let (blocked, blocked_hits) = peer(gif).await;
-        let (redirect, _) = peer_at("11.222.39.1", move |_| {
+        let (redirect, _) = peer_at(&net.1, move |_| {
             format!("HTTP/1.1 302 Found\r\nlocation: {blocked}/private.gif\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
         }).await;
         let backend = redirect_backend(&server);
@@ -1011,7 +1019,7 @@ mod tests {
             ("200 OK", "not an image", None),
             ("404 Not Found", "GIF89a\x04\x00\x03\x00", None),
         ] {
-            let (url, hits) = peer_at("11.222.39.1", move |_| {
+            let (url, hits) = peer_at(&net.1, move |_| {
                 format!("HTTP/1.1 {status}\r\ncontent-type: image/png\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
             }).await;
             let result = backend.fetch_image_url(&http, &url).await;
@@ -1024,7 +1032,7 @@ mod tests {
 
         // Exercise the streaming response returned by the guard, including
         // responses that cannot be rejected from Content-Length alone.
-        assert_download_size_limits(&backend, "11.222.39.1").await;
+        assert_download_size_limits(&backend, &net.1).await;
     }
 
     async fn assert_download_size_limits(backend: &ImageBackend, ip: &str) {

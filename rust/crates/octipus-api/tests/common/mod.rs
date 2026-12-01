@@ -237,24 +237,34 @@ pub struct PublicNet {
 }
 
 impl PublicNet {
+    /// Takes `11.222.<octet>.0/24`, or the next free /24 after it: the same
+    /// tests run at once in other lanes' worktrees, and Docker refuses an
+    /// overlapping pool.
     pub fn create(octet: u8) -> Self {
-        let name = format!("octipus-rust-test-net-{octet}-{}", std::process::id());
-        let gateway = format!("11.222.{octet}.1");
-        docker(&[
-            "network",
-            "create",
-            "--label",
-            "octipus-rust-test=1",
-            "--subnet",
-            &format!("11.222.{octet}.0/24"),
-            "--gateway",
-            &gateway,
-            &name,
-        ]);
-        Self {
-            name,
-            gateway: gateway.parse().unwrap(),
+        let first = octet;
+        for octet in (first..=u8::MAX).chain(0..first) {
+            // `first` keeps names unique when two tests fall back to one octet.
+            let name = format!(
+                "octipus-rust-test-net-{first}-{octet}-{}",
+                std::process::id()
+            );
+            let gateway = format!("11.222.{octet}.1");
+            let out = Command::new("docker")
+                .args(["network", "create", "--label", "octipus-rust-test=1"])
+                .args(["--subnet", &format!("11.222.{octet}.0/24")])
+                .args(["--gateway", &gateway, &name])
+                .output()
+                .expect("docker must be installed");
+            let err = String::from_utf8_lossy(&out.stderr);
+            if out.status.success() {
+                return Self {
+                    name,
+                    gateway: gateway.parse().unwrap(),
+                };
+            }
+            assert!(err.contains("overlaps"), "docker network create: {err}");
         }
+        panic!("no free 11.222.x.0/24 for a test network");
     }
 }
 
