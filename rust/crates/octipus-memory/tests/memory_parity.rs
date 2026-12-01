@@ -27,7 +27,8 @@ use octipus_memory::quote_basis::{
     quote_rejection, quote_supports_fact, stored_quote, words_of,
 };
 use octipus_memory::repository::{
-    MemoryAccessScope, retrieve_relevant, retrieve_top, search_similar,
+    MemoryAccessScope, NewMemoryRecord, add_new, get_by_id, mark_observed, retrieve_relevant,
+    retrieve_top, search_similar, soft_delete, supersede,
 };
 use octipus_memory::retrieval::{
     DEFAULT_MEMORY_TOKEN_BUDGET, MemoryContextScope, render_memories_block, retrieve_for_context,
@@ -673,4 +674,237 @@ fn fixture_is_not_degenerate() {
     assert!(want[13]["accessed"].as_array().unwrap().is_empty());
     let verdicts = want[25]["accepted"].as_array().unwrap().len();
     assert!(verdicts >= 1 && !want[25]["rejected"].as_array().unwrap().is_empty());
+}
+
+/// A provider failure or invalid vector must preserve standing recall and
+/// must not change access counters. Each test owns a disposable database.
+#[tokio::test]
+async fn relevance_failures_preserve_standing_recall() {
+    let (_pg, db) = seeded().await;
+    let scope = MemoryContextScope {
+        access: MemoryAccessScope {
+            user_id: U1.into(),
+            ..Default::default()
+        },
+        limit: Some(4),
+        query: Some("where do I live?".into()),
+        token_budget: Some(0),
+    };
+    let expected = retrieve_top(&db, &scope.access, Some(4)).await.unwrap();
+    let expected_ids: Vec<_> = expected.iter().map(|row| row.id.clone()).collect();
+    let before: i64 = sqlx::query_scalar("SELECT sum(access_count)::bigint FROM memories")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let called = std::cell::Cell::new(false);
+    let failed = retrieve_for_context(
+        &db,
+        &scope,
+        Some(|query| {
+            assert_eq!(query, "where do I live?");
+            called.set(true);
+            async { Err::<Vec<f64>, _>("embedding unavailable") }
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(called.get());
+    assert_eq!(
+        failed.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+        expected_ids
+    );
+    // Corpus has four-dimensional vectors; comparison with three dimensions
+    // exercises the caught SQL error (the column itself is unbounded vector).
+    let invalid = retrieve_for_context(
+        &db,
+        &scope,
+        Some(|_| async { Ok::<_, String>(vec![1.0, 0.0, 0.0]) }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        invalid.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+        expected_ids
+    );
+    let after: i64 = sqlx::query_scalar("SELECT sum(access_count)::bigint FROM memories")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn fitting_corpus_skips_embeddings_and_benchmarks_standing_recall() {
+    let (_pg, db) = seeded().await;
+    let scope = MemoryContextScope {
+        access: MemoryAccessScope {
+            user_id: U1.into(),
+            ..Default::default()
+        },
+        query: Some("where do I live?".into()),
+        token_budget: Some(100_000),
+        ..Default::default()
+    };
+    let expected = retrieve_top(&db, &scope.access, Some(20)).await.unwrap();
+    assert!(!expected.is_empty());
+    let expected_ids: Vec<_> = expected.iter().map(|row| row.id.clone()).collect();
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        let rows = retrieve_for_context(
+            &db,
+            &scope,
+            Some(|_| -> std::future::Ready<Result<Vec<f64>, String>> {
+                panic!("a fitting corpus must not invoke the embedder")
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+            expected_ids
+        );
+        assert!(rows.iter().all(|row| row.user_id == U1));
+    }
+    eprintln!(
+        "10 standing memory recalls: {:?} (observational)",
+        started.elapsed()
+    );
+}
+
+fn new_fact() -> NewMemoryRecord {
+    NewMemoryRecord {
+        user_id: U1.into(),
+        workspace_id: Some(W1.into()),
+        agent_scope: Some("coder".into()),
+        fact_type: "preference".into(),
+        content: "The user prefers tabs.".into(),
+        embedding: vec![1.0, 0.0, 0.0, 0.0],
+        embedding_version: "fake/4".into(),
+        source_message_id: Some(msg(6)),
+        source_quote: Some("I prefer tabs over spaces".into()),
+        kind: Some("preference".into()),
+        status: Some("tentative".into()),
+        expires_at: None,
+        confidence: None,
+        valid_until: None,
+    }
+}
+
+#[tokio::test]
+async fn repository_lifecycle_preserves_provenance_and_retirement_reason() {
+    let (_pg, db) = seeded().await;
+    let new = new_fact();
+    let row = add_new(&db, &new).await.unwrap();
+    assert_eq!(row.confidence.0.to_bits(), 1.0_f64.to_bits());
+    assert_eq!(row.source_message_id, new.source_message_id);
+    assert_eq!(row.source_quote, new.source_quote);
+    assert_eq!(row.workspace_id, new.workspace_id);
+    assert_eq!(row.agent_scope, new.agent_scope);
+    let vector: String =
+        sqlx::query_scalar("SELECT embedding::text FROM memories WHERE id = $1::uuid")
+            .bind(&row.id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(vector, "[1,0,0,0]");
+    assert!(
+        soft_delete(&db, &row.id, Some("invalid-reason"))
+            .await
+            .is_err()
+    );
+    assert_eq!(get_by_id(&db, &row.id).await.unwrap().unwrap(), row);
+    mark_observed(&db, &row.id).await.unwrap();
+    assert_eq!(
+        get_by_id(&db, &row.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+            .as_deref(),
+        Some("observed")
+    );
+    soft_delete(&db, &row.id, Some("stale")).await.unwrap();
+    let retired = get_by_id(&db, &row.id).await.unwrap().unwrap();
+    assert!(retired.valid_until.is_some());
+    assert_eq!(retired.archive_reason.as_deref(), Some("stale"));
+    soft_delete(&db, &row.id, Some("expired")).await.unwrap();
+    mark_observed(&db, &row.id).await.unwrap();
+    assert_eq!(get_by_id(&db, &row.id).await.unwrap().unwrap(), retired);
+    let scope = MemoryAccessScope {
+        user_id: U1.into(),
+        workspace_id: Some(W1.into()),
+        agent_scope: Some("coder".into()),
+    };
+    assert!(
+        retrieve_top(&db, &scope, None)
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| r.id != row.id)
+    );
+}
+
+#[tokio::test]
+async fn supersession_commits_both_rows_and_rolls_back_after_update_error() {
+    let (_pg, db) = seeded().await;
+    let old = add_new(&db, &new_fact()).await.unwrap();
+    let mut replacement = new_fact();
+    replacement.content = "The user prefers spaces.".into();
+    replacement.confidence = Some(0.85);
+    let new = supersede(&db, &old.id, &replacement, "contradicted")
+        .await
+        .unwrap();
+    assert_eq!(new.confidence.0.to_bits(), 0.85_f64.to_bits());
+    let archived = get_by_id(&db, &old.id).await.unwrap().unwrap();
+    assert_eq!(archived.superseded_by.as_deref(), Some(new.id.as_str()));
+    assert_eq!(archived.archive_reason.as_deref(), Some("contradicted"));
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM memories")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(
+        supersede(&db, "invalid-uuid", &replacement, "superseded")
+            .await
+            .is_err()
+    );
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM memories")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        after, before,
+        "failed update must roll back inserted replacement"
+    );
+    assert_eq!(get_by_id(&db, &old.id).await.unwrap().unwrap(), archived);
+}
+
+#[tokio::test]
+async fn invalid_embeddings_do_not_insert_or_supersede() {
+    let (_pg, db) = seeded().await;
+    let old = get_by_id(&db, &mem(1)).await.unwrap().unwrap();
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM memories")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    for vector in [
+        vec![],
+        vec![f64::NAN],
+        vec![f64::INFINITY],
+        vec![f64::NEG_INFINITY],
+    ] {
+        let mut record = new_fact();
+        record.embedding = vector;
+        assert!(add_new(&db, &record).await.is_err());
+        assert!(
+            supersede(&db, &old.id, &record, "superseded")
+                .await
+                .is_err()
+        );
+    }
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM memories")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+    assert_eq!(get_by_id(&db, &old.id).await.unwrap().unwrap(), old);
 }
