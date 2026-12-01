@@ -2383,8 +2383,8 @@ async fn persona_lifecycle_boundaries_and_isolation_against_postgres() {
 
 /// The native notes reads and pin follow the personal workspace rule (own
 /// workspace plus user-level rows, never another workspace's or user's), the
-/// space-only routes answer 404 in the personal scope, and every request
-/// acting in a space or writing a note is handed to Node.
+/// space-only routes answer 404 in the personal scope, personal writes are
+/// native, and every request acting in a space is handed to Node.
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, one ordered scenario
 async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
@@ -2542,18 +2542,83 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     let space = [alice[0], ("x-octipus-workspace", SPACE)];
     let (_, _, kind, _) = w.call("GET", "/api/notes", &space).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    let (_, _, kind) = w
-        .call_json("POST", "/api/notes", &alice, &json!({"title": "x"}))
+    // Personal writes and the note read are native while no embedding model
+    // is configured; to-do markers, odd capture dates and credential
+    // templates stay with Node.
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"title": "x", "body": "see [[own]] #t"}),
+        )
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["created"], true);
+    assert_eq!(body["indexQueued"], true);
+    assert_eq!(body["links"], json!({"added": 2, "removed": 0}));
+    for body in [
+        json!({"title": "y", "body": "- [ ] a ^todo-abcdef12"}),
+        json!({"title": "{{ secret:k }}"}),
+    ] {
+        let (_, _, kind) = w.call_json("POST", "/api/notes", &alice, &body).await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{body}");
+    }
+    for body in [
+        json!({"text": "x", "date": "March 4"}),
+        json!({"text": "- [x] ^todo-abcdef12"}),
+    ] {
+        let (_, _, kind) = w
+            .call_json("POST", "/api/notes/capture", &alice, &body)
+            .await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{body}");
+    }
     for path in [
         format!("/api/notes/{}", ids[0]),
         format!("/api/notes/{}/suggestions", ids[0]),
-        "/api/notes/a%2Fb/revisions".into(),
     ] {
-        let (_, _, kind, _) = w.call("GET", &path, &alice).await;
-        assert_eq!(kind, Some(RouteKind::Proxied), "{path}");
+        let (status, _, kind, _) = w.call("GET", &path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{path}");
     }
+    let (_, body, _, _) = w
+        .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+        .await;
+    assert_eq!(body["backlinks"][0]["endpoint"]["slug"], "x", "{body}");
+    assert_eq!(body["backlinks"][0]["endpoint"]["resolved"], true);
+    assert_eq!(body["linkedTasks"], json!([]));
+    let (_, _, kind, _) = w.call("GET", "/api/notes/a%2Fb/revisions", &alice).await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    // A note owed to-do ticks is read (healed) by Node.
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{ALICE}', '{WS_A}', 't');
+         INSERT INTO task_note_links (task_id, note_id, anchor, pending_checked, created_by)
+           VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{}', 'abcdef12', true, '{ALICE}');",
+        ids[0]
+    ))
+    .await;
+    let (_, _, kind, _) = w
+        .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    // With an embedding model, indexing writes and suggestions are Node's.
+    w.exec(
+        "INSERT INTO model_config (name, provider, model_id, topics, is_enabled)
+         VALUES ('emb', 'openai', 'e', ARRAY['embedding'], true)",
+    )
+    .await;
+    let (_, _, kind) = w
+        .call_json("POST", "/api/notes", &alice, &json!({"title": "z"}))
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (_, _, kind, _) = w
+        .call("GET", &format!("/api/notes/{}/suggestions", ids[0]), &alice)
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (status, _, kind, _) = w
+        .call("POST", &format!("/api/notes/{}/restore", ids[0]), &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    w.exec("DELETE FROM model_config WHERE name = 'emb'").await;
     let (_, _, kind, _) = w.call("GET", "/api/notes?q=%ZZ", &alice).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
 }
