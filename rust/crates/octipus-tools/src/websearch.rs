@@ -1052,6 +1052,7 @@ mod tests {
     #[test]
     fn parsing_flow_microbenchmark() {
         use std::hint::black_box;
+        const N: u32 = 50;
         let results: Vec<Value> = (0..200)
             .map(|i| json!({ "title": format!("T{i}"), "url": format!("https://r{i}.test/"), "content": "c".repeat(200) }))
             .collect();
@@ -1065,7 +1066,6 @@ mod tests {
             "lorem ipsum ".repeat(500),
             "\u{1F600}".repeat(500)
         );
-        const N: u32 = 50;
         let time = |stage: &str, f: &dyn Fn()| {
             let start = Instant::now();
             for _ in 0..N {
