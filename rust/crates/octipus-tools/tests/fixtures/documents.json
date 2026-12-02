@@ -244,6 +244,17 @@
           "status": "queued",
           "summary": "Summary 3",
           "createdAt": "2026-11-02T10:00:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "originalName": "file-1.pdf",
+          "protectionLevel": 2,
+          "mimeType": "application/pdf",
+          "size": 1001,
+          "category": "invoices",
+          "status": "completed",
+          "summary": "Summary 1",
+          "createdAt": "2026-11-01T10:00:00.000Z"
         }
       ]
     }
@@ -726,6 +737,10 @@
       [
         "s1",
         4
+      ],
+      [
+        "s1",
+        2
       ],
       [
         "s1",

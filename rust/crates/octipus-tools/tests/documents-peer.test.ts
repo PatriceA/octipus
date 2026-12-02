@@ -40,19 +40,20 @@ const guard = (ctx: Context) => {
   if (ctx.userId === 'u-throw') throw new Error('database unavailable');
 };
 const row = (d: Doc) => ({ ...structuredClone(d), createdAt: new Date(d.createdAt), processedAt: d.processedAt ? new Date(d.processedAt as string) : null });
-const newest = (ctx: Context, limit: number, category?: string) =>
+// Drizzle's `.limit()`: only a number from 0 up limits; anything else returns every row.
+const newest = (ctx: Context, limit: unknown, category?: string) =>
   seed.documents
     .filter((d) => d.userId === ctx.userId && (category === undefined || d.category === category))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1))
-    .slice(0, limit)
+    .slice(0, typeof limit === 'number' && limit >= 0 ? limit : undefined)
     .map(row);
 
 vi.mock('../../../../src/db/repositories/content', async (original) => ({
   ...(await original<object>()),
   reposFor: (ctx: Context) => ({
     documents: {
-      listOwn: async (limit = 50) => { guard(ctx); return newest(ctx, limit); },
-      listOwnByCategory: async (category: string, limit = 50) => { guard(ctx); return newest(ctx, limit, category); },
+      listOwn: async (limit: unknown = 50) => { guard(ctx); return newest(ctx, limit); },
+      listOwnByCategory: async (category: string, limit: unknown = 50) => { guard(ctx); return newest(ctx, limit, category); },
       findById: async (id: string) => {
         guard(ctx);
         if (!UUID.test(id)) return null;

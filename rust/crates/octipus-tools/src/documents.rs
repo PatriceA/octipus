@@ -22,6 +22,9 @@ use serde_json::{Map, Value, json};
 use crate::permissions::{Level, Permission};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy};
 
+pub mod pg;
+pub use pg::{PgDocuments, RenderError};
+
 const ID: &str = "documents";
 const NO_USER: &str = "export_document requires an authenticated user context";
 const HINT: &str = "Use get_document with the document ID (from sourceId, format \"doc:<uuid>\") to get full details.";
@@ -89,12 +92,13 @@ pub enum ExportOutcome {
 /// message of what Node's counterpart throws.
 pub trait DocumentsHost: Send + Sync + 'static {
     /// `listOwn(limit)`, or `listOwnByCategory(category, limit)` with a
-    /// category, in the context's scope.
+    /// category, in the context's scope. `None`: no `LIMIT` (see
+    /// [`repo_limit`]).
     fn list(
         &self,
         ctx: &ToolContext,
         category: Option<&str>,
-        limit: f64,
+        limit: Option<f64>,
     ) -> impl Future<Output = Result<Vec<Document>, String>> + Send;
     /// `findById(id)` in the context's scope.
     fn find(
@@ -293,7 +297,7 @@ impl<H: DocumentsHost> Documents<H> {
         let fail = ToolError::Failed;
         match name {
             "list_documents" => {
-                let limit = number_or(args.get("limit"), 20.0);
+                let limit = repo_limit(args.get("limit"), 20.0);
                 let category = truthy(args.get("category")).then(|| js_string(&args["category"]));
                 let mut docs = self
                     .host
@@ -454,6 +458,20 @@ fn hit_answer(r: &KnowledgeHit) -> Value {
     v
 }
 
+/// `(args.limit as number) || fallback` as the repository's Drizzle
+/// `.limit()` takes it: a number from 0 up is the `LIMIT`; a negative number
+/// or a truthy non-number (`"3"`, `true`) sets none, so every row comes back.
+// ponytail: an object or array limit sets none here; Node binds it and its query fails.
+fn repo_limit(v: Option<&Value>, fallback: f64) -> Option<f64> {
+    if !truthy(v) {
+        return Some(fallback);
+    }
+    match v {
+        Some(Value::Number(n)) => n.as_f64().filter(|n| *n >= 0.0),
+        _ => None,
+    }
+}
+
 /// `(args.x as number) || fallback`: a falsy value takes the fallback.
 // ponytail: a numeric string counts as its number (Drizzle's `.limit("5")`); other truthy non-numbers take the fallback.
 fn number_or(v: Option<&Value>, fallback: f64) -> f64 {
@@ -500,6 +518,17 @@ mod tests {
         assert_eq!(to_fixed3(0.125), "0.125");
         assert_eq!(to_fixed3(0.016_393_442), "0.016");
         assert_eq!(to_fixed3(1.0), "1.000");
+    }
+
+    #[test]
+    fn repo_limit_follows_drizzle() {
+        assert_eq!(repo_limit(None, 20.0), Some(20.0));
+        assert_eq!(repo_limit(Some(&json!(0)), 20.0), Some(20.0));
+        assert_eq!(repo_limit(Some(&json!("")), 20.0), Some(20.0));
+        assert_eq!(repo_limit(Some(&json!(3)), 20.0), Some(3.0));
+        assert_eq!(repo_limit(Some(&json!(-1)), 20.0), None);
+        assert_eq!(repo_limit(Some(&json!("3")), 20.0), None);
+        assert_eq!(repo_limit(Some(&json!(true)), 20.0), None);
     }
 
     #[test]

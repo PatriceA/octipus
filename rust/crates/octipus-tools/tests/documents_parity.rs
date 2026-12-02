@@ -256,7 +256,7 @@ impl DocumentsHost for Shared {
         &self,
         ctx: &ToolContext,
         category: Option<&str>,
-        limit: f64,
+        limit: Option<f64>,
     ) -> Result<Vec<Document>, String> {
         guard(ctx)?;
         let mut docs: Vec<Value> = self
@@ -271,8 +271,11 @@ impl DocumentsHost for Shared {
                 .cmp(&a["createdAt"].as_str())
                 .then_with(|| b["id"].as_str().cmp(&a["id"].as_str()))
         });
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        docs.truncate(limit.max(0.0) as usize);
+        if let Some(limit) = limit {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let n = limit as usize;
+            docs.truncate(n);
+        }
         Ok(docs.into_iter().map(to_doc).collect())
     }
 
