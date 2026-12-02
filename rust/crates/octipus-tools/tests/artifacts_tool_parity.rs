@@ -1016,3 +1016,229 @@ fn fixture_is_not_degenerate() {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
 }
+
+/// Boundary values and null/empty updates must preserve Node's answers,
+/// persisted values and carried scripts, not merely return success.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn boundaries_match_node_without_rerecording() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let calls = vec![
+        p(
+            "create_live_artifact",
+            json!({"slug": "x".repeat(65), "title": "Too long", "type": "html"}),
+        ),
+        p(
+            "create_live_artifact",
+            json!({"slug": "long-instruction", "title": "Too long", "type": "html", "refresh_instruction": "🦀".repeat(2001)}),
+        ),
+        p(
+            "create_live_artifact",
+            json!({"slug": "x".repeat(64), "title": "Boundary", "type": "html", "refresh_instruction": format!("\u{a0}{}\u{feff}", "🦀".repeat(2000))}),
+        ),
+        p(
+            "add_artifact_data_source",
+            json!({"artifact_id": A1, "name": "below", "kind": "http", "refresh_seconds": 29}),
+        ),
+        p(
+            "add_artifact_data_source",
+            json!({"artifact_id": A1, "name": "minimum", "kind": "http", "refresh_seconds": 30}),
+        ),
+        p(
+            "add_artifact_data_source",
+            json!({"artifact_id": A1, "name": "default", "kind": "http", "refresh_seconds": null, "config": null}),
+        ),
+        p(
+            "update_live_artifact",
+            json!({"id": A1, "css": null, "change_summary": "null-css"}),
+        ),
+        p("get_live_artifact", json!({"id": A1, "slug": "empty"})),
+        p(
+            "update_live_artifact",
+            json!({"id": A1, "html_template": "", "css": "", "change_summary": "empty-body"}),
+        ),
+        p("get_live_artifact", json!({"id": A1})),
+        p(
+            "add_artifact_export",
+            json!({"artifact_id": A1, "export_id": "a-Z_09", "tool_id": "art_export_csv"}),
+        ),
+        p(
+            "add_artifact_export",
+            json!({"artifact_id": A1, "export_id": "é", "tool_id": "art_export_csv"}),
+        ),
+    ];
+    let node_root = seed_bundles();
+    let from_node = node(&node_url, node_root.path(), &calls);
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let node_answers = serde_json::from_value(from_node["answers"].clone()).unwrap();
+    let node_snapshot = snapshot(
+        node_answers,
+        rows(&node_db).await,
+        bundles(node_root.path()),
+    );
+    let root = seed_bundles();
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let answers = rust(&db, root.path(), &calls).await;
+    assert_eq!(
+        answers[0]["result"]["error"],
+        "invalid slug (lowercase/digits/dashes, 1-64 chars)"
+    );
+    assert_eq!(
+        answers[1]["result"]["error"],
+        "refresh_instruction is longer than 4000 characters"
+    );
+    assert!(answers[2]["result"]["id"].is_string());
+    assert_eq!(
+        answers[3]["result"]["error"],
+        "refresh_seconds must be a number ≥ 30"
+    );
+    assert_eq!(
+        answers[7]["result"]["artifact"]["id"], A1,
+        "id takes precedence over slug"
+    );
+    assert_eq!(answers[9]["result"]["version"]["html_template"], "");
+    assert_eq!(answers[9]["result"]["version"]["css"], "");
+    assert_eq!(
+        answers[11]["result"]["error"],
+        "export_id must match [a-zA-Z0-9_-]+"
+    );
+    let state = rows(&db).await;
+    let sources = state["sources"].as_array().unwrap();
+    assert_eq!(
+        sources.iter().find(|s| s["name"] == "minimum").unwrap()["refresh_seconds"],
+        30
+    );
+    assert_eq!(
+        sources.iter().find(|s| s["name"] == "default").unwrap()["refresh_seconds"],
+        300
+    );
+    assert_eq!(state["refresh"][0]["instruction"], "🦀".repeat(2000));
+    assert_eq!(
+        snapshot(answers, state, bundles(root.path())),
+        node_snapshot
+    );
+}
+
+/// Every mutator must reject invisible rows and read-only space members
+/// before touching either the database, bundles or host services.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn all_mutators_preserve_isolation_and_refuse_viewers() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let root = seed_bundles();
+    let before = rows(&db).await;
+    let before_bundles = bundles(root.path());
+    let host = Host::default();
+    let mut calls = Vec::new();
+    for (ctx, id) in [
+        (json!({"userId": U1, "workspaceId": W2}), A1),
+        (personal(), A2),
+        (space("viewer"), A5),
+    ] {
+        for (tool, args) in [
+            (
+                "update_live_artifact",
+                json!({"id": id, "title": "forbidden", "html_template": "changed"}),
+            ),
+            ("delete_live_artifact", json!({"id": id, "purge_now": true})),
+            ("refresh_live_artifact", json!({"id": id})),
+            (
+                "add_artifact_data_source",
+                json!({"artifact_id": id, "name": "new", "kind": "http"}),
+            ),
+            (
+                "remove_artifact_data_source",
+                json!({"artifact_id": id, "source_id": S1}),
+            ),
+            (
+                "add_artifact_transform",
+                json!({"artifact_id": id, "name": "new", "tool_id": "t", "input_name": "feed"}),
+            ),
+            (
+                "remove_artifact_transform",
+                json!({"artifact_id": id, "name": "new"}),
+            ),
+            (
+                "add_artifact_widget",
+                json!({"artifact_id": id, "slot": "new", "tool_id": "w"}),
+            ),
+            (
+                "remove_artifact_widget",
+                json!({"artifact_id": id, "slot": "new"}),
+            ),
+            (
+                "add_artifact_export",
+                json!({"artifact_id": id, "export_id": "new", "tool_id": "e"}),
+            ),
+            (
+                "remove_artifact_export",
+                json!({"artifact_id": id, "export_id": "new"}),
+            ),
+        ] {
+            calls.push(op(ctx.clone(), tool, args));
+        }
+    }
+    let answers = rust_with(&db, root.path(), host.clone(), &calls).await;
+    assert_eq!(answers.len(), 33);
+    for (i, answer) in answers.iter().enumerate() {
+        let expected = if i < 22 {
+            json!({"result": {"error": "not found"}})
+        } else {
+            json!({"error": "Your role (viewer) cannot write in this space"})
+        };
+        assert_eq!(*answer, expected, "{}", calls[i]);
+    }
+    assert_eq!(rows(&db).await, before);
+    assert_eq!(bundles(root.path()), before_bundles);
+    assert!(host.events.lock().unwrap().is_empty());
+}
+
+/// The unique index arbitrates concurrent claims; the losing caller gets
+/// an actionable conflict and creates neither a second row nor host work.
+/// Read timing is informational: no machine-speed threshold can flake.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_slug_claims_and_read_benchmark() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let root = seed_bundles();
+    let host = Host::default();
+    let calls = vec![p(
+        "create_live_artifact",
+        json!({"slug": "racing", "title": "Race", "type": "html"}),
+    )];
+    let (left, right) = tokio::join!(
+        rust_with(&db, root.path(), host.clone(), &calls),
+        rust_with(&db, root.path(), host.clone(), &calls),
+    );
+    let answers = [&left[0]["result"], &right[0]["result"]];
+    assert_eq!(answers.iter().filter(|a| a["id"].is_string()).count(), 1);
+    let conflict = answers.iter().find(|a| a["code"] == "slug_taken").unwrap();
+    assert_eq!(conflict["suggested_slug"], "racing-2");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM artifacts WHERE slug = 'racing'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(
+        host.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.starts_with("created racing "))
+            .count(),
+        1
+    );
+
+    let reads = vec![p("get_live_artifact", json!({"id": A1})); 25];
+    let started = std::time::Instant::now();
+    let answers = rust(&db, root.path(), &reads).await;
+    let elapsed = started.elapsed();
+    assert_eq!(answers.len(), 25);
+    for answer in &answers {
+        assert_eq!(answer["result"]["artifact"]["id"], A1);
+        assert_eq!(answer["result"]["sources"].as_array().unwrap().len(), 1);
+    }
+    eprintln!("artifact get benchmark: 25 complete reads in {elapsed:?}");
+}
