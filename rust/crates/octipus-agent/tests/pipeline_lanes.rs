@@ -167,7 +167,9 @@ struct Fx {
     /// The item whose first decision expires unanswered.
     expire: Option<&'static str>,
     release: tokio::sync::Notify,
-    born: Instant,
+    /// Start of the `busyMs` window: the first item spawn, not fixture
+    /// creation, so slow setup under gate load cannot eat the window.
+    busy_from: std::sync::OnceLock<Instant>,
 }
 
 impl Fx {
@@ -181,7 +183,7 @@ impl Fx {
             hold: None,
             expire: None,
             release: tokio::sync::Notify::new(),
-            born: Instant::now(),
+            busy_from: std::sync::OnceLock::new(),
         }
     }
 
@@ -256,7 +258,11 @@ impl Fx {
     async fn slot(&self, run: StageRun) -> StageResult {
         if let Some(cap) = self.meta["agentCap"].as_u64() {
             let busy = run.item.is_some()
-                && self.born.elapsed().as_millis()
+                && self
+                    .busy_from
+                    .get_or_init(Instant::now)
+                    .elapsed()
+                    .as_millis()
                     < u128::from(self.meta["busyMs"].as_u64().unwrap_or(0));
             let mut l = self.log.lock().unwrap();
             if busy || l.slots + 1 + run.keep_free_slots > usize::try_from(cap).unwrap() {

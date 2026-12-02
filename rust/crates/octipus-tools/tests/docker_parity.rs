@@ -1154,8 +1154,18 @@ async fn merged_file_sources_cannot_escape_raw_policy() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn docker_runs_past_their_deadline_are_terminated() {
+    let w = World::new();
+    let ops = slow(&w);
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool, &w).await;
+    // Time only the Rust call: database setup alone took minutes under a
+    // loaded workspace gate (9dda6e78). The bound catches a call that hangs
+    // after its deadline; SIGTERM itself is proven by the fake's log.
     let started = std::time::Instant::now();
-    let (_, rust_side, _, _) = run_both(true, slow).await;
+    let answers = rust(&w, &rust_url, &ops);
+    let elapsed = started.elapsed();
+    let (log, _) = split_secret(w.take_log());
+    let rust_side = w.mask(&json!({ "answers": answers, "docker": log }));
     let error = rust_side["answers"][0]["error"].as_str().unwrap();
     let ms = error
         .strip_prefix("Docker command timed out after ")
@@ -1167,5 +1177,5 @@ async fn docker_runs_past_their_deadline_are_terminated() {
         log.iter().any(|e| e["terminated"].is_array()),
         "the fake saw no SIGTERM: {log:?}"
     );
-    assert!(started.elapsed() < std::time::Duration::from_mins(1));
+    assert!(elapsed < std::time::Duration::from_mins(1), "{elapsed:?}");
 }
