@@ -2286,6 +2286,7 @@ dependencies = [
  "lettre",
  "libc",
  "octipus-agent",
+ "octipus-artifacts",
  "octipus-db",
  "octipus-models",
  "octipus-rag",

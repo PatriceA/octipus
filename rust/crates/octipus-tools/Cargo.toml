@@ -24,6 +24,8 @@ fancy-regex = "0.20"
 # Node's fs errors name the errno (`ENOENT: …`); the code comes from libc.
 libc = "0.2"
 octipus-agent = { path = "../octipus-agent" }
+# The artifacts group's versions, slugs and row shapes.
+octipus-artifacts = { path = "../octipus-artifacts" }
 octipus-db.workspace = true
 octipus-models.workspace = true
 # `slugify` for binding past meeting links to a new profile.

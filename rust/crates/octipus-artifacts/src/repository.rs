@@ -24,7 +24,8 @@ macro_rules! iso {
     };
 }
 
-const ARTIFACT_COLUMNS: &str = concat!(
+/// The `artifacts` columns as [`Artifact`] reads them.
+pub const ARTIFACT_COLUMNS: &str = concat!(
     "id::text AS id, slug, workspace_id::text AS workspace_id, created_by_user_id::text AS created_by_user_id, ",
     "created_by_agent_id, title, type::text AS type, visibility::text AS visibility, ",
     "current_version_id::text AS current_version_id, network, allowed_embed_origins::text AS allowed_embed_origins, metadata::text AS metadata, ",
@@ -193,7 +194,10 @@ fn holds_template(v: &Value) -> bool {
 }
 
 /// `assertNoCredentialTemplates` over the strings of a record.
-fn assert_no_credential_templates<'a>(
+///
+/// # Errors
+/// [`Error::CredentialTemplate`] when one holds a vault template.
+pub fn assert_no_credential_templates<'a>(
     strings: impl IntoIterator<Item = &'a str>,
     json: Option<&Value>,
 ) -> Result<()> {
