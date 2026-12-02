@@ -450,6 +450,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::tasks::lists),
         ),
         (
+            route("GET", "/api/tasks/my-day", tasks),
+            get(routes::tasks::my_day),
+        ),
+        (
+            route("POST", "/api/tasks/parse", tasks),
+            post(routes::tasks::parse),
+        ),
+        (
             route("GET", "/api/tasks/{id}", tasks),
             get(routes::tasks::one),
         ),

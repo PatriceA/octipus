@@ -290,6 +290,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/tasks/my-day",
+      "group": "tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/parse",
+      "group": "tasks"
+    },
+    {
+      "method": "GET",
       "path": "/api/tasks/{id}",
       "group": "tasks"
     },

@@ -3318,16 +3318,22 @@ async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
         .await;
     assert_eq!(kind, Some(RouteKind::Proxied));
     for path in [
-        "/api/tasks/my-day",
         "/api/tasks/role-agents",
-        "/api/tasks?view=next",
         "/api/tasks?due=today",
-        "/api/tasks?tz=UTC",
         "/api/tasks?status=open&status=done",
         "/api/tasks/a%2Fb",
     ] {
         let (_, _, kind, _) = w.call("GET", path, &alice).await;
         assert_eq!(kind, Some(RouteKind::Proxied), "{path}");
+    }
+    // My Day, the next-action view and a reported zone are native (item 2-g4b).
+    for path in [
+        "/api/tasks/my-day",
+        "/api/tasks?view=next",
+        "/api/tasks?tz=UTC",
+    ] {
+        let (status, _, kind, _) = w.call("GET", path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{path}");
     }
     let (_, _, kind, _) = w
         .call(
@@ -3428,6 +3434,172 @@ async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
         (status, kind, body),
         (StatusCode::OK, None, json!({"deleted": true}))
     );
+}
+
+/// Explicit dates avoid the wall clock; every request uses an isolated database.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn qa_task_parse_dst_utf16_and_preference_guards() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("qa-task-alice", ALICE, 3_600_000, 0).await;
+    w.session("qa-task-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer qa-task-alice")];
+    let path = "/api/tasks/parse";
+    let prefs_sql = format!("SELECT preferences::text FROM users WHERE id = '{ALICE}'");
+    w.exec(&format!("UPDATE users SET preferences = '{{\"timezone\":\"Europe/Berlin\",\"timezoneSource\":\"user\",\"keep\":42}}' WHERE id = '{ALICE}'")).await;
+    let before = w.scalar(&prefs_sql).await;
+    let bob_sql = format!("SELECT preferences::text FROM users WHERE id = '{BOB}'");
+    let bob_before = w.scalar(&bob_sql).await;
+    let settings_before = w.scalar("SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY key), '[]'::jsonb)::text FROM settings s").await;
+    let mut listener = octipus_db::pubsub::Subscriber::connect(&w.pool)
+        .await
+        .unwrap();
+    listener.subscribe("settings:changed").await.unwrap();
+
+    // These are Node's two-pass localDateTimeIn results, including nonexistent
+    // and ambiguous wall times. They must not be silently rejected or shifted
+    // by a different DST disambiguation policy.
+    for (date, time, tz, expected) in [
+        (
+            "2026-03-29",
+            "02:30",
+            "Europe/Berlin",
+            "2026-03-29T01:30:00.000Z",
+        ),
+        (
+            "2026-10-25",
+            "02:30",
+            "Europe/Berlin",
+            "2026-10-25T01:30:00.000Z",
+        ),
+        (
+            "2026-03-08",
+            "02:30",
+            "America/New_York",
+            "2026-03-08T06:30:00.000Z",
+        ),
+        (
+            "2026-11-01",
+            "01:30",
+            "America/New_York",
+            "2026-11-01T05:30:00.000Z",
+        ),
+    ] {
+        let (status, body, kind) = w
+            .call_json(
+                "POST",
+                path,
+                &alice,
+                &json!({"text":format!("call {date} at {time}"), "tz":tz}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body["dueAt"], expected, "{date} {time} {tz}: {body}");
+        assert_eq!(body["timezone"], tz);
+        assert_eq!(
+            w.scalar(&prefs_sql).await,
+            before,
+            "a request may override its zone but not the user's saved choice"
+        );
+    }
+    for tz in ["Mars/Base", "+05:30", ""] {
+        let (status, body, kind) = w
+            .call_json(
+                "POST",
+                path,
+                &alice,
+                &json!({"text":"call 2028-02-29", "tz":tz}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body["timezone"], "Europe/Berlin");
+        assert_eq!(body["dueAt"], "2028-02-29", "date-only stays date-only");
+    }
+    // UTF-16 code units, not Rust UTF-8 bytes or Unicode scalar counts.
+    for (text, expected) in [
+        ("x".repeat(500), StatusCode::OK),
+        ("x".repeat(501), StatusCode::UNPROCESSABLE_ENTITY),
+        ("🦞".repeat(250), StatusCode::OK),
+        ("🦞".repeat(251), StatusCode::UNPROCESSABLE_ENTITY),
+        (String::new(), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (status, body, kind) = w
+            .call_json(
+                "POST",
+                path,
+                &alice,
+                &json!({"text":text, "tz":"America/New_York"}),
+            )
+            .await;
+        assert_eq!((status, kind), (expected, None), "{body}");
+    }
+    for invalid in [
+        json!({}),
+        json!({"text":42}),
+        json!({"text":"call", "tz":"x".repeat(65)}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", path, &alice, &invalid).await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    assert_eq!(w.scalar(&prefs_sql).await, before);
+
+    // Device writes keep unrelated preferences and do not touch another user.
+    w.exec(&format!("UPDATE users SET preferences = '{{\"timezone\":\"UTC\",\"timezoneSource\":\"device\",\"keep\":42}}' WHERE id = '{ALICE}'")).await;
+    let (status, _, kind, _) = w
+        .call("GET", "/api/tasks?view=next&tz=Europe%2FBerlin", &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let saved: Value = serde_json::from_str(&w.scalar(&prefs_sql).await.unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        json!({"timezone":"Europe/Berlin", "timezoneSource":"device", "keep":42})
+    );
+    let updated_sql = format!("SELECT updated_at::text FROM users WHERE id = '{ALICE}'");
+    let updated = w.scalar(&updated_sql).await;
+    for tz in [
+        "Europe%2FBerlin",
+        "Etc%2FGMT-1",
+        "Mars%2FBase",
+        "%2B05%3A30",
+    ] {
+        let (status, _, kind, _) = w
+            .call("GET", &format!("/api/tasks/my-day?tz={tz}"), &alice)
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(
+            w.scalar(&updated_sql).await,
+            updated,
+            "unchanged/invalid/fixed zone must not rewrite a named zone"
+        );
+    }
+    assert_eq!(w.scalar(&bob_sql).await, bob_before);
+    assert_eq!(w.scalar("SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY key), '[]'::jsonb)::text FROM settings s").await, settings_before);
+    // A sentinel on the same connection makes absence observable without
+    // sleeping or relying on a timeout to mean no notification was sent.
+    octipus_db::pubsub::publish(&w.pool, "settings:changed", &json!({"qa":"sentinel"}))
+        .await
+        .unwrap();
+    let (_, message) = tokio::time::timeout(Duration::from_secs(5), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message, json!({"qa":"sentinel"}));
+
+    let (status, _, kind) = w
+        .call_json("POST", path, &[], &json!({"text":"call"}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
+    let (_, _, kind) = w
+        .call_json(
+            "POST",
+            path,
+            &[alice[0], ("x-octipus-workspace", SPACE)],
+            &json!({"text":"call"}),
+        )
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
 }
 
 #[tokio::test]

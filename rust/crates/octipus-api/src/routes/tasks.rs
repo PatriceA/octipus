@@ -5,29 +5,39 @@
 //! personal scope (src/db/repositories/scoped.ts), `withState`, `withLeases`
 //! and `withLinkedNotes` (src/core/tasks/note-links.ts) as SQL.
 //!
+//! Also My Day (`/my-day`, src/core/tasks/my-day.ts), the next-action view
+//! (`?view=next`, next.ts and [`rank`]), the quick-add parse (`/parse`,
+//! [`quick_add`]), and the device zone a `?tz=` (or a parse's `tz`) reports,
+//! remembered on the user's preferences like Node's `noteZone`.
+//!
 //! Node keeps (consistency audit, rust-port-consistency.md §4): every task
 //! write (`tasks.changed` and notification pushes go through Node's in-process
 //! gateway; item 3j/3k), every request acting in a space ([`node_scope`]),
-//! and the reads that run Node logic Rust does not have yet: `/my-day` and
-//! `?view=next` (ranking), `?due=today` (Node's day), any `?tz=` (it
-//! remembers the device zone, a settings write), `/parse` (the quick-add
-//! parser) and `/role-agents` (the in-process role registry, item 3a).
+//! `?due=today` (Node answers 500 there, a recorded Node bug awaiting its
+//! upstream decision) and `/role-agents` (the in-process role registry,
+//! item 3a).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::Extension;
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 // Every dynamic SQL string below interpolates only constants of this module.
 use sqlx::{AssertSqlSafe, PgPool};
 
-use super::notes::{escapes_ok, rows, utf16_len};
+use super::notes::{body_object, escapes_ok, opt_str, rows, utf16_len};
 use super::notifications::{js_parse_int, query_map};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace, js_trim};
+
+mod quick_add;
+mod rank;
+
+use rank::{Zone, note_zone, resolve_tz};
 
 /// `Date.toISOString` of a timestamp column.
 macro_rules! iso {
@@ -109,6 +119,8 @@ const DONE_PAGE: f64 = 50.0;
 const DONE_PAGE_MAX: f64 = 500.0;
 const STATUS_PAGE: f64 = 200.0;
 const ACTIVE_LIST_MAX: i64 = 5000;
+/// `ACTIVE_TASK_STATUSES`.
+const ACTIVE: [&str; 2] = ["open", "in_progress"];
 
 // ── hand-over ────────────────────────────────────────────────────────────
 
@@ -121,7 +133,7 @@ pub(crate) fn to_node(method: &Method, rest: &str, query: Option<&str>) -> bool 
     if method != Method::GET {
         return false;
     }
-    if rest.contains('%') || matches!(rest, "/my-day" | "/role-agents") {
+    if rest.contains('%') || rest == "/role-agents" {
         return true;
     }
     let Some(q) = query else { return false };
@@ -130,11 +142,9 @@ pub(crate) fn to_node(method: &Method, rest: &str, query: Option<&str>) -> bool 
     }
     let pairs = serde_urlencoded::from_str::<Vec<(String, String)>>(q).unwrap_or_default();
     let mut seen = HashSet::new();
-    pairs.iter().any(|(k, v)| {
-        !seen.insert(k.as_str())
-            || (rest.is_empty()
-                && (k == "view" || (k == "due" && v == "today") || (k == "tz" && !v.is_empty())))
-    })
+    pairs
+        .iter()
+        .any(|(k, v)| !seen.insert(k.as_str()) || (rest.is_empty() && k == "due" && v == "today"))
 }
 
 /// A task request acting in a space: the space repos (members, guests,
@@ -222,6 +232,7 @@ const FILTERS: &str =
     AND ($6::text IS NULL OR t.assignee_kind = $6) AND ($7::text IS NULL OR t.assignee_ref = $7)";
 
 /// The filter values of the query (`category` trimmed; `''`/`none` = uncategorized).
+#[derive(Default)]
 struct Filter {
     category: Option<String>,
     assignee_kind: Option<String>,
@@ -246,19 +257,34 @@ impl Filter {
     }
 }
 
-/// One `listOwn` page as viewed rows, each with its lease end.
+/// The statuses of a page: one, or a set.
+#[derive(Clone, Copy)]
+enum Statuses<'a> {
+    One(&'a str),
+    Any(&'a [&'a str]),
+}
+
+/// One `listOwn` page as viewed rows (`withState`), each with its lease end
+/// when `lease` (`withLeases`); `my_day` keeps the caller's My Day of that date.
+#[allow(clippy::too_many_arguments)]
 async fn list_own(
     db: &PgPool,
     (user, ws): (&str, Option<&str>),
     f: &Filter,
-    status: Option<&str>,
-    statuses: Option<&[&str]>,
-    limit: i64,
-    offset: i64,
+    statuses: Statuses<'_>,
+    my_day: Option<&str>,
+    (limit, offset): (i64, i64),
+    lease: bool,
 ) -> Result<Vec<Value>, Failure> {
+    let (status, statuses) = match statuses {
+        Statuses::One(s) => (Some(s), None),
+        Statuses::Any(s) => (None, Some(s)),
+    };
     let texts: Vec<Viewed> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {VIEW_JSON}, {STATE_COLUMNS}, {LEASE} FROM tasks t {STATE}
          WHERE t.user_id = $1::uuid AND {IN_WORKSPACE} AND {FILTERS}
+           AND ($10::date IS NULL OR EXISTS (SELECT 1 FROM task_user_state d
+                WHERE d.task_id = t.id AND d.user_id = $1::uuid AND d.my_day_on = $10::date))
          ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'open' THEN 1 WHEN 'done' THEN 2 WHEN 'archived' THEN 3 ELSE 4 END,
            CASE WHEN t.status NOT IN ('open', 'in_progress') THEN coalesce(t.completed_at, t.updated_at) END DESC NULLS LAST,
            t.priority DESC, t.due_at ASC, t.created_at DESC
@@ -273,9 +299,10 @@ async fn list_own(
     .bind(&f.assignee_ref)
     .bind(limit)
     .bind(offset)
+    .bind(my_day)
     .fetch_all(db)
     .await?;
-    viewed(texts, true)
+    viewed(texts, lease)
 }
 
 /// `countOwn` of the same filters.
@@ -415,7 +442,7 @@ async fn locale_sorted<T>(
 
 // ── GET /api/tasks ───────────────────────────────────────────────────────
 
-/// `GET /api/tasks?status&category&assigneeKind&assigneeRef&limit&offset&doneLimit&doneOffset`.
+/// `GET /api/tasks?status&category&assigneeKind&assigneeRef&limit&offset&doneLimit&doneOffset&view&tz`.
 pub(crate) async fn list(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -425,6 +452,10 @@ pub(crate) async fn list(
     check_list_query(&q)?;
     let (user, ws, _) = scope_or_reply!(principal);
     let db = state.db()?;
+    note_zone(db, user, q.get("tz").map(String::as_str)).await;
+    if q.contains_key("view") {
+        return next_view(db, (user, ws), &q).await;
+    }
     let f = Filter::of(&q);
     let mut out = Map::new();
     let (mut tasks, tail) = if let Some(status) = q.get("status") {
@@ -434,10 +465,10 @@ pub(crate) async fn list(
             db,
             (user, ws),
             &f,
-            Some(status),
+            Statuses::One(status),
             None,
-            as_i64(limit),
-            as_i64(offset),
+            (as_i64(limit), as_i64(offset)),
+            true,
         )
         .await?;
         let total = count_own(db, (user, ws), &f, status).await?;
@@ -452,10 +483,10 @@ pub(crate) async fn list(
             db,
             (user, ws),
             &f,
+            Statuses::Any(&ACTIVE),
             None,
-            Some(&["open", "in_progress"]),
-            ACTIVE_LIST_MAX,
-            0,
+            (ACTIVE_LIST_MAX, 0),
+            true,
         )
         .await?;
         let done = if done_limit > 0.0 {
@@ -463,10 +494,10 @@ pub(crate) async fn list(
                 db,
                 (user, ws),
                 &f,
-                Some("done"),
+                Statuses::One("done"),
                 None,
-                as_i64(done_limit),
-                as_i64(done_offset),
+                (as_i64(done_limit), as_i64(done_offset)),
+                true,
             )
             .await?
         } else {
@@ -486,6 +517,231 @@ pub(crate) async fn list(
     out.insert("tasks".into(), Value::Array(tasks));
     out.insert(tail.0.into(), tail.1);
     Ok(Reply::ok(octipus_models::js::normalize(Value::Object(out))))
+}
+
+// ── ?view=next, /my-day, /parse ──────────────────────────────────────────
+
+/// `nextActions` (next.ts) over the caller's active rows: `(rows, ranking)`,
+/// the ranking's indices into `rows`. Rows carry their lease end when `lease`.
+async fn next_actions(
+    db: &PgPool,
+    scope: (&str, Option<&str>),
+    zone: Zone<'_>,
+    now_ms: i64,
+    lease: bool,
+) -> Result<(Vec<Value>, Vec<rank::Ranked>, rank::Wall), Failure> {
+    let rows = list_own(
+        db,
+        scope,
+        &Filter::default(),
+        Statuses::Any(&ACTIVE),
+        None,
+        (ACTIVE_LIST_MAX, 0),
+        lease,
+    )
+    .await?;
+    let (today, days) = zone.day_bounds(now_ms).await?;
+    let ranked = rank::rank(&rows, now_ms, days);
+    Ok((rows, ranked, today))
+}
+
+/// `ranked[i].task` with its bucket and reason appended.
+fn with_rank(mut task: Value, bucket: &str, reason: &str) -> Value {
+    if let Value::Object(m) = &mut task {
+        m.insert("bucket".into(), Value::String(bucket.into()));
+        m.insert("reason".into(), Value::String(reason.into()));
+    }
+    task
+}
+
+/// `GET /api/tasks?view=next[&category][&limit][&tz]`: the active tasks in
+/// next-action order, each with `bucket` and `reason`, then its lease end
+/// and linked notes; `category` filters after ranking (a blocker in another
+/// list still blocks).
+async fn next_view(
+    db: &PgPool,
+    scope: (&str, Option<&str>),
+    q: &HashMap<String, String>,
+) -> Result<Reply, Failure> {
+    let limit = q
+        .get("limit")
+        .and_then(|v| js_parse_int(v))
+        .filter(|n| *n != 0.0)
+        .unwrap_or(200.0)
+        .clamp(1.0, 200.0);
+    let timezone = resolve_tz(db, scope.0, q.get("tz").map(String::as_str)).await?;
+    let zone = Zone { db, tz: &timezone };
+    let now = chrono::Utc::now().timestamp_millis();
+    let (rows, ranked, _) = next_actions(db, scope, zone, now, true).await?;
+    let category = q.get("category").map(|c| js_trim(c));
+    let wanted = |t: &Value| {
+        let own = t.get("category").and_then(Value::as_str);
+        match category {
+            None => true,
+            Some(c) if c.is_empty() || c.to_lowercase() == "none" => own.is_none_or(str::is_empty),
+            Some(c) => own == Some(c),
+        }
+    };
+    let mut tasks: Vec<Value> = ranked
+        .iter()
+        .filter(|r| wanted(&rows[r.index]))
+        .take(as_i64(limit).try_into().unwrap_or(200))
+        .map(|r| {
+            // `withLeases` runs after the rank is appended: the lease end goes last.
+            let mut task = rows[r.index].clone();
+            let lease = task
+                .as_object_mut()
+                .and_then(|m| m.shift_remove("leaseExpiresAt"))
+                .unwrap_or(Value::Null);
+            let mut task = with_rank(task, r.bucket, &r.reason);
+            if let Value::Object(m) = &mut task {
+                m.insert("leaseExpiresAt".into(), lease);
+            }
+            task
+        })
+        .collect();
+    let server_now = server_now(db).await?;
+    with_linked_notes(db, scope, &mut tasks).await?;
+    Ok(Reply::ok(octipus_models::js::normalize(json!({
+        "timezone": timezone, "serverNow": server_now, "tasks": tasks,
+    }))))
+}
+
+/// `GET /api/tasks/my-day[?tz]` (`myDay`, my-day.ts): today's picks, active
+/// and done, with their linked notes, and up to 12 suggestions: left in My
+/// Day on an earlier day, then the ranking's pressing buckets.
+pub(crate) async fn my_day(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    RawQuery(raw): RawQuery,
+) -> Result<Reply, Failure> {
+    const SUGGESTED: [&str; 6] = ["doing", "overdue", "today", "high", "inbound", "upcoming"];
+    let q = query_map(raw.as_deref());
+    let tz = q.get("tz").map(String::as_str);
+    if tz.is_some_and(|t| utf16_len(t) > 64) {
+        return Err(Failure::Validation("query".into()));
+    }
+    let (user, ws, _) = scope_or_reply!(principal);
+    let db = state.db()?;
+    note_zone(db, user, tz).await;
+    let timezone = resolve_tz(db, user, tz).await?;
+    let zone = Zone { db, tz: &timezone };
+    let now = chrono::Utc::now().timestamp_millis();
+    let (active, ranked, today) = next_actions(db, (user, ws), zone, now, false).await?;
+    let date = today.date.format("%Y-%m-%d").to_string();
+    let mut picked = list_own(
+        db,
+        (user, ws),
+        &Filter::default(),
+        Statuses::Any(&["open", "in_progress", "done"]),
+        Some(&date),
+        (500, 0),
+        false,
+    )
+    .await?;
+    let str_of = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).map(str::to_owned);
+    let top_level = |t: &Value| str_of(t, "parentId").is_none_or(|p| p.is_empty());
+    let yesterday = today.date.pred_opt();
+    let mut earlier: Vec<(String, &Value)> = active
+        .iter()
+        .filter_map(|t| {
+            let on = str_of(t, "myDayOn").filter(|on| !on.is_empty() && *on < date)?;
+            top_level(t).then_some((on, t))
+        })
+        .collect();
+    earlier.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut suggestions: Vec<Value> = vec![];
+    let mut seen = HashSet::new();
+    for (on, task) in earlier {
+        let day = chrono::NaiveDate::parse_from_str(&on, "%Y-%m-%d").ok();
+        let when = match day {
+            Some(d) if Some(d) == yesterday => "yesterday".to_owned(),
+            Some(d) => format!("on {}", quick_add::due_chip_label(d, today.date)),
+            None => format!("on {on}"),
+        };
+        seen.insert(str_of(task, "id"));
+        suggestions.push(with_rank(
+            task.clone(),
+            "earlier",
+            &format!("in My Day {when}"),
+        ));
+    }
+    for r in ranked.iter().take(200) {
+        let task = &active[r.index];
+        if SUGGESTED.contains(&r.bucket)
+            && top_level(task)
+            && str_of(task, "myDayOn").as_deref() != Some(date.as_str())
+            && !seen.contains(&str_of(task, "id"))
+        {
+            suggestions.push(with_rank(task.clone(), r.bucket, &r.reason));
+        }
+    }
+    suggestions.truncate(12);
+    with_linked_notes(db, (user, ws), &mut picked).await?;
+    Ok(Reply::ok(octipus_models::js::normalize(json!({
+        "timezone": timezone, "date": date, "tasks": picked, "suggestions": suggestions,
+    }))))
+}
+
+/// `POST /api/tasks/parse` `{ text, tz? }`: the capture line read by the
+/// quick-add parser, the `dueAt` it would store (`quickAddDueAt`) and the zone.
+pub(crate) async fn parse(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    let text = match b.get("text") {
+        Some(Value::String(s)) if (1..=500).contains(&utf16_len(s)) => s.as_str(),
+        _ => return Err(Failure::Validation("body".into())),
+    };
+    let tz = opt_str(&b, "tz")?;
+    if tz.is_some_and(|t| utf16_len(t) > 64) {
+        return Err(Failure::Validation("body".into()));
+    }
+    let (user, ws, _) = scope_or_reply!(principal);
+    let db = state.db()?;
+    note_zone(db, user, tz).await;
+    let timezone = resolve_tz(db, user, tz).await?;
+    let lists: Vec<String> = list_rows(db, (user, ws))
+        .await?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    let zone = Zone { db, tz: &timezone };
+    let walls = zone.walls(&[chrono::Utc::now().timestamp_millis()]).await?;
+    let [today] = walls[..] else {
+        return Err(Failure::internal("wall clock"));
+    };
+    let mut parsed = quick_add::parse(text, today.date, today.hour * 60 + today.minute, &lists)?;
+    let due_at = due_at(zone, &parsed["due"]).await?;
+    if let Value::Object(m) = &mut parsed {
+        m.insert("dueAt".into(), due_at);
+        m.insert("timezone".into(), Value::String(timezone.clone()));
+    }
+    Ok(Reply::ok(parsed))
+}
+
+/// `quickAddDueAt`: a bare date, or the instant of the date and time in the zone.
+async fn due_at(zone: Zone<'_>, due: &Value) -> Result<Value, Failure> {
+    let Some(date) = due.get("date").and_then(Value::as_str) else {
+        return Ok(Value::Null);
+    };
+    let Some(time) = due.get("time").and_then(Value::as_str) else {
+        return Ok(Value::String(date.to_owned()));
+    };
+    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map_err(|_| Failure::internal("quick-add date"))?;
+    let (h, m) = time.split_once(':').unwrap_or_default();
+    let naive = rank::utc_ms(day, h.parse().unwrap_or(0), m.parse().unwrap_or(0));
+    let at = zone.instants(&[naive]).await?;
+    let iso = at
+        .first()
+        .and_then(|ms| chrono::DateTime::from_timestamp_millis(*ms))
+        .ok_or_else(|| Failure::internal("quick-add instant"))?
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    Ok(Value::String(iso))
 }
 
 // ── GET /api/tasks/{id}, /api/tasks/{id}/comments ────────────────────────
@@ -575,7 +831,19 @@ pub(crate) async fn lists(
     Extension(principal): Extension<Principal>,
 ) -> Result<Reply, Failure> {
     let (user, ws, _) = scope_or_reply!(principal);
-    let db = state.db()?;
+    let lists: Vec<Value> = list_rows(state.db()?, (user, ws))
+        .await?
+        .into_iter()
+        .map(|(name, open)| json!({ "name": name, "open": open }))
+        .collect();
+    Ok(Reply::ok(json!({ "lists": lists })))
+}
+
+/// `TaskRepo.lists()`: `(name, open top-level count)`, sorted.
+async fn list_rows(
+    db: &PgPool,
+    (user, ws): (&str, Option<&str>),
+) -> Result<Vec<(String, i64)>, Failure> {
     let categories: Vec<(String, i64)> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT t.category, count(*) FILTER (WHERE t.status IN ('open', 'in_progress') AND t.parent_id IS NULL)
          FROM tasks t WHERE t.user_id = $1::uuid AND {IN_WORKSPACE} AND t.category IS NOT NULL AND t.status <> 'archived'
@@ -599,12 +867,7 @@ pub(crate) async fn lists(
             out.push((name, 0));
         }
     }
-    let sorted = locale_sorted(db, out, |(name, _)| name.as_str()).await?;
-    let lists: Vec<Value> = sorted
-        .into_iter()
-        .map(|(name, open)| json!({ "name": name, "open": open }))
-        .collect();
-    Ok(Reply::ok(json!({ "lists": lists })))
+    locale_sorted(db, out, |(name, _)| name.as_str()).await
 }
 
 // ── GET /api/me/work ─────────────────────────────────────────────────────
@@ -698,16 +961,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_with_node_logic_go_to_node() {
+    fn only_due_today_role_agents_and_odd_queries_go_to_node() {
         let get = Method::GET;
         for (rest, q) in [
-            ("/my-day", None),
             ("/role-agents", None),
-            ("", Some("view=next")),
-            ("", Some("view=bogus")),
             ("", Some("due=today")),
-            ("", Some("tz=UTC")),
             ("", Some("status=open&status=done")),
+            ("/my-day", Some("tz=UTC&tz=Europe/Berlin")),
             ("/%61bc", None),
             ("", Some("category=%zz")),
         ] {
@@ -716,6 +976,12 @@ mod tests {
         for (rest, q) in [
             ("", None),
             ("", Some("tz=")),
+            ("", Some("tz=UTC")),
+            ("", Some("view=next")),
+            ("", Some("view=bogus")),
+            ("", Some("view=next&category=Work&limit=3&tz=Europe/Berlin")),
+            ("/my-day", None),
+            ("/my-day", Some("tz=UTC")),
             ("", Some("due=tomorrow")),
             ("", Some("status=open&limit=2")),
             ("/lists", None),

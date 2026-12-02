@@ -1,0 +1,1170 @@
+{
+ "tasks": [
+  {
+   "id": "a",
+   "title": "T a",
+   "status": "in_progress",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "b",
+   "title": "T b",
+   "status": "in_progress",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-12-04T12:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "c",
+   "title": "T c",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-11-29T12:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "d",
+   "title": "T d",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-12-01T10:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "e",
+   "title": "T e",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-12-02T10:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "f",
+   "title": "T f",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-12-02T15:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "g",
+   "title": "T g",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-12-02T23:59:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "h",
+   "title": "T h",
+   "status": "open",
+   "priority": 3,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "h2",
+   "title": "T h2",
+   "status": "open",
+   "priority": 3,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-12-01T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "i",
+   "title": "T i",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-12-02T07:00:00.000Z",
+   "source": "email"
+  },
+  {
+   "id": "j",
+   "title": "T j",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-30T10:00:00.000Z",
+   "source": "research"
+  },
+  {
+   "id": "j2",
+   "title": "T j2",
+   "status": "open",
+   "priority": 2,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-12-02T11:00:00.000Z",
+   "source": "channel"
+  },
+  {
+   "id": "k",
+   "title": "T k",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-12-04T12:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "l",
+   "title": "T l",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-12-09T12:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "m",
+   "title": "T m",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-12-11T12:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "n",
+   "title": "T n",
+   "status": "open",
+   "priority": 1,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "o",
+   "title": "T o",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "o2",
+   "title": "T o2",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "p",
+   "title": "T p",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": [
+    "c",
+    "zz",
+    "q"
+   ],
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "q",
+   "title": "T q",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": [
+    "done1"
+   ],
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "r",
+   "title": "T r",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "r1",
+   "title": "T r1",
+   "status": "open",
+   "priority": 0,
+   "parentId": "r",
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "r2",
+   "title": "T r2",
+   "status": "done",
+   "priority": 0,
+   "parentId": "r",
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "s",
+   "title": "T s",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": [
+    "s"
+   ],
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "u",
+   "title": "T u",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": [
+    "c",
+    "d"
+   ],
+   "dueAt": "2026-12-01T12:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "done1",
+   "title": "T done1",
+   "status": "done",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "arch",
+   "title": "T arch",
+   "status": "archived",
+   "priority": 3,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": null,
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "v",
+   "title": "T v",
+   "status": "open",
+   "priority": 2,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2027-01-01T12:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  },
+  {
+   "id": "w",
+   "title": "T w",
+   "status": "open",
+   "priority": 0,
+   "parentId": null,
+   "blockedBy": null,
+   "dueAt": "2026-12-02T00:00:00.000Z",
+   "createdAt": "2026-11-22T12:00:00.000Z",
+   "source": "manual"
+  }
+ ],
+ "cases": [
+  {
+   "name": "noon UTC",
+   "now": 1796212800000,
+   "startOfToday": 1796169600000,
+   "endOfToday": 1796255999999,
+   "endOfWindow": 1796860799999,
+   "ranked": [
+    [
+     "b",
+     "doing",
+     "in progress"
+    ],
+    [
+     "a",
+     "doing",
+     "in progress"
+    ],
+    [
+     "c",
+     "overdue",
+     "was due 3 days ago"
+    ],
+    [
+     "d",
+     "overdue",
+     "was due yesterday"
+    ],
+    [
+     "w",
+     "overdue",
+     "was due today"
+    ],
+    [
+     "e",
+     "overdue",
+     "was due today"
+    ],
+    [
+     "f",
+     "today",
+     "due today"
+    ],
+    [
+     "g",
+     "today",
+     "due today"
+    ],
+    [
+     "h2",
+     "high",
+     "high priority"
+    ],
+    [
+     "h",
+     "high",
+     "high priority"
+    ],
+    [
+     "j2",
+     "inbound",
+     "came in from a group channel"
+    ],
+    [
+     "i",
+     "inbound",
+     "came in from an email"
+    ],
+    [
+     "k",
+     "upcoming",
+     "due in 2 days"
+    ],
+    [
+     "l",
+     "upcoming",
+     "due in 7 days"
+    ],
+    [
+     "v",
+     "backlog",
+     "priority 2"
+    ],
+    [
+     "n",
+     "backlog",
+     "priority 1"
+    ],
+    [
+     "j",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "m",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o2",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "q",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "r1",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "s",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "p",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ],
+    [
+     "r",
+     "waiting",
+     "1 sub-task open"
+    ],
+    [
+     "u",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ]
+   ]
+  },
+  {
+   "name": "late Berlin",
+   "now": 1796252400000,
+   "startOfToday": 1796252400000,
+   "endOfToday": 1796338799999,
+   "endOfWindow": 1796943599999,
+   "ranked": [
+    [
+     "b",
+     "doing",
+     "in progress"
+    ],
+    [
+     "a",
+     "doing",
+     "in progress"
+    ],
+    [
+     "c",
+     "overdue",
+     "was due 4 days ago"
+    ],
+    [
+     "d",
+     "overdue",
+     "was due 2 days ago"
+    ],
+    [
+     "w",
+     "overdue",
+     "was due yesterday"
+    ],
+    [
+     "e",
+     "overdue",
+     "was due yesterday"
+    ],
+    [
+     "f",
+     "overdue",
+     "was due yesterday"
+    ],
+    [
+     "g",
+     "today",
+     "due today"
+    ],
+    [
+     "h2",
+     "high",
+     "high priority"
+    ],
+    [
+     "h",
+     "high",
+     "high priority"
+    ],
+    [
+     "j2",
+     "inbound",
+     "came in from a group channel"
+    ],
+    [
+     "i",
+     "inbound",
+     "came in from an email"
+    ],
+    [
+     "k",
+     "upcoming",
+     "due in 1 day"
+    ],
+    [
+     "l",
+     "upcoming",
+     "due in 6 days"
+    ],
+    [
+     "v",
+     "backlog",
+     "priority 2"
+    ],
+    [
+     "n",
+     "backlog",
+     "priority 1"
+    ],
+    [
+     "j",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "m",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o2",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "q",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "r1",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "s",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "p",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ],
+    [
+     "r",
+     "waiting",
+     "1 sub-task open"
+    ],
+    [
+     "u",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ]
+   ]
+  },
+  {
+   "name": "early Kiritimati",
+   "now": 1796173200000,
+   "startOfToday": 1796119200000,
+   "endOfToday": 1796205599999,
+   "endOfWindow": 1796810399999,
+   "ranked": [
+    [
+     "b",
+     "doing",
+     "in progress"
+    ],
+    [
+     "a",
+     "doing",
+     "in progress"
+    ],
+    [
+     "c",
+     "overdue",
+     "was due 2 days ago"
+    ],
+    [
+     "d",
+     "overdue",
+     "was due today"
+    ],
+    [
+     "w",
+     "overdue",
+     "was due today"
+    ],
+    [
+     "h2",
+     "high",
+     "high priority"
+    ],
+    [
+     "h",
+     "high",
+     "high priority"
+    ],
+    [
+     "j2",
+     "inbound",
+     "came in from a group channel"
+    ],
+    [
+     "i",
+     "inbound",
+     "came in from an email"
+    ],
+    [
+     "j",
+     "inbound",
+     "came in from a research report"
+    ],
+    [
+     "e",
+     "upcoming",
+     "due in 1 day"
+    ],
+    [
+     "f",
+     "upcoming",
+     "due in 1 day"
+    ],
+    [
+     "g",
+     "upcoming",
+     "due in 1 day"
+    ],
+    [
+     "k",
+     "upcoming",
+     "due in 3 days"
+    ],
+    [
+     "v",
+     "backlog",
+     "priority 2"
+    ],
+    [
+     "n",
+     "backlog",
+     "priority 1"
+    ],
+    [
+     "l",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "m",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o2",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "q",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "r1",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "s",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "p",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ],
+    [
+     "r",
+     "waiting",
+     "1 sub-task open"
+    ],
+    [
+     "u",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ]
+   ]
+  },
+  {
+   "name": "New York",
+   "now": 1796223600000,
+   "startOfToday": 1796187600000,
+   "endOfToday": 1796273999999,
+   "endOfWindow": 1796878799999,
+   "ranked": [
+    [
+     "b",
+     "doing",
+     "in progress"
+    ],
+    [
+     "a",
+     "doing",
+     "in progress"
+    ],
+    [
+     "c",
+     "overdue",
+     "was due 3 days ago"
+    ],
+    [
+     "d",
+     "overdue",
+     "was due yesterday"
+    ],
+    [
+     "w",
+     "overdue",
+     "was due yesterday"
+    ],
+    [
+     "e",
+     "overdue",
+     "was due today"
+    ],
+    [
+     "f",
+     "today",
+     "due today"
+    ],
+    [
+     "g",
+     "today",
+     "due today"
+    ],
+    [
+     "h2",
+     "high",
+     "high priority"
+    ],
+    [
+     "h",
+     "high",
+     "high priority"
+    ],
+    [
+     "j2",
+     "inbound",
+     "came in from a group channel"
+    ],
+    [
+     "i",
+     "inbound",
+     "came in from an email"
+    ],
+    [
+     "k",
+     "upcoming",
+     "due in 2 days"
+    ],
+    [
+     "l",
+     "upcoming",
+     "due in 7 days"
+    ],
+    [
+     "v",
+     "backlog",
+     "priority 2"
+    ],
+    [
+     "n",
+     "backlog",
+     "priority 1"
+    ],
+    [
+     "j",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "m",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o2",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "q",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "r1",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "s",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "p",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ],
+    [
+     "r",
+     "waiting",
+     "1 sub-task open"
+    ],
+    [
+     "u",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ]
+   ]
+  },
+  {
+   "name": "Samoa",
+   "now": 1796212800000,
+   "startOfToday": 1796209200000,
+   "endOfToday": 1796295599999,
+   "endOfWindow": 1796900399999,
+   "ranked": [
+    [
+     "b",
+     "doing",
+     "in progress"
+    ],
+    [
+     "a",
+     "doing",
+     "in progress"
+    ],
+    [
+     "c",
+     "overdue",
+     "was due 3 days ago"
+    ],
+    [
+     "d",
+     "overdue",
+     "was due 2 days ago"
+    ],
+    [
+     "w",
+     "overdue",
+     "was due yesterday"
+    ],
+    [
+     "e",
+     "overdue",
+     "was due yesterday"
+    ],
+    [
+     "f",
+     "today",
+     "due today"
+    ],
+    [
+     "g",
+     "today",
+     "due today"
+    ],
+    [
+     "h2",
+     "high",
+     "high priority"
+    ],
+    [
+     "h",
+     "high",
+     "high priority"
+    ],
+    [
+     "j2",
+     "inbound",
+     "came in from a group channel"
+    ],
+    [
+     "i",
+     "inbound",
+     "came in from an email"
+    ],
+    [
+     "k",
+     "upcoming",
+     "due in 2 days"
+    ],
+    [
+     "l",
+     "upcoming",
+     "due in 7 days"
+    ],
+    [
+     "v",
+     "backlog",
+     "priority 2"
+    ],
+    [
+     "n",
+     "backlog",
+     "priority 1"
+    ],
+    [
+     "j",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "m",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o2",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "q",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "r1",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "s",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "p",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ],
+    [
+     "r",
+     "waiting",
+     "1 sub-task open"
+    ],
+    [
+     "u",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ]
+   ]
+  },
+  {
+   "name": "DST Berlin",
+   "now": 1774747800000,
+   "startOfToday": 1774738800000,
+   "endOfToday": 1774821599999,
+   "endOfWindow": 1775426399999,
+   "ranked": [
+    [
+     "b",
+     "doing",
+     "in progress"
+    ],
+    [
+     "a",
+     "doing",
+     "in progress"
+    ],
+    [
+     "h2",
+     "high",
+     "high priority"
+    ],
+    [
+     "h",
+     "high",
+     "high priority"
+    ],
+    [
+     "j2",
+     "inbound",
+     "came in from a group channel"
+    ],
+    [
+     "i",
+     "inbound",
+     "came in from an email"
+    ],
+    [
+     "j",
+     "inbound",
+     "came in from a research report"
+    ],
+    [
+     "v",
+     "backlog",
+     "priority 2"
+    ],
+    [
+     "n",
+     "backlog",
+     "priority 1"
+    ],
+    [
+     "c",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "d",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "e",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "f",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "g",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "k",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "l",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "m",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "o2",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "q",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "r1",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "s",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "w",
+     "backlog",
+     "no date, no priority"
+    ],
+    [
+     "p",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ],
+    [
+     "r",
+     "waiting",
+     "1 sub-task open"
+    ],
+    [
+     "u",
+     "waiting",
+     "blocked by \"T c\" and 1 more"
+    ]
+   ]
+  }
+ ]
+}
