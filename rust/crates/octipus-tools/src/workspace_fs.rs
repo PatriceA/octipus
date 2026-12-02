@@ -183,6 +183,24 @@ impl WorkspaceFs {
         format!("path resolves to a target outside workspace via symlink: {target}")
     }
 
+    /// `persistentRoots()`: the host paths a shell command may write, from
+    /// the same policy: the root and the non-transient extras that exist,
+    /// resolved. Never a prefix's parent (notably /tmp).
+    #[must_use]
+    pub fn persistent_roots(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let candidates = std::iter::once(&self.root)
+            .chain(self.extra_allowed.iter().filter(|p| !is_transient(p)))
+            .filter(|p| Path::new(p).exists())
+            .filter_map(|p| self.resolve(p).ok());
+        for r in candidates {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        out
+    }
+
     fn in_extra_allowed(&self, absolute: &str) -> bool {
         self.extra_allowed.iter().any(|p| {
             is_inside(p, absolute) || (is_transient(p) && absolute.starts_with(p.as_str()))

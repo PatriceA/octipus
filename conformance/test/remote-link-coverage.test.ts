@@ -14,7 +14,9 @@ const recording = JSON.parse(readFileSync(join(baseline, '41-remote-link.json'),
 
 describe('remote.link traffic-only coverage gate', () => {
   it('requires inbound remote.link within the existing coverage policy', () => {
-    assert.equal(SCENARIOS.at(-1)?.name, 'remote-link');
+    // After every scenario it could change (gateway-native); later conformance-owned scenarios follow it.
+    const order = SCENARIOS.map((s) => s.name);
+    assert.ok(order.indexOf('remote-link') > order.indexOf('gateway-native'));
     assert.ok(!SCENARIOS.flatMap((s) => s.covers ?? []).includes('ws:remote.link'));
     const observed = observedFrom(baseline, covers);
     assert.ok(observed.wsIn.has('remote.link'));

@@ -193,6 +193,7 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await
     .context("server failed")?;
+    octipus_tools::shell::exec::reap_live_groups();
     if let Some(tasks) = cron {
         for task in tasks {
             task.abort();

@@ -60,6 +60,7 @@ pub use microsoft365::Microsoft365;
 pub use plan::Plan;
 pub use profiles::Profiles;
 pub use scheduling::Scheduling;
+pub use shell::{Shell, ShellConfig};
 pub use task_state::TaskState;
 pub use vision::Vision;
 pub use voice::Voice;
