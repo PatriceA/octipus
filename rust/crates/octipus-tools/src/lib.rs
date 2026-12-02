@@ -9,6 +9,7 @@
 //! the whole registered `execute` (permission, approval, audit, recovery).
 
 pub mod approval;
+pub mod artifacts;
 pub mod browser;
 pub mod browser_ext;
 #[cfg(unix)]
@@ -54,6 +55,7 @@ pub mod workspace_fs;
 
 use serde_json::{Map, Value};
 
+pub use artifacts::{ArtifactUrls, Artifacts, ArtifactsHost};
 pub use browser::{Browser, BrowserConfig};
 pub use browser_ext::BrowserExt;
 pub use codemode::Codemode;
