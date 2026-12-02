@@ -339,7 +339,8 @@ async fn check_conditions(
                     return fail("Required path scope is missing");
                 };
                 match safe_regexp(pattern) {
-                    Some(re) if paths.iter().all(|p| re.test(p)) => {}
+                    // A match over budget fails closed.
+                    Some(re) if paths.iter().all(|p| re.test(p) == Some(true)) => {}
                     _ => return fail("A path is outside the permitted pattern"),
                 }
             }
@@ -355,7 +356,7 @@ async fn check_conditions(
                 let Some(re) = safe_regexp(pattern) else {
                     return fail("Invalid or too complex command pattern");
                 };
-                if !re.test(&command) {
+                if re.test(&command) != Some(true) {
                     return Ok(Some(format!("Command does not match pattern: {pattern}")));
                 }
             }

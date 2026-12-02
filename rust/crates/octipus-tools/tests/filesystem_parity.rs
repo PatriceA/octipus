@@ -936,6 +936,41 @@ fn regexp_boundaries_match_node() {
     assert_eq!(rust_tree, node_tree);
 }
 
+/// Node hangs on catastrophic backtracking; Rust stops at the step budget
+/// (a recorded deviation), quickly, and keeps serving later searches.
+#[test]
+fn catastrophic_search_pattern_fails_within_budget() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ctx = json!({"userId": USER});
+    let op = |tool: &str, args: Value| json!({"tool": tool, "args": args, "ctx": ctx});
+    let name = format!("{}!", "a".repeat(64));
+    let ops = [
+        op(
+            "write_file",
+            json!({"path": format!("redos/{name}"), "content": "x"}),
+        ),
+        op(
+            "search_files",
+            json!({"path": "redos", "pattern": "^(a|aa)+$"}),
+        ),
+        op("search_files", json!({"path": "redos", "pattern": "^a+!$"})),
+    ];
+    let world = World::new();
+    let started = std::time::Instant::now();
+    let (answers, _) = run(&world, rust, &ops);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(
+        answers[1],
+        json!({"error": "Regex match exceeded its backtracking budget"})
+    );
+    assert_eq!(
+        answers[2]["result"]["results"].as_array().map(Vec::len),
+        Some(1)
+    );
+}
+
 /// Binary differences must survive the tree oracle, even when both byte
 /// sequences decode to the same replacement character as UTF-8 text.
 #[test]

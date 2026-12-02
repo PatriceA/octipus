@@ -1073,8 +1073,16 @@ fn search(
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = resolve(&[dir, &name]);
-        if pattern.test(&name) {
-            out.push(relative(root, &path));
+        // Deviation: Node hangs on catastrophic backtracking; Rust stops at the
+        // engine's step budget and fails the call instead.
+        match pattern.test(&name) {
+            Some(true) => out.push(relative(root, &path)),
+            Some(false) => {}
+            None => {
+                return Err(ToolError::Failed(
+                    "Regex match exceeded its backtracking budget".into(),
+                ));
+            }
         }
         if entry.file_type().is_ok_and(|t| t.is_dir()) && !name.starts_with('.') {
             search(&path, pattern, limit, root, out)?;
