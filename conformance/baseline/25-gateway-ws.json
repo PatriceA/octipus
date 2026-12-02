@@ -324,25 +324,6 @@
       "event": {
        "id": "<id:6>",
        "payload": {
-        "sourceEventId": "<id:4>",
-        "sourceEventType": "swarm.node_spawned",
-        "text": "Octipus dispatches a general arm. to handle this."
-       },
-       "sessionId": "<uuid:1>",
-       "source": "swarm:<hex>",
-       "timestamp": "<time>",
-       "type": "swarm.narration",
-       "userId": "<uuid:2>"
-      },
-      "type": "event"
-     },
-     "dir": "in"
-    },
-    {
-     "data": {
-      "event": {
-       "id": "<id:7>",
-       "payload": {
         "agentEvent": "status_change",
         "agentId": "<hex>",
         "status": "running"
@@ -360,7 +341,7 @@
     {
      "data": {
       "event": {
-       "id": "<id:8>",
+       "id": "<id:7>",
        "payload": {
         "agentId": "<hex>",
         "iteration": 1
@@ -378,7 +359,7 @@
     {
      "data": {
       "event": {
-       "id": "<id:9>",
+       "id": "<id:8>",
        "payload": {
         "agentId": "<hex>",
         "delta": "Conformance fake reply.",
@@ -397,7 +378,7 @@
     {
      "data": {
       "event": {
-       "id": "<id:10>",
+       "id": "<id:9>",
        "payload": {
         "agentEvent": "status_change",
         "agentId": "<hex>",
@@ -416,7 +397,7 @@
     {
      "data": {
       "event": {
-       "id": "<id:11>",
+       "id": "<id:10>",
        "payload": {
         "agentEvent": "complete",
         "agentId": "<hex>",
@@ -435,7 +416,7 @@
     {
      "data": {
       "event": {
-       "id": "<id:12>",
+       "id": "<id:11>",
        "payload": {
         "durationMs": "<num>",
         "iterations": 1,
@@ -459,7 +440,7 @@
     {
      "data": {
       "event": {
-       "id": "<id:13>",
+       "id": "<id:12>",
        "payload": {
         "depth": 0,
         "durationMs": "<num>",
@@ -485,26 +466,7 @@
     {
      "data": {
       "event": {
-       "id": "<id:14>",
-       "payload": {
-        "sourceEventId": "<id:13>",
-        "sourceEventType": "swarm.node_completed",
-        "text": "general arm returned."
-       },
-       "sessionId": "<uuid:1>",
-       "source": "swarm:<hex>",
-       "timestamp": "<time>",
-       "type": "swarm.narration",
-       "userId": "<uuid:2>"
-      },
-      "type": "event"
-     },
-     "dir": "in"
-    },
-    {
-     "data": {
-      "event": {
-       "id": "<id:15>",
+       "id": "<id:13>",
        "payload": {
         "response": {
          "agentId": "<hex>",
@@ -527,6 +489,44 @@
        "source": "rootAgent",
        "timestamp": "<time>",
        "type": "chat.response",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:14>",
+       "payload": {
+        "sourceEventId": "<id:4>",
+        "sourceEventType": "swarm.node_spawned",
+        "text": "Octipus dispatches a general arm. to handle this."
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.narration",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:15>",
+       "payload": {
+        "sourceEventId": "<id:12>",
+        "sourceEventType": "swarm.node_completed",
+        "text": "general arm returned."
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.narration",
        "userId": "<uuid:2>"
       },
       "type": "event"

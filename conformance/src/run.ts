@@ -284,10 +284,8 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
       };
       const file = `${String(i + 1).padStart(2, '0')}-${sc.name}.json`;
       const norm = normalize(result, ctx) as { ws: Array<{ frames: unknown[] }>; http: Array<{ method: string; path: string; response: unknown }> };
-      if (sc.concurrent) {
-        norm.ws = norm.ws.map((s) => ({ ...s, frames: sortRows(s.frames) }));
-        norm.http = sortUnorderedArrays(norm.http);
-      }
+      if (sc.concurrent) norm.ws = norm.ws.map((s) => ({ ...s, frames: sortRows(s.frames) }));
+      norm.http = sortUnorderedArrays(norm.http, Boolean(sc.concurrent));
       writeFileSync(join(outDir, file), `${JSON.stringify({ ...norm, db: dbSnap.tables }, null, 1)}\n`);
       const failed = result.tests.filter((t) => !t.passed).length;
       index.push({ name: sc.name, tests: result.tests.length, failed, unmatched: result.unmatched.length });
