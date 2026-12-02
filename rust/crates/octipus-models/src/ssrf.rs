@@ -351,7 +351,8 @@ where
     R: Fn(String) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
-    let (res, parsed, pin) = guarded_hops(url, req, max_redirects, resolve, is_private_ip).await?;
+    let (res, parsed, pin) =
+        guarded_hops(url, req, max_redirects, resolve, is_private_ip, &|_| Ok(())).await?;
     let status = res.status().as_u16();
     let bytes = res
         .bytes()
@@ -378,11 +379,13 @@ where
     R: Fn(String) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
-    fetch_guarded_response_with(url, req, max_redirects, resolve, is_private_ip).await
+    fetch_guarded_response_with(url, req, max_redirects, resolve, is_private_ip, &|_| Ok(())).await
 }
 
 /// [`fetch_guarded_response`] with the private-address test given (see
-/// [`validate_external_url_with`]).
+/// [`validate_external_url_with`]) and `check` run on every hop's URL before
+/// it is resolved, as `fetchGuarded` runs the egress policy on each redirect
+/// hop: an `Err` ends the fetch with that message.
 ///
 /// # Errors
 /// As [`fetch_guarded`], before the body is read.
@@ -392,17 +395,21 @@ pub async fn fetch_guarded_response_with<R, F>(
     max_redirects: u32,
     resolve: &R,
     is_private_ip: fn(IpAddr) -> bool,
+    check: &HopCheck<'_>,
 ) -> Result<reqwest::Response, String>
 where
     R: Fn(String) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
     Ok(
-        guarded_hops(url, req, max_redirects, resolve, is_private_ip)
+        guarded_hops(url, req, max_redirects, resolve, is_private_ip, check)
             .await?
             .0,
     )
 }
+
+/// A caller's judgement of one hop's URL (the egress policy).
+pub type HopCheck<'a> = dyn Fn(&str) -> Result<(), String> + Sync + 'a;
 
 /// The hops of [`fetch_guarded`]: the final response, its URL and pin.
 async fn guarded_hops<R, F>(
@@ -411,6 +418,7 @@ async fn guarded_hops<R, F>(
     max_redirects: u32,
     resolve: &R,
     is_private_ip: fn(IpAddr) -> bool,
+    check: &HopCheck<'_>,
 ) -> Result<(reqwest::Response, Url, Option<IpAddr>), String>
 where
     R: Fn(String) -> F,
@@ -419,6 +427,7 @@ where
     let mut url = url.to_owned();
     let mut left = max_redirects;
     loop {
+        check(&url)?;
         let addresses = validate_external_url_with(&url, resolve, is_private_ip)
             .await
             .map_err(|reason| format!("URL blocked (SSRF guard): {reason}"))?;
@@ -579,6 +588,66 @@ mod tests {
                 Err("IP ::1 is in a private/reserved range".into())
             );
         }
+    }
+
+    /// `fetchGuarded` judges the egress policy on every hop: a redirect to a
+    /// refused host ends the fetch before that host is resolved or reached.
+    #[tokio::test]
+    async fn hop_check_refuses_a_redirect_target() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let served = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                served.fetch_add(1, Ordering::SeqCst);
+                let res = if String::from_utf8_lossy(&buf[..n]).starts_with("GET /start ") {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://denied.test:{port}/schema.json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into()
+                };
+                let _ = sock.write_all(res.as_bytes()).await;
+            }
+        });
+        let loopback = |_: String| async { Ok(vec![ip("127.0.0.1")]) };
+        let get = Request {
+            method: "GET".into(),
+            headers: Vec::new(),
+            body: None,
+        };
+        let start = format!("http://allowed.test:{port}/start");
+        let deny = |hop: &str| {
+            if Url::parse(hop)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .as_deref()
+                == Some("denied.test")
+            {
+                Err("denied by policy".to_owned())
+            } else {
+                Ok(())
+            }
+        };
+
+        let refused =
+            fetch_guarded_response_with(&start, &get, 5, &loopback, |_| false, &deny).await;
+        assert_eq!(refused.err().as_deref(), Some("denied by policy"));
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "denied hop was requested");
+
+        // Control: without the refusal the same redirect is followed.
+        let res = fetch_guarded_response_with(&start, &get, 5, &loopback, |_| false, &|_| Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 200);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
     }
 
     async fn none(_: String) -> io::Result<Vec<IpAddr>> {

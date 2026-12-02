@@ -269,6 +269,10 @@ fn ops() -> Vec<Value> {
         fetch(s(
             "/swagger-private?ref=http://denied.test:{P}/openapi.yaml",
         )),
+        // The schema's redirect to a refused host is refused too.
+        fetch(s(
+            "/swagger-private?ref=/redirect.yaml?to=http://denied.test:{P}/openapi.yaml",
+        )),
         json!({ "tool": "#log" }),
         json!({ "tool": "#session" }),
     ]
@@ -477,17 +481,50 @@ fn rust(ops: &[Value], dir: &Path) -> Value {
     normalize(&Value::Array(answers), &fixture)
 }
 
-/// The differences between two runs, one line each.
-fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<String> {
+/// One differing answer.
+struct Difference {
+    line: String,
+    /// The signature of a navigation Chromium aborted on a host network
+    /// change (see [`until_same`]).
+    transient: bool,
+    /// A fixture log: it differs whenever a search took another engine.
+    log: bool,
+}
+
+/// `net::ERR_NETWORK_CHANGED` in either answer, or a search one side
+/// answered from Google and the other from `DuckDuckGo` (the fallback such an
+/// abort causes).
+fn network_changed(op: &Value, want: &Value, got: &Value) -> bool {
+    const ABORT: &str = "ERR_NETWORK_CHANGED";
+    let method = |v: &Value| v["result"]["method"].as_str().map(str::to_owned);
+    want.to_string().contains(ABORT)
+        || got.to_string().contains(ABORT)
+        || (op["tool"] == "search"
+            && matches!(
+                (method(want).as_deref(), method(got).as_deref()),
+                (Some("google"), Some("duckduckgo")) | (Some("duckduckgo"), Some("google"))
+            ))
+}
+
+/// The differences between two runs.
+fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<Difference> {
     let (want, got) = (want.as_array().unwrap(), got.as_array().unwrap());
     if want.len() != got.len() {
-        return vec![format!("answer count {} != {}", want.len(), got.len())];
+        return vec![Difference {
+            line: format!("answer count {} != {}", want.len(), got.len()),
+            transient: false,
+            log: false,
+        }];
     }
     want.iter()
         .zip(got)
         .enumerate()
         .filter(|(_, (w, g))| w != g)
-        .map(|(i, (w, g))| format!("#{i} {}\n  node: {w}\n  rust: {g}", ops[i]))
+        .map(|(i, (w, g))| Difference {
+            line: format!("#{i} {}\n  node: {w}\n  rust: {g}", ops[i]),
+            transient: network_changed(&ops[i], w, g),
+            log: ops[i]["tool"] == "#log",
+        })
         .collect()
 }
 
@@ -495,18 +532,87 @@ fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<String> {
 /// Chromium aborts a navigation with `net::ERR_NETWORK_CHANGED` when the
 /// host's interfaces change (another lane's containers coming and going),
 /// on either side and at random: a search then falls back to the next
-/// engine. One clean run proves the parity; a real difference fails every
-/// attempt.
-fn until_same(mut attempt: impl FnMut() -> Vec<String>) {
+/// engine. Only differences with that signature (and the fixture logs of
+/// such a run) are retried; any other difference fails at once.
+fn until_same(mut attempt: impl FnMut() -> Vec<Difference>) {
     let mut last = Vec::new();
     for n in 1..=ATTEMPTS {
         last = attempt();
         if last.is_empty() {
             return;
         }
-        eprintln!("attempt {n}: {} differences", last.len());
+        let aborted = last.iter().any(|d| d.transient);
+        let genuine: Vec<&str> = last
+            .iter()
+            .filter(|d| !(d.transient || d.log && aborted))
+            .map(|d| d.line.as_str())
+            .collect();
+        assert!(
+            genuine.is_empty(),
+            "{} differences (not a network change):\n{}",
+            genuine.len(),
+            genuine.join("\n")
+        );
+        eprintln!(
+            "attempt {n}: {} differences from a Chromium network change, retrying",
+            last.len()
+        );
     }
-    panic!("{} differences:\n{}", last.len(), last.join("\n"));
+    let lines: Vec<&str> = last.iter().map(|d| d.line.as_str()).collect();
+    panic!("{} differences:\n{}", lines.len(), lines.join("\n"));
+}
+
+#[test]
+fn only_network_change_differences_are_retried() {
+    let search = json!({ "tool": "search" });
+    let google = json!({ "result": { "method": "google" } });
+    let ddg = json!({ "result": { "method": "duckduckgo" } });
+    assert!(network_changed(&search, &google, &ddg));
+    assert!(network_changed(
+        &json!({ "tool": "fetch_page" }),
+        &json!({ "error": "Failed to fetch page: page.goto: net::ERR_NETWORK_CHANGED" }),
+        &json!({ "result": {} })
+    ));
+    assert!(!network_changed(
+        &search,
+        &google,
+        &json!({ "result": { "method": "google", "resultCount": 2 } })
+    ));
+    assert!(!network_changed(
+        &json!({ "tool": "fetch_page" }),
+        &google,
+        &ddg
+    ));
+
+    let ops = vec![search.clone(), json!({ "tool": "#log" })];
+    let mut runs = 0;
+    let genuine = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        until_same(|| {
+            runs += 1;
+            differences(
+                &ops,
+                &json!([{ "result": { "method": "google", "resultCount": 1 } }, { "log": [] }]),
+                &json!([{ "result": { "method": "google", "resultCount": 2 } }, { "log": [1] }]),
+            )
+        });
+    }));
+    assert!(genuine.is_err());
+    assert_eq!(runs, 1, "a genuine difference must not be retried");
+
+    let mut runs = 0;
+    until_same(|| {
+        runs += 1;
+        if runs == 1 {
+            differences(
+                &ops,
+                &json!([google, { "log": [] }]),
+                &json!([ddg, { "log": [1] }]),
+            )
+        } else {
+            Vec::new()
+        }
+    });
+    assert_eq!(runs, 2);
 }
 
 const ATTEMPTS: u32 = 3;

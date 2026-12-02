@@ -50,7 +50,7 @@ vi.mock('../../../../src/utils/sanitize', async (orig) => {
     ...real,
     assertPublicAddress: (ip: string | null | undefined) => (!ip ? { ok: true } : isPrivate(ip) ? { ok: false, reason: `Connected to private/reserved IP ${ip}` } : { ok: true }),
     validateExternalUrl,
-    fetchGuarded: async (url: string, init?: RequestInit) => {
+    fetchGuarded: async function guarded(url: string, init: RequestInit = {}, maxRedirects = 5): Promise<Response> {
       const egress = await import('../../../../src/security/egress-policy');
       egress.precheckEgressUrl(url, 'fetch');
       const check = await validateExternalUrl(url);
@@ -58,7 +58,14 @@ vi.mock('../../../../src/utils/sanitize', async (orig) => {
       egress.enforceEgressForUrl(url, check.addresses ?? [], 'fetch');
       const target = new URL(url);
       if (check.addresses?.[0]) target.hostname = check.addresses[0];
-      return fetch(target, init);
+      // Each hop comes back through the checks, as the real fetchGuarded.
+      const res = await fetch(target, { ...init, redirect: 'manual' });
+      const location = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && location && maxRedirects > 0) {
+        await res.body?.cancel().catch(() => {});
+        return guarded(new URL(location, url).toString(), init, maxRedirects - 1);
+      }
+      return res;
     },
   };
 });

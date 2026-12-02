@@ -725,6 +725,16 @@
     }
   },
   {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/swagger-private?ref=/redirect.yaml?to=http://denied.test:{P}/openapi.yaml",
+      "title": "API Docs",
+      "textLength": 0,
+      "text": "",
+      "warning": "The API documentation UI did not render; its linked schema could not be read: Network access to denied.test:{P} (http) is denied by the operator's egress policy for tool websearch — global rule 1 (deny denied.test). Do not retry this host; use an allowed source or ask the user."
+    }
+  },
+  {
     "log": [
       {
         "addr": "127.0.0.1",
@@ -737,7 +747,20 @@
       {
         "addr": "127.0.0.1",
         "tls": false,
+        "path": "/redirect.yaml?to=http://denied.test:{P}/openapi.yaml"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
         "path": "/redirect?to=http://denied.test:{P}/article",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/swagger-private?ref=/redirect.yaml?to=http://denied.test:{P}/openapi.yaml",
         "host": "site.test",
         "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         "lang": "en-US"

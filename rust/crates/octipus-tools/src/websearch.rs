@@ -335,21 +335,24 @@ impl<H: BrowserHost> WebSearch<H> {
     /// `fetchApiDocument`: the linked schema through the SSRF guard (and,
     /// inside a tool call, the egress policy), at most 2 MiB in 10 s.
     async fn fetch_api_document(&self, url: &str, ctx: &ToolContext) -> Result<String, String> {
-        if let Some(judge) = &self.egress
-            && let Some(target) = egress_target_of(url)
-            && let Some(d) = judge.refuses(ctx, &target)
-        {
-            let err = egress_denied(
-                judge.as_ref(),
-                ctx,
-                ID,
-                &d.host,
-                target.port,
-                target.scheme,
-                &d.rule,
-            );
-            return Err(err.message().to_owned());
-        }
+        // The policy judges every hop, redirects included, as `fetchGuarded`.
+        let egress = |hop: &str| {
+            let (Some(judge), Some(target)) = (&self.egress, egress_target_of(hop)) else {
+                return Ok(());
+            };
+            judge.refuses(ctx, &target).map_or(Ok(()), |d| {
+                let err = egress_denied(
+                    judge.as_ref(),
+                    ctx,
+                    ID,
+                    &d.host,
+                    target.port,
+                    target.scheme,
+                    &d.rule,
+                );
+                Err(err.message().to_owned())
+            })
+        };
         let host = self.browser.host();
         let resolve = |name: String| {
             let host = host.clone();
@@ -362,7 +365,8 @@ impl<H: BrowserHost> WebSearch<H> {
         };
         let read = async {
             let mut res =
-                fetch_guarded_response_with(url, &get, 5, &resolve, host.private_ip()).await?;
+                fetch_guarded_response_with(url, &get, 5, &resolve, host.private_ip(), &egress)
+                    .await?;
             if !res.status().is_success() {
                 return Err(format!("API schema HTTP {}", res.status().as_u16()));
             }
@@ -510,10 +514,12 @@ fn slice_end(end: &Value, len: usize) -> usize {
     at as usize
 }
 
-/// `s.slice(0, end)` in UTF-16 units.
+/// `s.slice(0, end)` in UTF-16 units. A cut inside a surrogate pair leaves
+/// U+FFFD where Node keeps the lone half: same length, and the character
+/// Node's own UTF-8 encoding of that string carries (as `spill::js_head`).
 fn js_slice(s: &str, end: &Value) -> String {
     let n = slice_end(end, js::utf16_len(s));
-    s[..js::utf16_to_byte(s, n)].to_owned()
+    String::from_utf16_lossy(&s.encode_utf16().take(n).collect::<Vec<u16>>())
 }
 
 /// `buildSearxngParams`: an allowlist is sent alone, never with
@@ -989,25 +995,18 @@ mod tests {
         assert_eq!(js_slice("a\u{1F600}b", &json!(3)), "a\u{1F600}");
     }
 
-    /// KNOWN DEFECT, not parity. Node `"a😀b".slice(0, 2)` keeps the lone high
-    /// surrogate: `JSON.stringify` gives `{"text":"a\ud83d","length":2}`.
-    /// A Rust `String` cannot hold an unpaired surrogate, so `utf16_to_byte`
-    /// rounds up to the next char boundary and `fetch_page` returns the whole
-    /// pair (3 units, one more than `max_length`). This pins the CURRENT
-    /// mismatch; when it is fixed deliberately, this test must fail and be
-    /// replaced by a parity assertion.
+    /// Node `"a😀b".slice(0, 2)` is `"a\ud83d"`, length 2. Rust keeps the
+    /// length and puts U+FFFD for the lone half, the character Node's UTF-8
+    /// encoding of that string carries (`Buffer.from("a\ud83d")` is
+    /// `61 ef bf bd`). `textLength` is therefore Node's, never above `max_length`.
     #[test]
-    fn known_surrogate_split_deviation() {
-        const NODE_JSON: &str = r#""a\ud83d""#;
-        let actual = js_slice("a\u{1F600}b", &json!(2));
-        let actual_json = serde_json::to_string(&actual).unwrap();
-        let units = js::utf16_len(&actual);
-        println!(
-            "known deviation: rust={actual_json} utf16_len={units}; node={NODE_JSON} utf16_len=2"
-        );
-        assert_eq!(actual_json, "\"a\u{1F600}\"");
-        assert_eq!(units, 3);
-        assert_ne!(actual_json, NODE_JSON);
+    fn surrogate_split_keeps_node_length() {
+        let cut = js_slice("a\u{1F600}b", &json!(2));
+        assert_eq!(cut, "a\u{FFFD}");
+        assert_eq!(js::utf16_len(&cut), 2);
+        assert_eq!(cut.as_bytes(), [0x61, 0xef, 0xbf, 0xbd]);
+        // A low half at the start of the cut, as `"😀b".slice(0, 1)`.
+        assert_eq!(js_slice("\u{1F600}b", &json!(1)), "\u{FFFD}");
     }
 
     #[test]

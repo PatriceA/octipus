@@ -153,7 +153,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, "openapi: 3.0.0\ninfo:\n  title: Fixture\npaths: {}\n", "application/yaml")
         if url.path == "/notschema.json":
             return self.send(200, "<html>Sign in</html>")
-        if url.path == "/redirect":
+        if url.path in ("/redirect", "/redirect.yaml"):
             return self.send(302, "", headers=[("Location", query.get("to", ["/"])[0])])
         return self.send(404, "not found", "text/plain")
 
