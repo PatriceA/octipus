@@ -580,6 +580,59 @@ fn ops() -> Vec<Value> {
             &c0,
         ),
         op("list_directory", json!({ "recursive": true }), &c0),
+        // search_files is a flagless JavaScript RegExp over UTF-16 units:
+        // ASCII-only \w/\d, '.' is one unit of an astral pair, no (?i).
+        op("create_directory", json!({ "path": "uni" }), &c0),
+        op(
+            "write_file",
+            json!({ "path": "uni/é.txt", "content": "x" }),
+            &c0,
+        ),
+        op(
+            "write_file",
+            json!({ "path": "uni/٣.txt", "content": "x" }),
+            &c0,
+        ),
+        op(
+            "write_file",
+            json!({ "path": "uni/😀.txt", "content": "x" }),
+            &c0,
+        ),
+        op(
+            "write_file",
+            json!({ "path": "uni/A.txt", "content": "x" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "^\\w\\.txt$", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "^\\d\\.txt$", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "^.\\.txt$", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "^..\\.txt$", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "(?i)a", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "\\bt", "path": "uni" }),
+            &c0,
+        ),
     ]
 }
 

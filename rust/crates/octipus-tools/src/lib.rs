@@ -26,6 +26,7 @@ pub mod git;
 pub mod github;
 pub mod google_workspace;
 pub mod imagegen;
+mod js_regex;
 pub mod mail;
 pub mod microsoft365;
 pub mod middleware;

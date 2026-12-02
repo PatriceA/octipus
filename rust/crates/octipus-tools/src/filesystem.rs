@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::diff::compute_line_diff;
 use crate::format::WORK_STREAM_META_KEY;
+use crate::js_regex::{JsRegex, safe_regexp};
 use crate::paths::{basename, dirname, is_inside, relative, resolve};
 use crate::permissions::{Level, Permission};
 use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
@@ -1011,19 +1012,6 @@ fn glob_or_regex(raw: &str) -> String {
     out
 }
 
-/// `safeRegExp`: no pattern over 200 UTF-16 units, none with `.*` three
-/// times in a row, none with a repeated group that itself holds a `+`.
-fn safe_regexp(pattern: &str) -> Option<fancy_regex::Regex> {
-    if js_len(pattern) > 200 || pattern.contains(".*.*.*") {
-        return None;
-    }
-    let nested = fancy_regex::Regex::new(r"(\([^)]*\+[^)]*\))\1*\+").ok()?;
-    if nested.is_match(pattern).unwrap_or(true) {
-        return None;
-    }
-    fancy_regex::Regex::new(pattern).ok()
-}
-
 /// `readdir`: libuv's `scandir` hands the entries back sorted by `strcmp`.
 fn read_dir_sorted(dir: &str) -> Result<Vec<fs::DirEntry>, ToolError> {
     let mut entries = fs::read_dir(dir)
@@ -1069,7 +1057,7 @@ fn list_dir(
 
 fn search(
     dir: &str,
-    pattern: &fancy_regex::Regex,
+    pattern: &JsRegex,
     limit: f64,
     root: &str,
     out: &mut Vec<String>,
@@ -1085,7 +1073,7 @@ fn search(
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = resolve(&[dir, &name]);
-        if pattern.is_match(&name).unwrap_or(false) {
+        if pattern.test(&name) {
             out.push(relative(root, &path));
         }
         if entry.file_type().is_ok_and(|t| t.is_dir()) && !name.starts_with('.') {

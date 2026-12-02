@@ -115,28 +115,7 @@ const DEFAULT_ASK: &[&str] = &["shell(sudo:*)", "shell(docker:*)", "shell(system
 
 use octipus_models::js::trim as js_trim;
 
-/// A flagless JavaScript `RegExp`: ECMAScript syntax, pattern and subject
-/// read as UTF-16 code units (`.`, `\w`, `\d`, `\s`, `\b` and quantifiers
-/// over astral characters behave as in Node, not as in Rust's Unicode
-/// classes). A pattern this engine refuses fails closed.
-struct JsRegex(regress::Regex);
-
-impl JsRegex {
-    fn new(pattern: &str) -> Option<Self> {
-        regress::Regex::from_unicode(
-            pattern.encode_utf16().map(u32::from),
-            regress::Flags::default(),
-        )
-        .ok()
-        .map(Self)
-    }
-
-    /// `RegExp.prototype.test`.
-    fn test(&self, subject: &str) -> bool {
-        let units: Vec<u16> = subject.encode_utf16().collect();
-        self.0.find_from_ucs2(&units, 0).next().is_some()
-    }
-}
+use crate::js_regex::safe_regexp;
 
 /// `parseRule`.
 fn parse_rule(pattern: &str, decision: Decision) -> Option<Rule> {
@@ -272,23 +251,6 @@ struct Policy {
     level: Level,
     conditions: Value,
     expired: bool,
-}
-
-/// `safeRegExp`: `None` for a pattern too long, too complex or invalid.
-fn safe_regexp(pattern: &str) -> Option<JsRegex> {
-    static GUARDS: std::sync::OnceLock<Option<(JsRegex, JsRegex)>> = std::sync::OnceLock::new();
-    let (dots, nested) = GUARDS
-        .get_or_init(|| {
-            Some((
-                JsRegex::new(r"(\.\*){3,}")?,
-                JsRegex::new(r"(\([^)]*\+[^)]*\))\1*\+")?,
-            ))
-        })
-        .as_ref()?;
-    if pattern.encode_utf16().count() > 200 || dots.test(pattern) || nested.test(pattern) {
-        return None;
-    }
-    JsRegex::new(pattern)
 }
 
 /// `String(value)` for the primitives and arrays a condition may test.
