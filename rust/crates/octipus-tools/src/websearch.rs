@@ -985,7 +985,29 @@ mod tests {
         assert_eq!(js_slice("hello", &json!(0)), "");
         assert_eq!(js_slice("hello", &json!(-99)), "");
         assert_eq!(js_slice("hello", &json!(1e12)), "hello");
-        assert_eq!(js_slice("a\u{1F600}b", &json!(2)), "a\u{1F600}");
+        // Cut on a code-point boundary: 3 units = "a" + the full pair.
+        assert_eq!(js_slice("a\u{1F600}b", &json!(3)), "a\u{1F600}");
+    }
+
+    /// KNOWN DEFECT, not parity. Node `"a😀b".slice(0, 2)` keeps the lone high
+    /// surrogate: `JSON.stringify` gives `{"text":"a\ud83d","length":2}`.
+    /// A Rust `String` cannot hold an unpaired surrogate, so `utf16_to_byte`
+    /// rounds up to the next char boundary and `fetch_page` returns the whole
+    /// pair (3 units, one more than `max_length`). This pins the CURRENT
+    /// mismatch; when it is fixed deliberately, this test must fail and be
+    /// replaced by a parity assertion.
+    #[test]
+    fn known_surrogate_split_deviation() {
+        const NODE_JSON: &str = r#""a\ud83d""#;
+        let actual = js_slice("a\u{1F600}b", &json!(2));
+        let actual_json = serde_json::to_string(&actual).unwrap();
+        let units = js::utf16_len(&actual);
+        println!(
+            "known deviation: rust={actual_json} utf16_len={units}; node={NODE_JSON} utf16_len=2"
+        );
+        assert_eq!(actual_json, "\"a\u{1F600}\"");
+        assert_eq!(units, 3);
+        assert_ne!(actual_json, NODE_JSON);
     }
 
     #[test]
