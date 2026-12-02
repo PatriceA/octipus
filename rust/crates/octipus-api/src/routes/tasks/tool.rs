@@ -1683,28 +1683,50 @@ impl Scope<'_> {
 
     /// `occurrenceStarted(task, now, fallback)`.
     async fn occurrence_started(&self, task: &Value, fallback: &str) -> R<bool> {
-        let (Some(due), true) = (
-            str_of(task, "dueAt"),
-            task.get("repeat").is_some_and(|r| !r.is_null()),
-        ) else {
-            return Ok(true);
-        };
-        let zones = reminders::zones(self.db).await?;
-        let zone = task["repeat"]["tz"]
-            .as_str()
-            .filter(|z| reminders::is_valid_tz(zones, z))
-            .unwrap_or(if reminders::is_valid_tz(zones, fallback) {
-                fallback
-            } else {
-                "UTC"
-            });
-        Ok(sqlx::query_scalar(
-            "SELECT ($1::timestamptz AT TIME ZONE $2)::date <= (now() AT TIME ZONE $2)::date",
+        Ok(self.occurrences_started(&[task], fallback).await?[0])
+    }
+
+    /// [`Self::occurrence_started`] for many tasks in one query: one
+    /// round trip however many repeating rows there are.
+    async fn occurrences_started(&self, tasks: &[&Value], fallback: &str) -> R<Vec<bool>> {
+        let mut started = vec![true; tasks.len()];
+        let mut at = Vec::new();
+        let (mut dues, mut tzs) = (Vec::new(), Vec::new());
+        for (i, task) in tasks.iter().enumerate() {
+            let (Some(due), true) = (
+                str_of(task, "dueAt"),
+                task.get("repeat").is_some_and(|r| !r.is_null()),
+            ) else {
+                continue;
+            };
+            let zones = reminders::zones(self.db).await?; // cached after the first call
+            let zone = task["repeat"]["tz"]
+                .as_str()
+                .filter(|z| reminders::is_valid_tz(zones, z))
+                .unwrap_or(if reminders::is_valid_tz(zones, fallback) {
+                    fallback
+                } else {
+                    "UTC"
+                });
+            at.push(i);
+            dues.push(due);
+            tzs.push(zone);
+        }
+        if at.is_empty() {
+            return Ok(started);
+        }
+        let got: Vec<bool> = sqlx::query_scalar(
+            "SELECT (d AT TIME ZONE z)::date <= (now() AT TIME ZONE z)::date
+               FROM unnest($1::timestamptz[], $2::text[]) WITH ORDINALITY AS u(d, z, n) ORDER BY n",
         )
-        .bind(due)
-        .bind(zone)
-        .fetch_one(self.db)
-        .await?)
+        .bind(&dues)
+        .bind(&tzs)
+        .fetch_all(self.db)
+        .await?;
+        for (i, ok) in at.into_iter().zip(got) {
+            started[i] = ok;
+        }
+        Ok(started)
     }
 }
 
@@ -1991,12 +2013,14 @@ async fn next_view(s: &Scope<'_>, args: &Map<String, Value>) -> R<Value> {
     let now = Utc::now().timestamp_millis();
     let (rows, ranked, _) = next_actions(s.db, (s.user, s.ws), zone, now, false).await?;
     let category = args.get("category").and_then(Value::as_str).map(js_trim);
+    let tasks: Vec<&Value> = ranked.iter().map(|r| &rows[r.index]).collect();
+    let started = s.occurrences_started(&tasks, &tz).await?;
     let mut picked = Vec::new();
-    for r in &ranked {
-        let task = &rows[r.index];
-        if !s.occurrence_started(task, &tz).await? {
+    for (r, started) in ranked.iter().zip(started) {
+        if !started {
             continue;
         }
+        let task = &rows[r.index];
         let own = str_of(task, "category");
         let wanted = match category {
             None => true,

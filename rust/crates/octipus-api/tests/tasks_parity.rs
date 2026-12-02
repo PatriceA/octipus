@@ -4,9 +4,10 @@
 //! seeded database. Answers and the resulting `tasks`, `task_user_state`,
 //! `task_comments`, `task_note_links`, `task_mutated` audit and
 //! `notifications` rows (the wakeups' §2.1 obligations) must be equal, with
-//! fresh times, today's date and new ids masked (new ids numbered by first
-//! appearance across answers and rows together, so a row pointing at the
-//! wrong new id differs). Seeded times (2020, 2030, 2099) are kept.
+//! write stamps (`<now>`), today's date and new ids masked (new ids numbered
+//! by first appearance across answers and rows together, so a row pointing at
+//! the wrong new id differs). Other fresh times keep their time of day and
+//! their day relative to today, so scheduling differences still show. Seeded times (2020, 2030, 2099) are kept.
 //! `fixtures/tasks.json` is Node's result, recorded with
 //! `RECORD_TASKS_FIXTURE=1`, so the check outlives src/.
 //!
@@ -159,7 +160,10 @@ fn seed() -> String {
         U1,
         "Overdue",
         ", due_at",
-        &format!("{}, now() - interval '3 days'", at("13")),
+        &format!(
+            "{}, date_trunc('day', now()) - interval '3 days' + interval '9 hours'",
+            at("13")
+        ),
     );
     sql += &row(
         14,
@@ -380,8 +384,11 @@ const SEEDED: [&str; 5] = ["11111111", "22222222", "aaaaaaaa", "cccccccc", "dddd
 /// Fresh times (years other than the seeded 2020, 2030, 2099), today's and
 /// yesterday's date and new ids masked: each new id becomes `<new N>`, N
 /// counting distinct ids in order of first appearance, so mask answers and
-/// rows as ONE document. Row lists are sorted after masking (their raw order
-/// follows random ids).
+/// rows as ONE document. A fresh time within ten minutes of now (a write's
+/// stamp) becomes `<now>`; any other keeps its time of day and its day
+/// relative to today (`<day+1>T09:00:00.000Z`), so a scheduling difference
+/// such as a next occurrence on the wrong day or hour still differs. Row
+/// lists are sorted after masking (their raw order follows random ids).
 fn mask(v: &Value) -> Value {
     let text = v.to_string();
     let b = text.as_bytes();
@@ -390,7 +397,14 @@ fn mask(v: &Value) -> Value {
     let mut i = 0;
     while i < b.len() {
         if shaped(b, i, ISO) && !["2020-", "2030-", "2099-"].contains(&&text[i..i + 5]) {
-            out.push_str("<time>");
+            let at = chrono::DateTime::parse_from_rfc3339(&text[i..i + ISO.len()]).unwrap();
+            let now = chrono::Utc::now();
+            if (now - at.to_utc()).num_seconds().abs() <= 600 {
+                out.push_str("<now>");
+            } else {
+                let days = (at.date_naive() - now.date_naive()).num_days();
+                out.push_str(&format!("<day{days:+}>{}", &text[i + 10..i + ISO.len()]));
+            }
             i += ISO.len();
         } else if shaped(b, i, UUID) && !SEEDED.contains(&&text[i..i + 8]) {
             let id = &text[i..i + UUID.len()];
@@ -675,6 +689,10 @@ fn fixture_is_not_degenerate() {
         "2030-04-30T00:00:00.000Z",
         "<today>",
         "<new 1>",
+        "<now>",
+        "<day-3>T09:00:00.000Z",
+        "<day+0>T23:59:59.999Z",
+        "<day+0>T09:00:00.000Z", // Daily standup's next occurrence: today 09:00
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
@@ -764,6 +782,77 @@ async fn due_today_is_the_users_day() {
         .filter_map(|t| t["title"].as_str())
         .collect();
     assert_eq!(titles, ["Late in my day"]);
+}
+
+/// Counts the statements sqlx runs on the current thread.
+struct Statements(std::sync::atomic::AtomicUsize);
+
+impl tracing::Subscriber for Statements {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, e: &tracing::Event<'_>) {
+        if e.metadata().target() == "sqlx::query" {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// `view: "next"` checks whether each repeating row's occurrence started in
+/// one query, not one per row before the limit applies (review finding):
+/// 150 future occurrences cost no more statements than none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn next_view_checks_occurrences_in_one_query() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO users (id, username) VALUES ('{U1}', 'u1');
+         INSERT INTO tasks (id, user_id, title, repeat, due_at)
+           SELECT gen_random_uuid(), '{U1}', 'Future ' || n,
+                  '{{\"unit\": \"week\", \"interval\": 1, \"tz\": \"UTC\"}}', now() + interval '3 days'
+             FROM generate_series(1, 150) n;
+         INSERT INTO tasks (id, user_id, title, repeat, due_at) VALUES
+           ('{}', '{U1}', 'Started', '{{\"unit\": \"day\", \"interval\": 1, \"tz\": \"UTC\"}}', now() - interval '1 day');",
+        t(1)
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let group: Arc<dyn ToolGroup> = Arc::new(Tasks::new(db.clone()));
+    let ctx = context(&json!({ "userId": U1 }));
+    let (answer, statements) = tokio::task::spawn_blocking(move || {
+        let counter = Arc::new(Statements(std::sync::atomic::AtomicUsize::new(0)));
+        let args = json!({ "view": "next", "limit": 5 });
+        let answer = tracing::subscriber::with_default(Arc::clone(&counter), || {
+            call(
+                group.as_ref(),
+                "list_tasks",
+                args.as_object().unwrap(),
+                &ctx,
+            )
+        });
+        (
+            answer.unwrap(),
+            counter.0.load(std::sync::atomic::Ordering::Relaxed),
+        )
+    })
+    .await
+    .unwrap();
+    let titles: Vec<&str> = answer["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["title"].as_str())
+        .collect();
+    assert_eq!(titles, ["Started"]);
+    assert!(statements > 0, "the counter sees sqlx statements");
+    assert!(statements < 20, "{statements} statements for one next view");
 }
 
 /// Completing a to-do made from a note line owes the line its tick
