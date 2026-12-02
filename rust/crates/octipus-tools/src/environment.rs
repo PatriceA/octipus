@@ -63,6 +63,9 @@ pub struct SpaceRun {
     pub may_write: bool,
     /// The member (`username`, `email` or `<username>@users.octipus.invalid`).
     pub author: Option<GitAuthor>,
+    /// `context.space.scope?.folders`: a guest's folders (`None` for every
+    /// other role).
+    pub guest_folders: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

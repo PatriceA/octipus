@@ -596,9 +596,18 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// `scheduleReindex`: re-index the note once it has been quiet for
 /// [`INDEX_DEBOUNCE`], from its row as it is then. In-process, as Node's.
+///
+/// Node's own timer cannot be cancelled from here, nor this one from Node: a
+/// body rewritten meanwhile by Node (a to-do promotion, `POST
+/// /notes/{id}/todos`, still proxied) re-armed Node's timer, which then owns
+/// the re-index. This one stands down, as Node's single timer would have
+/// been replaced; otherwise the catch-up order of the note's backlog row
+/// differed from Node's (item df06c7a4). A write that leaves the body as it
+/// was (pin, move) does not re-arm Node's timer and does not stop this one.
 fn schedule_reindex(db: &PgPool, note: &Value) {
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     let (id, user) = (text(note, "id").to_owned(), text(note, "userId").to_owned());
+    let sha = text(note, "bodySha256").to_owned();
     PENDING
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -622,8 +631,14 @@ fn schedule_reindex(db: &PgPool, note: &Value) {
         .fetch_optional(&db)
         .await;
         match row.map(|r| r.map(|t| serde_json::from_str::<Value>(&t))) {
-            Ok(Some(Ok(note))) => {
+            Ok(Some(Ok(note))) if text(&note, "bodySha256") == sha => {
                 reindex(&db, &note).await;
+            }
+            Ok(Some(Ok(_))) => {
+                tracing::debug!(
+                    note_id = id,
+                    "Body rewritten by Node since this save: its re-index is Node's"
+                );
             }
             Ok(None) => {}
             Ok(Some(Err(err))) => {

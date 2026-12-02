@@ -246,6 +246,12 @@
    "tests": 5,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "shell-native",
+   "tests": 64,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

@@ -308,6 +308,7 @@ fn context(op: &Value) -> ToolContext {
                     .map_or_else(|| format!("{name}@users.octipus.invalid"), str::to_owned);
                 GitAuthor { name, email }
             }),
+            guest_folders: None,
         });
     }
     if let Some(e) = op.get("environment") {
