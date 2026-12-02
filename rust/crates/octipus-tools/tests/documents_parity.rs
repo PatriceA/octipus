@@ -524,3 +524,190 @@ fn rust_matches_node() {
         want.as_array().unwrap().len()
     );
 }
+
+#[test]
+fn status_filter_and_search_preference_apply_after_host_limit() {
+    let answers = rust(&[
+        op("list_documents", json!({ "limit": 1, "status": "failed" })),
+        op(
+            "search_documents",
+            json!({ "query": "invoice", "limit": 2 }),
+        ),
+        op("#state", json!({})),
+    ]);
+    assert_eq!(
+        answers[0]["result"],
+        json!({
+            "documents": [], "message": "No documents found."
+        })
+    );
+    assert_eq!(answers[1]["result"]["results"].as_array().unwrap().len(), 1);
+    assert_eq!(answers[1]["result"]["results"][0]["id"], "k1");
+    assert_eq!(
+        answers[2]["knowledge"],
+        json!([["s1", [format!("doc:{}", doc_id(1))]]])
+    );
+    assert_eq!(answers[2]["levels"], json!([]));
+}
+
+#[test]
+fn missing_foreign_and_failed_reads_do_not_record_access() {
+    let answers = rust(&[
+        op("get_document", json!({ "id": doc_id(5) })),
+        op("get_document", json!({ "id": "missing" })),
+        op("search_documents", json!({ "query": "nothing" })),
+        as_user(op("get_document", json!({ "id": doc_id(1) })), "u-throw"),
+        as_user(
+            op("search_documents", json!({ "query": "invoice" })),
+            U_SEARCH_DOWN,
+        ),
+        op("#state", json!({})),
+    ]);
+    for i in [0, 1] {
+        assert_eq!(
+            answers[i]["result"],
+            json!({ "error": "Document not found." })
+        );
+    }
+    assert_eq!(
+        answers[2]["result"],
+        json!({
+            "results": [], "message": "No matching documents found."
+        })
+    );
+    assert_eq!(answers[3]["error"], "database unavailable");
+    assert_eq!(answers[4]["error"], "search backend down");
+    assert_eq!(
+        answers[5],
+        json!({ "levels": [], "knowledge": [], "exports": [] })
+    );
+}
+
+#[test]
+fn rejected_exports_leave_store_empty() {
+    let answers = rust(&[
+        op(
+            "export_document",
+            json!({ "title": "T", "markdown": "body", "format": "pdf" }),
+        ),
+        op(
+            "export_document",
+            json!({ "title": "T", "markdown": "\u{feff}\u{a0}\n\t" }),
+        ),
+        op(
+            "export_document",
+            json!({ "title": "T", "markdown": "#refuse", "format": "xlsx" }),
+        ),
+        op(
+            "export_document",
+            json!({ "title": "T", "markdown": "#crash" }),
+        ),
+        as_user(
+            op(
+                "export_document",
+                json!({ "title": "T", "markdown": "body" }),
+            ),
+            "",
+        ),
+        op("#state", json!({})),
+    ]);
+    assert_eq!(
+        answers[0]["result"]["error"],
+        "Unknown format \"pdf\" — use docx or xlsx"
+    );
+    assert_eq!(
+        answers[1]["result"]["error"],
+        "markdown is empty — pass the document body"
+    );
+    assert_eq!(
+        answers[2]["result"]["error"],
+        "Nothing to export — no tables in the markdown"
+    );
+    assert_eq!(answers[3]["error"], "renderer crashed");
+    assert_eq!(
+        answers[4]["error"],
+        "export_document requires an authenticated user context"
+    );
+    assert_eq!(
+        answers[5],
+        json!({ "levels": [], "knowledge": [], "exports": [] })
+    );
+}
+
+#[test]
+fn exports_normalize_title_and_format_but_preserve_body() {
+    let answers = rust(&[
+        op(
+            "export_document",
+            json!({
+                "title": "\u{feff}\u{a0}Report\u{a0}", "format": "DoCx",
+                "markdown": "  😀 body\n", "summary": ""
+            }),
+        ),
+        op(
+            "export_document",
+            json!({ "title": "   ", "markdown": "body", "summary": 7 }),
+        ),
+        op("#state", json!({})),
+    ]);
+    assert_eq!(answers[0]["result"]["format"], "docx");
+    assert_eq!(answers[0]["result"]["filename"], "Report.docx");
+    assert_eq!(answers[1]["result"]["filename"], "Export.docx");
+    assert_eq!(
+        answers[2]["exports"][0]["content"],
+        "docx:Report:  😀 body\n"
+    );
+    assert_eq!(answers[2]["exports"][0]["summary"], "");
+    assert_eq!(answers[2]["exports"][1]["summary"], Value::Null);
+    assert_eq!(answers[2]["exports"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn additional_boundaries_match_live_node() {
+    let ops = vec![
+        op("list_documents", json!({ "limit": 1, "status": "failed" })),
+        op("list_documents", json!({ "limit": null, "category": null })),
+        op("list_documents", json!({ "limit": "0" })),
+        op(
+            "search_documents",
+            json!({ "query": "invoice", "limit": 0 }),
+        ),
+        op(
+            "search_documents",
+            json!({ "query": "invoice", "limit": "2" }),
+        ),
+        op(
+            "export_document",
+            json!({ "title": "\u{feff}\u{a0}Report\u{a0}", "markdown": "  😀 body\n", "format": "DoCx", "summary": "" }),
+        ),
+        op(
+            "export_document",
+            json!({ "title": "T", "markdown": "\u{feff}\u{a0}\n\t" }),
+        ),
+        op("#state", json!({})),
+    ];
+    let d = tempfile::tempdir().unwrap();
+    assert_eq!(rust(&ops), node(d.path(), &ops));
+}
+
+/// Informational throughput sample; correctness never depends on wall time.
+#[test]
+fn list_throughput_sample_keeps_reads_isolated() {
+    let mut ops = vec![op("list_documents", json!({ "limit": 1 })); 1_000];
+    ops.push(op("#state", json!({})));
+    let start = std::time::Instant::now();
+    let answers = rust(&ops);
+    println!("1000 list_documents calls: {:?}", start.elapsed());
+    for answer in answers.as_array().unwrap().iter().take(1_000) {
+        assert_eq!(answer["result"]["documents"].as_array().unwrap().len(), 1);
+        assert_eq!(answer["result"]["documents"][0]["id"], doc_id(4));
+    }
+    assert_eq!(answers[1_000]["levels"].as_array().unwrap().len(), 1_000);
+    assert_eq!(answers[1_000]["exports"], json!([]));
+    assert_eq!(
+        rust(&[op("#state", json!({}))])[0],
+        json!({
+            "levels": [], "knowledge": [], "exports": []
+        })
+    );
+}
