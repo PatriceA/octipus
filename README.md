@@ -12,6 +12,14 @@ A self-hosted AI workspace for projects, knowledge, and connected tools.
 
 **Website:** [https://octipus.cc](https://octipus.cc)
 
+**Latest release: [v0.8.0](https://github.com/PatriceA/octipus/releases/tag/v0.8.0)
+— the final Node.js backend release.** The backend is being ported to Rust;
+new feature work follows the port. The instructions below describe the Node.js
+application. Use the `v0.8.0` checkout in Quick start to stay on this release;
+the one-command installers follow `main`. See the
+[release notes](CHANGELOG.md#v080--the-final-nodejs-release-2026-12-02) and
+[transition roadmap](ROADMAP.md#big-break-the-backend-moves-to-rust).
+
 ---
 
 ## Install
@@ -90,7 +98,7 @@ Channels → Gateway (WebSocket, typed Zod protocol)
                   → Postgres + pgvector (or embedded PGlite)
 ```
 
-**Hierarchy:** Tools (executable capabilities) → Skills (domain knowledge) → Roles (a tool set, a permission boundary and a prompt, editable from the Topics page) → Lanes (which model serves a kind of work) → Agents (runtime workers, 3-level Swarm via `spawn_child`) → Pipelines (sequential handover with approval gates).
+**Hierarchy:** Tools (executable capabilities) → Skills (domain knowledge) → Roles (a tool set, a permission boundary and a prompt, editable from the Topics page) → Lanes (which model serves a kind of work) → Agents (runtime workers, 3-level Swarm via `spawn_child`) → Pipelines (staged handover with approval gates and optional parallel plan items).
 
 Deep dive: [docs/AGENT-ARCHITECTURE.md](docs/AGENT-ARCHITECTURE.md).
 
@@ -129,7 +137,7 @@ Full feature breakdown: see the [documentation index](#documentation) below.
 **Embedded (zero external deps, single-user):**
 
 ```bash
-git clone https://github.com/PatriceA/octipus.git
+git clone --branch v0.8.0 https://github.com/PatriceA/octipus.git
 cd octipus && npm ci
 cd web && npm ci && cd ..
 cd mcp-server && npm ci && cd ..   # standalone MCP server (not a root workspace)
@@ -170,18 +178,20 @@ Requirements: **Node ≥ 24.22.1**, **Docker** (for the full stack), **Postgres 
 
 ## Outlook
 
-Highlights from the [roadmap](./ROADMAP.md):
+The [roadmap](./ROADMAP.md) starts with the **Rust backend port**. Version
+**0.8.0 is the final Node.js release**; the port is in progress, and new feature
+work is queued behind it.
 
-- **Execution-code review** — simplify shared dispatch and lifecycle paths without weakening permission boundaries.
-- **Measured workflow baselines** — run the opt-in live-provider suite and record its configuration and limits.
-- **Trajectory learning consumers** — labeled training pairs from recorded runs.
-- **Dynamic role definition from chat** — "define a role that does X with tools Y" → live role.
-- **Skill marketplace** — ratings and a community index (export/import of signed bundles, and browsing operator-configured skill registries, ship: [Skill exchange](docs/SKILL-EXCHANGE.md)).
-- **Pipeline templates from natural language** — describe a workflow, get a runnable pipeline.
-- **First-class human-in-the-loop primitive** — wait-for-input nodes with form schemas.
-- **Mobile clients** — a Flutter client for iOS and Android lives in a separate repository, [PatriceA/mobile-octipus](https://github.com/PatriceA/mobile-octipus) (version 0.1.0, not yet released).
+After the port, the first priorities are provider compliance, usage-limit
+recovery and other small workflow improvements, durable CLI steering, onboarding
+that ends with a real task, and updated agent runtimes. Later work includes MCP
+connections, Companion improvements, store plugins and local-model harness
+adapters. The roadmap links the plans and records what remains exploratory.
 
-Open directions (later): federation between Octipus instances, local-first sync (PGlite + CRDTs), full-duplex voice, sandboxed tool execution (WASI), plugin signing.
+Parallel pipeline items, signed skill exchange and registry browsing, runtime
+plugin roles, project evidence hooks, and Today with linked notes/to-dos ship
+in 0.8.0. The sections below the roadmap's transition divider retain the Node.js
+line's shipped work and remaining directions as context for the port.
 
 ## Documentation
 
