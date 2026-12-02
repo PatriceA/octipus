@@ -28,6 +28,7 @@ mod settings_registry;
 pub use octipus_models::ssrf;
 pub mod task_queue;
 pub mod task_wakeups;
+pub use routes::tasks::tool::Tasks;
 mod web;
 
 use std::path::PathBuf;
