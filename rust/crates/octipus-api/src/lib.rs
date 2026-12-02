@@ -231,7 +231,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     // One operation of the 41-operation `admin` tag (coverage sub-group).
     let audit = Some("admin:/api/admin/audit");
     let vault = Some("vault");
-    // One operation of the `tools` tag, and only for the filesystem group.
+    // One operation of the `tools` tag, and only for the filesystem and shell groups.
     let tools = Some("tools:/api/tools/{toolId}/tools/{toolName}/execute");
     vec![
         (route("GET", "/health", None), get(native::health)),
@@ -562,6 +562,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/tools/filesystem/tools/{name}/execute", tools),
             post(routes::tools::execute),
+        ),
+        (
+            route("POST", "/api/tools/shell/tools/{name}/execute", tools),
+            post(routes::tools::execute_shell),
         ),
     ]
 }

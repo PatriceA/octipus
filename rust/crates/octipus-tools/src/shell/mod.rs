@@ -1,16 +1,18 @@
-//! The shell tool group's policy layer (src/tools/shell): the content
-//! policy and permission action of a command, the pre-spawn refusals of
-//! `LocalShellOperations`, the timeout floor, exit-code semantics and how
-//! the network and host-services grants are shaped for the process sandbox.
-//!
-//! Spawning (child environment, bubblewrap wrap, egress proxy, SSH agent,
-//! space tool homes) is not ported here; the shell execute route stays with
-//! Node until it is.
+//! The shell tool group (src/tools/shell): the content policy and
+//! permission action of a command, the pre-spawn refusals of
+//! `LocalShellOperations`, the timeout floor, exit-code semantics, how the
+//! network and host-services grants are shaped for the process sandbox
+//! ([`sandbox`]), the spawn itself ([`exec`], [`temp`]) and the tool group
+//! ([`tool`]).
 
+pub mod exec;
 pub mod exit_code;
 pub mod owned_temp;
 pub mod policy;
 pub mod positions;
+pub mod sandbox;
+pub mod temp;
+pub mod tool;
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -26,6 +28,7 @@ pub use policy::{
     tokenize_safe,
 };
 pub use positions::shell_command_segments;
+pub use tool::{Shell, ShellConfig};
 
 /// `DEFAULT_TIMEOUT`: 30 s.
 pub const DEFAULT_TIMEOUT_MS: f64 = 30_000.0;

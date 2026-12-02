@@ -432,6 +432,11 @@
       "method": "POST",
       "path": "/api/tools/filesystem/tools/{name}/execute",
       "group": "tools:/api/tools/{toolId}/tools/{toolName}/execute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tools/shell/tools/{name}/execute",
+      "group": "tools:/api/tools/{toolId}/tools/{toolName}/execute"
     }
   ]
 }

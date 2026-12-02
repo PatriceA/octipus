@@ -217,6 +217,9 @@ fn recovery_action_ids(action: &str, has_session: bool, context: &Value) -> Vec<
     out
 }
 
+/// Drizzle's text of the `reconcileApproved` lookup.
+const APPROVED_SQL: &str = "select \"id\", \"user_id\", \"agent_id\", \"session_id\", \"workspace_id\", \"skill_id\", \"action\", \"context\", \"status\", \"resolved_by\", \"resolved_at\", \"resolution\", \"expires_at\", \"created_at\" from \"permission_requests\" where (\"permission_requests\".\"user_id\" = $1 and \"permission_requests\".\"session_id\" = $2 and \"permission_requests\".\"skill_id\" = $3 and \"permission_requests\".\"status\" = $4) order by \"permission_requests\".\"resolved_at\"";
+
 /// `reconcileApproved`: approvals answered after their waiter went away.
 async fn reconcile_approved(
     db: &PgPool,
@@ -324,6 +327,14 @@ async fn review_pending(
             .filter(|r| !active(|a| a.contains(&r.id)))
             .collect();
         if !unresolved.is_empty() {
+            if !is_uuid(session) {
+                // Node binds the session to a uuid column and throws Drizzle's
+                // error: an API call (session '') with unreviewed actions
+                // never runs (known-issue candidate in the 3e-3b handoff).
+                return Err(DispatchError::Failed(format!(
+                    "Failed query: {APPROVED_SQL}\nparams: {user},{session},action_recovery,approved"
+                )));
+            }
             let ids: Vec<String> = unresolved.iter().map(|r| r.id.clone()).collect();
             if reconcile_approved(db, user, session, &ids)
                 .await
@@ -516,17 +527,30 @@ pub enum Outcome {
     NotExecuted,
 }
 
-/// Whether a returned result leaves the outcome unknown (non-shell tools).
+/// Whether a returned result leaves the outcome unknown. A shell command
+/// that exited with a code and no signal has a definite outcome even when
+/// it failed; one that died from a signal never does. (A pipeline run's
+/// acknowledged timeouts are not ported: pipeline-stage shell calls are
+/// refused before they run.)
 #[must_use]
-pub fn uncertain_result(result: &Value) -> bool {
+pub fn uncertain_result(tool_id: &str, result: &Value) -> bool {
     let is = |k: &str, v: &Value| result.get(k) == Some(v);
+    let shell = tool_id == "shell";
+    let shell_exited = shell
+        && result
+            .get("exitCode")
+            .and_then(Value::as_f64)
+            .is_some_and(|c| c.fract() == 0.0)
+        && result.get("signal").is_none_or(Value::is_null);
     result.is_object()
         && (is("timedOut", &Value::Bool(true))
             || is("killed", &Value::Bool(true))
             || is("aborted", &Value::Bool(true))
-            || is("isError", &Value::Bool(true))
-            || is("success", &Value::Bool(false))
-            || is("outcome", &Value::from("error")))
+            || (!shell_exited
+                && (is("isError", &Value::Bool(true))
+                    || is("success", &Value::Bool(false))
+                    || is("outcome", &Value::from("error"))))
+            || (shell && result.get("signal").is_some_and(Value::is_string)))
 }
 
 /// `repository.finish`; a failure is logged (the `started` row then gates
@@ -584,8 +608,19 @@ mod tests {
                 && conflict("mcp", "x")
         );
         assert!(
-            uncertain_result(&json!({"success": false}))
-                && !uncertain_result(&json!({"error": "x"}))
+            uncertain_result("x", &json!({"success": false}))
+                && !uncertain_result("x", &json!({"error": "x"}))
+        );
+        // A shell command that exited (even failing) is definite; a signal is not.
+        assert!(
+            !uncertain_result(
+                "shell",
+                &json!({"exitCode": 3, "signal": null, "outcome": "error"})
+            ) && uncertain_result("x", &json!({"exitCode": 3, "outcome": "error"}))
+                && uncertain_result(
+                    "shell",
+                    &json!({"exitCode": null, "signal": "SIGTERM", "killed": false})
+                )
         );
     }
 }
