@@ -32,6 +32,7 @@ pub mod knowledge;
 pub mod mail;
 pub mod microsoft365;
 pub mod middleware;
+pub mod monitor;
 pub mod paths;
 pub mod permissions;
 pub mod plan;
@@ -46,6 +47,7 @@ pub mod tool_media;
 pub mod turn_media;
 pub mod vision;
 pub mod voice;
+pub mod websearch;
 pub mod workspace_fs;
 
 use serde_json::{Map, Value};
@@ -62,12 +64,15 @@ pub use imagegen::ImageGen;
 pub use knowledge::Knowledge;
 pub use mail::Mail;
 pub use microsoft365::Microsoft365;
+pub use monitor::Monitor;
 pub use plan::Plan;
 pub use profiles::Profiles;
 pub use scheduling::Scheduling;
+pub use shell::{Shell, ShellConfig};
 pub use task_state::TaskState;
 pub use vision::Vision;
 pub use voice::Voice;
+pub use websearch::{WebSearch, WebSearchConfig};
 pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
 
 /// The fields of Node's `AgentContext` the wave-1 tools read.
