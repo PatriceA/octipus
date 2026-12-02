@@ -316,6 +316,24 @@ describe('normalize: every rule, positive and negative', () => {
     assert.deepEqual(err.response, { error: 'x' });
   });
 
+  it('unorderedArrays: the vault list (heap order) is sorted in sequential scenarios too, swarm nodes only when concurrent', () => {
+    const a = { id: '<uuid:1>', name: 'conf_vault_a' };
+    const b = { id: '<uuid:2>', name: 'conf_vault_b' };
+    const nodes = [{ n: 2 }, { n: 1 }];
+    const list = (credentials: unknown[]) => sortUnorderedArrays([
+      { method: 'GET', path: '/api/vault', response: { credentials } },
+      { method: 'GET', path: '/api/vault?workspaceId=<uuid:3>', response: { credentials } },
+      { method: 'GET', path: '/api/swarm/nodes?rootSessionId=<uuid>', response: { nodes } },
+      { method: 'GET', path: '/api/vaults', response: { credentials } },
+    ], false);
+    const [ba, baWs, swarm, other] = list([b, a]);
+    assert.deepEqual(ba, list([a, b])[0], 'b before a (the i51 flake) compares equal to a before b');
+    assert.deepEqual(ba.response, { credentials: [a, b] });
+    assert.deepEqual(baWs.response, { credentials: [a, b] });
+    assert.deepEqual(swarm.response, { nodes }, 'a concurrent-only rule keeps its order in a sequential scenario (negative)');
+    assert.deepEqual(other.response, { credentials: [b, a] }, 'another path keeps its order (negative)');
+  });
+
   it('excludeColumns: only the listed column of the listed table', () => {
     assert.deepEqual(normalizeRow('agent_events', { id: 7, type: 'x' }, { replace: [] }), { type: 'x' });
     assert.deepEqual(normalizeRow('other', { id: 7 }, { replace: [] }), { id: 7 });
@@ -339,6 +357,19 @@ describe('normalize: every rule, positive and negative', () => {
     const ev = (type: string) => ({ dir: 'in', data: { type: 'event', event: { type } } });
     assert.deepEqual(canonicalWsFrames([ev('session.stats'), ev('chat.response')]), [ev('chat.response')]);
     assert.deepEqual(canonicalWsFrames([{ dir: 'in', data: { type: 'session.stats' } }]), [{ dir: 'in', data: { type: 'session.stats' } }]);
+  });
+
+  it('asyncGatewayEvents: swarm.narration racing agent events compares equal, order within narration kept', () => {
+    const ev = (type: string, i = 0) => ({ dir: 'in', data: { type: 'event', event: { type, i } } });
+    // 28-expert-registry-parity: the spawn narration published before or after the agent loop's first events.
+    const usual = [ev('swarm.node_spawned'), ev('agent.spawned'), ev('swarm.narration', 1), ev('agent.event'), ev('agent.iteration'), ev('swarm.narration', 2)];
+    const raced = [ev('swarm.node_spawned'), ev('agent.spawned'), ev('agent.event'), ev('agent.iteration'), ev('swarm.narration', 1), ev('swarm.narration', 2)];
+    assert.deepEqual(canonicalWsFrames(raced), canonicalWsFrames(usual));
+    assert.deepEqual(canonicalWsFrames(usual).slice(-2), [ev('swarm.narration', 1), ev('swarm.narration', 2)]);
+    const swapped = [ev('swarm.narration', 2), ev('swarm.narration', 1)];
+    assert.notDeepEqual(canonicalWsFrames(swapped), canonicalWsFrames([ev('swarm.narration', 1), ev('swarm.narration', 2)]), 'reordered narrations still diff');
+    const otherRace = [ev('agent.iteration'), ev('agent.event')];
+    assert.notDeepEqual(canonicalWsFrames(otherRace), canonicalWsFrames([ev('agent.event'), ev('agent.iteration')]), 'other event types keep their relative order (negative)');
   });
 
   it('excludeTables and dropStatuses are fixed lists', () => {
