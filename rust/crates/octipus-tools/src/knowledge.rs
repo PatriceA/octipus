@@ -28,7 +28,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use chrono::{Datelike, Duration, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, Duration, SecondsFormat, Utc};
 use octipus_models::js::{number_to_string, utf16_to_byte};
 use octipus_rag::{KnowledgeScope, SearchResult, SearchScope, push_scope_predicate, slugify};
 use serde_json::{Map, Value, json};
@@ -451,6 +451,18 @@ fn truthy_text(args: &Map<String, Value>, key: &str) -> Option<String> {
 
 /// `(args.x as number) || fallback`.
 // ponytail: a truthy non-number (Node passes it on) is the fallback here.
+/// `now - days` as a `toISOString()` string. A date outside years 1–9999
+/// (beyond chrono's or Postgres's range, or Node's extended-year form)
+/// answers `toISOString`'s `RangeError` message instead of panicking or
+/// failing in SQL halfway through a cleanup.
+fn days_before(now: DateTime<Utc>, days: i64) -> Result<String, ToolError> {
+    Duration::try_days(days)
+        .and_then(|d| now.checked_sub_signed(d))
+        .filter(|t| (1..=9999).contains(&t.year()))
+        .map(|t| t.to_rfc3339_opts(SecondsFormat::Millis, true))
+        .ok_or_else(|| ToolError::Failed("Invalid time value".into()))
+}
+
 fn number_or(args: &Map<String, Value>, key: &str, fallback: f64) -> f64 {
     args.get(key)
         .and_then(Value::as_f64)
@@ -836,8 +848,13 @@ impl Knowledge {
         let min_content_length = number_or(args, "min_content_length", 50.0);
         let dry_run = truthy(args.get("dry_run"));
         let started = std::time::Instant::now();
-        let iso = |t: chrono::DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Millis, true);
         let now = Utc::now();
+        // Legacy ephemeral cutoff: `setDate(getDate() - maxAgeDays)`, whole
+        // days. Checked before any query so an absurd argument cannot delete.
+        let dom = f64::from(now.day());
+        #[allow(clippy::cast_possible_truncation)] // a day count; saturates
+        let back = (dom - (dom - max_age_days).trunc()) as i64;
+        let stale_cutoff = days_before(now, back)?;
         let total_before = self.count(&knowledge).await?;
 
         // 0. Per-purpose retention.
@@ -847,25 +864,39 @@ impl Knowledge {
                 .fetch_all(&self.db)
                 .await
                 .map_err(|e| db_failure(&e))?;
+        // Every cutoff is computed before the first delete.
+        let policies = policies
+            .into_iter()
+            .map(|(purpose, max_age, lfu_access, lfu_age)| {
+                let age = max_age
+                    .map(|d| days_before(now, i64::from(d)))
+                    .transpose()?;
+                let lfu = match (lfu_access, lfu_age) {
+                    (Some(access), Some(d)) => Some((access, days_before(now, i64::from(d))?)),
+                    _ => None,
+                };
+                Ok((purpose, age, lfu))
+            })
+            .collect::<Result<Vec<_>, ToolError>>()?;
         let mut by_purpose = Map::new();
-        for (purpose, max_age, lfu_access, lfu_age) in policies {
+        for (purpose, age_cutoff, lfu) in policies {
             let mut qb = QueryBuilder::new("SELECT id::text FROM embeddings WHERE purpose = ");
             qb.push_bind(purpose.clone()).push(" AND (");
             let mut any = false;
-            if let Some(days) = max_age {
+            if let Some(cutoff) = age_cutoff {
                 qb.push("created_at < ")
-                    .push_bind(iso(now - Duration::days(i64::from(days))))
+                    .push_bind(cutoff)
                     .push("::timestamptz");
                 any = true;
             }
-            if let (Some(access), Some(days)) = (lfu_access, lfu_age) {
+            if let Some((access, cutoff)) = lfu {
                 if any {
                     qb.push(" OR ");
                 }
                 qb.push("(access_count < ")
                     .push_bind(access)
                     .push(" AND created_at < ")
-                    .push_bind(iso(now - Duration::days(i64::from(days))))
+                    .push_bind(cutoff)
                     .push("::timestamptz)");
                 any = true;
             }
@@ -896,15 +927,11 @@ impl Knowledge {
             .await?;
         self.delete(&orphaned, dry_run).await?;
 
-        // 2. Legacy ephemeral rows: `setDate(getDate() - maxAgeDays)`, whole days.
-        let dom = f64::from(now.day());
-        #[allow(clippy::cast_possible_truncation)] // a day count
-        let back = (dom - (dom - max_age_days).trunc()) as i64;
+        // 2. Legacy ephemeral rows older than `stale_cutoff`.
         let mut qb = QueryBuilder::new(
             "SELECT id::text FROM embeddings WHERE purpose = 'ephemeral' AND created_at < ",
         );
-        qb.push_bind(iso(now - Duration::days(back)))
-            .push("::timestamptz AND ");
+        qb.push_bind(stale_cutoff).push("::timestamptz AND ");
         push_scope_predicate(&mut qb, &knowledge, false);
         let stale = self.ids(qb).await?;
         self.delete(&stale, dry_run).await?;

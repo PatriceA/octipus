@@ -547,6 +547,37 @@ async fn rust_fixes_node_defects() {
     .await
     .unwrap();
     assert_eq!(verified, [E1]);
+
+    // Review fix: out-of-range cleanup dates answer an error before any
+    // delete, from the argument and from a stored retention policy alike.
+    let before = rows(&db).await;
+    let bad = |days: f64| op(U1, "cleanup_knowledge", json!({ "max_age_days": days }));
+    let refused = json!({ "error": "Invalid time value" });
+    assert_eq!(
+        rust(
+            &db,
+            &[bad(1e300), bad(-1e300), bad(9.2e18), bad(3e6), bad(-3e6)],
+            true
+        )
+        .await,
+        vec![refused.clone(); 5]
+    );
+    sqlx::query("UPDATE retention_policies SET max_age_days = -1000")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE retention_policies SET lfu_min_access = 1, lfu_min_age_days = 2147483647
+         WHERE purpose = (SELECT max(purpose) FROM retention_policies)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rust(&db, &[op(U1, "cleanup_knowledge", json!({}))], true).await,
+        vec![refused]
+    );
+    assert_eq!(rows(&db).await, before, "a refused cleanup wrote");
 }
 
 /// The fixture exercises every outcome the test claims to cover.
@@ -905,6 +936,32 @@ mod boundaries {
                 "dispatch {name}"
             );
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cleanup_refuses_out_of_range_age_before_database() {
+        let (dir, _) = manual("# Guide");
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        db.close().await;
+        let group = Arc::new(Knowledge::new(db, dir.path().into(), true));
+        let ctx = ToolContext {
+            user_id: "11111111-1111-4111-8111-111111111111".into(),
+            ..ToolContext::default()
+        };
+        let error = tokio::task::spawn_blocking(move || {
+            call(
+                group.as_ref(),
+                "cleanup_knowledge",
+                json!({"max_age_days": 9_223_372_036_854_775_807_i64})
+                    .as_object()
+                    .unwrap(),
+                &ctx,
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(error.message(), "Invalid time value");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
