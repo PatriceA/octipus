@@ -16,9 +16,9 @@
 //!   profiles, companion goals and maintenance, dispatch receipts): an ASK
 //!   they would have turned into `execute` stays ASK here, which refuses
 //!   more, never less;
-//! - waiting for a person (`requestApproval`/`waitForApproval`): an attended
-//!   ASK is refused with [`DispatchError::Failed`] until the WS gateway is
-//!   native;
+//! - an attended ASK of a pipeline caller (its run profile may grant or
+//!   remember the call): refused with [`DispatchError::Failed`]; any other
+//!   attended ASK waits for a person through [`crate::approval`];
 //! - extension hooks (`tool:before`/`tool:after` subscribers other than the
 //!   run log; the native route hands every install that may hold one to
 //!   Node), module and capability gates (no wave-1 group has either),
@@ -320,7 +320,8 @@ async fn run_handler(
         .unwrap_or_else(|e| Err(ToolError::Failed(e.to_string())))
 }
 
-/// One call of `<group>__<name>`: Node's registered `execute`.
+/// One call of `<group>__<name>`: Node's registered `execute`. An attended
+/// ASK blocks until the person answers the `permission_requests` row.
 ///
 /// An unknown name and missing required arguments answer `Ok({ error })`,
 /// as in Node; everything Node throws is a [`DispatchError`].
@@ -374,6 +375,7 @@ pub async fn dispatch(
             decision.reason.as_deref().unwrap_or("undefined")
         )));
     }
+    let mut approved = None;
     if decision.level == Level::Ask && decision.route != Route::Execute {
         if decision.route == Route::Blocked {
             return Err(DispatchError::ApprovalBlocked(format!(
@@ -381,9 +383,28 @@ pub async fn dispatch(
                 decision.reason.as_deref().unwrap_or("undefined")
             )));
         }
-        return Err(DispatchError::Failed(ASK_NOT_NATIVE.into()));
+        if !crate::approval::promptable(caller) {
+            return Err(DispatchError::Failed(ASK_NOT_NATIVE.into()));
+        }
+        let request_id =
+            crate::approval::request(db, caller, id, action, &Value::Object(args.clone()), name)
+                .await?;
+        if !crate::approval::wait(db, &request_id).await {
+            return Err(DispatchError::Failed(format!(
+                "Approval was not granted for {id}.{action}"
+            )));
+        }
+        let current = checked(db, rules, caller, group.as_ref(), action, args, true).await?;
+        if current.level == Level::Deny {
+            return Err(DispatchError::Failed(
+                "Permission was revoked while awaiting approval".into(),
+            ));
+        }
+        approved = Some(format!("approval:{request_id}"));
     }
-    let source = decision.source.unwrap_or_else(|| "policy".into());
+    let source = approved
+        .or(decision.source)
+        .unwrap_or_else(|| "policy".into());
     let session = Some(caller.session_id.as_str())
         .filter(|s| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
     audit(
@@ -406,10 +427,14 @@ pub async fn dispatch(
             return run_handler(group, name, args, ctx).await.map_err(DispatchError::from);
         }
         let started = recovery::begin(db, caller, id, &format!("{id}__{name}"), args).await?;
-        // `beforeExecute`: the permission must still hold now the lock is ours.
+        // `beforeExecute`: the permission must still hold now the lock is ours;
+        // an ASK stays authorized by the person's approval (`askStillAuthorized`).
         let recheck = checked(db, rules, caller, group.as_ref(), action, args, true).await;
         match recheck {
-            Ok(c) if c.level == Level::Allow => {
+            Ok(c)
+                if c.level == Level::Allow
+                    || (c.level == Level::Ask && source.starts_with("approval:")) =>
+            {
                 let result = run_handler(group, name, args, ctx).await;
                 let status = match &result {
                     Ok(v) if recovery::uncertain_result(v) => Outcome::Uncertain,

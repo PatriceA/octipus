@@ -8,6 +8,7 @@
 //! precede `BaseTool.executeWithMiddleware`; [`middleware::dispatch`] runs
 //! the whole registered `execute` (permission, approval, audit, recovery).
 
+pub mod approval;
 pub mod browser;
 pub mod browser_ext;
 #[cfg(unix)]

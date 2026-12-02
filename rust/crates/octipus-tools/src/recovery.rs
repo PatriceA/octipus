@@ -4,9 +4,9 @@
 //! session whose outcome is unknown must be reviewed; each mutation leaves a
 //! `tool_actions` row whose status says how it ended.
 //!
-//! Not here: the interactive recovery prompt (an attended caller is refused
-//! with [`crate::middleware::DispatchError::Failed`] until the approval wait
-//! is native) and pipeline replay review (`reviewPipeline`).
+//! An attended caller is asked through [`crate::approval`] (a pipeline caller
+//! is refused, see [`crate::approval::promptable`]). Not here: pipeline
+//! replay review (`reviewPipeline`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -309,7 +309,12 @@ fn db_failure(e: &sqlx::Error) -> DispatchError {
 
 /// `reviewPending`: settle or refuse the session's unreviewed actions that
 /// conflict with `tool_id`.
-async fn review_pending(db: &PgPool, caller: &Caller, tool_id: &str) -> Result<(), DispatchError> {
+async fn review_pending(
+    db: &PgPool,
+    caller: &Caller,
+    tool_id: &str,
+    next_tool: &str,
+) -> Result<(), DispatchError> {
     let (user, session) = (&caller.user_id, &caller.session_id);
     loop {
         let unresolved: Vec<Pending> = pending(db, user, session)
@@ -391,11 +396,51 @@ async fn review_pending(db: &PgPool, caller: &Caller, tool_id: &str) -> Result<(
                 describe(&conflicting)
             )));
         }
-        return Err(DispatchError::Failed(ASK_NOT_NATIVE.into()));
+        if !crate::approval::promptable(caller) {
+            return Err(DispatchError::Failed(ASK_NOT_NATIVE.into()));
+        }
+        ask_person(db, caller, &conflicting, &ids, next_tool).await?;
     }
 }
 
-/// An attended call that would wait for a person: the wait is not native yet.
+/// The attended recovery review of `reviewPending`: one prompt about the
+/// `conflicting` actions; approved, they are acknowledged with its id.
+async fn ask_person(
+    db: &PgPool,
+    caller: &Caller,
+    conflicting: &[Pending],
+    ids: &[String],
+    next_tool: &str,
+) -> Result<(), DispatchError> {
+    let (user, session) = (&caller.user_id, &caller.session_id);
+    let first = conflicting.first().map_or("", |r| r.tool_name.as_str());
+    let args = json!({
+        "warning": format!("The earlier actions listed below have no confirmed outcome. This is not a request for more retries and does not change the configured retry limit. This is separate from permission to run {next_tool}. Check their external state: changes may already exist. Approving permits further changes and may repeat earlier effects; rejecting leaves read-only checks available."),
+        "previousActions": describe(conflicting),
+        "nextTool": next_tool,
+        "recoveryActionIds": ids,
+    });
+    let review = crate::approval::request(
+        db,
+        caller,
+        "action_recovery",
+        "retry",
+        &args,
+        &format!("Check earlier {first} outcome before continuing"),
+    )
+    .await?;
+    if !crate::approval::wait(db, &review).await {
+        return Err(DispatchError::RecoveryReview("Recovery approval was not granted. Do not repeat the uncertain actions. Read-only checks remain available.".into()));
+    }
+    // Acknowledge what the person saw; a newer uncertain action is asked
+    // about on the next pass.
+    acknowledge(db, user, session, ids, &review)
+        .await
+        .map_err(|e| db_failure(&e))
+}
+
+/// An attended pipeline call that would wait for a person: its run-profile
+/// grants are not native yet.
 pub(crate) const ASK_NOT_NATIVE: &str =
     "This call needs an approval prompt, which this server cannot show yet. Nothing was run.";
 
@@ -430,7 +475,7 @@ pub async fn begin(
     let key = json!([caller.user_id, caller.session_id, resource]).to_string();
     let lock = lock_for(key);
     let _held = lock.lock().await;
-    review_pending(db, caller, tool_id).await?;
+    review_pending(db, caller, tool_id, record_name).await?;
     let id = uuid_v4(db).await.map_err(|e| db_failure(&e))?;
     active(|a| a.insert(id.clone()));
     let meta = |k: &str| {

@@ -29,7 +29,10 @@ pub use compaction::{
     strip_signed_reasoning, summary_budget_tokens, summary_length_guidance,
     truncate_oldest_tool_outputs, truncate_tool_outputs_for_overflow,
 };
-pub use envelope::{neutralize_delimiters, sanitize_source, wrap_untrusted};
+pub use envelope::{
+    close_open_envelope, neutralize_delimiters, sanitize_source, splice_notice,
+    truncate_keeping_envelope, wrap_untrusted,
+};
 pub use guards::{
     FAILURE_STREAK_NUDGE_AT, FAILURE_STREAK_STOP_AT, FailureStreak, GuardAction, InputGuardResult,
     OutputGuardResult, StreakVerdict, block_response, build_security_reminder, guard_input,

@@ -50,8 +50,10 @@ fn open_at_end(head: &str) -> Option<(&str, usize)> {
     Some((found, keep))
 }
 
-/// Node's `closeOpenEnvelope`.
-fn close_open_envelope(head: &str) -> String {
+/// Node's `closeOpenEnvelope`: close an envelope `head` stops inside, so a
+/// notice after it sits outside the block.
+#[must_use]
+pub fn close_open_envelope(head: &str) -> String {
     match open_at_end(head) {
         None => head.to_owned(),
         Some(("", keep)) => head[..keep].to_owned(),
@@ -59,9 +61,29 @@ fn close_open_envelope(head: &str) -> String {
     }
 }
 
+/// Node's `spliceNotice`: `head`, our `notice`, then `tail`, with the notice
+/// outside any envelope. An envelope the cut ran through is closed before the
+/// notice and reopened (same header) after it when the tail still closes it.
+#[must_use]
+pub fn splice_notice(head: &str, notice: &str, tail: &str) -> String {
+    let reopen = match open_at_end(head) {
+        Some((header, _)) if !header.is_empty() => {
+            let closer = tail.find(CLOSE);
+            let next_open = tail.find(&format!("<{TAG} source=\""));
+            match (closer, next_open) {
+                (Some(c), n) if n.is_none_or(|n| c < n) => header,
+                _ => "",
+            }
+        }
+        _ => "",
+    };
+    format!("{}{notice}{reopen}{tail}", close_open_envelope(head))
+}
+
 /// Node's `truncateKeepingEnvelope`: `text` cut to `max_chars` UTF-16 units
 /// with `marker` after it, outside any envelope the cut ran through.
-pub(crate) fn truncate_keeping_envelope(text: &str, max_chars: usize, marker: &str) -> String {
+#[must_use]
+pub fn truncate_keeping_envelope(text: &str, max_chars: usize, marker: &str) -> String {
     if js_len(text) <= max_chars {
         return text.to_owned();
     }
@@ -72,10 +94,12 @@ pub(crate) fn truncate_keeping_envelope(text: &str, max_chars: usize, marker: &s
 }
 
 /// `fenceTagPattern(UNTRUSTED_TAG)` without its `<\s*\/?\s*` prefix: the tag
-/// name with any space, `_`, `-` or Unicode dash between its words.
-const TAG_NAME: &str = "untrusted[\\s_\\-\u{2010}-\u{2015}\u{2212}\u{fe58}\u{fe63}]*tool[\\s_\\-\u{2010}-\u{2015}\u{2212}\u{fe58}\u{fe63}]*result";
+/// name with any [`JS_SPACE`] space, `_`, `-` or Unicode dash between its words.
+const TAG_NAME: &str = "untrusted[\\t\\n\\x0B\\x0C\\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}_\\-\u{2010}-\u{2015}\u{2212}\u{fe58}\u{fe63}]*tool[\\t\\n\\x0B\\x0C\\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}_\\-\u{2010}-\u{2015}\u{2212}\u{fe58}\u{fe63}]*result";
+/// JavaScript's `\s` class: Rust's `\s` also holds U+0085, which Node does not match.
+const JS_SPACE: &str = "[\\t\\n\\x0B\\x0C\\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]";
 static DELIMITER: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(&format!("(?i)<\\s*/?\\s*{TAG_NAME}")).ok());
+    LazyLock::new(|| Regex::new(&format!("(?i)<{JS_SPACE}*/?{JS_SPACE}*{TAG_NAME}")).ok());
 static TAG_NAME_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(&format!("(?i){TAG_NAME}")).ok());
 static INVISIBLE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("\\p{Cf}").ok());

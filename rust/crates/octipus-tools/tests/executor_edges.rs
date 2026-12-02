@@ -30,11 +30,11 @@ fn spill_uses_utf16_threshold_and_private_workspace_files() {
     };
     let fs = WorkspaceFs::for_agent(&config, &ctx).unwrap();
     let exact = "😀".repeat(THRESHOLD / 2);
-    assert_eq!(spill_tool_output(&exact, "boundary", &fs), None);
+    assert_eq!(spill_tool_output(&exact, "boundary", &fs, None), None);
     let spill_dir = fs.resolve(SPILL_DIR).unwrap();
     assert!(!std::path::Path::new(&spill_dir).exists());
     let text = format!("{exact}x");
-    let preview = spill_tool_output(&text, "../call/1", &fs).unwrap();
+    let preview = spill_tool_output(&text, "../call/1", &fs, None).unwrap();
     let file = fs.resolve(&format!("{SPILL_DIR}/call1.txt")).unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     assert!(preview.contains(&file));
@@ -53,7 +53,7 @@ fn spill_uses_utf16_threshold_and_private_workspace_files() {
     std::fs::remove_file(file).unwrap();
     std::fs::remove_dir(&spill_dir).unwrap();
     std::os::unix::fs::symlink(outside.path(), &spill_dir).unwrap();
-    assert_eq!(spill_tool_output(&text, "escape", &fs), None);
+    assert_eq!(spill_tool_output(&text, "escape", &fs, None), None);
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
 }
 

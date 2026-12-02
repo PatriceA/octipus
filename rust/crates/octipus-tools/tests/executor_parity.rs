@@ -255,7 +255,7 @@ async fn rust(world: &World, db: &PgPool, ops: &[Value]) -> Vec<Value> {
         };
         if let Some(text) = op["spill"].as_str() {
             let fs = WorkspaceFs::for_agent(&config, &ctx).unwrap();
-            let preview = spill::spill_tool_output(text, op["id"].as_str().unwrap(), &fs);
+            let preview = spill::spill_tool_output(text, op["id"].as_str().unwrap(), &fs, None);
             answers.push(json!({ "spill": preview }));
             continue;
         }
