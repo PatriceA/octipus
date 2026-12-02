@@ -1,14 +1,14 @@
 //! `/api/notes` (src/api/routes/notes.ts) in the personal scope: the reads
 //! (list, property query, `[[` index, tag counts, daily lookup), the pin
 //! toggle, and the space-only routes' 404. `PersonalNoteRepo` and
-//! `NoteRepository` (src/db/repositories/note-repository.ts) as SQL.
+//! `NoteRepository` (src/db/repositories/note-repository.ts) as SQL. The
+//! writes and the single-note reads are in [`super::notes_write`].
 //!
 //! Node keeps (consistency audit, rust-port-consistency.md §4): every request
-//! acting in a space ([`node_scope`]: the live Yjs `DocHub` serves space notes),
-//! every write that re-links or re-indexes a note (save, capture, daily
-//! create, move, archive, restore, delete, merge, to-dos: embeddings are
-//! item 2c-3), `GET /notes/{id}` (it heals owed to-do ticks, a note write)
-//! and suggestions (embedding search).
+//! acting in a space ([`node_scope`]: the live Yjs `DocHub` serves space
+//! notes), merge, revisions restore and proposals (space only), the to-dos
+//! route (task writes publish `tasks.changed`, 3j), and the requests
+//! [`to_node`] lists.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -31,7 +31,7 @@ use crate::pipeline::{Failure, Principal, Reply, Workspace, js_trim};
 
 /// One `notes` row as Drizzle returns it, `JSON.stringify`-ready (schema
 /// field order, `date` as text, timestamps as `Date.toISOString`).
-const ROW_JSON: &str = r#"json_build_object(
+pub(crate) const ROW_JSON: &str = r#"json_build_object(
     'id', n.id, 'userId', n.user_id, 'workspaceId', n.workspace_id, 'slug', n.slug, 'title', n.title,
     'body', n.body, 'bodySha256', n.body_sha256, 'frontmatter', n.frontmatter, 'tags', n.tags,
     'noteKind', n.note_kind, 'noteDate', n.note_date::text, 'createdByAgentId', n.created_by_agent_id,
@@ -40,11 +40,23 @@ const ROW_JSON: &str = r#"json_build_object(
     'createdAt', to_char(n.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt', to_char(n.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text"#;
 
+macro_rules! owner_sql {
+    () => {
+        "n.user_id = $1::uuid
+    AND (n.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = n.workspace_id AND pw.kind = 'personal'))"
+    };
+}
+
+/// `owner(scope)` of a personal scope: `$1` user id, any personal workspace
+/// (the repository's update, unarchive and delete).
+pub(crate) const OWNER: &str = owner_sql!();
+
 /// `owner(scope)` + `inWorkspace` of a personal scope: `$1` user id, `$2`
 /// the request's workspace (its rows plus user-level ones, never a space's).
-const PERSONAL: &str = "n.user_id = $1::uuid
-    AND (n.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = n.workspace_id AND pw.kind = 'personal'))
-    AND (n.workspace_id = $2::uuid OR n.workspace_id IS NULL)";
+pub(crate) const PERSONAL: &str = concat!(
+    owner_sql!(),
+    "\n    AND (n.workspace_id = $2::uuid OR n.workspace_id IS NULL)"
+);
 
 const SEARCH_MAX_WORDS: usize = 8;
 
@@ -52,15 +64,49 @@ const SEARCH_MAX_WORDS: usize = 8;
 
 /// Requests whose body the route reads (`rest` follows `/api/notes`).
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
-    (method == Method::POST && rest == "/query")
-        || (method == Method::PATCH && rest.ends_with("/pin"))
+    match *method {
+        Method::POST => {
+            matches!(rest, "" | "/query" | "/capture" | "/daily")
+                || one_id(rest).is_some_and(|tail| tail == "/move")
+        }
+        Method::PATCH => rest.ends_with("/pin"),
+        _ => false,
+    }
+}
+
+/// `/{id}<tail>`: the tail after the first segment (empty for `/{id}`).
+pub(crate) fn one_id(rest: &str) -> Option<&str> {
+    let tail = rest.strip_prefix('/')?;
+    let at = tail.find('/').unwrap_or(tail.len());
+    (at > 0).then(|| &tail[at..])
 }
 
 /// Whether Node answers this `/api/notes…` request; decided before the
-/// pipeline. Percent escapes in the path (Node decodes the id), a query
-/// string whose escapes Node's parser might read differently, and bodies
-/// that are not plain JSON go to Node.
-pub(crate) fn to_node(
+/// pipeline: [`shape_to_node`], then the content rules of
+/// [`super::notes_write::to_node`].
+pub(crate) async fn to_node(
+    db: &PgPool,
+    method: &Method,
+    rest: &str,
+    query: Option<&str>,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> bool {
+    if shape_to_node(method, rest, query, headers, body) {
+        return true;
+    }
+    let json = if reads_body(method, rest) {
+        json_body(headers, body)
+    } else {
+        None
+    };
+    super::notes_write::to_node(db, method, rest, json.as_ref()).await
+}
+
+/// Percent escapes in the path (Node decodes the id), a query string whose
+/// escapes Node's parser might read differently, and bodies that are not
+/// plain JSON go to Node.
+pub(crate) fn shape_to_node(
     method: &Method,
     rest: &str,
     query: Option<&str>,
@@ -119,7 +165,7 @@ pub(crate) fn node_scope(path: &str, principal: &Principal) -> bool {
 // ── helpers ──────────────────────────────────────────────────────────────
 
 /// The personal scope `(user id, workspace id)`, or the route's own 401.
-fn personal(p: &Principal) -> Result<(&str, Option<&str>), Reply> {
+pub(crate) fn personal(p: &Principal) -> Result<(&str, Option<&str>), Reply> {
     let Some(user) = &p.user else {
         return Err(Reply::status(
             StatusCode::UNAUTHORIZED,
@@ -417,7 +463,7 @@ pub(crate) async fn tags(
 
 /// `normalizeDay` for a `YYYY-MM-DD` day: the day must exist as written
 /// (`Date.UTC` maps years 0–99 to 1900–1999, so those never do).
-fn day_exists(day: &str) -> bool {
+pub(crate) fn day_exists(day: &str) -> bool {
     let num = |r: std::ops::Range<usize>| day.get(r).and_then(|s| s.parse::<u32>().ok());
     let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else {
         return false;
@@ -434,7 +480,7 @@ fn day_exists(day: &str) -> bool {
 }
 
 /// The route's `^\d{4}-\d{2}-\d{2}$` (ASCII digits).
-fn day_shape(day: &str) -> bool {
+pub(crate) fn day_shape(day: &str) -> bool {
     let b = day.as_bytes();
     b.len() == 10
         && b.iter().enumerate().all(|(i, c)| {
@@ -447,7 +493,7 @@ fn day_shape(day: &str) -> bool {
 }
 
 /// The scope's note at `slug`: the workspace's before a user-level one.
-async fn by_slug(
+pub(crate) async fn by_slug(
     db: &PgPool,
     user: &str,
     ws: Option<&str>,
@@ -811,31 +857,31 @@ mod tests {
             (Method::POST, "/query", br#"{"limit":1}"#.as_slice()),
             (Method::PATCH, "/id/pin", br#"{"pinned":true}"#.as_slice()),
         ] {
-            assert!(!to_node(
+            assert!(!shape_to_node(
                 &method,
                 path,
                 Some("q=%F0%9F%98%80"),
                 &headers,
                 body
             ));
-            assert!(to_node(&method, path, None, &HeaderMap::new(), body));
-            assert!(to_node(&method, path, None, &headers, b"{"));
+            assert!(shape_to_node(&method, path, None, &HeaderMap::new(), body));
+            assert!(shape_to_node(&method, path, None, &headers, b"{"));
             // Valid JSON with wrong shape belongs to native schema validation.
-            assert!(!to_node(&method, path, None, &headers, b"null"));
+            assert!(!shape_to_node(&method, path, None, &headers, b"null"));
         }
         for query in ["q=%", "q=%1", "q=%GG", "q=%C3", "q=%ED%A0%80", "q=%C0%AF"] {
             assert!(
-                to_node(&Method::GET, "", Some(query), &headers, b""),
+                shape_to_node(&Method::GET, "", Some(query), &headers, b""),
                 "{query}"
             );
         }
         for query in ["q=%00", "q=%25", "q=%C3%BC", "q=a+b&q=c", "q=%F0%9F%98%80"] {
             assert!(
-                !to_node(&Method::GET, "", Some(query), &headers, b""),
+                !shape_to_node(&Method::GET, "", Some(query), &headers, b""),
                 "{query}"
             );
         }
-        assert!(to_node(
+        assert!(shape_to_node(
             &Method::GET,
             "/a%2Fb/revisions",
             None,
@@ -843,7 +889,10 @@ mod tests {
             b""
         ));
         assert!(!reads_body(&Method::GET, "/query"));
-        assert!(!reads_body(&Method::POST, "/capture"));
+        assert!(reads_body(&Method::POST, "/capture"));
+        assert!(reads_body(&Method::POST, "/id/move"));
+        assert!(!reads_body(&Method::POST, "/id/restore"));
+        assert!(!reads_body(&Method::POST, "/id/a/move"));
         assert!(!reads_body(&Method::PATCH, "/id"));
     }
 

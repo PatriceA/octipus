@@ -130,7 +130,7 @@ fn shape_to_node(
 
 /// The `embedding` capability resolver: an enabled install model explicitly
 /// bound to the `embedding` topic (`getModelForTopic` + `explicitlyBound`).
-async fn embedding_on(db: &PgPool) -> Result<bool, sqlx::Error> {
+pub(crate) async fn embedding_on(db: &PgPool) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM model_config WHERE is_enabled AND owner_user_id IS NULL
            AND (topic_roles->>'embedding' = 'primary' OR 'embedding' = ANY(topics)))",

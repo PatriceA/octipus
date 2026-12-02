@@ -2514,8 +2514,8 @@ async fn persona_lifecycle_boundaries_and_isolation_against_postgres() {
 
 /// The native notes reads and pin follow the personal workspace rule (own
 /// workspace plus user-level rows, never another workspace's or user's), the
-/// space-only routes answer 404 in the personal scope, and every request
-/// acting in a space or writing a note is handed to Node.
+/// space-only routes answer 404 in the personal scope, personal writes are
+/// native, and every request acting in a space is handed to Node.
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, one ordered scenario
 async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
@@ -2673,18 +2673,92 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     let space = [alice[0], ("x-octipus-workspace", SPACE)];
     let (_, _, kind, _) = w.call("GET", "/api/notes", &space).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    let (_, _, kind) = w
-        .call_json("POST", "/api/notes", &alice, &json!({"title": "x"}))
+    // Personal writes and the note read are native while no embedding model
+    // is configured; to-do markers, odd capture dates and credential
+    // templates stay with Node.
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"title": "x", "body": "see [[own]] #t"}),
+        )
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["created"], true);
+    assert_eq!(body["indexQueued"], true);
+    assert_eq!(body["links"], json!({"added": 2, "removed": 0}));
+    for body in [
+        json!({"title": "y", "body": "- [ ] a ^todo-abcdef12"}),
+        json!({"title": "{{ secret:k }}"}),
+    ] {
+        let (_, _, kind) = w.call_json("POST", "/api/notes", &alice, &body).await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{body}");
+    }
+    for body in [
+        json!({"text": "x", "date": "March 4"}),
+        json!({"text": "- [x] ^todo-abcdef12"}),
+    ] {
+        let (_, _, kind) = w
+            .call_json("POST", "/api/notes/capture", &alice, &body)
+            .await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{body}");
+    }
     for path in [
         format!("/api/notes/{}", ids[0]),
         format!("/api/notes/{}/suggestions", ids[0]),
-        "/api/notes/a%2Fb/revisions".into(),
     ] {
-        let (_, _, kind, _) = w.call("GET", &path, &alice).await;
-        assert_eq!(kind, Some(RouteKind::Proxied), "{path}");
+        let (status, _, kind, _) = w.call("GET", &path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{path}");
     }
+    let (_, body, _, _) = w
+        .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+        .await;
+    assert_eq!(body["backlinks"][0]["endpoint"]["slug"], "x", "{body}");
+    assert_eq!(body["backlinks"][0]["endpoint"]["resolved"], true);
+    assert_eq!(body["linkedTasks"], json!([]));
+    let (_, _, kind, _) = w.call("GET", "/api/notes/a%2Fb/revisions", &alice).await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    // A note owed to-do ticks is read (healed) by Node.
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{ALICE}', '{WS_A}', 't');
+         INSERT INTO task_note_links (task_id, note_id, anchor, pending_checked, created_by)
+           VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{}', 'abcdef12', true, '{ALICE}');",
+        ids[0]
+    ))
+    .await;
+    // Every spelling Postgres reads as the same uuid is owed the same ticks;
+    // a malformed id owes nothing and stays native.
+    for id in [
+        ids[0],
+        "C1C1C1C1-C1C1-41C1-81C1-C1C1C1C1C1C1",
+        "c1c1c1c1c1c141c181c1c1c1c1c1c1c1",
+        "c1c1-c1c1-c1c1-41c1-81c1-c1c1-c1c1-c1c1",
+    ] {
+        let (_, _, kind, _) = w.call("GET", &format!("/api/notes/{id}"), &alice).await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{id}");
+    }
+    let (_, _, kind, _) = w.call("GET", "/api/notes/not-a-uuid", &alice).await;
+    assert_eq!(kind, None);
+    // With an embedding model, indexing writes and suggestions are Node's.
+    w.exec(
+        "INSERT INTO model_config (name, provider, model_id, topics, is_enabled)
+         VALUES ('emb', 'openai', 'e', ARRAY['embedding'], true)",
+    )
+    .await;
+    let (_, _, kind) = w
+        .call_json("POST", "/api/notes", &alice, &json!({"title": "z"}))
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (_, _, kind, _) = w
+        .call("GET", &format!("/api/notes/{}/suggestions", ids[0]), &alice)
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (status, _, kind, _) = w
+        .call("POST", &format!("/api/notes/{}/restore", ids[0]), &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    w.exec("DELETE FROM model_config WHERE name = 'emb'").await;
     let (_, _, kind, _) = w.call("GET", "/api/notes?q=%ZZ", &alice).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
 }
@@ -2817,6 +2891,306 @@ async fn notes_validation_archive_and_delegation_boundaries() {
         assert_eq!(!body["note"].is_null(), found);
     }
     assert_eq!(w.scalar(snapshot_sql).await, before);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // isolated database, ordered note lifecycle
+async fn notes_write_conflicts_lifecycle_and_owner_isolation() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("notes-write-alice", ALICE, 3_600_000, 0).await;
+    w.session("notes-write-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer notes-write-alice")];
+    let bob = [("authorization", "Bearer notes-write-bob")];
+    let input = json!({"title": "QA lifecycle", "slug": "qa-lifecycle", "body": "Original #qa"});
+    let (status, body, kind) = w.call_json("POST", "/api/notes", &alice, &input).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    let id = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'qa-lifecycle'")
+        .await
+        .unwrap();
+    let path = format!("/api/notes/{id}");
+    let snapshot = "SELECT to_jsonb(n)::text FROM notes n WHERE slug = 'qa-lifecycle'";
+    let before = w.scalar(snapshot).await;
+
+    // Both optimistic-concurrency refusals preserve the entire stored row.
+    for rejected in [
+        json!({"title": "Changed", "slug": "qa-lifecycle", "body": "Lost", "createOnly": true}),
+        json!({"id": id, "title": "Changed", "body": "Lost", "ifSha256": "0".repeat(64)}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", "/api/notes", &alice, &rejected).await;
+        assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+        assert_eq!(w.scalar(snapshot).await, before);
+    }
+    // Invalid inputs and cross-owner mutations cannot alter Alice's note.
+    for invalid in [
+        json!({}),
+        json!({"title": 1}),
+        json!({"title": "x", "tags": [1]}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", "/api/notes", &alice, &invalid).await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    for (method, endpoint, payload) in [
+        ("POST", format!("{path}/move"), json!({"slug": "stolen"})),
+        ("POST", format!("{path}/restore"), json!({})),
+        ("DELETE", path.clone(), json!({})),
+    ] {
+        let (status, _, kind) = w.call_json(method, &endpoint, &bob, &payload).await;
+        assert_eq!((status, kind), (StatusCode::NOT_FOUND, None), "{endpoint}");
+        assert_eq!(w.scalar(snapshot).await, before);
+    }
+
+    let sha = w
+        .scalar("SELECT body_sha256 FROM notes WHERE slug = 'qa-lifecycle'")
+        .await;
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"id": id, "title": "QA lifecycle", "body": "Updated #qa", "ifSha256": sha}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT body FROM notes WHERE slug = 'qa-lifecycle'")
+            .await
+            .unwrap(),
+        "Updated #qa"
+    );
+
+    for slug in [String::new(), "a".repeat(301)] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                &format!("{path}/move"),
+                &alice,
+                &json!({"slug": slug}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            &format!("{path}/move"),
+            &alice,
+            &json!({"slug": "qa-renamed"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT frontmatter->'movedFrom'->>0 FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "qa-lifecycle"
+    );
+
+    let (status, _, kind, _) = w.call("DELETE", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT (archived_at IS NOT NULL)::text FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "true"
+    );
+    let (status, _, kind) = w
+        .call_json("POST", &format!("{path}/restore"), &alice, &json!({}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT (archived_at IS NULL)::text FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "true"
+    );
+
+    // Fixed workload reports latency without a flaky wall-clock threshold.
+    let started = Instant::now();
+    for _ in 0..16 {
+        let (status, body, kind, _) = w.call("GET", &path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["body"], "Updated #qa");
+    }
+    eprintln!(
+        "notes read benchmark: 16 authenticated DB-backed requests in {:?}",
+        started.elapsed()
+    );
+    let (status, _, kind, _) = w.call("DELETE", &format!("{path}?hard=true"), &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let (status, _, kind, _) = w.call("GET", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "0"
+    );
+}
+
+#[tokio::test]
+async fn notes_hard_delete_preserves_incoming_refs_and_rebinds_recreated_slug() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("notes-links-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer notes-links-alice")];
+    for (slug, body) in [
+        ("qa-target", "[[qa-source]]"),
+        ("qa-source", "[[qa-target]] #retained"),
+    ] {
+        let (status, reply, kind) = w
+            .call_json(
+                "POST",
+                "/api/notes",
+                &alice,
+                &json!({"title": slug, "slug": slug, "body": body}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+    }
+    let target = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'qa-target'")
+        .await
+        .unwrap();
+    let incoming = "SELECT to_jsonb(k)::text FROM knowledge_links k
+        WHERE to_ref = 'qa-target' AND origin = 'wikilink'";
+    let edge: Value = serde_json::from_str(&w.scalar(incoming).await.unwrap()).unwrap();
+    assert_eq!(edge["to_id"], target);
+    let path = format!("/api/notes/{target}?hard=true");
+    let (status, reply, kind, _) = w.call("DELETE", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(reply, json!({"deleted": true, "hard": true}));
+    let ghost: Value = serde_json::from_str(&w.scalar(incoming).await.unwrap()).unwrap();
+    assert_eq!(ghost["id"], edge["id"]);
+    assert_eq!(ghost["to_ref"], "qa-target");
+    assert!(ghost["to_id"].is_null());
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM knowledge_links WHERE from_id = '{target}'"
+        ))
+        .await
+        .unwrap(),
+        "0"
+    );
+    let snapshot = w.scalar(incoming).await;
+    let (status, _, kind, _) = w.call("DELETE", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
+    assert_eq!(w.scalar(incoming).await, snapshot);
+
+    let (status, reply, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"title": "Recreated", "slug": "qa-target", "body": "Replacement"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+    let replacement = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'qa-target'")
+        .await
+        .unwrap();
+    assert_ne!(replacement, target);
+    let rebound: Value = serde_json::from_str(&w.scalar(incoming).await.unwrap()).unwrap();
+    assert_eq!(rebound["id"], edge["id"]);
+    assert_eq!(rebound["to_id"], replacement);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM knowledge_links WHERE link_type = 'tagged'")
+            .await
+            .unwrap(),
+        "1"
+    );
+}
+
+#[tokio::test]
+async fn notes_daily_leap_day_capture_and_archived_restore() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("notes-daily-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer notes-daily-alice")];
+    for endpoint in ["/api/notes/daily", "/api/notes/capture"] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                endpoint,
+                &alice,
+                &json!({"date": "2025-02-29", "text": "invalid day"}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM notes").await.unwrap(),
+        "0"
+    );
+    let day = json!({"date": "2024-02-29"});
+    let (status, _, kind) = w.call_json("POST", "/api/notes/daily", &alice, &day).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let id = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'daily/2024-02-29'")
+        .await
+        .unwrap();
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes/capture",
+            &alice,
+            &json!({"date": "2024-02-29", "text": "Captured once"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let body = w
+        .scalar("SELECT body FROM notes WHERE slug = 'daily/2024-02-29'")
+        .await
+        .unwrap();
+    assert_eq!(body.matches("Captured once").count(), 1);
+    let (status, _, kind, _) = w.call("DELETE", &format!("/api/notes/{id}"), &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let snapshot = "SELECT to_jsonb(n)::text FROM notes n WHERE slug = 'daily/2024-02-29'";
+    let before = w.scalar(snapshot).await;
+    for endpoint in ["/api/notes/daily", "/api/notes/capture"] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                endpoint,
+                &alice,
+                &json!({"date": "2024-02-29", "text": "Must not append"}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+        assert_eq!(w.scalar(snapshot).await, before);
+    }
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes/daily",
+            &alice,
+            &json!({"date": "2024-02-29", "restore": true}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT id::text FROM notes WHERE slug = 'daily/2024-02-29'")
+            .await
+            .unwrap(),
+        id
+    );
+    assert_eq!(
+        w.scalar("SELECT body FROM notes WHERE slug = 'daily/2024-02-29'")
+            .await
+            .unwrap(),
+        body
+    );
+    assert_eq!(
+        w.scalar("SELECT (archived_at IS NULL)::text FROM notes WHERE slug = 'daily/2024-02-29'")
+            .await
+            .unwrap(),
+        "true"
+    );
 }
 
 #[tokio::test]
