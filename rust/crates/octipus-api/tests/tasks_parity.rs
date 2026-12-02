@@ -705,6 +705,68 @@ fn mask_keeps_near_term_schedules_apart() {
 }
 
 #[test]
+fn write_stamp_accepts_only_exact_write_field_names() {
+    for name in WRITE_STAMPS {
+        for before in [
+            format!("\"{name}\":\""),
+            format!("\\\"{name}\\\": \\\""),
+            format!("row | {name}="),
+        ] {
+            assert!(write_stamp(&before), "{before:?}");
+        }
+    }
+    for before in [
+        "",
+        "completedAt",
+        "completedAtSuffix=",
+        "lastCompletedAt=",
+        "completed_at=",
+        "CompletedAt=",
+        "\"dueAt\":\"",
+        "\"remindAt\":\"",
+        "\"completedAt\":null,\"dueAt\":\"",
+    ] {
+        assert!(!write_stamp(before), "{before:?}");
+    }
+}
+
+#[test]
+fn mask_preserves_identity_links_and_detects_changed_references() {
+    let first = "12345678-1234-4234-8234-123456789abc";
+    let second = "87654321-4321-4321-8321-cba987654321";
+    let doc = json!({
+        "answers": [{ "id": first, "parentId": second, "title": "Überfällig 🦞" }],
+        "rows": { "tasks": [second, first, first, U1] },
+    });
+    let before = doc.clone();
+    let masked = mask(&doc);
+    assert_eq!(doc, before, "mask must not mutate its input");
+    assert_eq!(masked["answers"][0]["id"], "<new 1>");
+    assert_eq!(masked["answers"][0]["parentId"], "<new 2>");
+    assert_eq!(masked["answers"][0]["title"], "Überfällig 🦞");
+    assert_eq!(
+        masked["rows"]["tasks"],
+        json!([U1, "<new 1>", "<new 1>", "<new 2>"])
+    );
+    let mut changed = doc.clone();
+    changed["rows"]["tasks"][0] = json!(first);
+    assert_ne!(
+        mask(&changed),
+        masked,
+        "wrong row reference must remain visible"
+    );
+    assert_eq!(
+        mask(&doc),
+        masked,
+        "independent calls must reset identity state"
+    );
+    assert_eq!(
+        mask(&json!({"answers": [], "rows": {"tasks": []}})),
+        json!({"answers": [], "rows": {"tasks": []}})
+    );
+}
+
+#[test]
 fn fixture_is_not_degenerate() {
     let text = recorded().to_string();
     for needle in [
