@@ -990,6 +990,58 @@ mod tests {
     }
 
     #[test]
+    fn schema_boundaries_use_code_points_and_inclusive_limits() {
+        let valid = json!({
+            "name": "😀".repeat(200), "continuation": "😀".repeat(8000),
+            "source": { "kind": "event", "type": "agent.completed",
+                "condition": { "operator": "changed" } },
+            "intervalSeconds": 3600, "timeoutSeconds": 604_800,
+        });
+        assert!(parse_config(valid.as_object().unwrap()).is_ok());
+        for (field, value) in [
+            ("name", json!("😀".repeat(200) + "x")),
+            ("continuation", json!("😀".repeat(8000) + "x")),
+            ("intervalSeconds", json!(3601)),
+            ("timeoutSeconds", json!(604_801)),
+            ("intervalSeconds", json!(9)),
+            ("timeoutSeconds", json!(29)),
+            ("name", json!("\u{feff}\u{a0}\t")),
+            ("continuation", json!("\n ")),
+        ] {
+            let mut input = valid.clone();
+            input[field] = value;
+            let errors = issues(&input);
+            assert_eq!(errors.as_array().unwrap().len(), 1, "{field}: {errors}");
+            assert_eq!(errors[0]["path"], json!([field]));
+        }
+        let mut minimum = valid;
+        minimum["name"] = json!("a");
+        minimum["continuation"] = json!("b");
+        minimum["intervalSeconds"] = json!(10);
+        minimum["timeoutSeconds"] = json!(30);
+        assert!(parse_config(minimum.as_object().unwrap()).is_ok());
+    }
+
+    #[test]
+    #[ignore = "manual schema throughput benchmark; no wall-clock pass threshold"]
+    fn benchmark_monitor_schema() {
+        let input = json!({
+            "name": "Watch CI", "continuation": "Report build result.",
+            "source": { "kind": "event", "type": "agent.completed",
+                "condition": { "path": "payload.agentId", "operator": "equals", "value": "build-1" } },
+        });
+        let input = input.as_object().unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..10_000 {
+            std::hint::black_box(parse_config(std::hint::black_box(input)).unwrap());
+        }
+        eprintln!(
+            "monitor schema: 10000 valid parses in {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
     fn error_text_is_zod_message() {
         let err = parse_config(
             json!({ "name": 1, "continuation": "b", "source": null })

@@ -654,6 +654,73 @@ async fn rust_fixes_node_defects() {
     assert_eq!(rows(&db).await, before, "a refused call wrote");
 }
 
+/// Exactly 19 active rows permit one create; all four active states count,
+/// blocked/finished rows do not. Cancellation frees one slot again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cap_boundary_and_session_isolation_match_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    for db in [&node_db, &rust_db] {
+        // Both were paused: 21 -> 19 active, while keeping all four active
+        // states represented and adding excluded blocked rows.
+        sqlx::query("UPDATE monitors SET status = 'blocked' WHERE session_id = $1::uuid AND name IN ('Filler 01', 'Filler 07')")
+            .bind(S4)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let before = rows(&rust_db).await;
+    let node_before = rows(&node_db).await;
+    let denied = vec![
+        op(U1, S4, "general", "pause", json!({ "id": M_ARMED })),
+        op(U2, S4, "general", "resume", json!({ "id": M_PAUSED })),
+        op(U1, S4, "general", "cancel", json!({ "id": M_READY })),
+    ];
+    let refused = rust(&rust_db, &denied).await;
+    assert_eq!(refused, vec![json!({ "error": "Monitor not found" }); 3]);
+    assert_eq!(node(&node_url, &denied).0, refused);
+    assert_eq!(rows(&rust_db).await, before, "refused controls wrote rows");
+    assert_eq!(
+        rows(&node_db).await,
+        node_before,
+        "Node refused controls wrote rows"
+    );
+
+    let input = create(json!({ "kind": "event", "type": "agent.completed",
+        "condition": { "operator": "changed" } }));
+    // Unique stored names keep the row comparison independent of SQL tie order.
+    let mut replacement = input.clone();
+    replacement["name"] = json!("Replacement");
+    let calls = vec![
+        op(U1, S4, "general", "create", input.clone()),
+        op(U1, S4, "general", "create", input.clone()),
+        op(U1, S4, "general", "cancel", json!({ "id": M_OTHER })),
+        op(U1, S4, "general", "create", replacement.clone()),
+        op(U1, S4, "general", "create", replacement),
+    ];
+    let answers = rust(&rust_db, &calls).await;
+    assert_eq!(answers[0]["result"]["status"], "armed");
+    assert_eq!(answers[2]["result"]["status"], "cancelled");
+    assert_eq!(answers[3]["result"]["status"], "armed");
+    for i in [1, 4] {
+        assert_eq!(
+            answers[i],
+            json!({ "error": "This session already has 20 active monitors" })
+        );
+    }
+    let (node_answers, node_meta) = node(&node_url, &calls);
+    assert_eq!(
+        snapshot(
+            answers,
+            meta(group(&rust_db).as_ref()),
+            rows(&rust_db).await
+        ),
+        snapshot(node_answers, node_meta, rows(&node_db).await),
+    );
+}
+
 /// A closed pool exercises real query failures: plain answer, no SQL.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn database_failures_never_expose_queries() {
