@@ -481,6 +481,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn finished_level_writes_are_reaped_and_failed_writes_settle() {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+            .unwrap();
+        // A closed pool fails immediately, without a network or timeout dependency.
+        db.close().await;
+        let docs = PgDocuments::new(
+            db,
+            PathBuf::new(),
+            true,
+            Box::new(|_, _, _| Ok(Vec::new())),
+            Box::new(|_| Ok(Vec::new())),
+        );
+        let mut finished = tokio::spawn(async {});
+        (&mut finished).await.unwrap();
+        docs.writes.lock().unwrap().push(finished);
+
+        let session = "55555555-5555-4555-8555-555555555551";
+        docs.raise(session, Some(3));
+        assert_eq!(docs.writes.lock().unwrap().len(), 1);
+        docs.settle().await;
+        assert!(docs.writes.lock().unwrap().is_empty());
+
+        // A lower read must neither enqueue another write nor prevent repeated settlement.
+        docs.raise(session, Some(2));
+        assert!(docs.writes.lock().unwrap().is_empty());
+        docs.settle().await;
+    }
+
+    #[tokio::test]
     async fn level_cache_keeps_the_most_recent_sessions() {
         let db = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://nobody@127.0.0.1:1/none")

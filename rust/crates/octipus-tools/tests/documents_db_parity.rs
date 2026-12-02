@@ -809,3 +809,37 @@ async fn concurrent_levels_converge_without_touching_other_sessions() {
     assert_eq!(levels, [Some(4), Some(2), Some(3), None, None, None, None]);
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 }
+
+/// Eviction may forget a session's in-memory maximum. Its next lower read
+/// must preserve the stored maximum and leave unrelated sessions unchanged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cache_eviction_preserves_persisted_protection() {
+    let (_pg, url, pool) = start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let host = host(&db, root.path(), true);
+
+    assert_eq!(host.read_level(S1, Some(4)), Some(4));
+    host.settle().await;
+    // At the 2,000-session boundary S1 remains cached; the next insertion evicts it.
+    // Invalid UUIDs exercise the cache without issuing thousands of SQL writes.
+    for i in 0..1_999 {
+        assert_eq!(host.read_level(&format!("eviction-{i}"), Some(2)), Some(2));
+    }
+    assert_eq!(host.read_level(S1, Some(2)), Some(2));
+    host.settle().await;
+    for i in 1_999..4_000 {
+        host.read_level(&format!("eviction-{i}"), Some(2));
+    }
+    assert_eq!(host.read_level(S1, Some(2)), Some(2));
+    host.settle().await;
+
+    let levels: Vec<Option<i16>> =
+        sqlx::query_scalar("SELECT protection_level FROM sessions ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(levels, [Some(4), None, Some(3), None, None, None, None]);
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+}
