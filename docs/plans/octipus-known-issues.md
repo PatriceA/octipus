@@ -432,3 +432,15 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 **Required Rust behaviour.** Two glob segments are disjoint when their literal prefixes (or suffixes) differ, e.g. `shell_*` and `tasks*`. Conservative overlap stays only for patterns that can match the same name.
 
 **Regression test.** `touches_overlap("x/tests/shell_*", "x/tests/tasks*") == false`; `touches_overlap("x/tests/shell_*", "x/tests/sh*") == true`; `touches_overlap("x/**", "x/tests/tasks*") == true`.
+
+## 42. Lane worktrees lack the repository's installed dependencies
+
+**Symptom.** Pipeline `1b1a42d5`, skills lane `8d0068fe`, 2 Dec 2026 13:02 UTC: QA Validation was blocked with "Environment blocked … `npm test` … Cannot find package 'lib0' … also missing @playwright/test". The lane stayed blocked for over four hours.
+
+**Cause.** `conformance/` imports `lib0` and `@playwright/test` from the repository root's `node_modules`, and does not declare them itself. The main checkout has that folder, but a new git worktree contains only tracked files, so lanes start without it. Declaring the two packages in `conformance/package.json` does not help: it puts a second copy of `@playwright/test` next to the root one, and the full-stack test then fails with "Requiring @playwright/test second time".
+
+**Workaround used.** The main checkout's root `node_modules` was symlinked into the lane worktree; git ignores it.
+
+**Required Rust behaviour.** When a lane worktree is created, the declared dependency set-up (package installs, a shared read-only dependency folder, or a configured setup command) runs before the first stage. A missing toolchain blocks the lane with a repair hint, and the coordinator can run the repair and resume in one step.
+
+**Regression test.** A repository whose test command needs a package installed only at the repository root. A new lane runs the test command and passes without manual intervention.
