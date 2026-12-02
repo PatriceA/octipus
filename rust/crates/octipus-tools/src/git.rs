@@ -486,6 +486,17 @@ pub trait EgressJudge: Send + Sync {
     fn role(&self, _ctx: &ToolContext) -> Option<String> {
         None
     }
+    /// Log and audit one refusal (`reportEgressDenial`); nothing by default.
+    fn report(
+        &self,
+        _ctx: &ToolContext,
+        _tool: &str,
+        _host: &str,
+        _port: u32,
+        _scheme: &str,
+        _rule: &str,
+    ) {
+    }
 }
 
 pub(crate) fn egress_denied(
@@ -502,6 +513,7 @@ pub(crate) fn egress_denied(
         .map(|r| format!(" as role {r}"))
         .unwrap_or_default();
     tracing::warn!(host, port, scheme, tool, rule, "Egress refused by policy");
+    judge.report(ctx, tool, host, port, scheme, rule);
     ToolError::Failed(format!(
         "Network access to {host}:{port} ({scheme}) is denied by the operator's egress policy for tool {tool}{as_role} — {rule}. Do not retry this host; use an allowed source or ask the user."
     ))

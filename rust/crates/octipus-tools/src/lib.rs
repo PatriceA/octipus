@@ -18,6 +18,7 @@ pub mod credential_redaction;
 pub mod cron_date;
 pub mod diff;
 pub mod docker;
+pub mod egress_policy;
 pub mod egress_proxy;
 pub mod environment;
 pub mod filesystem;
