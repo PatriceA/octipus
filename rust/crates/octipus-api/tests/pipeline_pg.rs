@@ -3604,7 +3604,7 @@ async fn qa_task_parse_dst_utf16_and_preference_guards() {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, one ordered scenario
-async fn skills_exports_and_topic_writes_native_registry_reads_stay_with_node() {
+async fn skills_exports_topic_writes_and_registry_routes_native() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
     seed(&w).await;
@@ -3772,20 +3772,124 @@ async fn skills_exports_and_topic_writes_native_registry_reads_stay_with_node() 
         .await;
     assert_eq!(body, json!({"deleted": false}));
 
-    // Node keeps the registry reads, markdown, the exchange routes, mounted
-    // bulk toggles, skill writes and proposals (proxied: nothing listens).
+    // Registry reads and writes (no mounted skills: the test env has no HOME).
+    let (status, body, kind, _) = w.call("GET", "/api/skills", &bob).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    let listed = names(&body);
+    assert!(listed.contains(&"Org".to_owned()) && !listed.contains(&"Alice".to_owned()));
+    let org_row = body["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "s-org")
+        .unwrap();
+    assert_eq!(
+        (
+            &org_row["mounted"],
+            &org_row["canEdit"],
+            &org_row["canDelete"],
+            &org_row["removeOnly"]
+        ),
+        (&json!(false), &json!(false), &json!(true), &json!(true))
+    );
+    assert!(org_row.get("descriptionEmbedding").is_none());
+    let (status, _, kind, _) = w.call("GET", "/api/skills/s-alice", &bob).await;
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
+    let (status, body, _, _) = w.call("GET", "/api/skills/s-sys", &alice).await;
+    assert_eq!((status, &body["name"]), (StatusCode::OK, &json!("Sys")));
+    let (status, body, kind) = w
+        .call_json(
+            "PATCH",
+            "/api/skills/usage",
+            &alice,
+            &json!({"skillId": "s-sys", "mode": "always"}),
+        )
+        .await;
+    assert_eq!(
+        (status, kind, body),
+        (StatusCode::OK, None, json!({"saved": true}))
+    );
+    let (status, body, kind, _) = w.call("GET", "/api/skills/usage", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let sys = body["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "s-sys")
+        .unwrap();
+    assert_eq!(sys["mode"], "always");
+    let (status, _, _, _) = w
+        .call("GET", "/api/skills/usage?sessionId=nope", &alice)
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, body, kind, _) = w.call("GET", "/api/skills/topics", &bob).await;
+    let topic_skills: Vec<&str> = body["assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["skillId"].as_str().unwrap())
+        .collect();
+    assert_eq!((kind, topic_skills), (None, vec!["s-bob"]));
+    let (_, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/skills/topics",
+            &admin,
+            &json!({"skillId": "s-sys", "topic": "z"}),
+        )
+        .await;
+    assert_eq!(
+        (kind, &body["skillId"], &body["isActive"]),
+        (None, &json!("s-sys"), &json!(true))
+    );
+    let (_, body, _) = w
+        .call_json(
+            "POST",
+            "/api/skills/topics",
+            &admin,
+            &json!({"skillId": "s-sys", "topic": "z"}),
+        )
+        .await;
+    assert_eq!(body["error"], "Assignment already exists");
+    let (status, body, kind, _) = w.call("DELETE", "/api/skills/s-org", &bob).await;
+    assert_eq!(
+        (status, kind, body),
+        (
+            StatusCode::OK,
+            None,
+            json!({"deleted": true, "removal": "personal"})
+        )
+    );
+    let hidden: Option<String> = w
+        .scalar(&format!(
+            "SELECT skill_id FROM hidden_skills WHERE user_id = '{BOB}'"
+        ))
+        .await;
+    assert_eq!(hidden.as_deref(), Some("s-org"));
+    let (status, _, _, _) = w.call("DELETE", "/api/skills/s-alice", &bob).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body, kind) = w
+        .call_json(
+            "PATCH",
+            "/api/skills/topics/bulk/external:a:b",
+            &admin,
+            &json!({"isActive": true}),
+        )
+        .await;
+    assert_eq!(
+        (status, kind, &body["updated"]),
+        (StatusCode::OK, None, &json!(0))
+    );
+
+    // Node keeps markdown, the exchange routes, the reload of mounted skills,
+    // skill writes and proposals (proxied: nothing listens).
     for (method, uri) in [
-        ("GET", "/api/skills"),
-        ("GET", "/api/skills/s-alice"),
-        ("GET", "/api/skills/usage"),
-        ("GET", "/api/skills/topics"),
         ("GET", "/api/skills/export?format=markdown"),
         ("GET", "/api/skills/export?ids=a&ids=b"),
         ("GET", "/api/skills/s-alice/export?format=markdown"),
         ("GET", "/api/skills/exchange/export?ids=s-alice"),
         ("GET", "/api/skills/proposals"),
         ("POST", "/api/skills/reload-mounted"),
-        ("DELETE", "/api/skills/s-alice"),
     ] {
         let (status, _, kind, _) = w.call(method, uri, &admin).await;
         assert_eq!(
@@ -3794,12 +3898,7 @@ async fn skills_exports_and_topic_writes_native_registry_reads_stay_with_node() 
             "{method} {uri}"
         );
     }
-    for (method, uri) in [
-        ("PATCH", "/api/skills/topics/bulk/external:a:b"),
-        ("PATCH", "/api/skills/s-alice"),
-        ("POST", "/api/skills"),
-        ("POST", "/api/skills/topics"),
-    ] {
+    for (method, uri) in [("PATCH", "/api/skills/s-alice"), ("POST", "/api/skills")] {
         let (status, _, kind) = w
             .call_json(method, uri, &admin, &json!({"isActive": true}))
             .await;

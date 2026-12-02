@@ -494,6 +494,34 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::recurring_tasks::executions),
         ),
         (
+            route("GET", "/api/skills", skills),
+            get(routes::skills::list),
+        ),
+        (
+            route("GET", "/api/skills/usage", skills),
+            get(routes::skills::usage),
+        ),
+        (
+            route("PATCH", "/api/skills/usage", skills),
+            patch(routes::skills::set_usage),
+        ),
+        (
+            route("GET", "/api/skills/topics", skills),
+            get(routes::skills::topics),
+        ),
+        (
+            route("POST", "/api/skills/topics", skills),
+            post(routes::skills::assign_topic),
+        ),
+        (
+            route("GET", "/api/skills/{id}", skills),
+            get(routes::skills::one),
+        ),
+        (
+            route("DELETE", "/api/skills/{id}", skills),
+            delete(routes::skills::delete_skill),
+        ),
+        (
             route("GET", "/api/skills/export", skills),
             get(routes::skills::export),
         ),
@@ -645,7 +673,7 @@ pub(crate) async fn proxy_fallback(State(state): State<Arc<AppState>>, req: Requ
         .then(|| req.uri().path().to_owned());
     let mut res = proxy::forward(Arc::clone(&state), req).await;
     if let (Some(path), Some(native)) = (write, &state.native) {
-        native.after_node_write(&path).await;
+        native.after_node_write(&path, res.status()).await;
     }
     res.extensions_mut().insert(RouteKind::Proxied);
     res

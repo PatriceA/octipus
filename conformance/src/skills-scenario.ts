@@ -12,9 +12,16 @@
  * merge and consolidate run learning code that stays with Node).
  *
  * Runs after tasks-native; last, so its writes change no earlier recording.
- * Nothing here is mounted from the filesystem (HOME is the run's own, the repo
- * has no skill folders), so the registry holds database skills only.
+ * Until its last section nothing is mounted from the filesystem (HOME is the
+ * run's own, the repo has no skill folders). The last section mounts skills
+ * in the backend's HOME (a directory skill found twice, so one skill with two
+ * source ids, and a flat one), reloads, exercises every registry route with
+ * them (aliases, pins, topics, personal removal), then unmounts and reloads
+ * again, so later scenarios see no mounted skill.
  */
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import type { APIClient } from '../../scripts/e2e/client.ts';
 import { fixtures } from '../../scripts/e2e/fixtures.ts';
 import type { TestRunner } from '../../scripts/e2e/runner.ts';
@@ -38,6 +45,14 @@ const TOPIC_SYSTEM = '5e5e5e5e-5e5e-4e5e-8e5e-5e5e5e5e5e5e';
 const TOPIC_MOUNTED = '5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f5f';
 const MISSING = '6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a';
 const MISSING_2 = '6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b';
+
+/** The backend's HOME (src/run.ts `startStack`, label `conformance`). */
+const BACKEND_HOME = join(tmpdir(), `octipus-conformance-${process.env.CONFORMANCE_TARGET ?? 'node'}`, 'home');
+const MOUNTED = 'external:agents-user:conf-mounted:SKILL';
+const MOUNTED_ALIAS = 'external:codex-user:.system:conf-mounted:SKILL';
+const FLAT = 'external:claude-user:conf-flat';
+const MOUNTED_MD = '---\nname: Conformance mounted\ndescription: Mounted from the backend HOME\n---\n\n# Mounted\n\nUse it in conformance only.\n';
+const FLAT_MD = '---\nname: Conformance flat\ndescription: A flat mounted skill\ncategory: ops\n---\n## Principles\n- one\n- two\n## Frameworks\na, b\n';
 
 const SKILL_MD = '---\nname: Conformance imported skill\ndescription: Imported through the skill exchange\n---\n\n# Imported\n\nUse it in conformance only.\n';
 
@@ -252,4 +267,54 @@ export async function testSkillsNative(runner: TestRunner, _client: APIClient): 
   await step('merge: missing', 'POST', `/skills/proposals/${MISSING}/merge`, { intoId: MISSING_2 }, is(404));
   await step('surface: missing', 'POST', `/skills/proposals/${MISSING}/surface`, undefined, is(404));
   await bob('consolidate (nothing to merge)', 'POST', '/skills/proposals/consolidate');
+
+  // ── mounted skills: written into the backend's HOME, then reloaded ──
+  const roots = ['.agents', '.codex', '.claude'].map((d) => join(BACKEND_HOME, d));
+  const created = roots.filter((r) => !existsSync(r));
+  const files: Array<[string, string]> = [
+    ['.agents/skills/conf-mounted/SKILL.md', MOUNTED_MD],
+    ['.codex/skills/.system/conf-mounted/SKILL.md', MOUNTED_MD],
+    ['.claude/skills/conf-flat.md', FLAT_MD],
+  ];
+  await runner.test('mount skills in the backend HOME', async () => {
+    check(existsSync(BACKEND_HOME), `backend HOME ${BACKEND_HOME} missing`);
+    for (const [rel, text] of files) {
+      mkdirSync(dirname(join(BACKEND_HOME, rel)), { recursive: true });
+      writeFileSync(join(BACKEND_HOME, rel), text);
+    }
+  });
+  await step('mounted: not before a reload (snapshot)', 'GET', `/skills/${MOUNTED}`, undefined, is(404));
+  await step('mounted: reload', 'POST', '/skills/reload-mounted', undefined, is(200));
+  await step('mounted: list', 'GET', '/skills', undefined, is(200));
+  await bob('mounted: list', 'GET', '/skills', undefined, is(200));
+  await step('mounted: one', 'GET', `/skills/${MOUNTED}`, undefined, is(200));
+  await step('mounted: one by its other source id', 'GET', `/skills/${MOUNTED_ALIAS}`, undefined, is(200));
+  await step('mounted: flat with sections', 'GET', `/skills/${FLAT}`, undefined, is(200));
+  await step('mounted: pin by the other source id', 'PATCH', '/skills/usage', { skillId: MOUNTED_ALIAS, mode: 'always' }, is(200));
+  await step('mounted: usage', 'GET', '/skills/usage', undefined, is(200));
+  const assigned = await take('mounted: topic assign by the other source id', 'POST', '/skills/topics', { skillId: MOUNTED_ALIAS, topic: 'conf-mounted' }, 200);
+  await step('mounted: topic duplicate by canonical id', 'POST', '/skills/topics', { skillId: MOUNTED, topic: 'conf-mounted' }, is(200));
+  const flatTopic = await take('mounted: topic assign flat', 'POST', '/skills/topics', { skillId: FLAT, topic: 'conf-mounted', isActive: false }, 200);
+  await step('mounted: topics by the other source id', 'GET', `/skills/topics?skillId=${MOUNTED_ALIAS}`, undefined, is(200));
+  await bob('mounted: topics', 'GET', '/skills/topics?topic=conf-mounted', undefined, is(200));
+  await step('mounted: topic bulk by the other source id', 'PATCH', `/skills/topics/bulk/${MOUNTED_ALIAS}`, { isActive: false }, is(200));
+  await bob('mounted: removal', 'DELETE', `/skills/${MOUNTED_ALIAS}`, undefined, is(200));
+  await bob('mounted: list after removal', 'GET', '/skills', undefined, is(200));
+  await bob('mounted: one after removal', 'GET', `/skills/${MOUNTED}`, undefined, is(404));
+  await bob('mounted: topics after removal', 'GET', '/skills/topics?topic=conf-mounted', undefined, is(200));
+
+  // ── unmount: the pin stays removable, topic names fall back to the id ──
+  await runner.test('unmount skills from the backend HOME', async () => {
+    for (const [rel] of files) rmSync(join(BACKEND_HOME, rel), { force: true });
+    for (const r of created) rmSync(r, { recursive: true, force: true });
+  });
+  await step('mounted: reload after unmount', 'POST', '/skills/reload-mounted', undefined, is(200));
+  await step('mounted: usage after unmount', 'GET', '/skills/usage', undefined, is(200));
+  await step('mounted: topics after unmount', 'GET', '/skills/topics?topic=conf-mounted', undefined, is(200));
+  await step('mounted: one after unmount', 'GET', `/skills/${MOUNTED_ALIAS}`, undefined, is(404));
+  await step('mounted: unpin', 'PATCH', '/skills/usage', { skillId: MOUNTED, mode: 'automatic' }, is(200));
+  for (const row of [assigned, flatTopic]) {
+    await step('mounted: topic delete', 'DELETE', `/skills/topics/${String(row.id)}`, undefined, is(200));
+  }
+  await step('mounted: list at the end', 'GET', '/skills', undefined, is(200));
 }
