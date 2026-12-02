@@ -13,6 +13,7 @@ octipus-db.workspace = true
 octipus-security.workspace = true
 octipus-models.workspace = true
 octipus-tools = { path = "../octipus-tools" }
+octipus-rag = { path = "../octipus-rag" }
 axum.workspace = true
 chrono.workspace = true
 http-body-util.workspace = true
@@ -21,6 +22,8 @@ hyper-util.workspace = true
 ipnet.workspace = true
 prometheus.workspace = true
 regex = "1"
+# `[[wikilink]]`/`#tag` parsing keeps its JavaScript RegExps (backreference, lookahead, \s).
+regress = "0.12.0"
 rustix = { version = "1", features = ["fs"] }
 reqwest.workspace = true
 serde.workspace = true

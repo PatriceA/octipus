@@ -379,3 +379,44 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - The coordinator can accept a retained verdict and advance the lane without re-running the stage.
 
 **Regression test.** A read-only stage in a git repository rewrites a tracked file with identical bytes and creates ignored build output. The stage passes the gate. A second case changes one byte of the tracked file, and the stage is flagged with exactly 1 file.
+
+## 38. TUI resize e2e test flakes: the final-size frame is sometimes never drawn
+
+**Symptom.** `tests/tui/screen.e2e.test.ts`, case "at 80x24 the composer and status stay pinned through 50 random resizes", fails intermittently during `npm run test:reference` (pipeline item `57a3e842`). The screen still shows a frame drawn for an earlier, narrower size, with the status line missing.
+
+**Evidence.** On 1 Dec 2026 around 21:20 UTC the lane's proposed fix (a `TuiHarness.waitUntil` that waits until the status line is on the last row; patch in `docs/handoffs/57a3e842.md`) was applied to upstream `main` and run 23 times under load average about 24 on 24 cores. It failed 2 times with "Screen did not pin the status to the last row": after 8 s the screen was still the 55-column frame from an earlier resize. `tsc --noEmit` exited 0. So the patch only narrows the test's timing; it does not fix the cause.
+
+**Cause (suspected, not proven).** The last of a burst of resizes is not followed by a redraw at the final size under heavy CPU load. Resize handling lives in `@earendil-works/pi-tui` (`dist/terminal.js`, `process.stdout.on("resize")`) or in the harness's pty resize, not in Octipus backend code.
+
+**Decision.** User decision 1 Dec 2026 21:27 UTC: no upstream PR; keep it as a known flake. The TUIs are frontend and stay TypeScript, so the Rust port does not change this code.
+
+**Required behaviour.** Not a Rust backend requirement. Parity gates must not depend on this test; a failure of this single case in `test:reference` is triaged against this entry, not treated as a port regression.
+
+**Regression test.** When the cause is fixed in the TUI: 50 random resizes followed by a final resize must produce a frame at the final size with the status on the last row, in 100 of 100 runs under a CPU-saturating background load.
+
+## 39. QA keeps failing an item against acceptance criteria the owner already waived
+
+**Symptom.** Pipeline `1b1a42d5`, lane `a1e3b253` (knowledge readiness/search native). On 2 Dec 2026 at 02:58 UTC the owner approved closing the item as partial, with the open parts moved to `27a6555f` and `212ef262`. Every later stage confirmed that decision (Testing, Code Review "Ship owner-approved partial close", Address Review "nothing to address"), yet QA Validation reported "FAIL against original acceptance" on an unchanged tree (`3bbb4c1b`) three times and then escalated "Continue pipeline despite QA failures, or abort?" at 03:36 UTC.
+
+**Cause.** The QA verdict is judged against the item's stored `acceptance` list only. An owner decision that narrows the scope is recorded in the handoff and the stage outputs, but not in the acceptance criteria QA is held to, and the QA retry loop has no input that says the criteria changed. Each loop re-runs Implementation to QA with nothing to do, which costs a full loop per attempt and holds the lane (and, via the merge order, the serial item queued behind it).
+
+**Required Rust behaviour.**
+- A decision that closes an item partially rewrites the item's acceptance to the accepted scope, keeps the original criteria as "deferred to <item>", and QA validates against the rewritten list.
+- QA on a tree identical to the last verified one, with no change in acceptance, does not trigger another implementation loop; it returns the previous verdict.
+- The escalation names the decision that the failing criteria conflict with.
+
+**Regression test.** An item with two criteria; the owner accepts a partial close that defers criterion 2 to a new item. QA must pass on criterion 1 alone, the deferred criterion must appear on the new item, and no second loop may start.
+
+## 40. An item requeued to run alone starves behind earlier items that start one by one
+
+**Symptom.** Pipeline `1b1a42d5`: item 3e-2b (`32fc2637`) hit a merge conflict on 1 Dec around 19:00 UTC and was requeued to run alone. It waited about 12 hours. Its queue reason stayed "runs alone; waiting for 1–2 lanes to finish", because each time a lane ended, the scheduler started the next pending item with a lower ordinal (notes, knowledge, task reads, skills, …). Those items overlap each other, so only one ran at a time, yet the lane set was never empty. Roughly 15 independent tool-group items queued behind 3e-2b ("queued behind … runs alone") sat idle, and the run used one lane out of eight.
+
+**Cause.** `scheduleLanes` (`src/core/agent/pipeline-lanes.ts`) admits pending items in ordinal order. A serial item blocks everything after it but nothing before it, and a requeued item keeps its original ordinal. Items ahead of it keep starting, so the "run alone" condition, no busy lane, is never reached while earlier items remain.
+
+**Workaround used.** `update_pipeline_items` `order` moved 3e-2b to the front (2 Dec 06:45 UTC), with the independent tool groups right after it.
+
+**Required Rust behaviour.**
+- An item waiting to run alone reserves the next free slot: once it is the oldest waiting exclusive item, no new lane starts until it has run.
+- The status names how long an exclusive item has waited and which items it is blocking.
+
+**Regression test.** Items A (exclusive, ordinal 5) and B, C, D (ordinals 1–3, mutually overlapping, each finishing after one tick), plus E–H independent behind A. A must start as soon as the lane running when it became exclusive finishes, before C or D start; E–H must start in parallel right after A merges.

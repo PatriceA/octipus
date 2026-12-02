@@ -21,6 +21,7 @@ mod native;
 pub mod oauth;
 pub mod pipeline;
 mod proxy;
+pub mod reminders;
 mod routes;
 pub mod schedule_fire;
 mod settings_registry;
@@ -380,6 +381,38 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (route("GET", "/api/notes", notes), get(routes::notes::list)),
         (
+            route("POST", "/api/notes", notes),
+            post(routes::notes_write::save_route),
+        ),
+        (
+            route("POST", "/api/notes/capture", notes),
+            post(routes::notes_write::capture),
+        ),
+        (
+            route("POST", "/api/notes/daily", notes),
+            post(routes::notes_write::daily_post),
+        ),
+        (
+            route("GET", "/api/notes/{id}", notes),
+            get(routes::notes_write::one),
+        ),
+        (
+            route("DELETE", "/api/notes/{id}", notes),
+            delete(routes::notes_write::remove),
+        ),
+        (
+            route("POST", "/api/notes/{id}/move", notes),
+            post(routes::notes_write::move_note),
+        ),
+        (
+            route("POST", "/api/notes/{id}/restore", notes),
+            post(routes::notes_write::restore),
+        ),
+        (
+            route("GET", "/api/notes/{id}/suggestions", notes),
+            get(routes::notes_write::suggestions),
+        ),
+        (
             route("POST", "/api/notes/query", notes),
             post(routes::notes::query),
         ),
@@ -415,6 +448,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/tasks/lists", tasks),
             get(routes::tasks::lists),
+        ),
+        (
+            route("GET", "/api/tasks/my-day", tasks),
+            get(routes::tasks::my_day),
+        ),
+        (
+            route("POST", "/api/tasks/parse", tasks),
+            post(routes::tasks::parse),
         ),
         (
             route("GET", "/api/tasks/{id}", tasks),

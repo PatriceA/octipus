@@ -14,7 +14,8 @@
 //! [`run_loop`], and the Node backend must run with
 //! `OCTIPUS_BACKGROUND_WORKERS=off`, which stops its whole cron tick (every
 //! sweep, not only the schedule hooks; owners in the plan's proxy table).
-//! Claimed hooks are fired by [`crate::schedule_fire`].
+//! Claimed hooks are fired by [`crate::schedule_fire`]; each tick also runs
+//! the follow-up sweep ([`crate::reminders`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -237,7 +238,6 @@ pub const SWEEPS_NOT_RUN: &[&str] = &[
     "log and media cache prune",
     "memory repair",
     "heartbeats",
-    "follow-up reminders and repeating to-dos",
     "module sweeps (mail sync, email index, scan folders, auto-triage, snooze)",
     "plugin schedules, update check and revocations",
     "scheduled backup",
@@ -300,15 +300,19 @@ pub async fn tick(
         .collect())
 }
 
-/// `startCronLoop` for the schedule hooks: a tick now, then every `every`
-/// (Node: 60 s). Runs until the task is dropped.
+/// `startCronLoop` for the follow-up sweep ([`crate::reminders::sweep`], not
+/// awaited) and the schedule hooks: a tick now, then every `every` (Node:
+/// 60 s). Runs until the task is dropped.
 pub async fn run_loop(db: PgPool, env: Arc<Env>, every: Duration) {
-    tracing::info!(every_s = every.as_secs(), sweeps_not_run = ?SWEEPS_NOT_RUN, "Starting cron loop (schedule hooks)");
+    tracing::info!(every_s = every.as_secs(), sweeps_not_run = ?SWEEPS_NOT_RUN, "Starting cron loop (follow-ups and schedule hooks)");
     let mut interval = tokio::time::interval(every);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
-        if let Err(err) = tick(&db, &env, Utc::now()).await {
+        let now = Utc::now();
+        let sweep_db = db.clone();
+        tokio::spawn(async move { crate::reminders::sweep(&sweep_db, now).await });
+        if let Err(err) = tick(&db, &env, now).await {
             tracing::error!(%err, "Cron tick failed");
         }
     }

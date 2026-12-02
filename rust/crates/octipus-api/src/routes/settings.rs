@@ -12,12 +12,19 @@
 //! The host-bound routes (egress, execution environments, companion
 //! maintenance, CLI tools) are in [`super::settings_host`].
 //!
-//! Node keeps what Rust does not own yet ([`to_node`]): any read of a system
-//! vault secret that exists (reads update access tracking), every write of a
-//! vault-backed secret, `artifacts.host`, `workspace.rootPath`, keys whose
-//! boot-schema check Rust does not reproduce, the environment and
-//! maintenance runtime probes ([`super::settings_host::to_node`]), and
-//! bodies that are not plain JSON of the route's shape.
+//! A vault-backed secret is read and written natively over the vault
+//! ([`super::vault`]): a read decrypts it and counts the access like
+//! `getSystemSecret`, a write is `setSystemSecret` and then `set` of its
+//! vault name.
+//!
+//! Node keeps what Rust does not reproduce yet ([`to_node`]): writes whose
+//! boot-schema check Rust does not run for that value (see
+//! [`Def::set_error`]: URL formats, unions, object arrays, an IPv6 zone in an
+//! address list), a non-empty `artifacts.host` (`parseArtifactHost`), a
+//! relative or `..` `workspace.rootPath` (`path.resolve`), the environment
+//! and maintenance runtime probes ([`super::settings_host::to_node`]), and
+//! bodies that are not plain JSON of the route's shape. Resets are native:
+//! every default passes its schema or gets the refusal Rust reproduces.
 
 use std::sync::Arc;
 
@@ -31,6 +38,9 @@ use octipus_models::js;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
+use octipus_security::vault::VaultKeyRow;
+
+use super::vault;
 use crate::AppState;
 use crate::pipeline::settings::{Settings, deserialize, truthy};
 use crate::pipeline::{Failure, Native, Principal, Reply};
@@ -43,6 +53,10 @@ const ENVIRONMENTS_SETTING: &str = "security.executionEnvironments";
 const ENVIRONMENTS_ELSEWHERE: &str =
     "Manage execution environments in Settings → Environments & Access";
 const SETUP_KEY: &str = "_system.setupComplete";
+const ROOT_PATH: &str = "workspace.rootPath";
+const ARTIFACT_HOST: &str = "artifacts.host";
+/// `tags` of a secret the settings page stores in the vault.
+const SECRET_TAGS: [&str; 2] = ["system", "settings-ui"];
 pub(crate) const ADMIN_REQUIRED: &str = "Admin access required";
 /// `CACHE_TTL` of `SettingsService`.
 const CACHE_TTL_SECS: i64 = 60;
@@ -60,7 +74,6 @@ pub(crate) async fn to_node(
     headers: &HeaderMap,
     body: &[u8],
 ) -> bool {
-    let db = &native.db;
     let Some(reg) = registry() else { return true };
     let segments: Vec<&str> = rest.strip_prefix('/').unwrap_or(rest).split('/').collect();
     // Percent escapes: Node decodes the parameter; keep one decoder.
@@ -68,8 +81,6 @@ pub(crate) async fn to_node(
         return true;
     }
     match (method.as_str(), segments.as_slice()) {
-        ("GET", [""]) => vault_rows(db, reg.registry.iter()).await,
-        ("GET", ["category", category]) => vault_rows(db, reg.by_category(category)).await,
         (
             _,
             [
@@ -80,31 +91,41 @@ pub(crate) async fn to_node(
                 ..,
             ],
         ) => super::settings_host::to_node(native, method, &segments, headers, body).await,
-        ("GET", [key]) => vault_rows(db, reg.def(key).into_iter()).await,
         ("PUT", ["batch"]) => match json_body(headers, body) {
             Some(Value::Object(b)) => match b.get("settings") {
-                Some(Value::Object(s)) => s.keys().any(|k| node_writes(reg, k)),
+                Some(Value::Object(s)) => s.iter().any(|(k, v)| node_writes(reg, k, v)),
                 _ => true,
             },
             _ => true,
         },
-        ("PUT", [key]) => {
-            node_writes(reg, key)
-                || !matches!(json_body(headers, body), Some(Value::Object(b)) if b.contains_key("value"))
-        }
-        ("POST", [key, "reset"]) => node_writes(reg, key),
+        ("PUT", [key]) => match json_body(headers, body) {
+            Some(Value::Object(b)) => b.get("value").is_none_or(|v| {
+                node_writes(reg, key, v)
+                    || (*key == ROOT_PATH && v.as_str().is_some_and(lexical_path))
+            }),
+            _ => true,
+        },
         _ => false,
     }
 }
 
-/// A write of `key` needs Node: the vault, a host check, or a schema check
-/// Rust does not run.
-fn node_writes(reg: &Registry, key: &str) -> bool {
-    key == "artifacts.host"
-        || key == "workspace.rootPath"
-        || reg
-            .def(key)
-            .is_some_and(|d| d.node_checked() || (d.is_secret && d.vault_name.is_some()))
+/// Writing `value` to `key` needs Node: an `artifacts.host` refusal Rust
+/// does not reproduce, or a boot-schema check it does not run for this value.
+/// Keys the route refuses before writing never get that far.
+fn node_writes(reg: &Registry, key: &str, value: &Value) -> bool {
+    match key {
+        // `artifactHostSettingRefusal` passes '' and null without parsing.
+        ARTIFACT_HOST => !matches!(value, Value::Null) && value.as_str() != Some(""),
+        ENVIRONMENTS_SETTING | MODULES_SETTING => false,
+        _ => reg.def(key).is_some_and(|d| d.set_error(value).is_err()),
+    }
+}
+
+/// `resolve(path)` differs from the operating system's own walk: a relative
+/// or empty path (Node's working directory) or a `..` segment (resolved
+/// before symlinks). Such a `workspace.rootPath` check stays Node's.
+fn lexical_path(path: &str) -> bool {
+    !path.starts_with('/') || path.split('/').any(|seg| seg == "..")
 }
 
 /// Whether the front reads the body to decide ([`to_node`]).
@@ -122,26 +143,6 @@ pub(crate) fn json_body(headers: &HeaderMap, body: &[u8]) -> Option<Value> {
         return None;
     }
     serde_json::from_slice(body).ok().map(js::normalize)
-}
-
-/// An active system vault row exists for one of these definitions' secrets
-/// (`getSystemSecret` would decrypt it and record the access). A database
-/// error also leaves the request to Node.
-async fn vault_rows<'a>(db: &PgPool, defs: impl Iterator<Item = &'a Def>) -> bool {
-    let names: Vec<&str> = defs
-        .filter(|d| d.is_secret)
-        .filter_map(|d| d.vault_name.as_deref())
-        .collect();
-    if names.is_empty() {
-        return false;
-    }
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM vault WHERE user_id = 'system' AND scope = 'system' AND is_active AND name = ANY($1))",
-    )
-    .bind(&names)
-    .fetch_one(db)
-    .await
-    .unwrap_or(true)
 }
 
 /// Content length the front may buffer to decide, `None` when it may not.
@@ -212,11 +213,16 @@ impl Ctx<'_> {
         })
     }
 
-    /// The listed value: a vault secret's presence (only reached when no
-    /// row exists, see [`to_node`]), a stored secret masked when `mask`.
+    /// The listed value: a vault secret's presence, a stored secret masked
+    /// when `mask`.
     async fn shown(&self, def: &Def, mask: bool) -> Result<Value, Failure> {
-        if def.is_secret && def.vault_name.is_some() {
-            return Ok(Value::from(""));
+        if let (true, Some(name)) = (def.is_secret, &def.vault_name) {
+            let secret = self.system_secret(name).await;
+            return Ok(Value::from(if secret.is_some_and(|s| !s.is_empty()) {
+                MASK
+            } else {
+                ""
+            }));
         }
         let value = self.get(&def.key).await?;
         Ok(if def.is_secret && mask {
@@ -224,6 +230,18 @@ impl Ctx<'_> {
         } else {
             value
         })
+    }
+
+    /// `vault.getSystemSecret(name)`: the decrypted system secret, its access
+    /// counted and audited; every failure reads as no secret, like Node's.
+    async fn system_secret(&self, name: &str) -> Option<String> {
+        let keys = self.native.vault_keys().await.ok()?;
+        vault::get_by_name(self.db, &keys, "system", name)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, name, "Failed to retrieve system secret");
+                None
+            })
     }
 
     async fn entry(&self, def: &Def, mask: bool, with_category: bool) -> Result<Value, Failure> {
@@ -373,6 +391,9 @@ impl Ctx<'_> {
             match d.set_error(&value) {
                 Ok(Some(err)) => return Ok(Err(err)),
                 Ok(None) => {}
+                // A reset: every default passes its boot schema (Node's
+                // probes, `settings_registry` tests).
+                Err(_) if value == d.default_value(env(self)) => {}
                 Err(_) => {
                     return Err(Failure::internal(format!(
                         "{key}: Node-checked setting reached the front"
@@ -380,7 +401,114 @@ impl Ctx<'_> {
                 }
             }
         }
-        self.store(key, value, user_id).await.map(Ok)
+        self.store(key, value, user_id).await?;
+        // `set` also calls its own process's hot-reload handlers directly, and
+        // a vault secret's handler reads the vault (access count, audit row).
+        // Node's subscriber does the same read again on the NOTIFY.
+        if let Some(name) = def
+            .filter(|d| d.is_secret)
+            .and_then(|d| d.vault_name.as_deref())
+        {
+            self.system_secret(name).await;
+        }
+        Ok(Ok(()))
+    }
+
+    /// The `try` block of `PUT /:key` and of a batch entry: a vault secret
+    /// through `setSystemSecret`, then its vault name through `set` (Node's
+    /// hot-reload handlers read the vault on that event); any other key
+    /// through `set`.
+    async fn write(
+        &self,
+        key: &str,
+        value: Value,
+        user_id: &str,
+    ) -> Result<Result<(), String>, Failure> {
+        let Some((def, name)) = self
+            .reg
+            .def(key)
+            .filter(|d| d.is_secret)
+            .and_then(|d| Some((d, d.vault_name.as_deref()?)))
+        else {
+            return self.set(key, value, user_id).await;
+        };
+        let Value::String(secret) = &value else {
+            return Ok(Err("Secret value must be a string".into()));
+        };
+        if let Err(err) = self
+            .set_system_secret(name, secret, &def.description)
+            .await?
+        {
+            return Ok(Err(err));
+        }
+        self.set(key, Value::from(name), user_id).await
+    }
+
+    /// `vault.setSystemSecret(name, value, { description, tags })`: update the
+    /// active system row of that name (the value re-sealed only when not
+    /// empty), else store a new `api_key`. `Ok(Err(text))` is what the vault
+    /// throws for a Login.
+    async fn set_system_secret(
+        &self,
+        name: &str,
+        value: &str,
+        description: &str,
+    ) -> Result<Result<(), String>, Failure> {
+        let keys = self.native.vault_keys().await?;
+        let tags = || Some(SECRET_TAGS.map(String::from).to_vec());
+        let existing: Option<(String, String)> = sqlx::query_as(
+            "SELECT id::text, credential_type::text FROM vault
+             WHERE name = $1 AND user_id = 'system' AND scope = 'system' AND is_active LIMIT 1",
+        )
+        .bind(name)
+        .fetch_optional(self.db)
+        .await?;
+        if let Some((id, kind)) = existing {
+            if kind == "login" {
+                return Ok(Err(
+                    "Use Login settings to change a login username or password".into(),
+                ));
+            }
+            let row = VaultKeyRow {
+                scope: "system",
+                user_id: "system",
+                workspace_id: None,
+            };
+            let ct = if value.is_empty() {
+                None
+            } else {
+                Some(vault::sealed(&keys, row, value, true)?)
+            };
+            vault::update_row(
+                self.db,
+                "system",
+                &id,
+                ct,
+                Some(description),
+                [tags(), None, None],
+            )
+            .await?;
+            return Ok(Ok(()));
+        }
+        let owner = vault::Owner {
+            user: "system",
+            scope: "system",
+            workspace: None,
+        };
+        let stored = vault::store(
+            self.db,
+            &keys,
+            owner,
+            name,
+            value,
+            "api_key",
+            Some(description),
+            [tags(), None, None],
+        )
+        .await?;
+        Ok(stored
+            .map(|_| ())
+            .ok_or_else(|| "A vault entry with this name already exists in this scope".into()))
     }
 
     /// `SettingsService.set` after its checks: the row, the shared cache key,
@@ -599,7 +727,15 @@ pub(crate) async fn put_one(
         return Ok(Reply::ok(json!({ "error": err })));
     }
     let value = b.remove("value").unwrap_or(Value::Null);
-    let written = c.set(&key, value, user).await?;
+    // Relative and `..` paths are Node's ([`to_node`]).
+    if let (ROOT_PATH, Some(path)) = (key.as_str(), value.as_str())
+        && !std::fs::metadata(path).is_ok_and(|m| m.is_dir())
+    {
+        return Ok(Reply::ok(json!({
+            "error": format!("Invalid path: {path} (does not exist or is not a directory)")
+        })));
+    }
+    let written = c.write(&key, value, user).await?;
     c.settle().await;
     if let Err(err) = written {
         return Ok(Reply::ok(json!({ "error": err })));
@@ -633,7 +769,7 @@ pub(crate) async fn batch(
             continue;
         }
         // Node catches each entry's throw, storage failures included, and goes on.
-        match c.set(&key, value, user).await {
+        match c.write(&key, value, user).await {
             Ok(Ok(())) => updated.push(key),
             Ok(Err(err)) => {
                 errors.insert(key, err.into());
@@ -709,4 +845,96 @@ pub(crate) async fn setup_complete(
     let _ = c.set(SETUP_KEY, Value::from(now), user).await?;
     c.settle().await;
     Ok(Reply::ok(json!({ "success": true })))
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn settings_percent_handover_is_limited_to_address_lists() {
+        let reg = registry().unwrap();
+        for key in ["security.trustedProxies", "federation.lanCidrs"] {
+            for value in [json!(["fe80::1%eth0"]), json!(["127.0.0.1", "%"])] {
+                assert!(node_writes(reg, key, &value), "{key} {value}");
+            }
+            for value in [json!([]), json!(["127.0.0.1"]), json!([1, "%"])] {
+                assert!(!node_writes(reg, key, &value), "{key} {value}");
+            }
+        }
+        let valid = format!("ed25519:{}", "ab".repeat(32));
+        for value in [
+            json!([]),
+            json!([valid]),
+            json!(["%"]),
+            json!(["ed25519:%41"]),
+            json!([valid, "ed25519:%41"]),
+            json!([1, "%"]),
+        ] {
+            assert!(!node_writes(reg, "plugins.revokedKeys", &value), "{value}");
+        }
+    }
+
+    #[test]
+    fn settings_secret_handover_keeps_invalid_values_native_for_refusal() {
+        let reg = registry().unwrap();
+        for value in [
+            json!("test-fixture"),
+            json!(""),
+            Value::Null,
+            json!(1),
+            json!(true),
+            json!([]),
+            json!({}),
+        ] {
+            assert!(!node_writes(reg, "litellm.apiKey", &value), "{value}");
+        }
+        for key in [ENVIRONMENTS_SETTING, MODULES_SETTING] {
+            assert!(!node_writes(reg, key, &json!({"invalid": true})), "{key}");
+        }
+    }
+
+    #[test]
+    fn settings_artifact_host_handover_distinguishes_empty_from_wrong_type() {
+        let reg = registry().unwrap();
+        for value in [json!(""), Value::Null] {
+            assert!(!node_writes(reg, ARTIFACT_HOST, &value));
+        }
+        for value in [
+            json!("example.test"),
+            json!(" "),
+            json!(0),
+            json!(false),
+            json!([]),
+            json!({}),
+        ] {
+            assert!(node_writes(reg, ARTIFACT_HOST, &value), "{value}");
+        }
+    }
+
+    #[test]
+    fn settings_root_path_handover_uses_segments_not_substrings() {
+        for path in ["", ".", "relative", "../dir", "/a/../b", "/..", "/a/..//b"] {
+            assert!(lexical_path(path), "{path:?}");
+        }
+        for path in ["/", "/a", "/a/./b", "/a/.../b", "/a/..hidden", "//a//b"] {
+            assert!(!lexical_path(path), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn settings_body_buffer_limit_is_inclusive() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(bufferable(&headers), None);
+        for (text, expected) in [
+            ("0", Some(0)),
+            ("1048576", Some(BODY_LIMIT)),
+            ("1048577", None),
+            ("-1", None),
+            ("invalid", None),
+        ] {
+            headers.insert(header::CONTENT_LENGTH, text.parse().unwrap());
+            assert_eq!(bufferable(&headers), expected, "{text}");
+        }
+    }
 }

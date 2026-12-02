@@ -578,6 +578,58 @@ async fn knowledge_read_isolation_audit_and_boundaries() {
             assert_eq!(audit["details"]["purpose"], "document");
         }
     }
+    // Stats with an embedding model bound: native, scoped like the list,
+    // archived-note rows counted (Node's getStats has no archive filter).
+    w.exec("INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('kb-embed', 'openai', 'qa', '{\"embedding\":\"primary\"}')").await;
+    let (status, kb_stats, kind, _) = w.call("GET", "/api/knowledge/stats", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        kb_stats,
+        json!({
+            "total": 3, "byPurpose": {"document": 3}, "models": ["qa"], "avgContentLength": 5,
+            "oldestEntry": "2026-01-01 00:00:01+00", "newestEntry": "2026-01-01 00:00:07+00",
+            "ageDistribution": {"last24h": 0, "last7d": 0, "last30d": 0, "older": 3},
+            "abstractCoverage": {"withAbstract": 0, "withoutAbstract": 3},
+        })
+    );
+    let (status, kb_stats, _, _) = w
+        .call("GET", "/api/knowledge/stats?scope=install", &admin)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(kb_stats["total"], 7);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM audit_log WHERE details->>'op' = 'stats'")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    let (status, body, _, _) = w
+        .call("GET", "/api/knowledge/stats?scope=install", &alice)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, json!({"error":"Install scope requires an admin"}));
+    // Schema validation still precedes capability/scope checks with a model bound.
+    for headers in [&alice[..], &admin[..]] {
+        let (status, body, kind, _) = w
+            .call("GET", "/api/knowledge/stats?scope=Install", headers)
+            .await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+        assert!(body.get("total").is_none());
+    }
+    let side_stats = w.call("GET", "/api/knowledge/stats", &side_headers).await;
+    assert_eq!((side_stats.0, side_stats.2), (StatusCode::OK, None));
+    assert_eq!(side_stats.1["total"], 3);
+    assert_eq!(side_stats.1["avgContentLength"], 4);
+    let begin_stats = Instant::now();
+    for _ in 0..50 {
+        let (status, body, kind, _) = w.call("GET", "/api/knowledge/stats", &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["total"], 3);
+    }
+    eprintln!(
+        "knowledge native stats: 50 requests in {:?} (observational)",
+        begin_stats.elapsed()
+    );
     let begin = Instant::now();
     for _ in 0..50 {
         assert_eq!(
@@ -604,6 +656,79 @@ async fn knowledge_read_isolation_audit_and_boundaries() {
         w.call("GET", "/api/knowledge", &alice).await.0,
         StatusCode::OK
     );
+    let (status, body, kind, _) = w
+        .call("GET", "/api/knowledge/stats?scope=install", &admin)
+        .await;
+    assert_eq!((status, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
+    assert!(body.get("total").is_none());
+    assert_eq!(
+        w.call("GET", "/api/knowledge/stats", &alice).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn knowledge_stats_empty_unicode_and_abstract_boundaries() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("kb-stats", ALICE, 3_600_000, 0).await;
+    let headers = [("authorization", "Bearer kb-stats")];
+    w.exec("INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('kb-embed', 'openai', 'qa', '{\"embedding\":\"primary\"}')").await;
+    let empty = json!({
+        "total": 0, "byPurpose": {}, "models": [], "avgContentLength": 0,
+        "oldestEntry": null, "newestEntry": null,
+        "ageDistribution": {"last24h": 0, "last7d": 0, "last30d": 0, "older": 0},
+        "abstractCoverage": {"withAbstract": 0, "withoutAbstract": 0},
+    });
+    let (status, body, kind, _) = w.call("GET", "/api/knowledge/stats", &headers).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body, empty);
+    // Future/old timestamps avoid wall-clock boundary flakes. Empty abstract is
+    // present; Unicode length counts characters, not UTF-8 bytes.
+    w.exec(&format!(
+        "INSERT INTO embeddings (source_id, content, model, purpose, abstract, user_id, created_at, embedding, content_sha256, embedding_version)
+         VALUES ('unicode', 'é🦀', 'qa', 'document', '', '{ALICE}', '2999-01-01', '[1,0,0]', md5('é🦀'), 'qa-v1'),
+                ('empty', '', 'other-model', 'memory', NULL, '{ALICE}', '2000-01-01', '[1,0,0]', md5(''), 'qa-v1')"
+    ))
+    .await;
+    let before = w
+        .scalar("SELECT json_agg(e ORDER BY source_id)::text FROM embeddings e")
+        .await;
+    let (status, body, kind, _) = w.call("GET", "/api/knowledge/stats", &headers).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["byPurpose"], json!({"document": 1, "memory": 1}));
+    assert_eq!(body["avgContentLength"], 1);
+    assert_eq!(body["oldestEntry"], "2000-01-01 00:00:00+00");
+    assert_eq!(body["newestEntry"], "2999-01-01 00:00:00+00");
+    assert_eq!(
+        body["ageDistribution"],
+        json!({"last24h": 1, "last7d": 0, "last30d": 0, "older": 1})
+    );
+    assert_eq!(
+        body["abstractCoverage"],
+        json!({"withAbstract": 1, "withoutAbstract": 1})
+    );
+    let mut models: Vec<_> = body["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m.as_str().unwrap())
+        .collect();
+    models.sort_unstable();
+    assert_eq!(models, ["other-model", "qa"]);
+    assert_eq!(
+        w.scalar("SELECT json_agg(e ORDER BY source_id)::text FROM embeddings e")
+            .await,
+        before
+    );
+    // Binding removal takes effect immediately, even with embeddings in DB.
+    w.exec("DELETE FROM model_config WHERE name = 'kb-embed'")
+        .await;
+    let (status, body, kind, _) = w.call("GET", "/api/knowledge/stats", &headers).await;
+    assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+    assert!(body.get("total").is_none());
 }
 
 #[tokio::test]
@@ -718,7 +843,13 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
         w.exec(change).await;
         for path in ["/api/knowledge/readiness", "/api/knowledge/stats"] {
             let (status, body, kind, _) = w.call("GET", path, &alice).await;
-            if enabled {
+            if enabled && path.ends_with("stats") {
+                // DB only: native whatever the self-check would say.
+                assert_eq!((status, kind), (StatusCode::OK, None), "{change}");
+                assert_eq!(body["total"], 0);
+                assert_eq!(body["byPurpose"], json!({}));
+                assert_eq!(body["oldestEntry"], Value::Null);
+            } else if enabled {
                 assert_eq!(
                     (status, kind),
                     (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
@@ -1874,8 +2005,22 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
     // Hand-overs: no native step runs, Node (absent here) answers 502.
     let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
     for (method, uri, body) in [
-        ("PUT", "/api/settings/litellm.apiKey", json!({"value": "k"})),
         ("PUT", "/api/settings/n8n.url", json!({"value": "http://x"})),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "relative/dir"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "/tmp/../tmp"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/security.trustedProxies",
+            json!({"value": ["fe80::1%eth0"]}),
+        ),
         (
             "PUT",
             "/api/settings/artifacts.host",
@@ -1899,7 +2044,6 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
             "/api/settings/execution-environments/e1/test",
             json!({"command": 5}),
         ),
-        ("POST", "/api/settings/n8n.url/reset", json!({})),
     ] {
         let (status, _, kind) = w.call_json(method, uri, &admin, &body).await;
         assert_eq!((status, kind), proxied, "{method} {uri} {body}");
@@ -1932,9 +2076,56 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
             None
         )
     );
-    // A vault secret's presence is native until the row exists.
-    let (_, body, kind, _) = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
-    assert_eq!((body["value"].clone(), kind), (json!(""), None));
+    // Native now: checks Rust reproduces, resets of Node-checked keys,
+    // workspace paths it can check, an empty artifact host.
+    for (method, uri, body, want) in [
+        (
+            "PUT",
+            "/api/settings/security.trustedProxies",
+            json!({"value": ["10.0.0.0/8", "x"]}),
+            json!({"error": "Invalid value for security.trustedProxies: must be an IP address or CIDR range (e.g. 127.0.0.1, 10.0.0.0/8, fd00::/8)"}),
+        ),
+        (
+            "POST",
+            "/api/settings/n8n.url/reset",
+            json!({}),
+            json!({"error": "Invalid value for n8n.url: Invalid URL"}),
+        ),
+        (
+            "POST",
+            "/api/settings/security.egressPolicy/reset",
+            json!({}),
+            json!({"success": true, "key": "security.egressPolicy", "value": {"default": "allow", "rules": [], "tools": {}, "roles": {}, "requireEnforcement": false}}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "/nonexistent-settings-dir"}),
+            json!({"error": "Invalid path: /nonexistent-settings-dir (does not exist or is not a directory)"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "/tmp"}),
+            json!({"success": true, "key": "workspace.rootPath"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/artifacts.host",
+            json!({"value": ""}),
+            json!({"success": true, "key": "artifacts.host"}),
+        ),
+    ] {
+        let (status, got, kind) = w.call_json(method, uri, &admin, &body).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{method} {uri}");
+        if uri.ends_with("egressPolicy/reset") {
+            assert_eq!(got["success"], json!(true), "{got}");
+        } else {
+            assert_eq!(got, want, "{method} {uri}");
+        }
+    }
+    // A vault secret no key decrypts reads as absent, natively, like
+    // `getSystemSecret`'s catch (vault reads: `vault_writes_are_native…`).
     w.exec(
         "INSERT INTO vault (user_id, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag, scope)
          VALUES ('system', 'litellm_api_key', 'api_key', 'x', 'x', 'x', 'system')",
@@ -1946,10 +2137,10 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
         "/api/settings",
     ] {
         let (status, _, kind, _) = w.call("GET", uri, &admin).await;
-        assert_eq!((status, kind), proxied, "{uri}");
+        assert_eq!((status, kind), (StatusCode::OK, None), "{uri}");
     }
-    let (_, _, kind, _) = w.call("GET", "/api/settings/category/agent", &admin).await;
-    assert_eq!(kind, None);
+    let (_, body, _, _) = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
+    assert_eq!(body["value"], json!(""));
 }
 
 #[tokio::test]
@@ -2112,7 +2303,7 @@ async fn settings_rejections_and_delegated_batches_leave_no_partial_writes() {
         (
             &admin,
             "/api/settings/batch",
-            json!({"settings": {"logging.level": "error", "litellm.apiKey": "test-only"}}),
+            json!({"settings": {"logging.level": "error", "artifacts.host": "a.example"}}),
             true,
         ),
     ] {
@@ -2323,8 +2514,8 @@ async fn persona_lifecycle_boundaries_and_isolation_against_postgres() {
 
 /// The native notes reads and pin follow the personal workspace rule (own
 /// workspace plus user-level rows, never another workspace's or user's), the
-/// space-only routes answer 404 in the personal scope, and every request
-/// acting in a space or writing a note is handed to Node.
+/// space-only routes answer 404 in the personal scope, personal writes are
+/// native, and every request acting in a space is handed to Node.
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, one ordered scenario
 async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
@@ -2482,18 +2673,92 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     let space = [alice[0], ("x-octipus-workspace", SPACE)];
     let (_, _, kind, _) = w.call("GET", "/api/notes", &space).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    let (_, _, kind) = w
-        .call_json("POST", "/api/notes", &alice, &json!({"title": "x"}))
+    // Personal writes and the note read are native while no embedding model
+    // is configured; to-do markers, odd capture dates and credential
+    // templates stay with Node.
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"title": "x", "body": "see [[own]] #t"}),
+        )
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["created"], true);
+    assert_eq!(body["indexQueued"], true);
+    assert_eq!(body["links"], json!({"added": 2, "removed": 0}));
+    for body in [
+        json!({"title": "y", "body": "- [ ] a ^todo-abcdef12"}),
+        json!({"title": "{{ secret:k }}"}),
+    ] {
+        let (_, _, kind) = w.call_json("POST", "/api/notes", &alice, &body).await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{body}");
+    }
+    for body in [
+        json!({"text": "x", "date": "March 4"}),
+        json!({"text": "- [x] ^todo-abcdef12"}),
+    ] {
+        let (_, _, kind) = w
+            .call_json("POST", "/api/notes/capture", &alice, &body)
+            .await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{body}");
+    }
     for path in [
         format!("/api/notes/{}", ids[0]),
         format!("/api/notes/{}/suggestions", ids[0]),
-        "/api/notes/a%2Fb/revisions".into(),
     ] {
-        let (_, _, kind, _) = w.call("GET", &path, &alice).await;
-        assert_eq!(kind, Some(RouteKind::Proxied), "{path}");
+        let (status, _, kind, _) = w.call("GET", &path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{path}");
     }
+    let (_, body, _, _) = w
+        .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+        .await;
+    assert_eq!(body["backlinks"][0]["endpoint"]["slug"], "x", "{body}");
+    assert_eq!(body["backlinks"][0]["endpoint"]["resolved"], true);
+    assert_eq!(body["linkedTasks"], json!([]));
+    let (_, _, kind, _) = w.call("GET", "/api/notes/a%2Fb/revisions", &alice).await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    // A note owed to-do ticks is read (healed) by Node.
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{ALICE}', '{WS_A}', 't');
+         INSERT INTO task_note_links (task_id, note_id, anchor, pending_checked, created_by)
+           VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{}', 'abcdef12', true, '{ALICE}');",
+        ids[0]
+    ))
+    .await;
+    // Every spelling Postgres reads as the same uuid is owed the same ticks;
+    // a malformed id owes nothing and stays native.
+    for id in [
+        ids[0],
+        "C1C1C1C1-C1C1-41C1-81C1-C1C1C1C1C1C1",
+        "c1c1c1c1c1c141c181c1c1c1c1c1c1c1",
+        "c1c1-c1c1-c1c1-41c1-81c1-c1c1-c1c1-c1c1",
+    ] {
+        let (_, _, kind, _) = w.call("GET", &format!("/api/notes/{id}"), &alice).await;
+        assert_eq!(kind, Some(RouteKind::Proxied), "{id}");
+    }
+    let (_, _, kind, _) = w.call("GET", "/api/notes/not-a-uuid", &alice).await;
+    assert_eq!(kind, None);
+    // With an embedding model, indexing writes and suggestions are Node's.
+    w.exec(
+        "INSERT INTO model_config (name, provider, model_id, topics, is_enabled)
+         VALUES ('emb', 'openai', 'e', ARRAY['embedding'], true)",
+    )
+    .await;
+    let (_, _, kind) = w
+        .call_json("POST", "/api/notes", &alice, &json!({"title": "z"}))
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (_, _, kind, _) = w
+        .call("GET", &format!("/api/notes/{}/suggestions", ids[0]), &alice)
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (status, _, kind, _) = w
+        .call("POST", &format!("/api/notes/{}/restore", ids[0]), &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    w.exec("DELETE FROM model_config WHERE name = 'emb'").await;
     let (_, _, kind, _) = w.call("GET", "/api/notes?q=%ZZ", &alice).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
 }
@@ -2629,6 +2894,306 @@ async fn notes_validation_archive_and_delegation_boundaries() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // isolated database, ordered note lifecycle
+async fn notes_write_conflicts_lifecycle_and_owner_isolation() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("notes-write-alice", ALICE, 3_600_000, 0).await;
+    w.session("notes-write-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer notes-write-alice")];
+    let bob = [("authorization", "Bearer notes-write-bob")];
+    let input = json!({"title": "QA lifecycle", "slug": "qa-lifecycle", "body": "Original #qa"});
+    let (status, body, kind) = w.call_json("POST", "/api/notes", &alice, &input).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    let id = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'qa-lifecycle'")
+        .await
+        .unwrap();
+    let path = format!("/api/notes/{id}");
+    let snapshot = "SELECT to_jsonb(n)::text FROM notes n WHERE slug = 'qa-lifecycle'";
+    let before = w.scalar(snapshot).await;
+
+    // Both optimistic-concurrency refusals preserve the entire stored row.
+    for rejected in [
+        json!({"title": "Changed", "slug": "qa-lifecycle", "body": "Lost", "createOnly": true}),
+        json!({"id": id, "title": "Changed", "body": "Lost", "ifSha256": "0".repeat(64)}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", "/api/notes", &alice, &rejected).await;
+        assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+        assert_eq!(w.scalar(snapshot).await, before);
+    }
+    // Invalid inputs and cross-owner mutations cannot alter Alice's note.
+    for invalid in [
+        json!({}),
+        json!({"title": 1}),
+        json!({"title": "x", "tags": [1]}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", "/api/notes", &alice, &invalid).await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    for (method, endpoint, payload) in [
+        ("POST", format!("{path}/move"), json!({"slug": "stolen"})),
+        ("POST", format!("{path}/restore"), json!({})),
+        ("DELETE", path.clone(), json!({})),
+    ] {
+        let (status, _, kind) = w.call_json(method, &endpoint, &bob, &payload).await;
+        assert_eq!((status, kind), (StatusCode::NOT_FOUND, None), "{endpoint}");
+        assert_eq!(w.scalar(snapshot).await, before);
+    }
+
+    let sha = w
+        .scalar("SELECT body_sha256 FROM notes WHERE slug = 'qa-lifecycle'")
+        .await;
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"id": id, "title": "QA lifecycle", "body": "Updated #qa", "ifSha256": sha}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT body FROM notes WHERE slug = 'qa-lifecycle'")
+            .await
+            .unwrap(),
+        "Updated #qa"
+    );
+
+    for slug in [String::new(), "a".repeat(301)] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                &format!("{path}/move"),
+                &alice,
+                &json!({"slug": slug}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            &format!("{path}/move"),
+            &alice,
+            &json!({"slug": "qa-renamed"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT frontmatter->'movedFrom'->>0 FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "qa-lifecycle"
+    );
+
+    let (status, _, kind, _) = w.call("DELETE", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT (archived_at IS NOT NULL)::text FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "true"
+    );
+    let (status, _, kind) = w
+        .call_json("POST", &format!("{path}/restore"), &alice, &json!({}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT (archived_at IS NULL)::text FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "true"
+    );
+
+    // Fixed workload reports latency without a flaky wall-clock threshold.
+    let started = Instant::now();
+    for _ in 0..16 {
+        let (status, body, kind, _) = w.call("GET", &path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["body"], "Updated #qa");
+    }
+    eprintln!(
+        "notes read benchmark: 16 authenticated DB-backed requests in {:?}",
+        started.elapsed()
+    );
+    let (status, _, kind, _) = w.call("DELETE", &format!("{path}?hard=true"), &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let (status, _, kind, _) = w.call("GET", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM notes WHERE slug = 'qa-renamed'")
+            .await
+            .unwrap(),
+        "0"
+    );
+}
+
+#[tokio::test]
+async fn notes_hard_delete_preserves_incoming_refs_and_rebinds_recreated_slug() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("notes-links-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer notes-links-alice")];
+    for (slug, body) in [
+        ("qa-target", "[[qa-source]]"),
+        ("qa-source", "[[qa-target]] #retained"),
+    ] {
+        let (status, reply, kind) = w
+            .call_json(
+                "POST",
+                "/api/notes",
+                &alice,
+                &json!({"title": slug, "slug": slug, "body": body}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+    }
+    let target = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'qa-target'")
+        .await
+        .unwrap();
+    let incoming = "SELECT to_jsonb(k)::text FROM knowledge_links k
+        WHERE to_ref = 'qa-target' AND origin = 'wikilink'";
+    let edge: Value = serde_json::from_str(&w.scalar(incoming).await.unwrap()).unwrap();
+    assert_eq!(edge["to_id"], target);
+    let path = format!("/api/notes/{target}?hard=true");
+    let (status, reply, kind, _) = w.call("DELETE", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(reply, json!({"deleted": true, "hard": true}));
+    let ghost: Value = serde_json::from_str(&w.scalar(incoming).await.unwrap()).unwrap();
+    assert_eq!(ghost["id"], edge["id"]);
+    assert_eq!(ghost["to_ref"], "qa-target");
+    assert!(ghost["to_id"].is_null());
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM knowledge_links WHERE from_id = '{target}'"
+        ))
+        .await
+        .unwrap(),
+        "0"
+    );
+    let snapshot = w.scalar(incoming).await;
+    let (status, _, kind, _) = w.call("DELETE", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
+    assert_eq!(w.scalar(incoming).await, snapshot);
+
+    let (status, reply, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"title": "Recreated", "slug": "qa-target", "body": "Replacement"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+    let replacement = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'qa-target'")
+        .await
+        .unwrap();
+    assert_ne!(replacement, target);
+    let rebound: Value = serde_json::from_str(&w.scalar(incoming).await.unwrap()).unwrap();
+    assert_eq!(rebound["id"], edge["id"]);
+    assert_eq!(rebound["to_id"], replacement);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM knowledge_links WHERE link_type = 'tagged'")
+            .await
+            .unwrap(),
+        "1"
+    );
+}
+
+#[tokio::test]
+async fn notes_daily_leap_day_capture_and_archived_restore() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("notes-daily-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer notes-daily-alice")];
+    for endpoint in ["/api/notes/daily", "/api/notes/capture"] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                endpoint,
+                &alice,
+                &json!({"date": "2025-02-29", "text": "invalid day"}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM notes").await.unwrap(),
+        "0"
+    );
+    let day = json!({"date": "2024-02-29"});
+    let (status, _, kind) = w.call_json("POST", "/api/notes/daily", &alice, &day).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let id = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'daily/2024-02-29'")
+        .await
+        .unwrap();
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes/capture",
+            &alice,
+            &json!({"date": "2024-02-29", "text": "Captured once"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let body = w
+        .scalar("SELECT body FROM notes WHERE slug = 'daily/2024-02-29'")
+        .await
+        .unwrap();
+    assert_eq!(body.matches("Captured once").count(), 1);
+    let (status, _, kind, _) = w.call("DELETE", &format!("/api/notes/{id}"), &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let snapshot = "SELECT to_jsonb(n)::text FROM notes n WHERE slug = 'daily/2024-02-29'";
+    let before = w.scalar(snapshot).await;
+    for endpoint in ["/api/notes/daily", "/api/notes/capture"] {
+        let (status, _, kind) = w
+            .call_json(
+                "POST",
+                endpoint,
+                &alice,
+                &json!({"date": "2024-02-29", "text": "Must not append"}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+        assert_eq!(w.scalar(snapshot).await, before);
+    }
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes/daily",
+            &alice,
+            &json!({"date": "2024-02-29", "restore": true}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar("SELECT id::text FROM notes WHERE slug = 'daily/2024-02-29'")
+            .await
+            .unwrap(),
+        id
+    );
+    assert_eq!(
+        w.scalar("SELECT body FROM notes WHERE slug = 'daily/2024-02-29'")
+            .await
+            .unwrap(),
+        body
+    );
+    assert_eq!(
+        w.scalar("SELECT (archived_at IS NULL)::text FROM notes WHERE slug = 'daily/2024-02-29'")
+            .await
+            .unwrap(),
+        "true"
+    );
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, one ordered scenario
 async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
     let (_pg, pool) = start().await;
@@ -2753,16 +3318,22 @@ async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
         .await;
     assert_eq!(kind, Some(RouteKind::Proxied));
     for path in [
-        "/api/tasks/my-day",
         "/api/tasks/role-agents",
-        "/api/tasks?view=next",
         "/api/tasks?due=today",
-        "/api/tasks?tz=UTC",
         "/api/tasks?status=open&status=done",
         "/api/tasks/a%2Fb",
     ] {
         let (_, _, kind, _) = w.call("GET", path, &alice).await;
         assert_eq!(kind, Some(RouteKind::Proxied), "{path}");
+    }
+    // My Day, the next-action view and a reported zone are native (item 2-g4b).
+    for path in [
+        "/api/tasks/my-day",
+        "/api/tasks?view=next",
+        "/api/tasks?tz=UTC",
+    ] {
+        let (status, _, kind, _) = w.call("GET", path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{path}");
     }
     let (_, _, kind, _) = w
         .call(
@@ -2863,6 +3434,172 @@ async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
         (status, kind, body),
         (StatusCode::OK, None, json!({"deleted": true}))
     );
+}
+
+/// Explicit dates avoid the wall clock; every request uses an isolated database.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn qa_task_parse_dst_utf16_and_preference_guards() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("qa-task-alice", ALICE, 3_600_000, 0).await;
+    w.session("qa-task-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer qa-task-alice")];
+    let path = "/api/tasks/parse";
+    let prefs_sql = format!("SELECT preferences::text FROM users WHERE id = '{ALICE}'");
+    w.exec(&format!("UPDATE users SET preferences = '{{\"timezone\":\"Europe/Berlin\",\"timezoneSource\":\"user\",\"keep\":42}}' WHERE id = '{ALICE}'")).await;
+    let before = w.scalar(&prefs_sql).await;
+    let bob_sql = format!("SELECT preferences::text FROM users WHERE id = '{BOB}'");
+    let bob_before = w.scalar(&bob_sql).await;
+    let settings_before = w.scalar("SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY key), '[]'::jsonb)::text FROM settings s").await;
+    let mut listener = octipus_db::pubsub::Subscriber::connect(&w.pool)
+        .await
+        .unwrap();
+    listener.subscribe("settings:changed").await.unwrap();
+
+    // These are Node's two-pass localDateTimeIn results, including nonexistent
+    // and ambiguous wall times. They must not be silently rejected or shifted
+    // by a different DST disambiguation policy.
+    for (date, time, tz, expected) in [
+        (
+            "2026-03-29",
+            "02:30",
+            "Europe/Berlin",
+            "2026-03-29T01:30:00.000Z",
+        ),
+        (
+            "2026-10-25",
+            "02:30",
+            "Europe/Berlin",
+            "2026-10-25T01:30:00.000Z",
+        ),
+        (
+            "2026-03-08",
+            "02:30",
+            "America/New_York",
+            "2026-03-08T06:30:00.000Z",
+        ),
+        (
+            "2026-11-01",
+            "01:30",
+            "America/New_York",
+            "2026-11-01T05:30:00.000Z",
+        ),
+    ] {
+        let (status, body, kind) = w
+            .call_json(
+                "POST",
+                path,
+                &alice,
+                &json!({"text":format!("call {date} at {time}"), "tz":tz}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body["dueAt"], expected, "{date} {time} {tz}: {body}");
+        assert_eq!(body["timezone"], tz);
+        assert_eq!(
+            w.scalar(&prefs_sql).await,
+            before,
+            "a request may override its zone but not the user's saved choice"
+        );
+    }
+    for tz in ["Mars/Base", "+05:30", ""] {
+        let (status, body, kind) = w
+            .call_json(
+                "POST",
+                path,
+                &alice,
+                &json!({"text":"call 2028-02-29", "tz":tz}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body["timezone"], "Europe/Berlin");
+        assert_eq!(body["dueAt"], "2028-02-29", "date-only stays date-only");
+    }
+    // UTF-16 code units, not Rust UTF-8 bytes or Unicode scalar counts.
+    for (text, expected) in [
+        ("x".repeat(500), StatusCode::OK),
+        ("x".repeat(501), StatusCode::UNPROCESSABLE_ENTITY),
+        ("🦞".repeat(250), StatusCode::OK),
+        ("🦞".repeat(251), StatusCode::UNPROCESSABLE_ENTITY),
+        (String::new(), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (status, body, kind) = w
+            .call_json(
+                "POST",
+                path,
+                &alice,
+                &json!({"text":text, "tz":"America/New_York"}),
+            )
+            .await;
+        assert_eq!((status, kind), (expected, None), "{body}");
+    }
+    for invalid in [
+        json!({}),
+        json!({"text":42}),
+        json!({"text":"call", "tz":"x".repeat(65)}),
+    ] {
+        let (status, _, kind) = w.call_json("POST", path, &alice, &invalid).await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    assert_eq!(w.scalar(&prefs_sql).await, before);
+
+    // Device writes keep unrelated preferences and do not touch another user.
+    w.exec(&format!("UPDATE users SET preferences = '{{\"timezone\":\"UTC\",\"timezoneSource\":\"device\",\"keep\":42}}' WHERE id = '{ALICE}'")).await;
+    let (status, _, kind, _) = w
+        .call("GET", "/api/tasks?view=next&tz=Europe%2FBerlin", &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let saved: Value = serde_json::from_str(&w.scalar(&prefs_sql).await.unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        json!({"timezone":"Europe/Berlin", "timezoneSource":"device", "keep":42})
+    );
+    let updated_sql = format!("SELECT updated_at::text FROM users WHERE id = '{ALICE}'");
+    let updated = w.scalar(&updated_sql).await;
+    for tz in [
+        "Europe%2FBerlin",
+        "Etc%2FGMT-1",
+        "Mars%2FBase",
+        "%2B05%3A30",
+    ] {
+        let (status, _, kind, _) = w
+            .call("GET", &format!("/api/tasks/my-day?tz={tz}"), &alice)
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(
+            w.scalar(&updated_sql).await,
+            updated,
+            "unchanged/invalid/fixed zone must not rewrite a named zone"
+        );
+    }
+    assert_eq!(w.scalar(&bob_sql).await, bob_before);
+    assert_eq!(w.scalar("SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY key), '[]'::jsonb)::text FROM settings s").await, settings_before);
+    // A sentinel on the same connection makes absence observable without
+    // sleeping or relying on a timeout to mean no notification was sent.
+    octipus_db::pubsub::publish(&w.pool, "settings:changed", &json!({"qa":"sentinel"}))
+        .await
+        .unwrap();
+    let (_, message) = tokio::time::timeout(Duration::from_secs(5), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message, json!({"qa":"sentinel"}));
+
+    let (status, _, kind) = w
+        .call_json("POST", path, &[], &json!({"text":"call"}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
+    let (_, _, kind) = w
+        .call_json(
+            "POST",
+            path,
+            &[alice[0], ("x-octipus-workspace", SPACE)],
+            &json!({"text":"call"}),
+        )
+        .await;
+    assert_eq!(kind, Some(RouteKind::Proxied));
 }
 
 #[tokio::test]
@@ -3674,6 +4411,81 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
         (r.0, r.1),
         (StatusCode::OK, json!({"error": "Credential not found"}))
     );
+
+    // Settings vault secrets (item fb310266): `setSystemSecret`, the vault
+    // name through `set`, and masked reads that count the access.
+    let r = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
+    assert_eq!((r.1["value"].clone(), r.2), (json!(""), None));
+    let r = w
+        .call_json(
+            "PUT",
+            "/api/settings/litellm.apiKey",
+            &admin,
+            &json!({"value": " sk-1 "}),
+        )
+        .await;
+    assert_eq!(
+        (r.1, r.2),
+        (json!({"success": true, "key": "litellm.apiKey"}), None)
+    );
+    let id = w
+        .scalar("SELECT id::text FROM vault WHERE user_id = 'system' AND scope = 'system' AND name = 'litellm_api_key' AND is_active")
+        .await
+        .unwrap();
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "sk-1");
+    assert_eq!(
+        w.scalar(&format!("SELECT credential_type::text || ' ' || array_to_string(tags, ',') || ' ' || (description IS NOT NULL)::text FROM vault WHERE id = '{id}'")).await,
+        Some("api_key system,settings-ui true".to_owned())
+    );
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'litellm.apiKey'")
+            .await,
+        Some("litellm_api_key".to_owned())
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT details::text FROM audit_log WHERE resource_id = '{id}' AND action = 'credential_created'")).await,
+        Some(r#"{"name": "litellm_api_key", "scope": "system", "credentialType": "api_key"}"#.to_owned())
+    );
+    for uri in [
+        "/api/settings/litellm.apiKey",
+        "/api/settings/category/litellm",
+        "/api/settings",
+    ] {
+        let r = w.call("GET", uri, &admin).await;
+        assert_eq!((r.0, r.2), (StatusCode::OK, None), "{uri}");
+    }
+    let r = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
+    assert_eq!(r.1["value"], json!("••••••••"));
+    assert_eq!(
+        w.scalar(&format!("SELECT access_count || ' ' || (SELECT count(*) FROM audit_log WHERE resource_id = '{id}' AND action = 'credential_accessed') FROM vault WHERE id = '{id}'")).await,
+        Some("5 5".to_owned())
+    );
+    // An empty value keeps the ciphertext (`if (updates.value)`); the row is updated in place.
+    let r = w
+        .call_json(
+            "PUT",
+            "/api/settings/batch",
+            &admin,
+            &json!({"settings": {"litellm.apiKey": "", "openai.apiKey": 5}}),
+        )
+        .await;
+    assert_eq!(
+        (r.1, r.2),
+        (
+            json!({"updated": ["litellm.apiKey"], "errors": {"openai.apiKey": "Secret value must be a string"}}),
+            None
+        )
+    );
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "sk-1");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM vault WHERE name = 'litellm_api_key'")
+            .await,
+        Some("1".to_owned())
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT count(*)::text FROM audit_log WHERE resource_id = '{id}' AND action = 'credential_updated'")).await,
+        Some("1".to_owned())
+    );
 }
 
 #[tokio::test]
@@ -4097,4 +4909,306 @@ async fn host_cli_approval_and_companion_scope_follow_saved_filesystem_identity(
         response["error"],
         "Maintenance runtime is unavailable; check saved scope and host prerequisites"
     );
+}
+
+async fn assert_settings_secret_invalid_values(w: &World, admin: &[(&str, &str)]) {
+    for value in [Value::Null, json!(1), json!(false), json!([]), json!({})] {
+        let (status, body, kind) = w
+            .call_json(
+                "PUT",
+                "/api/settings/litellm.apiKey",
+                admin,
+                &json!({"value": value}),
+            )
+            .await;
+        assert_eq!(
+            (status, body, kind),
+            (
+                StatusCode::OK,
+                json!({"error": "Secret value must be a string"}),
+                None
+            )
+        );
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM vault")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM settings WHERE key = 'litellm.apiKey'")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+}
+
+async fn assert_settings_secret_counts(w: &World, accesses: i64, created: i64, updated: i64) {
+    let counts: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT access_count::bigint,
+            (SELECT count(*) FROM audit_log WHERE action = 'credential_accessed'),
+            (SELECT count(*) FROM audit_log WHERE action = 'credential_created'),
+            (SELECT count(*) FROM audit_log WHERE action = 'credential_updated')
+         FROM vault WHERE name = 'litellm_api_key' AND user_id = 'system'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (accesses, accesses, created, updated));
+}
+
+async fn assert_settings_secret_reads(w: &World, admin: &[(&str, &str)]) {
+    for (index, uri) in [
+        "/api/settings/litellm.apiKey",
+        "/api/settings/category/litellm",
+        "/api/settings",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (status, body, kind, _) = w.call("GET", uri, admin).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{uri}");
+        assert!(!body.to_string().contains("qa-settings-first"), "{uri}");
+        if index == 0 {
+            assert_eq!(body["value"], json!("••••••••"));
+        }
+        assert_settings_secret_counts(w, i64::try_from(index + 2).unwrap(), 1, 0).await;
+    }
+}
+
+#[tokio::test]
+async fn settings_secret_lifecycle_counts_access_and_keeps_empty_update_ciphertext() {
+    // Synthetic key and values belong only to this disposable database.
+    const MASTER: &str = "vault-test-master-key-0123456789abcdef";
+    let (_pg, pool) = start().await;
+    let home = tempfile::tempdir().unwrap();
+    let w = World::new(
+        pool.clone(),
+        &[
+            ("MASTER_KEY", MASTER),
+            ("HOME", home.path().to_str().unwrap()),
+        ],
+    );
+    seed(&w).await;
+    w.session("settings-secret-admin", ADMIN, 3_600_000, 0)
+        .await;
+    let admin = [("authorization", "Bearer settings-secret-admin")];
+    let keys = octipus_security::vault::VaultKeys::new(MASTER).unwrap();
+    let started = Instant::now();
+
+    assert_settings_secret_invalid_values(&w, &admin).await;
+
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/litellm.apiKey",
+            &admin,
+            &json!({"value": "qa-settings-first"}),
+        )
+        .await;
+    assert_eq!(
+        (status, body, kind),
+        (
+            StatusCode::OK,
+            json!({"success": true, "key": "litellm.apiKey"}),
+            None
+        )
+    );
+    let id = w.scalar("SELECT id::text FROM vault WHERE user_id = 'system' AND name = 'litellm_api_key' AND scope = 'system'").await.unwrap();
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "qa-settings-first");
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'litellm.apiKey'")
+            .await
+            .as_deref(),
+        Some("litellm_api_key")
+    );
+    assert_settings_secret_counts(&w, 1, 1, 0).await;
+
+    assert_settings_secret_reads(&w, &admin).await;
+
+    // Empty update changes metadata/settings, preserving the existing secret.
+    let before = w.scalar("SELECT encrypted_value || ':' || encryption_iv || ':' || encryption_auth_tag FROM vault WHERE name = 'litellm_api_key'").await;
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/litellm.apiKey",
+            &admin,
+            &json!({"value": ""}),
+        )
+        .await;
+    assert_eq!(
+        (status, body["success"].clone(), kind),
+        (StatusCode::OK, json!(true), None)
+    );
+    assert_eq!(w.scalar("SELECT encrypted_value || ':' || encryption_iv || ':' || encryption_auth_tag FROM vault WHERE name = 'litellm_api_key'").await, before);
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "qa-settings-first");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM vault WHERE name = 'litellm_api_key'")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    assert_settings_secret_counts(&w, 5, 1, 1).await;
+
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/settings/litellm.apiKey/reset",
+            &admin,
+            &json!({}),
+        )
+        .await;
+    assert_eq!(
+        (status, body, kind),
+        (
+            StatusCode::OK,
+            json!({"success": true, "key": "litellm.apiKey", "value": ""}),
+            None
+        )
+    );
+    assert_eq!(vault_plain(&w, &keys, &id).await.0, "qa-settings-first");
+    assert_settings_secret_counts(&w, 6, 1, 1).await;
+    assert_eq!(
+        w.scalar("SELECT value FROM settings WHERE key = 'litellm.apiKey'")
+            .await
+            .as_deref(),
+        Some("")
+    );
+    eprintln!(
+        "settings secret lifecycle (8 writes/reset, 3 reads): {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn settings_secret_delegated_batch_has_no_vault_or_setting_side_effects() {
+    const MASTER: &str = "vault-test-master-key-0123456789abcdef";
+    let (_pg, pool) = start().await;
+    let home = tempfile::tempdir().unwrap();
+    let w = World::new(
+        pool,
+        &[
+            ("MASTER_KEY", MASTER),
+            ("HOME", home.path().to_str().unwrap()),
+        ],
+    );
+    seed(&w).await;
+    w.session("settings-secret-batch-admin", ADMIN, 3_600_000, 0)
+        .await;
+    let admin = [("authorization", "Bearer settings-secret-batch-admin")];
+    let before = settings_rows(&w.pool).await;
+    let audits = w.scalar("SELECT count(*)::text FROM audit_log").await;
+
+    let (status, _, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/batch",
+            &admin,
+            &json!({"settings": {
+                "litellm.apiKey": "qa-settings-batch",
+                "artifacts.host": "example.test"
+            }}),
+        )
+        .await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    assert_eq!(settings_rows(&w.pool).await, before);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM vault")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM audit_log").await,
+        audits
+    );
+}
+
+/// A percent in a revoked key must reach native validation, whereas IPv6
+/// zones still delegate the whole request before any settings side effect.
+#[tokio::test]
+async fn settings_percent_values_preserve_native_refusals_and_address_handover() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("settings-percent-admin", ADMIN, 3_600_000, 0)
+        .await;
+    let admin = [("authorization", "Bearer settings-percent-admin")];
+    let valid = format!("ed25519:{}", "ab".repeat(32));
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/plugins.revokedKeys",
+            &admin,
+            &json!({"value": [valid]}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body, json!({"success": true, "key": "plugins.revokedKeys"}));
+    let before = settings_rows(&w.pool).await;
+    let audit_query = "SELECT count(*)::text FROM audit_log WHERE action = 'settings_changed'";
+    let audits = w.scalar(audit_query).await;
+    let started = Instant::now();
+    let error = "Invalid value for plugins.revokedKeys: a key id, ed25519:<64 hex>";
+
+    for invalid in [
+        json!(["%"]),
+        json!(["ed25519:%41"]),
+        json!([valid, "ed25519:%41"]),
+        json!(["ed25519:%41", valid]),
+        json!([format!("ed25519:{}", "a".repeat(63))]),
+        json!([format!("ed25519:{}", "a".repeat(65))]),
+        json!([valid.to_uppercase()]),
+    ] {
+        for (uri, request, want) in [
+            (
+                "/api/settings/plugins.revokedKeys",
+                json!({"value": invalid}),
+                json!({"error": error}),
+            ),
+            (
+                "/api/settings/batch",
+                json!({"settings": {"plugins.revokedKeys": invalid}}),
+                json!({"updated": [], "errors": {"plugins.revokedKeys": error}}),
+            ),
+        ] {
+            let (status, body, kind) = w.call_json("PUT", uri, &admin, &request).await;
+            assert_eq!((status, kind), (StatusCode::OK, None), "{uri} {request}");
+            assert_eq!(body, want, "{uri} {request}");
+        }
+    }
+    eprintln!(
+        "settings revoked-key validation (14 API requests): {:?}",
+        started.elapsed()
+    );
+
+    for key in ["security.trustedProxies", "federation.lanCidrs"] {
+        for (uri, request) in [
+            (
+                format!("/api/settings/{key}"),
+                json!({"value": ["fe80::1%eth0"]}),
+            ),
+            (
+                "/api/settings/batch".to_owned(),
+                json!({"settings": {"logging.level": "warn", key: ["fe80::1%eth0"]}}),
+            ),
+        ] {
+            let (status, _, kind) = w.call_json("PUT", &uri, &admin, &request).await;
+            assert_eq!(
+                (status, kind),
+                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+                "{uri} {request}"
+            );
+        }
+    }
+    assert_eq!(settings_rows(&w.pool).await, before);
+    assert_eq!(w.scalar(audit_query).await, audits);
+    let (_, body, kind, _) = w
+        .call("GET", "/api/settings/plugins.revokedKeys", &admin)
+        .await;
+    assert_eq!((body["value"].clone(), kind), (json!([valid]), None));
 }

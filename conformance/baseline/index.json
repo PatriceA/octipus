@@ -207,7 +207,7 @@
   },
   {
    "name": "tasks-native",
-   "tests": 223,
+   "tests": 329,
    "failed": 0,
    "unmatched": 0
   },
@@ -219,7 +219,7 @@
   },
   {
    "name": "knowledge-native",
-   "tests": 93,
+   "tests": 126,
    "failed": 0,
    "unmatched": 0
   },

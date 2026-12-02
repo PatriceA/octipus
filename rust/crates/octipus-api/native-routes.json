@@ -200,6 +200,46 @@
     },
     {
       "method": "POST",
+      "path": "/api/notes",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/capture",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/daily",
+      "group": "notes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes/{id}",
+      "group": "notes"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/notes/{id}",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/{id}/move",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/{id}/restore",
+      "group": "notes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notes/{id}/suggestions",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
       "path": "/api/notes/query",
       "group": "notes"
     },
@@ -246,6 +286,16 @@
     {
       "method": "GET",
       "path": "/api/tasks/lists",
+      "group": "tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tasks/my-day",
+      "group": "tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/parse",
       "group": "tasks"
     },
     {

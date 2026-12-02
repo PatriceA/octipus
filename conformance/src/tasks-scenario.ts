@@ -20,6 +20,7 @@
  * No task is assigned to a role and no role agent is turned on: either would
  * start the heartbeat.
  */
+import { execFileSync } from 'node:child_process';
 import type { APIClient } from '../../scripts/e2e/client.ts';
 import { fixtures } from '../../scripts/e2e/fixtures.ts';
 import type { TestRunner } from '../../scripts/e2e/runner.ts';
@@ -65,6 +66,17 @@ export function midnightWait(nowMs = Date.now(), marginMs = 5 * 60_000): number 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(message);
 }
+
+/** A user's stored `preferences` (jsonb text), read as `postgres` from the recording's database like `seedSql`. */
+function storedPreferences(username: string): string {
+  const container = process.env.CONFORMANCE_DB_CONTAINER;
+  if (!container) throw new Error('storedPreferences: CONFORMANCE_DB_CONTAINER is not set (only the runner sets it)');
+  return execFileSync('docker', ['exec', container, 'psql', '-U', 'postgres', '-d', 'octipus_test', '-At', '-c',
+    `SELECT preferences::text FROM users WHERE username = '${username}'`], { encoding: 'utf8' }).trim();
+}
+
+/** Seeded rows of the ranking block (`5a5a5a5a-…-00000000000n`). */
+const RANK = (n: number) => `5a5a5a5a-5a5a-4a5a-8a5a-${String(n).padStart(12, '0')}`;
 
 export async function testTasksNative(runner: TestRunner, _client: APIClient): Promise<void> {
   const base = process.env.API_URL ?? '';
@@ -267,6 +279,124 @@ export async function testTasksNative(runner: TestRunner, _client: APIClient): P
   await step('PUT /tasks/role-agents: coding off', 'PUT', '/tasks/role-agents', { role: 'coding', enabled: false }, ok200);
   await step('GET /me/work', 'GET', '/me/work', undefined, ok200);
   await step('GET /me/work in the space', 'GET', '/me/work', undefined, ok200, space);
+
+  // ── ranking, My Day, quick-add grammar and zones (item 2-g4b) ──
+  // Rows for every next-action bucket and for ties inside one, removed again at the end of the block so the
+  // later steps and recordings read what they read before. Due dates are relative to the run's UTC day.
+  const endOfToday = new Date(Math.floor(now / DAY_MS) * DAY_MS + DAY_MS - 1).toISOString();
+  await runner.test('seed ranking rows outside the API', async () => {
+    const me = "(SELECT id FROM users WHERE username = 'conformance_user')";
+    const row = (n: number, title: string, cols: Record<string, string>) => {
+      const keys = Object.keys(cols);
+      return `INSERT INTO tasks (id, user_id, workspace_id, title${keys.map((k) => `, ${k}`).join('')})
+        SELECT '${RANK(n)}', id, NULL, '${title}'${keys.map((k) => `, ${cols[k]}`).join('')} FROM users WHERE username = 'conformance_user';`;
+    };
+    const fixed = (iso: string) => `'${iso}'`;
+    seedSql(`
+      ${row(1, 'Rank overdue two days', { due_at: fixed(dueIn(-2, 10, now)), category: "'Rank'", created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(2, 'Rank overdue yesterday', { due_at: fixed(dueIn(-1, 10, now)), created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(3, 'Rank due today', { due_at: fixed(endOfToday), category: "'Rank'", created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(4, 'Rank high a', { priority: '3', created_at: fixed('2026-11-02T09:00:00Z') })}
+      ${row(5, 'Rank high b', { priority: '3', created_at: fixed('2026-11-02T09:00:00Z') })}
+      ${row(6, 'Rank from email', { source: "'email'", created_at: fixed(new Date(now - 3_600_000).toISOString()) })}
+      ${row(7, 'Rank from a channel', { source: "'channel'", priority: '2', created_at: fixed(new Date(now - 7_200_000).toISOString()) })}
+      ${row(8, 'Rank upcoming', { due_at: fixed(dueIn(3, 10, now)), category: "''", created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(9, 'Rank priority one', { priority: '1', created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(10, 'Rank tie a', { created_at: fixed('2026-11-03T08:00:00Z') })}
+      ${row(11, 'Rank tie b', { created_at: fixed('2026-11-03T08:00:00Z') })}
+      ${row(12, 'Rank blocked', { blocked_by: `ARRAY['${RANK(1)}', '${RANK(18)}', '${MISSING}']::uuid[]`, due_at: fixed(dueIn(-3, 10, now)), created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(13, 'Rank parent', { created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(14, 'Rank child', { parent_id: `'${RANK(13)}'`, priority: '3', created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(15, 'Rank doing', { status: "'in_progress'", created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(16, 'Rank left in My Day', { created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(17, 'Rank picked today', { created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(18, 'Rank done today', { status: "'done'", completed_at: fixed('2026-11-04T08:00:00Z'), created_at: fixed('2026-11-02T08:00:00Z') })}
+      ${row(19, 'Rank overdue in My Day today', { due_at: fixed(dueIn(-1, 9, now)), created_at: fixed('2026-11-02T08:00:00Z') })}
+      INSERT INTO task_user_state (task_id, user_id, important, my_day_on)
+        SELECT t.id, ${me}, t.id = '${RANK(17)}', CASE WHEN t.id = '${RANK(16)}' THEN (now() AT TIME ZONE 'UTC')::date - 1 ELSE (now() AT TIME ZONE 'UTC')::date END
+          FROM tasks t WHERE t.id IN ('${RANK(16)}', '${RANK(17)}', '${RANK(18)}', '${RANK(19)}');
+    `);
+  });
+  for (const q of ['', '&limit=3', '&limit=0', '&limit=-4', '&limit=abc', '&limit=500', '&category=Rank', '&category=none', '&category=', '&category=%20Rank%20',
+    '&category=Errands', '&status=done&due=tomorrow', '&tz=UTC', '&tz=Not%2FA_Zone', '&tz=%2B05%3A30']) {
+    await step(`ranking: GET /tasks?view=next${q}`, 'GET', `/tasks?view=next${q}`, undefined, ok200);
+  }
+  await step('ranking: GET /tasks/my-day', 'GET', '/tasks/my-day', undefined, ok200);
+  await step('ranking: GET /tasks/my-day?tz=UTC&other=1', 'GET', '/tasks/my-day?tz=UTC&other=1', undefined, ok200);
+  await step('ranking: GET /tasks/my-day?tz= (empty)', 'GET', '/tasks/my-day?tz=', undefined, ok200);
+  await step('ranking: GET /tasks/my-day with a zone of 65', 'GET', `/tasks/my-day?tz=${'z'.repeat(65)}`, undefined, (s) => s === 422);
+  await step('ranking: GET /tasks/my-day in another personal workspace', 'GET', '/tasks/my-day', undefined, ok200, { 'X-Octipus-Workspace': OTHER_WS });
+  await step('ranking: GET /tasks?view=next in another personal workspace', 'GET', '/tasks?view=next', undefined, ok200, { 'X-Octipus-Workspace': OTHER_WS });
+  await step('ranking: GET /tasks after the seed (the list keeps its own order)', 'GET', '/tasks', undefined, ok200);
+
+  // Quick-add grammar whose chips do not depend on the day (dates themselves are masked).
+  for (const text of [
+    'water plants every 2 weeks', 'gym every mon and wed 7pm', 'standup every weekday', 'pay rent every month #errands', 'sweep #house-work',
+    '#Rank_list sweep', 'Buy Sunday paper', 'Plan next week with Anna', 'Tomorrow', '"tomorrow" meeting', 'read \\tomorrow later',
+    'check Monday.com tomorrow', 'email a@b.com tomorrow', 'visit www.example.com tomorrow', 'dinner tonight', 'dinner tonight 7pm', 'call at noon',
+    'call in the evening', 'call 3', 'call 13pm', 'meet at 25:00', 'x !!', 'x !!!', 'x !low', 'x *', 'x ! y', '!high !low task',
+    'ümlaut 🙂 tomorrow #Läden', 'call mom TOMORROW at 3PM', 'meet 3pm', 'tomorrow, 3pm: meet', '(tomorrow) meet', 'meet [tomorrow]',
+    'meet tomorrow.', 'meet tomorrow: agenda', 'renew every other day', 'renew every 400 days', 'x 0099-01-01', 'x 2026-13-01',
+    '  spaced   out  title  tomorrow  ', 'a - b - tomorrow', 'note\\#tag here', 'x tmrw',
+  ]) {
+    await step(`parse: ${text}`, 'POST', '/tasks/parse', { text, tz: 'UTC' }, ok200);
+  }
+  await step('parse: no zone', 'POST', '/tasks/parse', { text: 'call tomorrow 3pm' }, ok200);
+  await step('parse: an unknown member', 'POST', '/tasks/parse', { text: 'call tomorrow', extra: true }, ok200);
+  await step('parse: text of 500', 'POST', '/tasks/parse', { text: 'x'.repeat(500) }, ok200);
+  for (const [name, body] of [
+    ['text of 501', { text: 'x'.repeat(501) }], ['no text', { tz: 'UTC' }], ['text a number', { text: 5 }], ['zone of 65', { text: 'x', tz: 'z'.repeat(65) }],
+    ['zone a number', { text: 'x', tz: 5 }], ['an array', ['x']],
+  ] as const) {
+    await step(`parse: ${name}`, 'POST', '/tasks/parse', body, (s) => s === 422);
+  }
+
+  // Zones bob reports: what is remembered (rememberDeviceTimezone's rules), read back from the database and
+  // through the zone a read without `tz` resolves to. bob starts with no preferences and ends with none again.
+  const bobZone = async (name: string, want: string) => {
+    await runner.test(`zones: bob's stored preferences ${name}`, async () => {
+      const got = storedPreferences('conformance_bob');
+      check(got === want, `preferences ${got}, want ${want}`);
+    });
+    await bob(`zones: GET /tasks/my-day ${name}`, 'GET', '/tasks/my-day', undefined, ok200);
+  };
+  await bobZone('at first', '{}');
+  await bob('zones: GET /tasks/my-day?tz=Europe/Berlin (named over none)', 'GET', '/tasks/my-day?tz=Europe/Berlin', undefined, ok200);
+  await bobZone('after Europe/Berlin', '{"timezone": "Europe/Berlin", "timezoneSource": "device"}');
+  await bob('zones: GET /tasks?tz=Etc/GMT-1 (fixed over named)', 'GET', '/tasks?tz=Etc/GMT-1', undefined, ok200);
+  await bobZone('after Etc/GMT-1', '{"timezone": "Europe/Berlin", "timezoneSource": "device"}');
+  await bob('zones: GET /tasks?view=next&tz=Asia/Tokyo (named over named)', 'GET', '/tasks?view=next&tz=Asia/Tokyo', undefined, ok200);
+  await bobZone('after Asia/Tokyo', '{"timezone": "Asia/Tokyo", "timezoneSource": "device"}');
+  await bob('zones: POST /tasks/parse with utc (fixed over named)', 'POST', '/tasks/parse', { text: 'x tomorrow', tz: 'utc' }, ok200);
+  await bob('zones: GET /tasks?tz=asia/tokyo (same zone, other case)', 'GET', '/tasks?tz=asia/tokyo', undefined, ok200);
+  await bobZone('after utc and asia/tokyo', '{"timezone": "asia/tokyo", "timezoneSource": "device"}');
+  await bob('zones: GET /tasks/my-day?tz=Mars/Base (not a zone)', 'GET', '/tasks/my-day?tz=Mars/Base', undefined, ok200);
+  await bob('zones: GET /tasks/my-day?tz=+05:30 (an offset)', 'GET', '/tasks/my-day?tz=%2B05%3A30', undefined, ok200);
+  await bobZone('after Mars/Base and +05:30', '{"timezone": "asia/tokyo", "timezoneSource": "device"}');
+  await runner.test('zones: bob chooses America/New_York in Settings', async () => {
+    seedSql(`UPDATE users SET preferences = '{"timezone": "America/New_York", "timezoneSource": "user"}' WHERE username = 'conformance_bob';`);
+  });
+  await bob('zones: GET /tasks/my-day?tz=Europe/Berlin (over a chosen zone)', 'GET', '/tasks/my-day?tz=Europe/Berlin', undefined, ok200);
+  await bobZone('after a chosen zone', '{"timezone": "America/New_York", "timezoneSource": "user"}');
+  await runner.test('zones: bob reported a fixed offset', async () => {
+    seedSql(`UPDATE users SET preferences = '{"timezone": "Etc/GMT-1", "timezoneSource": "device", "theme": "dark"}' WHERE username = 'conformance_bob';`);
+  });
+  await bob('zones: GET /tasks?tz=Etc/GMT+2 (fixed over fixed)', 'GET', '/tasks?tz=Etc/GMT%2B2', undefined, ok200);
+  await bobZone('after Etc/GMT+2', '{"theme": "dark", "timezone": "Etc/GMT+2", "timezoneSource": "device"}');
+  await bob('zones: GET /tasks?view=next&tz=Pacific/Kiritimati (named over fixed)', 'GET', '/tasks?view=next&tz=Pacific/Kiritimati', undefined, ok200);
+  await bobZone('after Pacific/Kiritimati', '{"theme": "dark", "timezone": "Pacific/Kiritimati", "timezoneSource": "device"}');
+
+  // The block's requests are audited (`api_request`, one per POST); their rows go too, else every later
+  // recording's id labels would shift. The seeded rows' `updated_at` is the block's start.
+  await runner.test('remove the ranking rows, their audit rows and bob\'s zone', async () => {
+    seedSql(`
+      DELETE FROM audit_log WHERE action = 'api_request' AND resource_type = 'tasks'
+        AND created_at >= (SELECT updated_at FROM tasks WHERE id = '${RANK(1)}');
+      DELETE FROM task_user_state WHERE task_id::text LIKE '5a5a5a5a-%';
+      DELETE FROM tasks WHERE id::text LIKE '5a5a5a5a-%';
+      UPDATE users SET preferences = '{}' WHERE username = 'conformance_bob';
+    `);
+  });
 
   // ── space scope (Node keeps it) ──
   await step('space: GET /tasks', 'GET', '/tasks', undefined, ok200, space);

@@ -102,14 +102,10 @@ impl Def {
         }
     }
 
-    /// Writes of this key need a check Rust does not run.
-    pub(crate) fn node_checked(&self) -> bool {
-        matches!(self.check, Check::Node)
-    }
-
     /// The checks `SettingsService.set` runs before it writes: retired, the
     /// value type, then the boot schema (not for secrets). The error is the
-    /// text `set` throws. [`NodeChecked`] for a [`Check::Node`] key.
+    /// text `set` throws. [`NodeChecked`] when the key's boot schema is one Rust
+    /// does not reproduce for this value.
     pub(crate) fn set_error(&self, value: &Value) -> Result<Option<String>, NodeChecked> {
         if let Some(why) = &self.retired {
             return Ok(Some(format!("{} is retired: {why}", self.key)));
@@ -121,7 +117,7 @@ impl Def {
             return Ok(None);
         }
         let issue = match &self.check {
-            Check::Node => return Err(NodeChecked),
+            Check::Node => ported_issue(&self.key, value)?,
             Check::Any | Check::Plain => None,
             Check::Enum { values } => value
                 .as_str()
@@ -139,7 +135,98 @@ impl Def {
     }
 }
 
-/// The key's boot-schema check is Node's (see [`Def::node_checked`]).
+/// The first issue of a [`Check::Node`] key's boot schema that Rust
+/// reproduces by hand (src/config/schema.ts); [`NodeChecked`] otherwise.
+/// The value already passed [`type_error`] (`string_array`).
+fn ported_issue(key: &str, value: &Value) -> Result<Option<String>, NodeChecked> {
+    let entries = || {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+    };
+    // ponytail: `isIP` takes an IPv6 zone (`fe80::1%eth0`), Rust's parser does
+    // not; such an address list stays Node's. Port the zone grammar if one is
+    // needed. Key ids never contain '%', so `is_key_id` refuses them natively.
+    let address_list = matches!(key, "security.trustedProxies" | "federation.lanCidrs");
+    if address_list && entries().any(|e| e.contains('%')) {
+        return Err(NodeChecked);
+    }
+    let first =
+        |ok: fn(&str) -> bool, message: &str| entries().any(|e| !ok(e)).then(|| message.to_owned());
+    match key {
+        "security.trustedProxies" => Ok(first(
+            is_address_or_cidr,
+            "must be an IP address or CIDR range (e.g. 127.0.0.1, 10.0.0.0/8, fd00::/8)",
+        )),
+        "federation.lanCidrs" => Ok(first(
+            is_address_or_cidr,
+            "must be an IP address or a CIDR range (e.g. 192.168.1.0/24)",
+        )),
+        "plugins.revokedKeys" => Ok(first(is_key_id, "a key id, ed25519:<64 hex>")),
+        // `z.string().url()` refuses '' (both keys' default, so their reset
+        // fails in Node too); `litellm.proxyUrl` allows it by a union.
+        "ollama.url" | "n8n.url" if value.as_str() == Some("") => Ok(Some("Invalid URL".into())),
+        "litellm.proxyUrl" if value.as_str() == Some("") => Ok(None),
+        _ => Err(NodeChecked),
+    }
+}
+
+/// `/^ed25519:[0-9a-f]{64}$/`.
+fn is_key_id(s: &str) -> bool {
+    s.strip_prefix("ed25519:")
+        .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// `isAddressOrCidr` (src/config/schema.ts) with `net.isIP`.
+fn is_address_or_cidr(entry: &str) -> bool {
+    // `String.prototype.trim`: ECMAScript white space and line terminators.
+    let js_space = |c: char| {
+        matches!(
+            c,
+            '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200a}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+                    | '\u{202f}'
+                    | '\u{205f}'
+                    | '\u{3000}'
+                    | '\u{feff}'
+        )
+    };
+    let mut parts = entry.trim_matches(js_space).split('/');
+    let (address, prefix) = (parts.next().unwrap_or_default(), parts.next());
+    if parts.next().is_some() {
+        return false;
+    }
+    // `/^::ffff:(?=\d)/i`
+    let unmapped = match address.get(..7) {
+        Some(head)
+            if head.eq_ignore_ascii_case("::ffff:")
+                && address[7..].starts_with(|c: char| c.is_ascii_digit()) =>
+        {
+            &address[7..]
+        }
+        _ => address,
+    };
+    let max = match unmapped.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(_)) => 32.0,
+        Ok(std::net::IpAddr::V6(_)) => 128.0,
+        Err(_) => return false,
+    };
+    let Some(prefix) = prefix else { return true };
+    // `Number(prefix) - shift`, `/^\d+$/`, then the family's range.
+    let shift = if unmapped.len() == address.len() {
+        0.0
+    } else {
+        96.0
+    };
+    let bits = prefix.parse::<f64>().unwrap_or(f64::NAN) - shift;
+    !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()) && (0.0..=max).contains(&bits)
+}
+
+/// The key's boot-schema check is Node's (see [`Def::set_error`]).
 #[derive(Debug)]
 pub(crate) struct NodeChecked;
 
@@ -245,11 +332,115 @@ mod tests {
                 assert_eq!(err, p.error, "{} {}", p.key, p.value);
                 checked += 1;
             } else {
-                assert!(def.node_checked(), "{}", p.key);
+                assert!(matches!(def.check, Check::Node), "{}", p.key);
                 handed += 1;
             }
         }
         assert!(checked > 5000 && handed > 0, "{checked} {handed}");
+    }
+
+    /// `reset` writes a Node-checked key's default without running its
+    /// schema unless Rust reproduces it: Node's probe of every such default
+    /// passed `set`.
+    #[test]
+    fn node_checked_defaults_pass_their_schema() {
+        let probes: Vec<Probe> = serde_json::from_str(include_str!(
+            "../../../../contract/fixtures/settings-validation.json"
+        ))
+        .unwrap();
+        let reg = registry().unwrap();
+        let env = Env::from_iter([("HOME".to_owned(), "/home/x".to_owned())]);
+        let mut seen = 0;
+        for def in reg
+            .registry
+            .iter()
+            .filter(|d| matches!(d.check, Check::Node))
+        {
+            let default = def.default_value(&env);
+            if def.set_error(&default).is_ok() {
+                seen += 1;
+                continue;
+            }
+            assert!(
+                probes
+                    .iter()
+                    .any(|p| p.key == def.key && p.value == default && p.error.is_none()),
+                "{}",
+                def.key
+            );
+            seen += 1;
+        }
+        assert_eq!(seen, 16);
+    }
+
+    #[test]
+    fn address_or_cidr_follows_node() {
+        for ok in [
+            "127.0.0.1",
+            " 10.0.0.0/8 ",
+            "\u{feff}10.0.0.0/08",
+            "fd00::/8",
+            "::1/128",
+            "::ffff:10.0.0.0/104",
+            "::FFFF:10.0.0.1",
+            "::ffff:10.0.0.0/128",
+            "10.0.0.0/0",
+        ] {
+            assert!(is_address_or_cidr(ok), "{ok:?}");
+        }
+        for bad in [
+            "a",
+            "",
+            "10.0.0.0/33",
+            "10.0.0.0/",
+            "10.0.0.0/+8",
+            "10.0.0.0/8/8",
+            "::ffff:10.0.0.0/95",
+            "::ffff:10.0.0.0/225",
+            "fd00::/129",
+            "010.0.0.1",
+            "1.2.3",
+            "\u{85}10.0.0.1",
+        ] {
+            assert!(!is_address_or_cidr(bad), "{bad:?}");
+        }
+        let reg = registry().unwrap();
+        let proxies = reg.def("security.trustedProxies").unwrap();
+        assert_eq!(
+            proxies
+                .set_error(&serde_json::json!(["10.0.0.1", "x", "y"]))
+                .unwrap()
+                .unwrap(),
+            "Invalid value for security.trustedProxies: must be an IP address or CIDR range (e.g. 127.0.0.1, 10.0.0.0/8, fd00::/8)"
+        );
+        assert!(
+            proxies
+                .set_error(&serde_json::json!(["fe80::1%eth0"]))
+                .is_err()
+        );
+        let revoked = reg.def("plugins.revokedKeys").unwrap();
+        let id = format!("ed25519:{}", "0a".repeat(32));
+        assert_eq!(revoked.set_error(&serde_json::json!([id])).unwrap(), None);
+        assert!(
+            revoked
+                .set_error(&serde_json::json!([id.to_uppercase()]))
+                .unwrap()
+                .is_some()
+        );
+        // '%' hands over address lists only; a revoked key with one is refused natively.
+        assert_eq!(
+            revoked
+                .set_error(&serde_json::json!([id, "ed25519:%41"]))
+                .unwrap()
+                .unwrap(),
+            "Invalid value for plugins.revokedKeys: a key id, ed25519:<64 hex>"
+        );
+        assert!(
+            reg.def("plugins.registries")
+                .unwrap()
+                .set_error(&serde_json::json!([]))
+                .is_err()
+        );
     }
 
     #[test]

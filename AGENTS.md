@@ -9,9 +9,16 @@ Run from `rust/`, each must exit 0:
 - `cargo fmt --all --check`
 - `cargo clippy --all-targets --all-features -- -D warnings`
 - `cargo deny check`
-- `cargo test --workspace --no-fail-fast`, with default parallelism.
+- `cargo nextest run --workspace --no-fail-fast` (D11). It runs all test binaries in parallel: 275 s for 1,195 tests, against 974 s for `cargo test --workspace`, which runs the binaries one after another. `cargo test --workspace --no-fail-fast` stays valid as a fallback and gives the same results.
 
-Do not run the full workspace with `--test-threads=1`. A serial full run takes longer than a stage's 30-minute command limit, and the timeout pauses the pipeline. `browser_parity` already serializes its own Chromium runs. Run one test target serially only when that target's own investigation needs it.
+nextest runs each test in its own process, so an in-file `static SERIAL` lock no longer serializes. Test binaries that rely on one are listed in `rust/.config/nextest.toml` (test group `serial-parity`); add a new such binary there. Do not run the full workspace with `--test-threads=1`.
+
+### Run the full suite once per item state, not once per stage (D11)
+
+- **Implementation:** run `cargo fmt`, `clippy` and the tests of the crates you changed (`cargo nextest run -p <crate>`). Do not run the full workspace.
+- **Testing:** run the full gate set once. Record it in your handoff under `## Gate record`: the `HEAD` commit, every command, its exit code and the test counts.
+- **Code Review, Address Review, QA Validation:** if `git rev-parse HEAD` equals the commit in the latest `## Gate record` and all its exits were 0, reuse that record and do not rerun the full workspace suite or the full conformance compare. Rerun only `cargo fmt --check`, `clippy` and the tests of the crates the item changed, plus any test you need to check a specific finding. If `HEAD` moved, rerun the full gate once and write a new `## Gate record`.
+- The pipeline's post-merge gate still runs the full suite on the merged tree, so nothing merges unchecked.
 
 Conformance gates run from `conformance/`: `npm test`, `npm run lint`, `npm run typecheck`, `npm run coverage`.
 

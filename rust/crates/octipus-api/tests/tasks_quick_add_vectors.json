@@ -1,0 +1,11614 @@
+[
+ {
+  "text": "call dentist tomorrow 3pm !high #personal",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call dentist",
+   "due": {
+    "date": "2026-12-03",
+    "time": "15:00"
+   },
+   "priority": 3,
+   "important": false,
+   "category": "personal",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 13,
+     "end": 21,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 22,
+     "end": 25,
+     "label": "15:00"
+    },
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 26,
+     "end": 31,
+     "label": "High"
+    },
+    {
+     "kind": "list",
+     "text": "#personal",
+     "start": 32,
+     "end": 41,
+     "label": "#personal"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call the dentist !high #Errands",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call the dentist",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": "Errands",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 17,
+     "end": 22,
+     "label": "High"
+    },
+    {
+     "kind": "list",
+     "text": "#Errands",
+     "start": 23,
+     "end": 31,
+     "label": "#Errands"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Buy Sunday paper",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Buy Sunday paper",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Plan next week with Anna",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Plan next week with Anna",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Tomorrow",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Tomorrow",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "\"tomorrow\" meeting",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "tomorrow meeting",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "read \\tomorrow later",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "read tomorrow later",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "check Monday.com tomorrow",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "check Monday.com",
+   "due": {
+    "date": "2026-12-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 17,
+     "end": 25,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Today's list",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Today's list",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "email a@b.com friday",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "email a@b.com",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 14,
+     "end": 20,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "visit www.example.com today",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "visit www.example.com",
+   "due": {
+    "date": "2026-12-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "today",
+     "start": 22,
+     "end": 27,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "pay rent every month",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "pay rent",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "month",
+    "interval": 1
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every month",
+     "start": 9,
+     "end": 20,
+     "label": "Monthly"
+    }
+   ]
+  }
+ },
+ {
+  "text": "water plants every 2 weeks",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "water plants",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 2
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every 2 weeks",
+     "start": 13,
+     "end": 26,
+     "label": "Every 2 weeks"
+    }
+   ]
+  }
+ },
+ {
+  "text": "standup every weekday 9am",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "standup",
+   "due": {
+    "date": "2026-12-02",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every weekday",
+     "start": 8,
+     "end": 21,
+     "label": "Weekdays"
+    },
+    {
+     "kind": "time",
+     "text": "9am",
+     "start": 22,
+     "end": 25,
+     "label": "09:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "gym every mon and wed",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "gym",
+   "due": {
+    "date": "2026-12-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     3
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every mon and wed",
+     "start": 4,
+     "end": 21,
+     "label": "Every Mon, Wed"
+    }
+   ]
+  }
+ },
+ {
+  "text": "gym every Mon, Wed & Fri 7pm",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "gym",
+   "due": {
+    "date": "2026-12-02",
+    "time": "19:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     3,
+     5
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every Mon, Wed & Fri",
+     "start": 4,
+     "end": 24,
+     "label": "Every Mon, Wed, Fri"
+    },
+    {
+     "kind": "time",
+     "text": "7pm",
+     "start": 25,
+     "end": 28,
+     "label": "19:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "clean every other day",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "clean",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "day",
+    "interval": 2
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every other day",
+     "start": 6,
+     "end": 21,
+     "label": "Every 2 days"
+    }
+   ]
+  }
+ },
+ {
+  "text": "report every 400 days",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "report every 400 days",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "taxes 2026-12-01",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "taxes",
+   "due": {
+    "date": "2026-12-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "2026-12-01",
+     "start": 6,
+     "end": 16,
+     "label": "Tue, Dec 1"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party dec 5",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "dec 5",
+     "start": 6,
+     "end": 11,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party 5 december",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "5 december",
+     "start": 6,
+     "end": 16,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party Dec. 5th, 2027",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2027-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "Dec. 5th, 2027",
+     "start": 6,
+     "end": 20,
+     "label": "Sun, Dec 5 2027"
+    }
+   ]
+  }
+ },
+ {
+  "text": "trip 31 feb",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "trip 31 feb",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "call day after tomorrow",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "day after tomorrow",
+     "start": 5,
+     "end": 23,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call the day after tomorrow",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "the day after tomorrow",
+     "start": 5,
+     "end": 27,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "dinner tonight",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "dinner",
+   "due": {
+    "date": "2026-12-02",
+    "time": "20:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tonight",
+     "start": 7,
+     "end": 14,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "dinner tonight 7pm",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "dinner",
+   "due": {
+    "date": "2026-12-02",
+    "time": "19:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tonight",
+     "start": 7,
+     "end": 14,
+     "label": "Today"
+    },
+    {
+     "kind": "time",
+     "text": "7pm",
+     "start": 15,
+     "end": 18,
+     "label": "19:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review next friday",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-11",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next friday",
+     "start": 7,
+     "end": 18,
+     "label": "Fri, Dec 11"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review on fri",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on fri",
+     "start": 7,
+     "end": 13,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review by tue",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-08",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "by tue",
+     "start": 7,
+     "end": 13,
+     "label": "Tuesday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review friday",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 7,
+     "end": 13,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "plan next week",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "plan",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next week",
+     "start": 5,
+     "end": 14,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "hike this weekend",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "hike",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "this weekend",
+     "start": 5,
+     "end": 17,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "hike weekend",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "hike",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "weekend",
+     "start": 5,
+     "end": 12,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "invoice next month",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "invoice",
+   "due": {
+    "date": "2027-01-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next month",
+     "start": 8,
+     "end": 18,
+     "label": "Fri, Jan 1 2027"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 3 days",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 3 days",
+     "start": 6,
+     "end": 15,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 2 weeks",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2026-12-16",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 2 weeks",
+     "start": 6,
+     "end": 16,
+     "label": "Wed, Dec 16"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in a month",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in a month",
+     "start": 6,
+     "end": 16,
+     "label": "Sat, Jan 2 2027"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 14 months",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2028-02-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 14 months",
+     "start": 6,
+     "end": 18,
+     "label": "Wed, Feb 2 2028"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call at 3:30 pm",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-02",
+    "time": "15:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at 3:30 pm",
+     "start": 5,
+     "end": 15,
+     "label": "15:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call 15:00",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-02",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "15:00",
+     "start": 5,
+     "end": 10,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call at noon",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-02",
+    "time": "12:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at noon",
+     "start": 5,
+     "end": 12,
+     "label": "12:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call in the morning",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-02",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "in the morning",
+     "start": 5,
+     "end": 19,
+     "label": "09:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call in the evening",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-02",
+    "time": "18:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "in the evening",
+     "start": 5,
+     "end": 19,
+     "label": "18:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call 3",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call 3",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "call 13pm",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call 13pm",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet at 25:00",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet at 25:00",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x !1",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 1,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!1",
+     "start": 2,
+     "end": 4,
+     "label": "Low"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !2",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!2",
+     "start": 2,
+     "end": 4,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !3",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!3",
+     "start": 2,
+     "end": 4,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !!",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!!",
+     "start": 2,
+     "end": 4,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !!!",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!!!",
+     "start": 2,
+     "end": 5,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !h",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!h",
+     "start": 2,
+     "end": 4,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !med",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!med",
+     "start": 2,
+     "end": 6,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !low",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 1,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!low",
+     "start": 2,
+     "end": 6,
+     "label": "Low"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x *",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "*",
+     "start": 2,
+     "end": 3,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !important",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "!important",
+     "start": 2,
+     "end": 12,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !star",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "!star",
+     "start": 2,
+     "end": 7,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x ! y",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x ! y",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "#house-work sweep",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sweep",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "House work",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#house-work",
+     "start": 0,
+     "end": 11,
+     "label": "#House work"
+    }
+   ]
+  }
+ },
+ {
+  "text": "sweep #House_Work",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sweep",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "House work",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#House_Work",
+     "start": 6,
+     "end": 17,
+     "label": "#House work"
+    }
+   ]
+  }
+ },
+ {
+  "text": "#a #b",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "#b",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "a",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#a",
+     "start": 0,
+     "end": 2,
+     "label": "#a"
+    }
+   ]
+  }
+ },
+ {
+  "text": "!high !low task",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "!low task",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 0,
+     "end": 5,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "task tomorrow friday",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "task friday",
+   "due": {
+    "date": "2026-12-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 5,
+     "end": 13,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "friday task tomorrow",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "task tomorrow",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 0,
+     "end": 6,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "meet 3pm tomorrow",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet",
+   "due": {
+    "date": "2026-12-03",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 5,
+     "end": 8,
+     "label": "15:00"
+    },
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "tomorrow, 3pm: meet",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet",
+   "due": {
+    "date": "2026-12-03",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 0,
+     "end": 8,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 10,
+     "end": 13,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "(tomorrow) meet",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "(tomorrow) meet",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet [friday]",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet [friday]",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday.",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday.",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday: agenda",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday: agenda",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday.com",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday.com",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "ümlaut tâche demain #Läden",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "ümlaut tâche demain",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "Läden",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#Läden",
+     "start": 20,
+     "end": 26,
+     "label": "#Läden"
+    }
+   ]
+  }
+ },
+ {
+  "text": "🙂 smile tomorrow #emoji",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "🙂 smile",
+   "due": {
+    "date": "2026-12-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": "emoji",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "list",
+     "text": "#emoji",
+     "start": 18,
+     "end": 24,
+     "label": "#emoji"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Pay the bill on Monday",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Pay the bill",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on Monday",
+     "start": 13,
+     "end": 22,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "TOMORROW CALL",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "CALL",
+   "due": {
+    "date": "2026-12-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "TOMORROW",
+     "start": 0,
+     "end": 8,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call MOM tomorrow AT 3PM",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call MOM",
+   "due": {
+    "date": "2026-12-03",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "AT 3PM",
+     "start": 18,
+     "end": 24,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "sync every Thursday 10:00",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sync",
+   "due": {
+    "date": "2026-12-03",
+    "time": "10:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     4
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every Thursday",
+     "start": 5,
+     "end": 19,
+     "label": "Every Thu"
+    },
+    {
+     "kind": "time",
+     "text": "10:00",
+     "start": 20,
+     "end": 25,
+     "label": "10:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "jan 1",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "jan 1",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "feb 29",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "feb 29",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "feb 29 2028",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "feb 29 2028",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Dec 31 2025",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Dec 31 2025",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "in one week",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "in one week",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "in an day",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "in an day",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "every year birthday",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "birthday",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "year",
+    "interval": 1
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every year",
+     "start": 0,
+     "end": 10,
+     "label": "Yearly"
+    }
+   ]
+  }
+ },
+ {
+  "text": "every day",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "every day",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "!high",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "!high",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "#list",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "#list",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "tomorrow 3pm",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "tomorrow 3pm",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 0099-01-01",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x 0099-01-01",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 2026-13-01",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x 2026-13-01",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 12am",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-03",
+    "time": "00:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12am",
+     "start": 2,
+     "end": 6,
+     "label": "00:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 12pm",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-02",
+    "time": "12:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12pm",
+     "start": 2,
+     "end": 6,
+     "label": "12:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 12:30am",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-03",
+    "time": "00:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12:30am",
+     "start": 2,
+     "end": 9,
+     "label": "00:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 0:30",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-03",
+    "time": "00:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "0:30",
+     "start": 2,
+     "end": 6,
+     "label": "00:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x at 9am today",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-02",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at 9am",
+     "start": 2,
+     "end": 8,
+     "label": "09:00"
+    },
+    {
+     "kind": "due",
+     "text": "today",
+     "start": 9,
+     "end": 14,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "note\\#tag here",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "note#tag here",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "a - b - tomorrow",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "a - b",
+   "due": {
+    "date": "2026-12-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 8,
+     "end": 16,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "  spaced   out  title  tomorrow  ",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "spaced out title",
+   "due": {
+    "date": "2026-12-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 23,
+     "end": 31,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x tmrw",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tmrw",
+     "start": 2,
+     "end": 6,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x tmr",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tmr",
+     "start": 2,
+     "end": 5,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x on monday next week",
+  "today": "2026-12-02",
+  "nowMinutes": 495,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x next week",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on monday",
+     "start": 2,
+     "end": 11,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call dentist tomorrow 3pm !high #personal",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call dentist",
+   "due": {
+    "date": "2026-12-04",
+    "time": "15:00"
+   },
+   "priority": 3,
+   "important": false,
+   "category": "personal",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 13,
+     "end": 21,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 22,
+     "end": 25,
+     "label": "15:00"
+    },
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 26,
+     "end": 31,
+     "label": "High"
+    },
+    {
+     "kind": "list",
+     "text": "#personal",
+     "start": 32,
+     "end": 41,
+     "label": "#personal"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call the dentist !high #Errands",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call the dentist",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": "Errands",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 17,
+     "end": 22,
+     "label": "High"
+    },
+    {
+     "kind": "list",
+     "text": "#Errands",
+     "start": 23,
+     "end": 31,
+     "label": "#Errands"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Buy Sunday paper",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Buy Sunday paper",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Plan next week with Anna",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Plan next week with Anna",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Tomorrow",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Tomorrow",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "\"tomorrow\" meeting",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "tomorrow meeting",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "read \\tomorrow later",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "read tomorrow later",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "check Monday.com tomorrow",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "check Monday.com",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 17,
+     "end": 25,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Today's list",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Today's list",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "email a@b.com friday",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "email a@b.com",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 14,
+     "end": 20,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "visit www.example.com today",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "visit www.example.com",
+   "due": {
+    "date": "2026-12-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "today",
+     "start": 22,
+     "end": 27,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "pay rent every month",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "pay rent",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "month",
+    "interval": 1
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every month",
+     "start": 9,
+     "end": 20,
+     "label": "Monthly"
+    }
+   ]
+  }
+ },
+ {
+  "text": "water plants every 2 weeks",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "water plants",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 2
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every 2 weeks",
+     "start": 13,
+     "end": 26,
+     "label": "Every 2 weeks"
+    }
+   ]
+  }
+ },
+ {
+  "text": "standup every weekday 9am",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "standup",
+   "due": {
+    "date": "2026-12-03",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every weekday",
+     "start": 8,
+     "end": 21,
+     "label": "Weekdays"
+    },
+    {
+     "kind": "time",
+     "text": "9am",
+     "start": 22,
+     "end": 25,
+     "label": "09:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "gym every mon and wed",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "gym",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     3
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every mon and wed",
+     "start": 4,
+     "end": 21,
+     "label": "Every Mon, Wed"
+    }
+   ]
+  }
+ },
+ {
+  "text": "gym every Mon, Wed & Fri 7pm",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "gym",
+   "due": {
+    "date": "2026-12-04",
+    "time": "19:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     3,
+     5
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every Mon, Wed & Fri",
+     "start": 4,
+     "end": 24,
+     "label": "Every Mon, Wed, Fri"
+    },
+    {
+     "kind": "time",
+     "text": "7pm",
+     "start": 25,
+     "end": 28,
+     "label": "19:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "clean every other day",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "clean",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "day",
+    "interval": 2
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every other day",
+     "start": 6,
+     "end": 21,
+     "label": "Every 2 days"
+    }
+   ]
+  }
+ },
+ {
+  "text": "report every 400 days",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "report every 400 days",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "taxes 2026-12-01",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "taxes",
+   "due": {
+    "date": "2026-12-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "2026-12-01",
+     "start": 6,
+     "end": 16,
+     "label": "Tue, Dec 1"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party dec 5",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "dec 5",
+     "start": 6,
+     "end": 11,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party 5 december",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "5 december",
+     "start": 6,
+     "end": 16,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party Dec. 5th, 2027",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2027-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "Dec. 5th, 2027",
+     "start": 6,
+     "end": 20,
+     "label": "Sun, Dec 5 2027"
+    }
+   ]
+  }
+ },
+ {
+  "text": "trip 31 feb",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "trip 31 feb",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "call day after tomorrow",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "day after tomorrow",
+     "start": 5,
+     "end": 23,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call the day after tomorrow",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "the day after tomorrow",
+     "start": 5,
+     "end": 27,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "dinner tonight",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "dinner",
+   "due": {
+    "date": "2026-12-03",
+    "time": "20:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tonight",
+     "start": 7,
+     "end": 14,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "dinner tonight 7pm",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "dinner",
+   "due": {
+    "date": "2026-12-03",
+    "time": "19:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tonight",
+     "start": 7,
+     "end": 14,
+     "label": "Today"
+    },
+    {
+     "kind": "time",
+     "text": "7pm",
+     "start": 15,
+     "end": 18,
+     "label": "19:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review next friday",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-11",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next friday",
+     "start": 7,
+     "end": 18,
+     "label": "Fri, Dec 11"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review on fri",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on fri",
+     "start": 7,
+     "end": 13,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review by tue",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-08",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "by tue",
+     "start": 7,
+     "end": 13,
+     "label": "Tuesday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review friday",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 7,
+     "end": 13,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "plan next week",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "plan",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next week",
+     "start": 5,
+     "end": 14,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "hike this weekend",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "hike",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "this weekend",
+     "start": 5,
+     "end": 17,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "hike weekend",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "hike",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "weekend",
+     "start": 5,
+     "end": 12,
+     "label": "Saturday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "invoice next month",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "invoice",
+   "due": {
+    "date": "2027-01-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next month",
+     "start": 8,
+     "end": 18,
+     "label": "Fri, Jan 1 2027"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 3 days",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2026-12-06",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 3 days",
+     "start": 6,
+     "end": 15,
+     "label": "Sunday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 2 weeks",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2026-12-17",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 2 weeks",
+     "start": 6,
+     "end": 16,
+     "label": "Thu, Dec 17"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in a month",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2027-01-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in a month",
+     "start": 6,
+     "end": 16,
+     "label": "Sun, Jan 3 2027"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 14 months",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2028-02-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 14 months",
+     "start": 6,
+     "end": 18,
+     "label": "Thu, Feb 3 2028"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call at 3:30 pm",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-03",
+    "time": "15:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at 3:30 pm",
+     "start": 5,
+     "end": 15,
+     "label": "15:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call 15:00",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-03",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "15:00",
+     "start": 5,
+     "end": 10,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call at noon",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-03",
+    "time": "12:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at noon",
+     "start": 5,
+     "end": 12,
+     "label": "12:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call in the morning",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-03",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "in the morning",
+     "start": 5,
+     "end": 19,
+     "label": "09:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call in the evening",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-03",
+    "time": "18:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "in the evening",
+     "start": 5,
+     "end": 19,
+     "label": "18:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call 3",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call 3",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "call 13pm",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call 13pm",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet at 25:00",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet at 25:00",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x !1",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 1,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!1",
+     "start": 2,
+     "end": 4,
+     "label": "Low"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !2",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!2",
+     "start": 2,
+     "end": 4,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !3",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!3",
+     "start": 2,
+     "end": 4,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !!",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!!",
+     "start": 2,
+     "end": 4,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !!!",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!!!",
+     "start": 2,
+     "end": 5,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !h",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!h",
+     "start": 2,
+     "end": 4,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !med",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!med",
+     "start": 2,
+     "end": 6,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !low",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 1,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!low",
+     "start": 2,
+     "end": 6,
+     "label": "Low"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x *",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "*",
+     "start": 2,
+     "end": 3,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !important",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "!important",
+     "start": 2,
+     "end": 12,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !star",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "!star",
+     "start": 2,
+     "end": 7,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x ! y",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x ! y",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "#house-work sweep",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sweep",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "House work",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#house-work",
+     "start": 0,
+     "end": 11,
+     "label": "#House work"
+    }
+   ]
+  }
+ },
+ {
+  "text": "sweep #House_Work",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sweep",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "House work",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#House_Work",
+     "start": 6,
+     "end": 17,
+     "label": "#House work"
+    }
+   ]
+  }
+ },
+ {
+  "text": "#a #b",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "#b",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "a",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#a",
+     "start": 0,
+     "end": 2,
+     "label": "#a"
+    }
+   ]
+  }
+ },
+ {
+  "text": "!high !low task",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "!low task",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 0,
+     "end": 5,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "task tomorrow friday",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "task friday",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 5,
+     "end": 13,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "friday task tomorrow",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "task tomorrow",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 0,
+     "end": 6,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "meet 3pm tomorrow",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet",
+   "due": {
+    "date": "2026-12-04",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 5,
+     "end": 8,
+     "label": "15:00"
+    },
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "tomorrow, 3pm: meet",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet",
+   "due": {
+    "date": "2026-12-04",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 0,
+     "end": 8,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 10,
+     "end": 13,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "(tomorrow) meet",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "(tomorrow) meet",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet [friday]",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet [friday]",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday.",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday.",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday: agenda",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday: agenda",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday.com",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday.com",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "ümlaut tâche demain #Läden",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "ümlaut tâche demain",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "Läden",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#Läden",
+     "start": 20,
+     "end": 26,
+     "label": "#Läden"
+    }
+   ]
+  }
+ },
+ {
+  "text": "🙂 smile tomorrow #emoji",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "🙂 smile",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": "emoji",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "list",
+     "text": "#emoji",
+     "start": 18,
+     "end": 24,
+     "label": "#emoji"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Pay the bill on Monday",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Pay the bill",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on Monday",
+     "start": 13,
+     "end": 22,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "TOMORROW CALL",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "CALL",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "TOMORROW",
+     "start": 0,
+     "end": 8,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call MOM tomorrow AT 3PM",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call MOM",
+   "due": {
+    "date": "2026-12-04",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "AT 3PM",
+     "start": 18,
+     "end": 24,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "sync every Thursday 10:00",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sync",
+   "due": {
+    "date": "2026-12-03",
+    "time": "10:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     4
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every Thursday",
+     "start": 5,
+     "end": 19,
+     "label": "Every Thu"
+    },
+    {
+     "kind": "time",
+     "text": "10:00",
+     "start": 20,
+     "end": 25,
+     "label": "10:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "jan 1",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "jan 1",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "feb 29",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "feb 29",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "feb 29 2028",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "feb 29 2028",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Dec 31 2025",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Dec 31 2025",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "in one week",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "in one week",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "in an day",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "in an day",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "every year birthday",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "birthday",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "year",
+    "interval": 1
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every year",
+     "start": 0,
+     "end": 10,
+     "label": "Yearly"
+    }
+   ]
+  }
+ },
+ {
+  "text": "every day",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "every day",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "!high",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "!high",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "#list",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "#list",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "tomorrow 3pm",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "tomorrow 3pm",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 0099-01-01",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x 0099-01-01",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 2026-13-01",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x 2026-13-01",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 12am",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-04",
+    "time": "00:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12am",
+     "start": 2,
+     "end": 6,
+     "label": "00:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 12pm",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-03",
+    "time": "12:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12pm",
+     "start": 2,
+     "end": 6,
+     "label": "12:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 12:30am",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-04",
+    "time": "00:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12:30am",
+     "start": 2,
+     "end": 9,
+     "label": "00:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 0:30",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-04",
+    "time": "00:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "0:30",
+     "start": 2,
+     "end": 6,
+     "label": "00:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x at 9am today",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-03",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at 9am",
+     "start": 2,
+     "end": 8,
+     "label": "09:00"
+    },
+    {
+     "kind": "due",
+     "text": "today",
+     "start": 9,
+     "end": 14,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "note\\#tag here",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "note#tag here",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "a - b - tomorrow",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "a - b",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 8,
+     "end": 16,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "  spaced   out  title  tomorrow  ",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "spaced out title",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 23,
+     "end": 31,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x tmrw",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tmrw",
+     "start": 2,
+     "end": 6,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x tmr",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tmr",
+     "start": 2,
+     "end": 5,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x on monday next week",
+  "today": "2026-12-03",
+  "nowMinutes": 30,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x next week",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on monday",
+     "start": 2,
+     "end": 11,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call dentist tomorrow 3pm !high #personal",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call dentist",
+   "due": {
+    "date": "2027-01-02",
+    "time": "15:00"
+   },
+   "priority": 3,
+   "important": false,
+   "category": "personal",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 13,
+     "end": 21,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 22,
+     "end": 25,
+     "label": "15:00"
+    },
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 26,
+     "end": 31,
+     "label": "High"
+    },
+    {
+     "kind": "list",
+     "text": "#personal",
+     "start": 32,
+     "end": 41,
+     "label": "#personal"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call the dentist !high #Errands",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call the dentist",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": "Errands",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 17,
+     "end": 22,
+     "label": "High"
+    },
+    {
+     "kind": "list",
+     "text": "#Errands",
+     "start": 23,
+     "end": 31,
+     "label": "#Errands"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Buy Sunday paper",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Buy Sunday paper",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Plan next week with Anna",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Plan next week with Anna",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Tomorrow",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Tomorrow",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "\"tomorrow\" meeting",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "tomorrow meeting",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "read \\tomorrow later",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "read tomorrow later",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "check Monday.com tomorrow",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "check Monday.com",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 17,
+     "end": 25,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Today's list",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Today's list",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "email a@b.com friday",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "email a@b.com",
+   "due": {
+    "date": "2027-01-08",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 14,
+     "end": 20,
+     "label": "Fri, Jan 8"
+    }
+   ]
+  }
+ },
+ {
+  "text": "visit www.example.com today",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "visit www.example.com",
+   "due": {
+    "date": "2027-01-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "today",
+     "start": 22,
+     "end": 27,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "pay rent every month",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "pay rent",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "month",
+    "interval": 1
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every month",
+     "start": 9,
+     "end": 20,
+     "label": "Monthly"
+    }
+   ]
+  }
+ },
+ {
+  "text": "water plants every 2 weeks",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "water plants",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 2
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every 2 weeks",
+     "start": 13,
+     "end": 26,
+     "label": "Every 2 weeks"
+    }
+   ]
+  }
+ },
+ {
+  "text": "standup every weekday 9am",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "standup",
+   "due": {
+    "date": "2027-01-02",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every weekday",
+     "start": 8,
+     "end": 21,
+     "label": "Weekdays"
+    },
+    {
+     "kind": "time",
+     "text": "9am",
+     "start": 22,
+     "end": 25,
+     "label": "09:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "gym every mon and wed",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "gym",
+   "due": {
+    "date": "2027-01-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     3
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every mon and wed",
+     "start": 4,
+     "end": 21,
+     "label": "Every Mon, Wed"
+    }
+   ]
+  }
+ },
+ {
+  "text": "gym every Mon, Wed & Fri 7pm",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "gym",
+   "due": {
+    "date": "2027-01-01",
+    "time": "19:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     3,
+     5
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every Mon, Wed & Fri",
+     "start": 4,
+     "end": 24,
+     "label": "Every Mon, Wed, Fri"
+    },
+    {
+     "kind": "time",
+     "text": "7pm",
+     "start": 25,
+     "end": 28,
+     "label": "19:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "clean every other day",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "clean",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "day",
+    "interval": 2
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every other day",
+     "start": 6,
+     "end": 21,
+     "label": "Every 2 days"
+    }
+   ]
+  }
+ },
+ {
+  "text": "report every 400 days",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "report every 400 days",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "taxes 2026-12-01",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "taxes",
+   "due": {
+    "date": "2026-12-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "2026-12-01",
+     "start": 6,
+     "end": 16,
+     "label": "Tue, Dec 1 2026"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party dec 5",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2027-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "dec 5",
+     "start": 6,
+     "end": 11,
+     "label": "Sun, Dec 5"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party 5 december",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2027-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "5 december",
+     "start": 6,
+     "end": 16,
+     "label": "Sun, Dec 5"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party Dec. 5th, 2027",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2027-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "Dec. 5th, 2027",
+     "start": 6,
+     "end": 20,
+     "label": "Sun, Dec 5"
+    }
+   ]
+  }
+ },
+ {
+  "text": "trip 31 feb",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "trip 31 feb",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "call day after tomorrow",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2027-01-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "day after tomorrow",
+     "start": 5,
+     "end": 23,
+     "label": "Sunday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call the day after tomorrow",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2027-01-03",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "the day after tomorrow",
+     "start": 5,
+     "end": 27,
+     "label": "Sunday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "dinner tonight",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "dinner",
+   "due": {
+    "date": "2027-01-01",
+    "time": "20:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tonight",
+     "start": 7,
+     "end": 14,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "dinner tonight 7pm",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "dinner",
+   "due": {
+    "date": "2027-01-01",
+    "time": "19:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tonight",
+     "start": 7,
+     "end": 14,
+     "label": "Today"
+    },
+    {
+     "kind": "time",
+     "text": "7pm",
+     "start": 15,
+     "end": 18,
+     "label": "19:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review next friday",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2027-01-08",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next friday",
+     "start": 7,
+     "end": 18,
+     "label": "Fri, Jan 8"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review on fri",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2027-01-08",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on fri",
+     "start": 7,
+     "end": 13,
+     "label": "Fri, Jan 8"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review by tue",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2027-01-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "by tue",
+     "start": 7,
+     "end": 13,
+     "label": "Tuesday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review friday",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2027-01-08",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 7,
+     "end": 13,
+     "label": "Fri, Jan 8"
+    }
+   ]
+  }
+ },
+ {
+  "text": "plan next week",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "plan",
+   "due": {
+    "date": "2027-01-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next week",
+     "start": 5,
+     "end": 14,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "hike this weekend",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "hike",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "this weekend",
+     "start": 5,
+     "end": 17,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "hike weekend",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "hike",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "weekend",
+     "start": 5,
+     "end": 12,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "invoice next month",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "invoice",
+   "due": {
+    "date": "2027-02-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next month",
+     "start": 8,
+     "end": 18,
+     "label": "Mon, Feb 1"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 3 days",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2027-01-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 3 days",
+     "start": 6,
+     "end": 15,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 2 weeks",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2027-01-15",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 2 weeks",
+     "start": 6,
+     "end": 16,
+     "label": "Fri, Jan 15"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in a month",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2027-02-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in a month",
+     "start": 6,
+     "end": 16,
+     "label": "Mon, Feb 1"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 14 months",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2028-03-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 14 months",
+     "start": 6,
+     "end": 18,
+     "label": "Wed, Mar 1 2028"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call at 3:30 pm",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2027-01-01",
+    "time": "15:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at 3:30 pm",
+     "start": 5,
+     "end": 15,
+     "label": "15:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call 15:00",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2027-01-01",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "15:00",
+     "start": 5,
+     "end": 10,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call at noon",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2027-01-02",
+    "time": "12:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at noon",
+     "start": 5,
+     "end": 12,
+     "label": "12:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call in the morning",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2027-01-02",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "in the morning",
+     "start": 5,
+     "end": 19,
+     "label": "09:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call in the evening",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2027-01-01",
+    "time": "18:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "in the evening",
+     "start": 5,
+     "end": 19,
+     "label": "18:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call 3",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call 3",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "call 13pm",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call 13pm",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet at 25:00",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet at 25:00",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x !1",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 1,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!1",
+     "start": 2,
+     "end": 4,
+     "label": "Low"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !2",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!2",
+     "start": 2,
+     "end": 4,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !3",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!3",
+     "start": 2,
+     "end": 4,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !!",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!!",
+     "start": 2,
+     "end": 4,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !!!",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!!!",
+     "start": 2,
+     "end": 5,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !h",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!h",
+     "start": 2,
+     "end": 4,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !med",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!med",
+     "start": 2,
+     "end": 6,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !low",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 1,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!low",
+     "start": 2,
+     "end": 6,
+     "label": "Low"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x *",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "*",
+     "start": 2,
+     "end": 3,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !important",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "!important",
+     "start": 2,
+     "end": 12,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !star",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "!star",
+     "start": 2,
+     "end": 7,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x ! y",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x ! y",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "#house-work sweep",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sweep",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "House work",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#house-work",
+     "start": 0,
+     "end": 11,
+     "label": "#House work"
+    }
+   ]
+  }
+ },
+ {
+  "text": "sweep #House_Work",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sweep",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "House work",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#House_Work",
+     "start": 6,
+     "end": 17,
+     "label": "#House work"
+    }
+   ]
+  }
+ },
+ {
+  "text": "#a #b",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "#b",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "a",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#a",
+     "start": 0,
+     "end": 2,
+     "label": "#a"
+    }
+   ]
+  }
+ },
+ {
+  "text": "!high !low task",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "!low task",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 0,
+     "end": 5,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "task tomorrow friday",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "task friday",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 5,
+     "end": 13,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "friday task tomorrow",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "task tomorrow",
+   "due": {
+    "date": "2027-01-08",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 0,
+     "end": 6,
+     "label": "Fri, Jan 8"
+    }
+   ]
+  }
+ },
+ {
+  "text": "meet 3pm tomorrow",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet",
+   "due": {
+    "date": "2027-01-02",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 5,
+     "end": 8,
+     "label": "15:00"
+    },
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "tomorrow, 3pm: meet",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet",
+   "due": {
+    "date": "2027-01-02",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 0,
+     "end": 8,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 10,
+     "end": 13,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "(tomorrow) meet",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "(tomorrow) meet",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet [friday]",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet [friday]",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday.",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday.",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday: agenda",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday: agenda",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday.com",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday.com",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "ümlaut tâche demain #Läden",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "ümlaut tâche demain",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "Läden",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#Läden",
+     "start": 20,
+     "end": 26,
+     "label": "#Läden"
+    }
+   ]
+  }
+ },
+ {
+  "text": "🙂 smile tomorrow #emoji",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "🙂 smile",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": "emoji",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "list",
+     "text": "#emoji",
+     "start": 18,
+     "end": 24,
+     "label": "#emoji"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Pay the bill on Monday",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Pay the bill",
+   "due": {
+    "date": "2027-01-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on Monday",
+     "start": 13,
+     "end": 22,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "TOMORROW CALL",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "CALL",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "TOMORROW",
+     "start": 0,
+     "end": 8,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call MOM tomorrow AT 3PM",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call MOM",
+   "due": {
+    "date": "2027-01-02",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "AT 3PM",
+     "start": 18,
+     "end": 24,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "sync every Thursday 10:00",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sync",
+   "due": {
+    "date": "2027-01-07",
+    "time": "10:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     4
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every Thursday",
+     "start": 5,
+     "end": 19,
+     "label": "Every Thu"
+    },
+    {
+     "kind": "time",
+     "text": "10:00",
+     "start": 20,
+     "end": 25,
+     "label": "10:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "jan 1",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "jan 1",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "feb 29",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "feb 29",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "feb 29 2028",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "feb 29 2028",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Dec 31 2025",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Dec 31 2025",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "in one week",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "in one week",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "in an day",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "in an day",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "every year birthday",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "birthday",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "year",
+    "interval": 1
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every year",
+     "start": 0,
+     "end": 10,
+     "label": "Yearly"
+    }
+   ]
+  }
+ },
+ {
+  "text": "every day",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "every day",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "!high",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "!high",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "#list",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "#list",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "tomorrow 3pm",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "tomorrow 3pm",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 0099-01-01",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x 0099-01-01",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 2026-13-01",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x 2026-13-01",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 12am",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2027-01-02",
+    "time": "00:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12am",
+     "start": 2,
+     "end": 6,
+     "label": "00:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 12pm",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2027-01-02",
+    "time": "12:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12pm",
+     "start": 2,
+     "end": 6,
+     "label": "12:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 12:30am",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2027-01-02",
+    "time": "00:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12:30am",
+     "start": 2,
+     "end": 9,
+     "label": "00:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 0:30",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2027-01-02",
+    "time": "00:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "0:30",
+     "start": 2,
+     "end": 6,
+     "label": "00:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x at 9am today",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2027-01-01",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at 9am",
+     "start": 2,
+     "end": 8,
+     "label": "09:00"
+    },
+    {
+     "kind": "due",
+     "text": "today",
+     "start": 9,
+     "end": 14,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "note\\#tag here",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "note#tag here",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "a - b - tomorrow",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "a - b",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 8,
+     "end": 16,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "  spaced   out  title  tomorrow  ",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "spaced out title",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 23,
+     "end": 31,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x tmrw",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tmrw",
+     "start": 2,
+     "end": 6,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x tmr",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2027-01-02",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tmr",
+     "start": 2,
+     "end": 5,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x on monday next week",
+  "today": "2027-01-01",
+  "nowMinutes": 720,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x next week",
+   "due": {
+    "date": "2027-01-04",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on monday",
+     "start": 2,
+     "end": 11,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call dentist tomorrow 3pm !high #personal",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call dentist",
+   "due": {
+    "date": "2026-12-06",
+    "time": "15:00"
+   },
+   "priority": 3,
+   "important": false,
+   "category": "personal",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 13,
+     "end": 21,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 22,
+     "end": 25,
+     "label": "15:00"
+    },
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 26,
+     "end": 31,
+     "label": "High"
+    },
+    {
+     "kind": "list",
+     "text": "#personal",
+     "start": 32,
+     "end": 41,
+     "label": "#personal"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call the dentist !high #Errands",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call the dentist",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": "Errands",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 17,
+     "end": 22,
+     "label": "High"
+    },
+    {
+     "kind": "list",
+     "text": "#Errands",
+     "start": 23,
+     "end": 31,
+     "label": "#Errands"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Buy Sunday paper",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Buy Sunday paper",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Plan next week with Anna",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Plan next week with Anna",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Tomorrow",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Tomorrow",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "\"tomorrow\" meeting",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "tomorrow meeting",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "read \\tomorrow later",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "read tomorrow later",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "check Monday.com tomorrow",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "check Monday.com",
+   "due": {
+    "date": "2026-12-06",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 17,
+     "end": 25,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Today's list",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Today's list",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "email a@b.com friday",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "email a@b.com",
+   "due": {
+    "date": "2026-12-11",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 14,
+     "end": 20,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "visit www.example.com today",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "visit www.example.com",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "today",
+     "start": 22,
+     "end": 27,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "pay rent every month",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "pay rent",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "month",
+    "interval": 1
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every month",
+     "start": 9,
+     "end": 20,
+     "label": "Monthly"
+    }
+   ]
+  }
+ },
+ {
+  "text": "water plants every 2 weeks",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "water plants",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 2
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every 2 weeks",
+     "start": 13,
+     "end": 26,
+     "label": "Every 2 weeks"
+    }
+   ]
+  }
+ },
+ {
+  "text": "standup every weekday 9am",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "standup",
+   "due": {
+    "date": "2026-12-06",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every weekday",
+     "start": 8,
+     "end": 21,
+     "label": "Weekdays"
+    },
+    {
+     "kind": "time",
+     "text": "9am",
+     "start": 22,
+     "end": 25,
+     "label": "09:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "gym every mon and wed",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "gym",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     3
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every mon and wed",
+     "start": 4,
+     "end": 21,
+     "label": "Every Mon, Wed"
+    }
+   ]
+  }
+ },
+ {
+  "text": "gym every Mon, Wed & Fri 7pm",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "gym",
+   "due": {
+    "date": "2026-12-07",
+    "time": "19:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     1,
+     3,
+     5
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every Mon, Wed & Fri",
+     "start": 4,
+     "end": 24,
+     "label": "Every Mon, Wed, Fri"
+    },
+    {
+     "kind": "time",
+     "text": "7pm",
+     "start": 25,
+     "end": 28,
+     "label": "19:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "clean every other day",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "clean",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "day",
+    "interval": 2
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every other day",
+     "start": 6,
+     "end": 21,
+     "label": "Every 2 days"
+    }
+   ]
+  }
+ },
+ {
+  "text": "report every 400 days",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "report every 400 days",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "taxes 2026-12-01",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "taxes",
+   "due": {
+    "date": "2026-12-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "2026-12-01",
+     "start": 6,
+     "end": 16,
+     "label": "Tue, Dec 1"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party dec 5",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "dec 5",
+     "start": 6,
+     "end": 11,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party 5 december",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "5 december",
+     "start": 6,
+     "end": 16,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "party Dec. 5th, 2027",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "party",
+   "due": {
+    "date": "2027-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "Dec. 5th, 2027",
+     "start": 6,
+     "end": 20,
+     "label": "Sun, Dec 5 2027"
+    }
+   ]
+  }
+ },
+ {
+  "text": "trip 31 feb",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "trip 31 feb",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "call day after tomorrow",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "day after tomorrow",
+     "start": 5,
+     "end": 23,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call the day after tomorrow",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "the day after tomorrow",
+     "start": 5,
+     "end": 27,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "dinner tonight",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "dinner",
+   "due": {
+    "date": "2026-12-05",
+    "time": "20:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tonight",
+     "start": 7,
+     "end": 14,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "dinner tonight 7pm",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "dinner",
+   "due": {
+    "date": "2026-12-05",
+    "time": "19:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tonight",
+     "start": 7,
+     "end": 14,
+     "label": "Today"
+    },
+    {
+     "kind": "time",
+     "text": "7pm",
+     "start": 15,
+     "end": 18,
+     "label": "19:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review next friday",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-11",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next friday",
+     "start": 7,
+     "end": 18,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review on fri",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-11",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on fri",
+     "start": 7,
+     "end": 13,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review by tue",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-08",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "by tue",
+     "start": 7,
+     "end": 13,
+     "label": "Tuesday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "review friday",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "review",
+   "due": {
+    "date": "2026-12-11",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 7,
+     "end": 13,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "plan next week",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "plan",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next week",
+     "start": 5,
+     "end": 14,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "hike this weekend",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "hike",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "this weekend",
+     "start": 5,
+     "end": 17,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "hike weekend",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "hike",
+   "due": {
+    "date": "2026-12-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "weekend",
+     "start": 5,
+     "end": 12,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "invoice next month",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "invoice",
+   "due": {
+    "date": "2027-01-01",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "next month",
+     "start": 8,
+     "end": 18,
+     "label": "Fri, Jan 1 2027"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 3 days",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2026-12-08",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 3 days",
+     "start": 6,
+     "end": 15,
+     "label": "Tuesday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 2 weeks",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2026-12-19",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 2 weeks",
+     "start": 6,
+     "end": 16,
+     "label": "Sat, Dec 19"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in a month",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2027-01-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in a month",
+     "start": 6,
+     "end": 16,
+     "label": "Tue, Jan 5 2027"
+    }
+   ]
+  }
+ },
+ {
+  "text": "renew in 14 months",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "renew",
+   "due": {
+    "date": "2028-02-05",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "in 14 months",
+     "start": 6,
+     "end": 18,
+     "label": "Sat, Feb 5 2028"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call at 3:30 pm",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-05",
+    "time": "15:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at 3:30 pm",
+     "start": 5,
+     "end": 15,
+     "label": "15:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call 15:00",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-05",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "15:00",
+     "start": 5,
+     "end": 10,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call at noon",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-05",
+    "time": "12:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at noon",
+     "start": 5,
+     "end": 12,
+     "label": "12:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call in the morning",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-06",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "in the morning",
+     "start": 5,
+     "end": 19,
+     "label": "09:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call in the evening",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call",
+   "due": {
+    "date": "2026-12-05",
+    "time": "18:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "in the evening",
+     "start": 5,
+     "end": 19,
+     "label": "18:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call 3",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call 3",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "call 13pm",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call 13pm",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet at 25:00",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet at 25:00",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x !1",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 1,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!1",
+     "start": 2,
+     "end": 4,
+     "label": "Low"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !2",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!2",
+     "start": 2,
+     "end": 4,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !3",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!3",
+     "start": 2,
+     "end": 4,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !!",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!!",
+     "start": 2,
+     "end": 4,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !!!",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!!!",
+     "start": 2,
+     "end": 5,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !h",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!h",
+     "start": 2,
+     "end": 4,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !med",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 2,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!med",
+     "start": 2,
+     "end": 6,
+     "label": "Medium"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !low",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": 1,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!low",
+     "start": 2,
+     "end": 6,
+     "label": "Low"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x *",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "*",
+     "start": 2,
+     "end": 3,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !important",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "!important",
+     "start": 2,
+     "end": 12,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x !star",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": null,
+   "priority": null,
+   "important": true,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "important",
+     "text": "!star",
+     "start": 2,
+     "end": 7,
+     "label": "Important"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x ! y",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x ! y",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "#house-work sweep",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sweep",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "House work",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#house-work",
+     "start": 0,
+     "end": 11,
+     "label": "#House work"
+    }
+   ]
+  }
+ },
+ {
+  "text": "sweep #House_Work",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sweep",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "House work",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#House_Work",
+     "start": 6,
+     "end": 17,
+     "label": "#House work"
+    }
+   ]
+  }
+ },
+ {
+  "text": "#a #b",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "#b",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "a",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#a",
+     "start": 0,
+     "end": 2,
+     "label": "#a"
+    }
+   ]
+  }
+ },
+ {
+  "text": "!high !low task",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "!low task",
+   "due": null,
+   "priority": 3,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "priority",
+     "text": "!high",
+     "start": 0,
+     "end": 5,
+     "label": "High"
+    }
+   ]
+  }
+ },
+ {
+  "text": "task tomorrow friday",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "task friday",
+   "due": {
+    "date": "2026-12-06",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 5,
+     "end": 13,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "friday task tomorrow",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "task tomorrow",
+   "due": {
+    "date": "2026-12-11",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "friday",
+     "start": 0,
+     "end": 6,
+     "label": "Friday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "meet 3pm tomorrow",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet",
+   "due": {
+    "date": "2026-12-06",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 5,
+     "end": 8,
+     "label": "15:00"
+    },
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "tomorrow, 3pm: meet",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet",
+   "due": {
+    "date": "2026-12-06",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 0,
+     "end": 8,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "3pm",
+     "start": 10,
+     "end": 13,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "(tomorrow) meet",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "(tomorrow) meet",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet [friday]",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet [friday]",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday.",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday.",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday: agenda",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday: agenda",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "meet friday.com",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "meet friday.com",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "ümlaut tâche demain #Läden",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "ümlaut tâche demain",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": "Läden",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "list",
+     "text": "#Läden",
+     "start": 20,
+     "end": 26,
+     "label": "#Läden"
+    }
+   ]
+  }
+ },
+ {
+  "text": "🙂 smile tomorrow #emoji",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "🙂 smile",
+   "due": {
+    "date": "2026-12-06",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": "emoji",
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "list",
+     "text": "#emoji",
+     "start": 18,
+     "end": 24,
+     "label": "#emoji"
+    }
+   ]
+  }
+ },
+ {
+  "text": "Pay the bill on Monday",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Pay the bill",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on Monday",
+     "start": 13,
+     "end": 22,
+     "label": "Monday"
+    }
+   ]
+  }
+ },
+ {
+  "text": "TOMORROW CALL",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "CALL",
+   "due": {
+    "date": "2026-12-06",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "TOMORROW",
+     "start": 0,
+     "end": 8,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "call MOM tomorrow AT 3PM",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "call MOM",
+   "due": {
+    "date": "2026-12-06",
+    "time": "15:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 9,
+     "end": 17,
+     "label": "Tomorrow"
+    },
+    {
+     "kind": "time",
+     "text": "AT 3PM",
+     "start": 18,
+     "end": 24,
+     "label": "15:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "sync every Thursday 10:00",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "sync",
+   "due": {
+    "date": "2026-12-10",
+    "time": "10:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "week",
+    "interval": 1,
+    "weekdays": [
+     4
+    ]
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every Thursday",
+     "start": 5,
+     "end": 19,
+     "label": "Every Thu"
+    },
+    {
+     "kind": "time",
+     "text": "10:00",
+     "start": 20,
+     "end": 25,
+     "label": "10:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "jan 1",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "jan 1",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "feb 29",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "feb 29",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "feb 29 2028",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "feb 29 2028",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "Dec 31 2025",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "Dec 31 2025",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "in one week",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "in one week",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "in an day",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "in an day",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "every year birthday",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "birthday",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": {
+    "unit": "year",
+    "interval": 1
+   },
+   "tokens": [
+    {
+     "kind": "repeat",
+     "text": "every year",
+     "start": 0,
+     "end": 10,
+     "label": "Yearly"
+    }
+   ]
+  }
+ },
+ {
+  "text": "every day",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "every day",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "!high",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "!high",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "#list",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "#list",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "tomorrow 3pm",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "tomorrow 3pm",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 0099-01-01",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x 0099-01-01",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 2026-13-01",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x 2026-13-01",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "x 12am",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-06",
+    "time": "00:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12am",
+     "start": 2,
+     "end": 6,
+     "label": "00:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 12pm",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-05",
+    "time": "12:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12pm",
+     "start": 2,
+     "end": 6,
+     "label": "12:00"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 12:30am",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-06",
+    "time": "00:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "12:30am",
+     "start": 2,
+     "end": 9,
+     "label": "00:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x 0:30",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-06",
+    "time": "00:30"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "0:30",
+     "start": 2,
+     "end": 6,
+     "label": "00:30"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x at 9am today",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-05",
+    "time": "09:00"
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "time",
+     "text": "at 9am",
+     "start": 2,
+     "end": 8,
+     "label": "09:00"
+    },
+    {
+     "kind": "due",
+     "text": "today",
+     "start": 9,
+     "end": 14,
+     "label": "Today"
+    }
+   ]
+  }
+ },
+ {
+  "text": "note\\#tag here",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "note#tag here",
+   "due": null,
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": []
+  }
+ },
+ {
+  "text": "a - b - tomorrow",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "a - b",
+   "due": {
+    "date": "2026-12-06",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 8,
+     "end": 16,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "  spaced   out  title  tomorrow  ",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "spaced out title",
+   "due": {
+    "date": "2026-12-06",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tomorrow",
+     "start": 23,
+     "end": 31,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x tmrw",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-06",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tmrw",
+     "start": 2,
+     "end": 6,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x tmr",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x",
+   "due": {
+    "date": "2026-12-06",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "tmr",
+     "start": 2,
+     "end": 5,
+     "label": "Tomorrow"
+    }
+   ]
+  }
+ },
+ {
+  "text": "x on monday next week",
+  "today": "2026-12-05",
+  "nowMinutes": 660,
+  "lists": [
+   "House work",
+   "Errands",
+   "house-work",
+   "Läden"
+  ],
+  "parsed": {
+   "title": "x next week",
+   "due": {
+    "date": "2026-12-07",
+    "time": null
+   },
+   "priority": null,
+   "important": false,
+   "category": null,
+   "repeat": null,
+   "tokens": [
+    {
+     "kind": "due",
+     "text": "on monday",
+     "start": 2,
+     "end": 11,
+     "label": "Monday"
+    }
+   ]
+  }
+ }
+]

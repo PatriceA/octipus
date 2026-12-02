@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 797,
-  "covered": 218,
+  "covered": 219,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -579,7 +579,6 @@
    "PUT /api/spaces/{id}/rooms/{roomId}/messages/{messageId}/feedback",
    "PUT /api/spaces/{id}/rooms/{roomId}/mode",
    "PUT /api/tools/permissions",
-   "PUT /api/topics/{topic}/binding",
    "PUT /api/voice/profiles/{name}",
    "PUT /api/workspace"
   ],
@@ -800,6 +799,7 @@
    "PUT /api/settings/execution-environments/{id}",
    "PUT /api/settings/{key}",
    "PUT /api/tasks/role-agents",
+   "PUT /api/topics/{topic}/binding",
    "PUT /api/vault/{id}/api-connection",
    "PUT /api/vault/{id}/login"
   ]
@@ -1234,7 +1234,7 @@
   },
   "topics": {
    "total": 4,
-   "covered": 1
+   "covered": 2
   },
   "trajectories": {
    "total": 2,

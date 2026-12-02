@@ -3,6 +3,7 @@
 pub(crate) mod audit;
 pub(crate) mod knowledge;
 pub(crate) mod notes;
+pub(crate) mod notes_write;
 pub(crate) mod notifications;
 pub(crate) mod persona;
 pub(crate) mod recurring_tasks;
@@ -91,13 +92,17 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             settings::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
         }
         Group::Persona => persona::to_node(&parts.method, &rest, &parts.headers, &bytes),
-        Group::Notes => notes::to_node(
-            &parts.method,
-            &rest,
-            parts.uri.query(),
-            &parts.headers,
-            &bytes,
-        ),
+        Group::Notes => {
+            notes::to_node(
+                &native.db,
+                &parts.method,
+                &rest,
+                parts.uri.query(),
+                &parts.headers,
+                &bytes,
+            )
+            .await
+        }
         Group::Tasks => tasks::to_node(&parts.method, &rest, parts.uri.query()),
         Group::RecurringTasks => {
             recurring_tasks::to_node(
