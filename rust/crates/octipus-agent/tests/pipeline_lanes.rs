@@ -332,6 +332,24 @@ impl Fx {
                     text.push_str(&format!("{title}\n"));
                     std::fs::write(path, text).unwrap();
                 }
+                // R4 probes choose a winner by observing its committed merge,
+                // rather than by racing worker sleep durations. The losing
+                // worktree already contains its edit against the old tip.
+                if let Some(first) = self.meta["mergeFirst"].as_str()
+                    && title != first
+                {
+                    tokio::time::timeout(Duration::from_secs(20), async {
+                        loop {
+                            let o = outcome(&self.pool, &run.pipeline_id).await;
+                            if o.history.contains(&format!("merged:{first}")) {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await
+                    .expect("selected winner never merged");
+                }
                 if item.skip_self {
                     sqlx::query("UPDATE plan_items SET status = 'skipped' WHERE title = $1")
                         .bind(&title)
@@ -864,6 +882,20 @@ async fn r3_each_lane_sees_only_its_own_worktree() {
 /// winner from the history and checks the loser, whichever it is.
 #[tokio::test]
 async fn r4_conflicting_merge_is_requeued_serially_and_finishes_green() {
+    check_conflict_requeue(None).await;
+}
+
+#[tokio::test]
+async fn r4_a_wins_and_b_is_requeued_serially() {
+    check_conflict_requeue(Some("A")).await;
+}
+
+#[tokio::test]
+async fn r4_b_wins_and_a_is_requeued_serially() {
+    check_conflict_requeue(Some("B")).await;
+}
+
+async fn check_conflict_requeue(merge_first: Option<&str>) {
     let (_pg, pool) = migrated().await;
     let (_dir, git) = repo();
     let items = vec![
@@ -883,7 +915,7 @@ async fn r4_conflicting_merge_is_requeued_serially_and_finishes_green() {
         &pool,
         git,
         items,
-        json!({ "maxParallelItems": 2 }),
+        json!({ "maxParallelItems": 2, "mergeFirst": merge_first }),
         &["Implement", "QA"],
     )
     .await;
@@ -894,6 +926,10 @@ async fn r4_conflicting_merge_is_requeued_serially_and_finishes_green() {
         .iter()
         .find_map(|e| e.strip_prefix("merged:"))
         .unwrap_or_else(|| panic!("no merge in {h:?}"));
+    assert!(matches!(first, "A" | "B"), "unexpected winner: {h:?}");
+    if let Some(expected) = merge_first {
+        assert_eq!(first, expected, "{h:?}");
+    }
     let (winner, loser) = if first == "A" { ("A", "B") } else { ("B", "A") };
     // Both lanes ran side by side off the old tip, so the second merge must conflict.
     assert!(
