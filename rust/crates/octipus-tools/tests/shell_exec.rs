@@ -242,6 +242,146 @@ fn a_command_that_finishes_in_time_reports_neither() {
 }
 
 #[test]
+fn absent_stdin_stays_open_until_the_deadline() {
+    let r = exec::exec(
+        "cat",
+        &cwd(),
+        &ExecOptions {
+            timeout: ms(300),
+            ..ExecOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(r.killed && r.timed_out && !r.aborted, "{r:?}");
+    assert_eq!(r.signal, Some("SIGKILL"));
+    assert_eq!(r.exit_code, None);
+}
+
+#[test]
+fn explicit_stdin_including_empty_input_ends_at_eof() {
+    for input in ["", "hello\nworld\n", "Grüße 🦀\n"] {
+        let r = exec::exec(
+            "cat",
+            &cwd(),
+            &ExecOptions {
+                timeout: ms(5000),
+                input: Some(input.to_owned()),
+                ..ExecOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(r.stdout, input);
+        assert_eq!(r.exit_code, Some(0), "{r:?}");
+        assert!(!r.killed && !r.timed_out && !r.aborted);
+    }
+}
+
+#[test]
+fn self_signalled_commands_are_distinct_from_deadline_kills() {
+    let r = exec::exec(
+        "kill -TERM $$",
+        &cwd(),
+        &ExecOptions {
+            unsafe_shell: true,
+            timeout: ms(5000),
+            ..ExecOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r.signal, Some("SIGTERM"));
+    assert_eq!(r.exit_code, None);
+    assert!(!r.killed && !r.timed_out && !r.aborted && !r.not_executed);
+}
+
+#[test]
+fn output_caps_both_streams_but_continues_draining_and_streaming() {
+    use std::sync::atomic::AtomicUsize;
+
+    let out = Arc::new(AtomicUsize::new(0));
+    let err = Arc::new(AtomicUsize::new(0));
+    let out_seen = Arc::clone(&out);
+    let err_seen = Arc::clone(&err);
+    let size = exec::MAX_OUTPUT_SIZE + 32768;
+    let r = exec::exec(
+        &format!(
+            "python3 -c \"import sys; sys.stdout.write('a'*{size}); sys.stderr.write('b'*{size})\""
+        ),
+        &cwd(),
+        &ExecOptions {
+            timeout: ms(5000),
+            on_data: Some(Arc::new(move |stream, bytes| {
+                let counter = match stream {
+                    exec::Stream::Stdout => &out_seen,
+                    exec::Stream::Stderr => &err_seen,
+                };
+                counter.fetch_add(bytes.len(), Ordering::SeqCst);
+            })),
+            ..ExecOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r.exit_code, Some(0), "{r:?}");
+    assert!(!r.timed_out);
+    assert_eq!(r.stdout.len(), exec::MAX_OUTPUT_SIZE);
+    assert_eq!(r.stderr.len(), exec::MAX_OUTPUT_SIZE);
+    assert!(r.stdout.bytes().all(|b| b == b'a'));
+    assert!(r.stderr.bytes().all(|b| b == b'b'));
+    assert_eq!(out.load(Ordering::SeqCst), size);
+    assert_eq!(err.load(Ordering::SeqCst), size);
+}
+
+#[test]
+fn unicode_output_cap_counts_utf16_units() {
+    let count = exec::MAX_OUTPUT_SIZE / 2 + 1;
+    let r = exec::exec(
+        &format!("python3 -c \"import sys; sys.stdout.write(chr(0x1f980)*{count})\""),
+        &cwd(),
+        &ExecOptions {
+            timeout: ms(5000),
+            ..ExecOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r.exit_code, Some(0));
+    assert_eq!(r.stdout.encode_utf16().count(), exec::MAX_OUTPUT_SIZE);
+    assert!(r.stdout.chars().all(|c| c == '🦀'));
+}
+
+#[test]
+fn symlink_cwd_cannot_escape_approved_roots() {
+    let allowed = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let link = allowed.path().join("escape");
+    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+    let options = ExecOptions {
+        allowed_cwd_roots: Some(vec![s(allowed.path())]),
+        ..ExecOptions::default()
+    };
+    let command = "touch should-not-exist";
+    assert!(not_executed(exec::exec(command, &s(&link), &options)).contains("outside approved"));
+    assert!(
+        exec::spawn_background(command, &s(&link), &options, None)
+            .unwrap_err()
+            .message()
+            .contains("outside approved")
+    );
+    assert!(!outside.path().join("should-not-exist").exists());
+}
+
+#[test]
+fn shell_spawn_latency_observation() {
+    let start = Instant::now();
+    for _ in 0..10 {
+        let r = exec::exec("true", &cwd(), &ExecOptions::default()).unwrap();
+        assert_eq!(r.exit_code, Some(0));
+    }
+    eprintln!(
+        "shell spawn: 10 commands in {:?} (observational)",
+        start.elapsed()
+    );
+}
+
+#[test]
 fn the_deadline_kills_grandchildren_that_hold_the_pipes() {
     let started = Instant::now();
     let r = exec::exec(

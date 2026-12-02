@@ -417,7 +417,9 @@ pub fn exec(command: &str, cwd: &str, options: &ExecOptions) -> Result<ShellExec
     let _tracked = Tracked::new(pid);
     // Node keeps stdin open (a pipe nobody writes) unless there is input.
     let mut stdin = child.stdin.take();
-    if let (Some(input), Some(mut pipe)) = (options.input.as_ref(), stdin.take()) {
+    if let Some(input) = options.input.as_ref()
+        && let Some(mut pipe) = stdin.take()
+    {
         let bytes = input.clone().into_bytes();
         std::thread::spawn(move || {
             if let Err(e) = pipe.write_all(&bytes) {
