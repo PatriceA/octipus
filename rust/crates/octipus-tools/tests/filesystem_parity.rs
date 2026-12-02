@@ -580,6 +580,59 @@ fn ops() -> Vec<Value> {
             &c0,
         ),
         op("list_directory", json!({ "recursive": true }), &c0),
+        // search_files is a flagless JavaScript RegExp over UTF-16 units:
+        // ASCII-only \w/\d, '.' is one unit of an astral pair, no (?i).
+        op("create_directory", json!({ "path": "uni" }), &c0),
+        op(
+            "write_file",
+            json!({ "path": "uni/é.txt", "content": "x" }),
+            &c0,
+        ),
+        op(
+            "write_file",
+            json!({ "path": "uni/٣.txt", "content": "x" }),
+            &c0,
+        ),
+        op(
+            "write_file",
+            json!({ "path": "uni/😀.txt", "content": "x" }),
+            &c0,
+        ),
+        op(
+            "write_file",
+            json!({ "path": "uni/A.txt", "content": "x" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "^\\w\\.txt$", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "^\\d\\.txt$", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "^.\\.txt$", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "^..\\.txt$", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "(?i)a", "path": "uni" }),
+            &c0,
+        ),
+        op(
+            "search_files",
+            json!({ "pattern": "\\bt", "path": "uni" }),
+            &c0,
+        ),
     ]
 }
 
@@ -818,6 +871,104 @@ fn edge_cases_match_node_without_changing_the_baseline() {
         assert_eq!(rust_answers[i], node_answers[i], "edge op {i}: {op}");
     }
     assert_eq!(rust_tree, node_tree);
+}
+
+/// Check the safety boundary and legacy JS character classes against live Node
+/// without changing the recorded fixture. Each run owns a fresh filesystem.
+#[test]
+fn regexp_boundaries_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ctx = json!({"userId": USER});
+    let op = |tool: &str, args: Value| json!({"tool": tool, "args": args, "ctx": ctx});
+    let mut ops = Vec::new();
+    for name in [
+        "A.txt",
+        "é.txt",
+        "٣.txt",
+        "😀.txt",
+        "\u{feff}.txt",
+        "\u{85}.txt",
+    ] {
+        ops.push(op(
+            "write_file",
+            json!({"path": format!("regex/{name}"), "content": "x"}),
+        ));
+    }
+    for pattern in [
+        String::new(),
+        r"^\w\.txt$".into(),
+        r"^\W\.txt$".into(),
+        r"^\d\.txt$".into(),
+        r"^\s\.txt$".into(),
+        r"^\S\.txt$".into(),
+        r"^\uD83D\uDE00\.txt$".into(),
+        r"^\uD83D\uDE00{1}\.txt$".into(),
+        r"^[\uD83D\uDE00]\.txt$".into(),
+        r"^\uD83D.\.txt$".into(),
+        r"^.\uDE00\.txt$".into(),
+        r"^\\uD83D\\uDE00\.txt$".into(),
+        r"^[😀]\.txt$".into(),
+        r"^😀{1}\.txt$".into(),
+        "(?i)a".into(),
+        "[".into(),
+        "a.*.*b".into(),
+        "a.*.*.*b".into(),
+        "(a+)+".into(),
+        format!("{}|A", "😀".repeat(98)),  // 198 UTF-16 units
+        format!("{}|A", "😀".repeat(99)),  // 200: accepted
+        format!("{}x|A", "😀".repeat(99)), // 201: refused
+    ] {
+        ops.push(op(
+            "search_files",
+            json!({"path": "regex", "pattern": pattern}),
+        ));
+    }
+    let world = World::new();
+    let (node_answers, node_tree) = run(&world, node, &ops);
+    let (rust_answers, rust_tree) = run(&world, rust, &ops);
+    assert_eq!(node_answers.len(), ops.len());
+    assert_eq!(rust_answers.len(), ops.len());
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(rust_answers[i], node_answers[i], "regex op {i}: {op}");
+    }
+    assert_eq!(rust_tree, node_tree);
+}
+
+/// Node hangs on catastrophic backtracking; Rust stops at the step budget
+/// (a recorded deviation), quickly, and keeps serving later searches.
+#[test]
+fn catastrophic_search_pattern_fails_within_budget() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ctx = json!({"userId": USER});
+    let op = |tool: &str, args: Value| json!({"tool": tool, "args": args, "ctx": ctx});
+    let name = format!("{}!", "a".repeat(64));
+    let ops = [
+        op(
+            "write_file",
+            json!({"path": format!("redos/{name}"), "content": "x"}),
+        ),
+        op(
+            "search_files",
+            json!({"path": "redos", "pattern": "^(a|aa)+$"}),
+        ),
+        op("search_files", json!({"path": "redos", "pattern": "^a+!$"})),
+    ];
+    let world = World::new();
+    let started = std::time::Instant::now();
+    let (answers, _) = run(&world, rust, &ops);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(
+        answers[1],
+        json!({"error": "Regex match exceeded its backtracking budget"})
+    );
+    assert_eq!(
+        answers[2]["result"]["results"].as_array().map(Vec::len),
+        Some(1)
+    );
 }
 
 /// Binary differences must survive the tree oracle, even when both byte
