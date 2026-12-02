@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use octipus_tools::git::{Denial, EgressJudge, EgressTarget};
+use octipus_tools::egress_policy::{EgressPolicy, PolicyJudge};
 use octipus_tools::{Git, ToolContext, ToolError, ToolGroup, call};
 use serde_json::{Map, Value, json};
 
@@ -657,27 +657,14 @@ fn node(world: &World, ops: &[Value]) -> Vec<Value> {
     serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
 }
 
-/// The policies the ops use, judged by name as Node does when a host does
-/// not resolve: exact-host rules, then the default.
-struct TestPolicy(Value);
-
-impl EgressJudge for TestPolicy {
-    fn refuses(&self, _ctx: &ToolContext, target: &EgressTarget) -> Option<Denial> {
-        let host = target.host.to_lowercase();
-        let rules = self.0["rules"].as_array().cloned().unwrap_or_default();
-        for want in ["deny", "allow"] {
-            for (i, r) in rules.iter().enumerate() {
-                if r["action"] == want && r["host"] == host.as_str() {
-                    let rule = format!("global rule {} ({want} {host})", i + 1);
-                    return (want == "deny").then_some(Denial { host, rule });
-                }
-            }
-        }
-        (self.0["default"] == "deny").then(|| Denial {
-            host,
-            rule: "default (deny)".into(),
-        })
-    }
+/// The real evaluator under an op's policy, with DNS stubbed to "does not
+/// resolve" (the `.example` hosts never do): judged by name, as Node is.
+fn judged(policy: &Value) -> Git {
+    let policy: EgressPolicy = serde_json::from_value(policy.clone()).unwrap();
+    let judge = PolicyJudge::active(policy, "git", "git", None)
+        .expect("the op's policy is active")
+        .with_resolver(Box::new(|_| None));
+    Git::with_egress(Arc::new(judge))
 }
 
 fn answer(group: &Git, op: &Value) -> Value {
@@ -692,20 +679,21 @@ fn answer(group: &Git, op: &Value) -> Value {
     let args: Map<String, Value> = op["args"].as_object().cloned().unwrap();
     let handler = group.handlers().iter().find(|h| h.name == tool).unwrap();
     let action = group.permission_action(handler, &args);
+    // The peer's egress subject is `{ tool: 'git' }`: no role under a policy.
     let ctx = ToolContext {
         agent_id: "agent-1".into(),
         user_id: "u1".into(),
         session_id: "s1".into(),
-        role: "coding".into(),
+        role: if op["policy"].is_object() {
+            ""
+        } else {
+            "coding"
+        }
+        .into(),
         ..ToolContext::default()
     };
     let result = if op["policy"].is_object() {
-        call(
-            &Git::with_egress(Arc::new(TestPolicy(op["policy"].clone()))),
-            tool,
-            &args,
-            &ctx,
-        )
+        call(&judged(&op["policy"]), tool, &args, &ctx)
     } else {
         call(group, tool, &args, &ctx)
     };
