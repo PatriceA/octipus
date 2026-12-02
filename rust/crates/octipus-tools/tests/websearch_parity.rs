@@ -1,0 +1,543 @@
+//! Websearch parity: the same calls run through Node's `WebSearchTool`
+//! (Playwright and the egress proxy; tests/websearch-peer.test.ts under
+//! vitest) and through `octipus_tools::WebSearch` (the `browser` group's
+//! Chromium over CDP and the native egress proxy), each against a fresh fake
+//! web (tests/websearch-fixture.py: `SearXNG`, Google, `DuckDuckGo` and the
+//! pages read) and the same Chromium binary. No live internet is used. The
+//! answers and the requests that reached the fixture must be equal.
+//! `fixtures/websearch.json` is Node's side, recorded with
+//! `RECORD_WEBSEARCH_FIXTURE=1`; it keeps the check alive once src/ is gone.
+//! Both checks need a Chromium (`OCTIPUS_TEST_CHROMIUM`, else the newest in
+//! Playwright's cache), `python3` and `openssl`; the live one the
+//! repository's `node_modules`.
+//!
+//! Normalized on both sides: the fixture ports (`{P}`, `{T}`, `{X}`) and the
+//! fixture log's order, without the favicon requests and the background
+//! requests Chromium makes on its own schedule ([`background`]).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::needless_pass_by_value
+)]
+
+use std::io::{BufRead as _, BufReader};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+
+use octipus_models::ssrf::{is_private_ip, system_resolve};
+use octipus_tools::browser::{BrowserHost, SavedLogin};
+use octipus_tools::git::{Denial, EgressJudge, EgressTarget};
+use octipus_tools::{
+    Browser, BrowserConfig, ToolContext, ToolGroup, WebSearch, WebSearchConfig, WorkspaceConfig,
+};
+use serde_json::{Map, Value, json};
+
+const USER: &str = "11111111-2222-3333-4444-555555555555";
+const HOST_RULES: &str = "--host-resolver-rules=MAP private.test 127.0.0.2, MAP rebind.test 127.0.0.2, MAP *.test 127.0.0.1";
+const HOSTS: [(&str, &str); 4] = [
+    ("site.test", "127.0.0.1"),
+    ("denied.test", "127.0.0.1"),
+    ("rebind.test", "127.0.0.1"),
+    ("private.test", "127.0.0.2"),
+];
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn recorded_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/websearch.json")
+}
+
+/// `OCTIPUS_TEST_CHROMIUM`, else the newest `chromium-*` in Playwright's cache.
+fn chromium() -> PathBuf {
+    if let Some(p) = std::env::var_os("OCTIPUS_TEST_CHROMIUM") {
+        return p.into();
+    }
+    let cache = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH").map_or_else(
+        || PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache/ms-playwright"),
+        PathBuf::from,
+    );
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&cache)
+        .expect(
+            "a Chromium is required: set OCTIPUS_TEST_CHROMIUM or install Playwright's chromium",
+        )
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("chromium-"))
+        })
+        .map(|p| p.join("chrome-linux64/chrome"))
+        .filter(|p| p.exists())
+        .collect();
+    found.sort();
+    found.pop().expect(
+        "a Chromium is required: set OCTIPUS_TEST_CHROMIUM or install Playwright's chromium",
+    )
+}
+
+/// The fake web; killed when dropped.
+struct Fixture {
+    child: Child,
+    port: u16,
+    tls: u16,
+    proxy: u16,
+}
+
+impl Fixture {
+    fn start() -> Self {
+        let mut child = Command::new("python3")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/websearch-fixture.py"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("python3 is required");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let ports: Vec<u16> = line
+            .split_whitespace()
+            .map(|p| p.parse().expect("the fixture prints its ports"))
+            .collect();
+        Self {
+            child,
+            port: ports[0],
+            tls: ports[1],
+            proxy: ports[2],
+        }
+    }
+
+    /// Chromium's routes to the fixture: the test names, and every other
+    /// name through its CONNECT proxy (only the search fakes pass).
+    fn args(&self) -> Vec<String> {
+        vec![
+            HOST_RULES.into(),
+            format!("--proxy-server=http://127.0.0.1:{}", self.proxy),
+            "--proxy-bypass-list=*.test;<-loopback>;127.0.0.0/8".into(),
+            "--ignore-certificate-errors".into(),
+        ]
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[derive(Clone, Default)]
+struct Host;
+
+fn private_ip(ip: IpAddr) -> bool {
+    ip != IpAddr::from([127, 0, 0, 1]) && is_private_ip(ip)
+}
+
+impl BrowserHost for Host {
+    async fn resolve(&self, host: String) -> std::io::Result<Vec<IpAddr>> {
+        match HOSTS.iter().find(|(h, _)| *h == host) {
+            Some((_, ip)) => Ok(vec![ip.parse().unwrap()]),
+            None => system_resolve(host).await,
+        }
+    }
+
+    fn private_ip(&self) -> fn(IpAddr) -> bool {
+        private_ip
+    }
+
+    async fn login(&self, _: &ToolContext, _: &str, _: &str) -> Result<Option<SavedLogin>, String> {
+        Ok(None)
+    }
+
+    async fn decision_model_bound(&self) -> bool {
+        false
+    }
+
+    async fn decide_page_state(&self, _: Value, _: Value) -> Option<Value> {
+        None
+    }
+}
+
+/// Exact-host rules, then the default (as in `tests/browser_parity.rs`).
+struct TestPolicy(Value);
+
+impl EgressJudge for TestPolicy {
+    fn refuses(&self, _ctx: &ToolContext, target: &EgressTarget) -> Option<Denial> {
+        let host = target.host.to_lowercase();
+        let rules = self.0["rules"].as_array().cloned().unwrap_or_default();
+        for want in ["deny", "allow"] {
+            for (i, r) in rules.iter().enumerate() {
+                if r["action"] == want && r["host"] == host.as_str() {
+                    let rule = format!("global rule {} ({want} {host})", i + 1);
+                    return (want == "deny").then_some(Denial { host, rule });
+                }
+            }
+        }
+        (self.0["default"] == "deny").then(|| Denial {
+            host,
+            rule: "default (deny)".into(),
+        })
+    }
+}
+
+fn call(tool: &str, args: Value) -> Value {
+    json!({ "tool": tool, "args": args })
+}
+
+fn ops() -> Vec<Value> {
+    let s = |p: &str| format!("http://site.test:{{P}}{p}");
+    let searxng = "http://127.0.0.1:{P}";
+    let search = |q: &str| call("search", json!({ "query": q }));
+    let fetch = |url: String| call("fetch_page", json!({ "url": url }));
+    vec![
+        json!({ "tool": "#manifest" }),
+        // SearXNG answers: the general category, the result cap, missing fields.
+        json!({ "tool": "#session", "searxng": searxng }),
+        call(
+            "search",
+            json!({ "query": "dog friendly Chiemsee", "max_results": 7 }),
+        ),
+        call(
+            "search",
+            json!({ "query": "cap as text", "max_results": "2" }),
+        ),
+        call(
+            "search",
+            json!({ "query": "zero means default", "max_results": 0 }),
+        ),
+        search("none at all"),
+        // An allowlist is sent alone.
+        json!({ "tool": "#session", "searxng": searxng, "engines": "google cse,duckduckgo" }),
+        call("search", json!({ "query": "pinned", "max_results": 2 })),
+        // Dead engines: the browser takes over, and keeps it.
+        json!({ "tool": "#session", "searxng": searxng }),
+        call(
+            "search",
+            json!({ "query": "dead engines", "max_results": 3 }),
+        ),
+        search("hello after dead"),
+        // SearXNG fails and Google has nothing: DuckDuckGo, redirects decoded.
+        json!({ "tool": "#session", "searxng": searxng }),
+        search("boom nogoogle"),
+        // Nothing anywhere.
+        json!({ "tool": "#session", "searxng": "http://127.0.0.1:1" }),
+        search("nogoogle noddg"),
+        json!({ "tool": "#log" }),
+        // fetch_page: extraction, caps and warnings.
+        json!({ "tool": "#session", "searxng": searxng }),
+        fetch(s("/article")),
+        call(
+            "fetch_page",
+            json!({ "url": s("/article"), "max_length": 40 }),
+        ),
+        call(
+            "fetch_page",
+            json!({ "url": s("/long"), "max_length": "120" }),
+        ),
+        fetch(s("/long")),
+        fetch(s("/spa")),
+        fetch(s("/empty")),
+        fetch(s("/botwall")),
+        fetch(s("/nothing-here")),
+        // A documentation UI that renders nothing: its linked schema.
+        fetch(s("/swagger")),
+        fetch(s("/swagger-missing")),
+        fetch(s("/swagger-html")),
+        fetch(s(
+            "/swagger-private?ref=http://private.test:{P}/openapi.yaml",
+        )),
+        // The SSRF guard.
+        fetch("http://private.test:{P}/article".into()),
+        fetch("http://127.0.0.2:{P}/article".into()),
+        fetch("http://rebind.test:{P}/article".into()),
+        fetch(s("/redirect?to=http://private.test:{P}/article")),
+        fetch("file:///etc/passwd".into()),
+        fetch("not a url".into()),
+        fetch("http://nonexistent.invalid/".into()),
+        json!({ "tool": "#log" }),
+        // Under the operator's egress policy every context is proxied.
+        json!({ "tool": "#session", "searxng": searxng, "policy": { "rules": [{ "action": "deny", "host": "denied.test" }] } }),
+        fetch("http://denied.test:{P}/article".into()),
+        fetch(s("/article")),
+        fetch(s("/redirect?to=http://denied.test:{P}/article")),
+        fetch(s(
+            "/swagger-private?ref=http://denied.test:{P}/openapi.yaml",
+        )),
+        json!({ "tool": "#log" }),
+        json!({ "tool": "#session" }),
+    ]
+}
+
+/// A request the Chromium made on its own, not for the tool: its New Tab
+/// Page and component updates (unchanged user agent, or refused by the
+/// fixture proxy). Only the chromiumoxide launch makes them; see the
+/// "Known-issue candidates" of docs/handoffs/1beb43b0.md.
+fn background(entry: &Value) -> bool {
+    entry.get("proxy").is_some()
+        || entry["ua"]
+            .as_str()
+            .is_some_and(|ua| ua.contains("HeadlessChrome"))
+}
+
+/// `{P}` / `{T}` / `{X}` for the ports; the fixture log sorted, favicons and
+/// the browser's own requests dropped.
+fn normalize(v: &Value, f: &Fixture) -> Value {
+    match v {
+        Value::String(s) => Value::String(
+            s.replace(&f.port.to_string(), "{P}")
+                .replace(&f.tls.to_string(), "{T}")
+                .replace(&f.proxy.to_string(), "{X}"),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(|x| normalize(x, f)).collect()),
+        Value::Object(o) => {
+            let mut out = Map::new();
+            for (k, x) in o {
+                let n = match (k.as_str(), x) {
+                    ("log", Value::Array(entries)) => {
+                        let mut sorted: Vec<Value> = entries
+                            .iter()
+                            .filter(|e| e["path"] != "/favicon.ico" && !background(e))
+                            .map(|e| normalize(e, f))
+                            .collect();
+                        sorted.sort_by_key(Value::to_string);
+                        Value::Array(sorted)
+                    }
+                    _ => normalize(x, f),
+                };
+                out.insert(k.clone(), n);
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+fn fill(v: &Value, port: u16) -> Value {
+    match v {
+        Value::String(s) => Value::String(s.replace("{P}", &port.to_string())),
+        Value::Array(a) => Value::Array(a.iter().map(|x| fill(x, port)).collect()),
+        Value::Object(o) => {
+            Value::Object(o.iter().map(|(k, x)| (k.clone(), fill(x, port))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn node(ops: &[Value], dir: &Path) -> Value {
+    let fixture = Fixture::start();
+    let root = repo_root();
+    let ops_file = dir.join("ops.json");
+    let out_file = dir.join("node-answers.json");
+    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
+    let out = Command::new(root.join("node_modules/.bin/vitest"))
+        .args([
+            "run",
+            "-c",
+            "rust/crates/octipus-tools/tests/websearch.vitest.config.ts",
+            "--reporter=dot",
+        ])
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", dir.join("home"))
+        .env("TMPDIR", std::env::temp_dir())
+        .env("TZ", "UTC")
+        .env("WORKSPACE_PATH", dir.join("ws-node"))
+        .env("CHROMIUM", chromium())
+        .env("FIXTURE_PORT", fixture.port.to_string())
+        .env("PROXY_PORT", fixture.proxy.to_string())
+        .env("WEBSEARCH_OPS", &ops_file)
+        .env("WEBSEARCH_OUT", &out_file)
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env(
+            "SESSION_SECRET",
+            "test-only-session-secret-0123456789abcdef",
+        )
+        .env("NODE_ENV", "test")
+        .env("LOG_LEVEL", "fatal")
+        .output()
+        .expect("the repository's node_modules (vitest) is required");
+    assert!(
+        out.status.success(),
+        "websearch peer failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let raw: Value = serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
+    normalize(&raw, &fixture)
+}
+
+fn rust(ops: &[Value], dir: &Path) -> Value {
+    let fixture = Fixture::start();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let browser_config = BrowserConfig {
+        chromium: chromium(),
+        args: fixture.args(),
+        idle: octipus_tools::browser::BROWSER_IDLE,
+        workspace: WorkspaceConfig {
+            root_path: dir.join("ws-rust").to_string_lossy().into_owned(),
+            additional_paths: Vec::new(),
+            session_folders: true,
+        },
+    };
+    let new_group = |op: &Value| {
+        let config = WebSearchConfig {
+            searxng_url: Some(fill(&op["searxng"], fixture.port))
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| "http://localhost:8888".into()),
+            searxng_engines: op["engines"].as_str().map(str::to_owned),
+        };
+        let browser = Arc::new(Browser::new(browser_config.clone(), Host));
+        let mut group = WebSearch::new(config, browser);
+        if let Some(policy) = op.get("policy") {
+            group = group.with_egress(Arc::new(TestPolicy(policy.clone())));
+        }
+        Arc::new(group)
+    };
+    let ctx = ToolContext {
+        agent_id: "agent-1".into(),
+        user_id: USER.into(),
+        session_id: "s1".into(),
+        role: "general".into(),
+        ..ToolContext::default()
+    };
+    let mut group: Option<Arc<WebSearch<Host>>> = None;
+    let mut answers = Vec::new();
+    for op in ops {
+        let tool = op["tool"].as_str().unwrap();
+        match tool {
+            "#manifest" => {
+                let g = new_group(op);
+                answers.push(json!({
+                    "handlers": g.handlers().iter()
+                        .map(|h| json!({ "name": h.name, "description": h.description, "parameters": h.parameters, "action": h.permission_action }))
+                        .collect::<Vec<_>>(),
+                    "permissions": g.permissions().iter()
+                        .map(|p| json!({ "action": p.action, "description": p.description, "defaultLevel": format!("{:?}", p.default_level).to_uppercase() }))
+                        .collect::<Vec<_>>(),
+                }));
+            }
+            "#session" => {
+                if let Some(old) = group.take() {
+                    rt.block_on(old.shutdown());
+                }
+                group = Some(new_group(op));
+                answers.push(json!({ "session": true }));
+            }
+            "#log" => {
+                let log: Value = rt.block_on(async {
+                    reqwest::get(format!("http://127.0.0.1:{}/__log", fixture.port))
+                        .await
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap()
+                });
+                answers.push(json!({ "log": log }));
+            }
+            _ => {
+                let g = group.clone().expect("a #session first");
+                let action = g
+                    .handlers()
+                    .iter()
+                    .find(|h| h.name == tool)
+                    .unwrap()
+                    .permission_action;
+                let args = fill(&op["args"], fixture.port)
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                let (name, ctx) = (tool.to_owned(), ctx.clone());
+                let result = rt.block_on(async move {
+                    tokio::task::spawn_blocking(move || g.run(&name, &args, &ctx))
+                        .await
+                        .unwrap()
+                });
+                answers.push(match result {
+                    Ok(v) => json!({ "action": action, "result": v }),
+                    Err(e) => json!({ "action": action, "error": e.message() }),
+                });
+            }
+        }
+    }
+    if let Some(old) = group.take() {
+        rt.block_on(old.shutdown());
+    }
+    normalize(&Value::Array(answers), &fixture)
+}
+
+/// The differences between two runs, one line each.
+fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<String> {
+    let (want, got) = (want.as_array().unwrap(), got.as_array().unwrap());
+    if want.len() != got.len() {
+        return vec![format!("answer count {} != {}", want.len(), got.len())];
+    }
+    want.iter()
+        .zip(got)
+        .enumerate()
+        .filter(|(_, (w, g))| w != g)
+        .map(|(i, (w, g))| format!("#{i} {}\n  node: {w}\n  rust: {g}", ops[i]))
+        .collect()
+}
+
+/// Runs `attempt` until it gives no differences, at most [`ATTEMPTS`] times.
+/// Chromium aborts a navigation with `net::ERR_NETWORK_CHANGED` when the
+/// host's interfaces change (another lane's containers coming and going),
+/// on either side and at random: a search then falls back to the next
+/// engine. One clean run proves the parity; a real difference fails every
+/// attempt.
+fn until_same(mut attempt: impl FnMut() -> Vec<String>) {
+    let mut last = Vec::new();
+    for n in 1..=ATTEMPTS {
+        last = attempt();
+        if last.is_empty() {
+            return;
+        }
+        eprintln!("attempt {n}: {} differences", last.len());
+    }
+    panic!("{} differences:\n{}", last.len(), last.join("\n"));
+}
+
+const ATTEMPTS: u32 = 3;
+
+#[test]
+fn rust_matches_node() {
+    let ops = ops();
+    until_same(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let want = node(&ops, dir.path());
+        let got = rust(&ops, dir.path());
+        let diffs = differences(&ops, &want, &got);
+        // Recorded only from a run both sides agree on (no transient fallback).
+        if diffs.is_empty() && std::env::var_os("RECORD_WEBSEARCH_FIXTURE").is_some() {
+            std::fs::write(
+                recorded_path(),
+                serde_json::to_string_pretty(&want).unwrap() + "\n",
+            )
+            .unwrap();
+        }
+        diffs
+    });
+}
+
+#[test]
+fn rust_matches_the_recorded_fixture() {
+    let ops = ops();
+    let want: Value =
+        serde_json::from_str(&std::fs::read_to_string(recorded_path()).unwrap()).unwrap();
+    until_same(|| {
+        let dir = tempfile::tempdir().unwrap();
+        differences(&ops, &want, &rust(&ops, dir.path()))
+    });
+}

@@ -44,6 +44,7 @@ pub mod tool_media;
 pub mod turn_media;
 pub mod vision;
 pub mod voice;
+pub mod websearch;
 pub mod workspace_fs;
 
 use serde_json::{Map, Value};
@@ -66,6 +67,7 @@ pub use shell::{Shell, ShellConfig};
 pub use task_state::TaskState;
 pub use vision::Vision;
 pub use voice::Voice;
+pub use websearch::{WebSearch, WebSearchConfig};
 pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
 
 /// The fields of Node's `AgentContext` the wave-1 tools read.

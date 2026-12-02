@@ -1,0 +1,758 @@
+[
+  {
+    "handlers": [
+      {
+        "name": "search",
+        "description": "Search the web for information. Returns a list of results with titles, URLs, and snippets.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Search query"
+            },
+            "max_results": {
+              "type": "number",
+              "description": "Maximum results to return (default: 10)"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        },
+        "action": "search"
+      },
+      {
+        "name": "fetch_page",
+        "description": "Fetch a web page and extract its text content. Uses a real browser for JavaScript-rendered pages.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "URL to fetch"
+            },
+            "max_length": {
+              "type": "number",
+              "description": "Maximum text length to return (default: 10000)"
+            }
+          },
+          "required": [
+            "url"
+          ]
+        },
+        "action": "fetch"
+      }
+    ],
+    "permissions": [
+      {
+        "action": "search",
+        "description": "Search the web via SearXNG or DuckDuckGo/Google and return result titles, URLs, and snippets",
+        "defaultLevel": "ALLOW"
+      },
+      {
+        "action": "fetch",
+        "description": "Fetch and extract text content from web pages using a headless browser",
+        "defaultLevel": "ALLOW"
+      }
+    ]
+  },
+  {
+    "session": true
+  },
+  {
+    "action": "search",
+    "result": {
+      "query": "dog friendly Chiemsee",
+      "resultCount": 7,
+      "results": [
+        {
+          "title": "Result 0 for dog friendly Chiemsee engines=- categories=general",
+          "url": "https://example.org/0",
+          "snippet": ""
+        },
+        {
+          "title": "Result 1 for dog friendly Chiemsee engines=- categories=general",
+          "url": "https://example.org/1",
+          "snippet": "Snippet 1"
+        },
+        {
+          "title": "Result 2 for dog friendly Chiemsee engines=- categories=general",
+          "url": "https://example.org/2",
+          "snippet": "Snippet 2"
+        },
+        {
+          "title": "Result 3 for dog friendly Chiemsee engines=- categories=general",
+          "url": "https://example.org/3",
+          "snippet": ""
+        },
+        {
+          "title": "Result 4 for dog friendly Chiemsee engines=- categories=general",
+          "url": "https://example.org/4",
+          "snippet": "Snippet 4"
+        },
+        {
+          "url": "https://example.org/untitled",
+          "snippet": 7
+        },
+        {
+          "title": "Result 6 for dog friendly Chiemsee engines=- categories=general",
+          "url": "https://example.org/6",
+          "snippet": ""
+        }
+      ]
+    }
+  },
+  {
+    "action": "search",
+    "result": {
+      "query": "cap as text",
+      "resultCount": 2,
+      "results": [
+        {
+          "title": "Result 0 for cap as text engines=- categories=general",
+          "url": "https://example.org/0",
+          "snippet": ""
+        },
+        {
+          "title": "Result 1 for cap as text engines=- categories=general",
+          "url": "https://example.org/1",
+          "snippet": "Snippet 1"
+        }
+      ]
+    }
+  },
+  {
+    "action": "search",
+    "result": {
+      "query": "zero means default",
+      "resultCount": 10,
+      "results": [
+        {
+          "title": "Result 0 for zero means default engines=- categories=general",
+          "url": "https://example.org/0",
+          "snippet": ""
+        },
+        {
+          "title": "Result 1 for zero means default engines=- categories=general",
+          "url": "https://example.org/1",
+          "snippet": "Snippet 1"
+        },
+        {
+          "title": "Result 2 for zero means default engines=- categories=general",
+          "url": "https://example.org/2",
+          "snippet": "Snippet 2"
+        },
+        {
+          "title": "Result 3 for zero means default engines=- categories=general",
+          "url": "https://example.org/3",
+          "snippet": ""
+        },
+        {
+          "title": "Result 4 for zero means default engines=- categories=general",
+          "url": "https://example.org/4",
+          "snippet": "Snippet 4"
+        },
+        {
+          "url": "https://example.org/untitled",
+          "snippet": 7
+        },
+        {
+          "title": "Result 6 for zero means default engines=- categories=general",
+          "url": "https://example.org/6",
+          "snippet": ""
+        },
+        {
+          "title": "Result 7 for zero means default engines=- categories=general",
+          "url": "https://example.org/7",
+          "snippet": "Snippet 7"
+        },
+        {
+          "title": "Result 8 for zero means default engines=- categories=general",
+          "url": "https://example.org/8",
+          "snippet": "Snippet 8"
+        },
+        {
+          "title": "Result 9 for zero means default engines=- categories=general",
+          "url": "https://example.org/9",
+          "snippet": ""
+        }
+      ]
+    }
+  },
+  {
+    "action": "search",
+    "result": {
+      "query": "none at all",
+      "resultCount": 0,
+      "results": []
+    }
+  },
+  {
+    "session": true
+  },
+  {
+    "action": "search",
+    "result": {
+      "query": "pinned",
+      "resultCount": 2,
+      "results": [
+        {
+          "title": "Result 0 for pinned engines=google cse,duckduckgo categories=-",
+          "url": "https://example.org/0",
+          "snippet": ""
+        },
+        {
+          "title": "Result 1 for pinned engines=google cse,duckduckgo categories=-",
+          "url": "https://example.org/1",
+          "snippet": "Snippet 1"
+        }
+      ]
+    }
+  },
+  {
+    "session": true
+  },
+  {
+    "action": "search",
+    "result": {
+      "query": "dead engines",
+      "resultCount": 3,
+      "results": [
+        {
+          "title": "Google 0: dead engines (num=3)",
+          "url": "https://site.test/g0",
+          "snippet": "The snippet of Google result number 0, long enough to be kept."
+        },
+        {
+          "title": "Google 1: dead engines (num=3)",
+          "url": "https://site.test/g1",
+          "snippet": "The snippet of Google result number 1, long enough to be kept."
+        },
+        {
+          "title": "Google 2: dead engines (num=3)",
+          "url": "https://site.test/g2",
+          "snippet": "The snippet of Google result number 2, long enough to be kept."
+        }
+      ],
+      "method": "google"
+    }
+  },
+  {
+    "action": "search",
+    "result": {
+      "query": "hello after dead",
+      "resultCount": 4,
+      "results": [
+        {
+          "title": "Google 0: hello after dead (num=10)",
+          "url": "https://site.test/g0",
+          "snippet": "The snippet of Google result number 0, long enough to be kept."
+        },
+        {
+          "title": "Google 1: hello after dead (num=10)",
+          "url": "https://site.test/g1",
+          "snippet": "The snippet of Google result number 1, long enough to be kept."
+        },
+        {
+          "title": "Google 2: hello after dead (num=10)",
+          "url": "https://site.test/g2",
+          "snippet": "The snippet of Google result number 2, long enough to be kept."
+        },
+        {
+          "title": "Google 3: hello after dead (num=10)",
+          "url": "https://site.test/g3",
+          "snippet": "The snippet of Google result number 3, long enough to be kept."
+        }
+      ],
+      "method": "google"
+    }
+  },
+  {
+    "session": true
+  },
+  {
+    "action": "search",
+    "result": {
+      "query": "boom nogoogle",
+      "resultCount": 4,
+      "results": [
+        {
+          "title": "DDG 0: boom nogoogle",
+          "url": "https://site.test/d0?a=1&b=2",
+          "snippet": "DDG snippet 0"
+        },
+        {
+          "title": "DDG 1: boom nogoogle",
+          "url": "https://site.test/d1?a=1&b=2",
+          "snippet": "DDG snippet 1"
+        },
+        {
+          "title": "DDG 2: boom nogoogle",
+          "url": "https://site.test/d2?a=1&b=2",
+          "snippet": "DDG snippet 2"
+        },
+        {
+          "title": "Plain",
+          "url": "https://plain.example/",
+          "snippet": ""
+        }
+      ],
+      "method": "duckduckgo"
+    }
+  },
+  {
+    "session": true
+  },
+  {
+    "action": "search",
+    "error": "Web search failed: No results extracted from DuckDuckGo"
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/search?q=boom+nogoogle&format=json&categories=general"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/search?q=cap+as+text&format=json&categories=general"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/search?q=dead+engines&format=json&categories=general"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/search?q=dog+friendly+Chiemsee&format=json&categories=general"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/search?q=none+at+all&format=json&categories=general"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/search?q=pinned&format=json&engines=google+cse%2Cduckduckgo"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/search?q=zero+means+default&format=json&categories=general"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": true,
+        "path": "/html/?q=boom%20nogoogle",
+        "host": "html.duckduckgo.com",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": true,
+        "path": "/html/?q=nogoogle%20noddg",
+        "host": "html.duckduckgo.com",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": true,
+        "path": "/search?q=boom%20nogoogle&num=10&hl=en",
+        "host": "www.google.com",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": true,
+        "path": "/search?q=dead%20engines&num=3&hl=en",
+        "host": "www.google.com",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": true,
+        "path": "/search?q=hello%20after%20dead&num=10&hl=en",
+        "host": "www.google.com",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": true,
+        "path": "/search?q=nogoogle%20noddg&num=10&hl=en",
+        "host": "www.google.com",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      }
+    ]
+  },
+  {
+    "session": true
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/article",
+      "title": "Article",
+      "textLength": 145,
+      "text": "Chiemsee guide\nDogs are welcome on most beaches of the lake.\n\nFerries run every hour in summer; the island monastery is open daily.\n\nPrien\nGstadt"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/article",
+      "title": "Article",
+      "textLength": 40,
+      "text": "Chiemsee guide\nDogs are welcome on most "
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/long",
+      "title": "Long",
+      "textLength": 120,
+      "text": "Paragraph 0 with some words in it, enough to be long.\nParagraph 1 with some words in it, enough to be long.\nParagraph 2 "
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/long",
+      "title": "Long",
+      "textLength": 10000,
+      "text": "Paragraph 0 with some words in it, enough to be long.\nParagraph 1 with some words in it, enough to be long.\nParagraph 2 with some words in it, enough to be long.\nParagraph 3 with some words in it, enough to be long.\nParagraph 4 with some words in it, enough to be long.\nParagraph 5 with some words in it, enough to be long.\nParagraph 6 with some words in it, enough to be long.\nParagraph 7 with some words in it, enough to be long.\nParagraph 8 with some words in it, enough to be long.\nParagraph 9 with some words in it, enough to be long.\nParagraph 10 with some words in it, enough to be long.\nParagraph 11 with some words in it, enough to be long.\nParagraph 12 with some words in it, enough to be long.\nParagraph 13 with some words in it, enough to be long.\nParagraph 14 with some words in it, enough to be long.\nParagraph 15 with some words in it, enough to be long.\nParagraph 16 with some words in it, enough to be long.\nParagraph 17 with some words in it, enough to be long.\nParagraph 18 with some words in it, enough to be long.\nParagraph 19 with some words in it, enough to be long.\nParagraph 20 with some words in it, enough to be long.\nParagraph 21 with some words in it, enough to be long.\nParagraph 22 with some words in it, enough to be long.\nParagraph 23 with some words in it, enough to be long.\nParagraph 24 with some words in it, enough to be long.\nParagraph 25 with some words in it, enough to be long.\nParagraph 26 with some words in it, enough to be long.\nParagraph 27 with some words in it, enough to be long.\nParagraph 28 with some words in it, enough to be long.\nParagraph 29 with some words in it, enough to be long.\nParagraph 30 with some words in it, enough to be long.\nParagraph 31 with some words in it, enough to be long.\nParagraph 32 with some words in it, enough to be long.\nParagraph 33 with some words in it, enough to be long.\nParagraph 34 with some words in it, enough to be long.\nParagraph 35 with some words in it, enough to be long.\nParagraph 36 with some words in it, enough to be long.\nParagraph 37 with some words in it, enough to be long.\nParagraph 38 with some words in it, enough to be long.\nParagraph 39 with some words in it, enough to be long.\nParagraph 40 with some words in it, enough to be long.\nParagraph 41 with some words in it, enough to be long.\nParagraph 42 with some words in it, enough to be long.\nParagraph 43 with some words in it, enough to be long.\nParagraph 44 with some words in it, enough to be long.\nParagraph 45 with some words in it, enough to be long.\nParagraph 46 with some words in it, enough to be long.\nParagraph 47 with some words in it, enough to be long.\nParagraph 48 with some words in it, enough to be long.\nParagraph 49 with some words in it, enough to be long.\nParagraph 50 with some words in it, enough to be long.\nParagraph 51 with some words in it, enough to be long.\nParagraph 52 with some words in it, enough to be long.\nParagraph 53 with some words in it, enough to be long.\nParagraph 54 with some words in it, enough to be long.\nParagraph 55 with some words in it, enough to be long.\nParagraph 56 with some words in it, enough to be long.\nParagraph 57 with some words in it, enough to be long.\nParagraph 58 with some words in it, enough to be long.\nParagraph 59 with some words in it, enough to be long.\nParagraph 60 with some words in it, enough to be long.\nParagraph 61 with some words in it, enough to be long.\nParagraph 62 with some words in it, enough to be long.\nParagraph 63 with some words in it, enough to be long.\nParagraph 64 with some words in it, enough to be long.\nParagraph 65 with some words in it, enough to be long.\nParagraph 66 with some words in it, enough to be long.\nParagraph 67 with some words in it, enough to be long.\nParagraph 68 with some words in it, enough to be long.\nParagraph 69 with some words in it, enough to be long.\nParagraph 70 with some words in it, enough to be long.\nParagraph 71 with some words in it, enough to be long.\nParagraph 72 with some words in it, enough to be long.\nParagraph 73 with some words in it, enough to be long.\nParagraph 74 with some words in it, enough to be long.\nParagraph 75 with some words in it, enough to be long.\nParagraph 76 with some words in it, enough to be long.\nParagraph 77 with some words in it, enough to be long.\nParagraph 78 with some words in it, enough to be long.\nParagraph 79 with some words in it, enough to be long.\nParagraph 80 with some words in it, enough to be long.\nParagraph 81 with some words in it, enough to be long.\nParagraph 82 with some words in it, enough to be long.\nParagraph 83 with some words in it, enough to be long.\nParagraph 84 with some words in it, enough to be long.\nParagraph 85 with some words in it, enough to be long.\nParagraph 86 with some words in it, enough to be long.\nParagraph 87 with some words in it, enough to be long.\nParagraph 88 with some words in it, enough to be long.\nParagraph 89 with some words in it, enough to be long.\nParagraph 90 with some words in it, enough to be long.\nParagraph 91 with some words in it, enough to be long.\nParagraph 92 with some words in it, enough to be long.\nParagraph 93 with some words in it, enough to be long.\nParagraph 94 with some words in it, enough to be long.\nParagraph 95 with some words in it, enough to be long.\nParagraph 96 with some words in it, enough to be long.\nParagraph 97 with some words in it, enough to be long.\nParagraph 98 with some words in it, enough to be long.\nParagraph 99 with some words in it, enough to be long.\nParagraph 100 with some words in it, enough to be long.\nParagraph 101 with some words in it, enough to be long.\nParagraph 102 with some words in it, enough to be long.\nParagraph 103 with some words in it, enough to be long.\nParagraph 104 with some words in it, enough to be long.\nParagraph 105 with some words in it, enough to be long.\nParagraph 106 with some words in it, enough to be long.\nParagraph 107 with some words in it, enough to be long.\nParagraph 108 with some words in it, enough to be long.\nParagraph 109 with some words in it, enough to be long.\nParagraph 110 with some words in it, enough to be long.\nParagraph 111 with some words in it, enough to be long.\nParagraph 112 with some words in it, enough to be long.\nParagraph 113 with some words in it, enough to be long.\nParagraph 114 with some words in it, enough to be long.\nParagraph 115 with some words in it, enough to be long.\nParagraph 116 with some words in it, enough to be long.\nParagraph 117 with some words in it, enough to be long.\nParagraph 118 with some words in it, enough to be long.\nParagraph 119 with some words in it, enough to be long.\nParagraph 120 with some words in it, enough to be long.\nParagraph 121 with some words in it, enough to be long.\nParagraph 122 with some words in it, enough to be long.\nParagraph 123 with some words in it, enough to be long.\nParagraph 124 with some words in it, enough to be long.\nParagraph 125 with some words in it, enough to be long.\nParagraph 126 with some words in it, enough to be long.\nParagraph 127 with some words in it, enough to be long.\nParagraph 128 with some words in it, enough to be long.\nParagraph 129 with some words in it, enough to be long.\nParagraph 130 with some words in it, enough to be long.\nParagraph 131 with some words in it, enough to be long.\nParagraph 132 with some words in it, enough to be long.\nParagraph 133 with some words in it, enough to be long.\nParagraph 134 with some words in it, enough to be long.\nParagraph 135 with some words in it, enough to be long.\nParagraph 136 with some words in it, enough to be long.\nParagraph 137 with some words in it, enough to be long.\nParagraph 138 with some words in it, enough to be long.\nParagraph 139 with some words in it, enough to be long.\nParagraph 140 with some words in it, enough to be long.\nParagraph 141 with some words in it, enough to be long.\nParagraph 142 with some words in it, enough to be long.\nParagraph 143 with some words in it, enough to be long.\nParagraph 144 with some words in it, enough to be long.\nParagraph 145 with some words in it, enough to be long.\nParagraph 146 with some words in it, enough to be long.\nParagraph 147 with some words in it, enough to be long.\nParagraph 148 with some words in it, enough to be long.\nParagraph 149 with some words in it, enough to be long.\nParagraph 150 with some words in it, enough to be long.\nParagraph 151 with some words in it, enough to be long.\nParagraph 152 with some words in it, enough to be long.\nParagraph 153 with some words in it, enough to be long.\nParagraph 154 with some words in it, enough to be long.\nParagraph 155 with some words in it, enough to be long.\nParagraph 156 with some words in it, enough to be long.\nParagraph 157 with some words in it, enough to be long.\nParagraph 158 with some words in it, enough to be long.\nParagraph 159 with some words in it, enough to be long.\nParagraph 160 with some words in it, enough to be long.\nParagraph 161 with some words in it, enough to be long.\nParagraph 162 with some words in it, enough to be long.\nParagraph 163 with some words in it, enough to be long.\nParagraph 164 with some words in it, enough to be long.\nParagraph 165 with some words in it, enough to be long.\nParagraph 166 with some words in it, enough to be long.\nParagraph 167 with some words in it, enough to be long.\nParagraph 168 with some words in it, enough to be long.\nParagraph 169 with some words in it, enough to be long.\nParagraph 170 with some words in it, enough to be long.\nParagraph 171 with some words in it, enough to be long.\nParagraph 172 with some words in it, enough to be long.\nParagraph 173 with some words in it, enough to be long.\nParagraph 174 with some words in it, enough to be long.\nParagraph 175 with some words in it, enough to be long.\nParagraph 176 with some words in it, enough to be long.\nParagraph 177 with some words in it, enough to be long.\nParagraph 178 with some words in it, enough to be long.\nParagraph 179 with some words in it, enough to be long.\nParagraph 180 with some words "
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/spa",
+      "title": "SPA",
+      "textLength": 97,
+      "text": "Rendered by script after a short delay, long enough to count as content for the extraction check."
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/empty",
+      "title": "Empty",
+      "textLength": 0,
+      "text": "",
+      "warning": "Page rendered no extractable text (JS-heavy SPA, empty render, or bot-wall). This is NOT confirmation the information is absent — try another source."
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/botwall",
+      "title": "Just a moment...",
+      "textLength": 115,
+      "text": "Checking your browser before accessing the site. Just a moment...\nPlease enable JavaScript and cookies to continue.",
+      "warning": "Page looks like a bot-wall / CAPTCHA / \"enable JavaScript\" interstitial, not real content — treat this text as unreliable and try another source."
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/nothing-here",
+      "title": "",
+      "textLength": 9,
+      "text": "not found"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/swagger",
+      "title": "API Docs",
+      "textLength": 47,
+      "text": "openapi: 3.0.0\ninfo:\n  title: Fixture\npaths: {}",
+      "sourceUrl": "http://site.test:{P}/openapi.yaml",
+      "extraction": "linked-openapi-schema"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/swagger-missing",
+      "title": "API Docs",
+      "textLength": 0,
+      "text": "",
+      "warning": "The API documentation UI did not render; its linked schema could not be read: API schema HTTP 404"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/swagger-html",
+      "title": "API Docs",
+      "textLength": 0,
+      "text": "",
+      "warning": "The API documentation UI did not render; its linked schema could not be read: Linked document is not an OpenAPI schema"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/swagger-private?ref=http://private.test:{P}/openapi.yaml",
+      "title": "API Docs",
+      "textLength": 0,
+      "text": "",
+      "warning": "The API documentation UI did not render; its linked schema could not be read: URL blocked (SSRF guard): IP 127.0.0.2 is in a private/reserved range"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "error": "URL blocked: IP 127.0.0.2 is in a private/reserved range"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "error": "URL blocked: IP 127.0.0.2 is in a private/reserved range"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "error": "URL blocked: Connected to private/reserved IP 127.0.0.2"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "error": "URL blocked: Connected to private/reserved IP 127.0.0.2"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "error": "URL blocked: Disallowed scheme: file:"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "error": "URL blocked: Invalid URL"
+    }
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "error": "URL blocked: Could not resolve hostname: nonexistent.invalid"
+    }
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/article",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/article",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/botwall",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/empty",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/long",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/long",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/missing.json"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/nothing-here",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/notschema.json"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/openapi.yaml"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/redirect?to=http://private.test:{P}/article",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/spa",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/swagger",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/swagger-html",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/swagger-missing",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/swagger-private?ref=http://private.test:{P}/openapi.yaml",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.2",
+        "tls": false,
+        "path": "/article",
+        "host": "private.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.2",
+        "tls": false,
+        "path": "/article",
+        "host": "rebind.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      }
+    ]
+  },
+  {
+    "session": true
+  },
+  {
+    "action": "fetch",
+    "error": "Network access to denied.test:{P} (http) is denied by the operator's egress policy for tool websearch — global rule 1 (deny denied.test). Do not retry this host; use an allowed source or ask the user."
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/article",
+      "title": "Article",
+      "textLength": 145,
+      "text": "Chiemsee guide\nDogs are welcome on most beaches of the lake.\n\nFerries run every hour in summer; the island monastery is open daily.\n\nPrien\nGstadt"
+    }
+  },
+  {
+    "action": "fetch",
+    "error": "Failed to fetch page: Network access refused by the egress proxy: Egress policy denies denied.test:{P} (global rule 1 (deny denied.test)). Do not retry this host; use an allowed source or ask the user."
+  },
+  {
+    "action": "fetch",
+    "result": {
+      "url": "http://site.test:{P}/swagger-private?ref=http://denied.test:{P}/openapi.yaml",
+      "title": "API Docs",
+      "textLength": 0,
+      "text": "",
+      "warning": "The API documentation UI did not render; its linked schema could not be read: Network access to denied.test:{P} (http) is denied by the operator's egress policy for tool websearch — global rule 1 (deny denied.test). Do not retry this host; use an allowed source or ask the user."
+    }
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/article",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/redirect?to=http://denied.test:{P}/article",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      },
+      {
+        "addr": "127.0.0.1",
+        "tls": false,
+        "path": "/swagger-private?ref=http://denied.test:{P}/openapi.yaml",
+        "host": "site.test",
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "lang": "en-US"
+      }
+    ]
+  },
+  {
+    "session": true
+  }
+]

@@ -351,7 +351,7 @@ where
     R: Fn(String) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
-    let (res, parsed, pin) = guarded_hops(url, req, max_redirects, resolve).await?;
+    let (res, parsed, pin) = guarded_hops(url, req, max_redirects, resolve, is_private_ip).await?;
     let status = res.status().as_u16();
     let bytes = res
         .bytes()
@@ -378,7 +378,30 @@ where
     R: Fn(String) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
-    Ok(guarded_hops(url, req, max_redirects, resolve).await?.0)
+    fetch_guarded_response_with(url, req, max_redirects, resolve, is_private_ip).await
+}
+
+/// [`fetch_guarded_response`] with the private-address test given (see
+/// [`validate_external_url_with`]).
+///
+/// # Errors
+/// As [`fetch_guarded`], before the body is read.
+pub async fn fetch_guarded_response_with<R, F>(
+    url: &str,
+    req: &Request,
+    max_redirects: u32,
+    resolve: &R,
+    is_private_ip: fn(IpAddr) -> bool,
+) -> Result<reqwest::Response, String>
+where
+    R: Fn(String) -> F,
+    F: Future<Output = io::Result<Vec<IpAddr>>>,
+{
+    Ok(
+        guarded_hops(url, req, max_redirects, resolve, is_private_ip)
+            .await?
+            .0,
+    )
 }
 
 /// The hops of [`fetch_guarded`]: the final response, its URL and pin.
@@ -387,6 +410,7 @@ async fn guarded_hops<R, F>(
     req: &Request,
     max_redirects: u32,
     resolve: &R,
+    is_private_ip: fn(IpAddr) -> bool,
 ) -> Result<(reqwest::Response, Url, Option<IpAddr>), String>
 where
     R: Fn(String) -> F,
@@ -395,7 +419,7 @@ where
     let mut url = url.to_owned();
     let mut left = max_redirects;
     loop {
-        let addresses = validate_external_url(&url, resolve)
+        let addresses = validate_external_url_with(&url, resolve, is_private_ip)
             .await
             .map_err(|reason| format!("URL blocked (SSRF guard): {reason}"))?;
         let parsed = Url::parse(&url).map_err(|_| "Invalid URL".to_owned())?;
