@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use octipus_tools::egress_policy::{
     EgressPolicy, EgressSubject, PolicyJudge, canonical_address, canonical_host, evaluate_egress,
 };
-use octipus_tools::git::EgressTarget;
+use octipus_tools::git::{EgressJudge, EgressTarget};
 use octipus_tools::{Git, ToolContext, ToolError, call};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -478,6 +478,136 @@ fn rust_matches_node() {
 fn rust_matches_the_recorded_fixture() {
     let corpus = corpus();
     assert_same(&rust_side(&corpus), &recorded(), &corpus, "the fixture");
+}
+
+/// ECMAScript whitespace differs from Unicode `White_Space`. Keep both host
+/// parsing and decisions equal, including characters IDNA rejects or removes.
+#[test]
+fn unicode_host_boundaries_match_node() {
+    let mut hosts = Vec::new();
+    for c in [
+        '\u{85}', '\u{a0}', '\u{1680}', '\u{180e}', '\u{200b}', '\u{2028}', '\u{2029}', '\u{feff}',
+    ] {
+        hosts.push(format!("{c}example.com{c}"));
+        hosts.push(format!("ex{c}ample.com"));
+    }
+    let mut cases = Vec::new();
+    for policy in [
+        json!({}),
+        json!({"rules": [{"action": "deny", "host": "example.com"}]}),
+        json!({"default": "deny", "rules": [{"action": "allow", "host": "example.com"}]}),
+    ] {
+        for host in &hosts {
+            cases.push(case(
+                &policy,
+                json!({"tool": "git"}),
+                host,
+                443,
+                "https",
+                None,
+            ));
+        }
+    }
+    let corpus = json!({"cases": cases, "hosts": hosts, "addresses": []});
+    assert_same(
+        &rust_side(&corpus),
+        &peer("eval", &corpus, None),
+        &corpus,
+        "Node Unicode boundaries",
+    );
+}
+
+#[test]
+fn precheck_refuses_before_dns_and_uses_context_role() {
+    let policy = serde_json::from_value(json!({
+        "roles": {"restricted": {"default": "deny"}}
+    }))
+    .unwrap();
+    let judge = PolicyJudge::active(policy, "git", "git", None)
+        .unwrap()
+        .with_resolver(Box::new(|_| panic!("name refusal must not resolve DNS")));
+    let ctx = ToolContext {
+        role: "restricted".into(),
+        ..ToolContext::default()
+    };
+    let target = EgressTarget {
+        host: "example.com".into(),
+        port: 443,
+        scheme: "https",
+    };
+    let refusal = judge.refuses(&ctx, &target).unwrap();
+    assert_eq!(refusal.host, "example.com");
+    assert_eq!(refusal.rule, "role restricted default (deny)");
+    assert_eq!(judge.role(&ctx).as_deref(), Some("restricted"));
+}
+
+#[test]
+fn dns_results_cannot_hide_denied_or_malformed_addresses() {
+    let policy: EgressPolicy = serde_json::from_value(json!({
+        "rules": [{"action": "deny", "cidr": "203.0.113.0/24"}]
+    }))
+    .unwrap();
+    let target = EgressTarget {
+        host: "example.com".into(),
+        port: 443,
+        scheme: "https",
+    };
+    for (addresses, denied) in [
+        (vec!["198.51.100.1"], false),
+        (vec!["198.51.100.1", "203.0.113.255"], true),
+        (vec!["203.0.113.0", "198.51.100.1"], true),
+        (vec!["::ffff:203.0.113.1"], true),
+        (vec!["198.51.100.1", "not-an-address"], true),
+    ] {
+        let addresses = addresses.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let judge = PolicyJudge::active(policy.clone(), "git", "git", None)
+            .unwrap()
+            .with_resolver(Box::new(move |_| Some(addresses.clone())));
+        assert_eq!(
+            judge.refuses(&ToolContext::default(), &target).is_some(),
+            denied
+        );
+    }
+}
+
+#[test]
+fn port_boundaries_and_literal_hosts_do_not_trust_dns() {
+    let policy: EgressPolicy = serde_json::from_value(json!({
+        "default": "deny", "rules": [{"action": "allow", "cidr": "203.0.113.0/24"}]
+    }))
+    .unwrap();
+    for (port, allowed) in [(0, false), (1, true), (65535, true), (65536, false)] {
+        let target = EgressTarget {
+            host: "203.0.113.255".into(),
+            port,
+            scheme: "https",
+        };
+        let resolved = vec!["198.51.100.1".into()];
+        let decision =
+            evaluate_egress(&policy, &EgressSubject::default(), &target, Some(&resolved));
+        assert_eq!(decision.allowed, allowed, "port {port}");
+        assert!(!decision.provisional);
+    }
+}
+
+/// Observational benchmark: assert decisions, never a wall-clock threshold.
+#[test]
+fn benchmark_isolated_policy_evaluations() {
+    let policy: EgressPolicy = serde_json::from_value(json!({
+        "default": "deny", "rules": [{"action": "allow", "host": "example.com"}]
+    }))
+    .unwrap();
+    let target = EgressTarget {
+        host: "example.com".into(),
+        port: 443,
+        scheme: "https",
+    };
+    let subject = EgressSubject::default();
+    let started = Instant::now();
+    for _ in 0..1000 {
+        assert!(std::hint::black_box(evaluate_egress(&policy, &subject, &target, None)).allowed);
+    }
+    eprintln!("1000 isolated policy evaluations: {:?}", started.elapsed());
 }
 
 const USER: &str = "11111111-1111-4111-8111-111111111111";
