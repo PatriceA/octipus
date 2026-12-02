@@ -154,6 +154,9 @@ struct Log {
     heavy_uses: usize,
     red_gates: usize,
     held_gates: usize,
+    /// First item-stage spawn: the `busyMs` outside load starts here, not at
+    /// fixture creation, so a slow Plan stage under host load cannot use it up.
+    busy_from: Option<Instant>,
 }
 
 struct Fx {
@@ -167,7 +170,6 @@ struct Fx {
     /// The item whose first decision expires unanswered.
     expire: Option<&'static str>,
     release: tokio::sync::Notify,
-    born: Instant,
 }
 
 impl Fx {
@@ -181,7 +183,6 @@ impl Fx {
             hold: None,
             expire: None,
             release: tokio::sync::Notify::new(),
-            born: Instant::now(),
         }
     }
 
@@ -255,10 +256,13 @@ impl Fx {
     /// refused while `busyMs` of outside load lasts.
     async fn slot(&self, run: StageRun) -> StageResult {
         if let Some(cap) = self.meta["agentCap"].as_u64() {
-            let busy = run.item.is_some()
-                && self.born.elapsed().as_millis()
-                    < u128::from(self.meta["busyMs"].as_u64().unwrap_or(0));
             let mut l = self.log.lock().unwrap();
+            let busy = run.item.is_some()
+                && l.busy_from
+                    .get_or_insert_with(Instant::now)
+                    .elapsed()
+                    .as_millis()
+                    < u128::from(self.meta["busyMs"].as_u64().unwrap_or(0));
             if busy || l.slots + 1 + run.keep_free_slots > usize::try_from(cap).unwrap() {
                 l.refusals += 1;
                 return StageResult::AtCapacity;
