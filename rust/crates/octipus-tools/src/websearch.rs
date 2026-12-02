@@ -830,4 +830,266 @@ mod tests {
         assert!(searxng_answer(Some(&q), &Value::Null, &json!(10)).is_err());
         assert!(searxng_answer(Some(&q), &json!({ "results": [null] }), &json!(10)).is_err());
     }
+
+    /// A Swagger UI page linking `reference`, as `apiDocumentUrl` sees it.
+    fn swagger(reference: &str) -> String {
+        format!(r#"SwaggerUIBundle({{ url: "{reference}" }})"#)
+    }
+
+    #[test]
+    fn schema_links_refuse_credentials_and_non_http_schemes() {
+        // Expected values recorded from Node `apiDocumentUrl` (page-content.ts).
+        let at = "https://example.com/a/b/docs";
+        for reference in [
+            "https://user:pw@evil.test/x.json",
+            "https://user@evil.test/x.json",
+            "https://:pw@evil.test/x.json",
+            "ftp://h/x.json",
+            "data:,x.json",
+            "javascript:x.json",
+            "file:///etc/x.json",
+            // Malformed: `new URL` throws, Node returns undefined.
+            "http://[bad/x.json",
+            // Not a schema extension.
+            "spec.txt",
+        ] {
+            assert_eq!(
+                api_document_url(&swagger(reference), at),
+                None,
+                "{reference}"
+            );
+        }
+        // An unparsable page URL resolves nothing.
+        assert_eq!(api_document_url(&swagger("x.json"), "not a url"), None);
+        // No Swagger UI / ReDoc marker, or a near-miss tag name.
+        assert_eq!(
+            api_document_url(r#"<redocly spec-url="s.yml">"#, "http://h/p/"),
+            None
+        );
+        // Unquoted and whitespace-broken references are not matched.
+        assert_eq!(
+            api_document_url("SwaggerUIBundle({ url: /openapi.json })", at),
+            None
+        );
+        assert_eq!(
+            api_document_url(r#"SwaggerUIBundle({ url: "/open api.json" })"#, at),
+            None
+        );
+    }
+
+    #[test]
+    fn schema_links_resolve_relative_references_like_node() {
+        let at = "https://example.com/a/b/docs";
+        for (reference, expected) in [
+            ("../spec.json", "https://example.com/a/spec.json"),
+            (
+                "./v1/openapi.yml?v=2&x=1",
+                "https://example.com/a/b/v1/openapi.yml?v=2&x=1",
+            ),
+            ("/root.json", "https://example.com/root.json"),
+            // Protocol-relative and backslash forms leave the page's host
+            // (WHATWG parsing); the SSRF guard of `fetch_api_document` judges them.
+            ("//other.test/x.json", "https://other.test/x.json"),
+            (r"\\evil.test\x.json", "https://evil.test/x.json"),
+            // Scheme and host are normalised, the path keeps its case.
+            ("HTTP://Example.COM/X.JSON", "http://example.com/X.JSON"),
+            ("http://10.0.0.1:8080/s.yaml", "http://10.0.0.1:8080/s.yaml"),
+        ] {
+            assert_eq!(
+                api_document_url(&swagger(reference), at).as_deref(),
+                Some(expected),
+                "{reference}"
+            );
+        }
+        // Markers and attributes match case-insensitively; the first reference wins.
+        assert_eq!(
+            api_document_url("<REDOC SPEC-URL='s.yml'>", "http://h/p/").as_deref(),
+            Some("http://h/p/s.yml")
+        );
+        assert_eq!(
+            api_document_url(
+                r#"SwaggerUIBundle({ url: "a.json", }) url: "b.json""#,
+                "http://h/p/"
+            )
+            .as_deref(),
+            Some("http://h/p/a.json")
+        );
+    }
+
+    #[test]
+    fn bot_wall_reads_the_first_2000_utf16_units() {
+        let sig = "just a moment"; // 13 units
+        // Ends exactly at unit 2000: inside the window.
+        assert!(bot_wall(&format!("{}{sig}", "x".repeat(1987))));
+        // One unit later its last letter falls outside.
+        assert!(!bot_wall(&format!("{}{sig}", "x".repeat(1988))));
+        // Astral characters count two units each, as in `text.slice(0, 2000)`.
+        assert!(bot_wall(&format!("{}{sig}", "\u{1F600}".repeat(993))));
+        assert!(!bot_wall(&format!("{}{sig}", "\u{1F600}".repeat(994))));
+        // A cut inside a surrogate pair neither panics nor matches.
+        let split = format!("a{}", "\u{1F600}".repeat(1000));
+        assert!(!bot_wall(&split));
+        // Shorter than the window, and empty.
+        assert!(bot_wall("ACCESS DENIED"));
+        assert!(bot_wall("verify that you're not a robot"));
+        assert!(!bot_wall(""));
+    }
+
+    #[test]
+    fn result_slicing_follows_js_slice() {
+        // Expected values recorded from Node `[1, 2, 3].slice(0, max)`.
+        for (max, end) in [
+            (json!(0), 0),
+            (json!(-1), 2),
+            (json!(-100), 0),
+            (json!(1_000_000_000), 3),
+            (json!(2.7), 2),
+            (json!(-1.5), 2),
+            (json!("abc"), 0),
+            (json!("Infinity"), 3),
+            (json!("-Infinity"), 0),
+            (json!(null), 0),
+            (json!(true), 1),
+            (json!([2]), 2),
+            (json!({}), 0),
+            (json!(""), 0),
+            (json!(" 2 "), 2),
+            (json!("0x2"), 2),
+        ] {
+            assert_eq!(slice_end(&max, 3), end, "{max}");
+        }
+        // Falsy `max_results` takes the default before slicing; truthy invalid stays.
+        assert_eq!(or_default(Some(&json!("")), 10.0), json!(10));
+        assert_eq!(or_default(Some(&json!(null)), 10.0), json!(10));
+        assert_eq!(or_default(Some(&json!("abc")), 10.0), json!("abc"));
+        assert_eq!(or_default(Some(&json!(-1)), 10.0), json!(-1));
+
+        let data = json!({ "results": [
+            { "title": "A" }, { "title": "B" }, { "title": "C" },
+        ] });
+        let count = |max: Value| {
+            searxng_answer(None, &data, &max).unwrap()["resultCount"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(count(json!(0)), 0);
+        assert_eq!(count(json!(-1)), 2);
+        assert_eq!(count(json!(99)), 3);
+        assert_eq!(count(json!("abc")), 0);
+        // No query argument: Node's `query: undefined` drops out of the JSON.
+        assert_eq!(
+            searxng_answer(None, &data, &json!(1)).unwrap(),
+            json!({ "resultCount": 1, "results": [{ "title": "A", "snippet": "" }] })
+        );
+        // `max_length` slices text the same way.
+        assert_eq!(js_slice("hello", &json!(0)), "");
+        assert_eq!(js_slice("hello", &json!(-99)), "");
+        assert_eq!(js_slice("hello", &json!(1e12)), "hello");
+        assert_eq!(js_slice("a\u{1F600}b", &json!(2)), "a\u{1F600}");
+    }
+
+    #[test]
+    fn malformed_searxng_bodies_fail_like_node() {
+        let err = |data: Value| searxng_answer(None, &data, &json!(10)).unwrap_err();
+        let ok = |data: Value| searxng_answer(None, &data, &json!(10)).unwrap();
+        let empty = json!({ "resultCount": 0, "results": [] });
+
+        assert_eq!(
+            err(Value::Null),
+            "Cannot read properties of null (reading 'results')"
+        );
+        assert_eq!(
+            err(json!({ "results": [null] })),
+            "Cannot read properties of null (reading 'title')"
+        );
+        for results in [json!(5), json!({}), json!(true)] {
+            assert_eq!(
+                err(json!({ "results": results })),
+                "(data.results || []).slice is not a function"
+            );
+        }
+        // Node slices the string, then fails on `.map` (message differs, still a throw).
+        assert!(searxng_answer(None, &json!({ "results": "x" }), &json!(10)).is_err());
+        // Falsy `results` and non-object bodies are an empty answer.
+        for data in [
+            json!({ "results": false }),
+            json!({ "results": 0 }),
+            json!({ "results": "" }),
+            json!({ "results": null }),
+            json!([]),
+            json!("str"),
+            json!(42),
+        ] {
+            assert_eq!(ok(data.clone()), empty, "{data}");
+        }
+        // Non-object entries carry only an empty snippet; falsy content is "".
+        assert_eq!(
+            ok(json!({ "results": ["s", 7] })),
+            json!({ "resultCount": 2, "results": [{ "snippet": "" }, { "snippet": "" }] })
+        );
+        assert_eq!(
+            ok(json!({ "results": [{ "title": null, "url": 1, "content": 0 }] })),
+            json!({ "resultCount": 1, "results": [{ "title": null, "url": 1, "snippet": "" }] })
+        );
+        // `unresponsive_engines`: only a length > 0 with no results is an infra failure.
+        assert_eq!(
+            err(json!({ "results": [], "unresponsive_engines": "ab" })),
+            "SearXNG returned no results and 2 engine(s) are unresponsive — treating as infra failure"
+        );
+        for engines in [json!({}), json!(3), json!(null), json!([])] {
+            assert_eq!(
+                ok(json!({ "results": [], "unresponsive_engines": engines })),
+                empty
+            );
+        }
+        assert_eq!(
+            ok(json!({ "results": [{ "title": "A" }], "unresponsive_engines": ["x"] }))["resultCount"],
+            json!(1)
+        );
+    }
+
+    /// Observational only: prints timings, never fails on wall time.
+    #[test]
+    fn parsing_flow_microbenchmark() {
+        use std::hint::black_box;
+        let results: Vec<Value> = (0..200)
+            .map(|i| json!({ "title": format!("T{i}"), "url": format!("https://r{i}.test/"), "content": "c".repeat(200) }))
+            .collect();
+        let data = json!({ "results": results, "unresponsive_engines": [] });
+        let html = format!(
+            "<html>{}<script>SwaggerUIBundle({{ url: \"/v1/openapi.json\" }})</script></html>",
+            "<div>filler</div>".repeat(2_000)
+        );
+        let text = format!(
+            "{}\n\n\n\n{}",
+            "lorem ipsum ".repeat(500),
+            "\u{1F600}".repeat(500)
+        );
+        const N: u32 = 50;
+        let time = |stage: &str, f: &dyn Fn()| {
+            let start = Instant::now();
+            for _ in 0..N {
+                f();
+            }
+            let spent = start.elapsed();
+            eprintln!(
+                "websearch {stage}: {N} iterations in {spent:?} ({:?}/iteration)",
+                spent / N
+            );
+        };
+        time("searxng_answer", &|| {
+            let answer = searxng_answer(None, black_box(&data), &json!(10)).unwrap();
+            assert_eq!(answer["resultCount"], json!(10));
+        });
+        time("api_document_url", &|| {
+            assert!(api_document_url(black_box(&html), "https://example.com/docs").is_some());
+        });
+        time("text shaping + bot_wall", &|| {
+            let shaped = js_slice(
+                js::trim(&collapse_newlines(black_box(&text))),
+                &json!(10_000),
+            );
+            assert!(!bot_wall(&shaped));
+        });
+    }
 }
