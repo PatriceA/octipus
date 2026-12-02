@@ -243,7 +243,7 @@ pub fn resolve_shell_cwd(
     let project = ctx
         .project_path
         .as_deref()
-        .filter(|p| !p.is_empty() && !ctx.in_space)
+        .filter(|p| !p.is_empty() && !fs.is_space)
         .map(|p| crate::paths::resolve(&[p]));
     let base = project.unwrap_or_else(|| fs.root.clone());
     let requested = match requested {
@@ -415,9 +415,10 @@ fn args_env(args: &Map<String, Value>) -> Option<Env> {
     }
 }
 
-/// `shellRunOptions(context, env, home, cwd)` + `withHostServices` for a
-/// personal run on this host: the workspace's persistent roots and the
-/// personal build caches writable, the host git configuration read-only.
+/// `shellRunOptions(context, env, home, cwd)` + `withHostServices` on this
+/// host: the workspace's persistent roots writable; a personal run also gets
+/// the personal build caches, the host git configuration and SSH agent, a
+/// space run (`tool_home`) only the space's roots and its own tool home.
 ///
 /// # Errors
 /// A context without a real user, an unusable root, cache or cwd.
@@ -425,14 +426,19 @@ pub fn shell_run_options(
     config: &ShellConfig,
     ctx: &ToolContext,
     env: Option<Env>,
+    tool_home: Option<&ToolHome>,
     cwd: Option<&str>,
 ) -> Result<ExecOptions, ToolError> {
     let fs = WorkspaceFs::for_agent(&config.workspace, ctx).map_err(ToolError::Failed)?;
     fs.ensure_root()
         .map_err(|e| ToolError::Failed(e.to_string()))?;
-    let space = space_run_options(env, None);
+    let space = space_run_options(env, tool_home);
     let roots = fs.persistent_roots();
-    let (cache_paths, cache_env) = personal_build_caches().map_err(ToolError::Failed)?;
+    let (cache_paths, cache_env) = if fs.is_space {
+        (Vec::new(), Env::new())
+    } else {
+        personal_build_caches().map_err(ToolError::Failed)?
+    };
     let mut merged = cache_env;
     set_all(&mut merged, space.env.unwrap_or_default());
     let mut extra_read_write = roots.clone();
@@ -456,7 +462,7 @@ pub fn shell_run_options(
     .map_err(|e| ToolError::Failed(e.to_string()))?;
     Ok(ExecOptions {
         env: shaped.env.unwrap_or_default().into_iter().collect(),
-        allow_host_ssh_agent: Some(true),
+        allow_host_ssh_agent: Some(!fs.is_space),
         ssh_agent_enabled: config.ssh_agent,
         sandbox_mode: config.sandbox_mode,
         unset_env: space.unset_env,
@@ -508,7 +514,7 @@ impl Shell {
             role = ctx.role,
             "Shell command executing"
         );
-        let mut options = shell_run_options(&self.config, ctx, args_env(args), Some(&cwd))?;
+        let mut options = shell_run_options(&self.config, ctx, args_env(args), None, Some(&cwd))?;
         options.timeout = Some(timer_duration(timeout));
         options.unsafe_shell = unsafe_shell;
         options.allow_network = args.get("network") == Some(&Value::Bool(true));
@@ -531,7 +537,7 @@ impl Shell {
             agent_id = ctx.agent_id,
             "Shell background command spawning"
         );
-        let mut options = shell_run_options(&self.config, ctx, args_env(args), Some(&cwd))?;
+        let mut options = shell_run_options(&self.config, ctx, args_env(args), None, Some(&cwd))?;
         options.unsafe_shell = args.get("useShell") == Some(&Value::Bool(true));
         options.allow_network = args.get("network") == Some(&Value::Bool(true));
         let pid = exec::spawn_background(command, &cwd, &options, None)?;

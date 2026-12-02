@@ -773,7 +773,7 @@ fn child_mounts_only_approved_directories() {
     std::fs::create_dir(&project).unwrap();
     cx.project_path = Some(s(&project));
     let fs = WorkspaceFs::for_agent(&c.workspace, &cx).unwrap();
-    let o = shell_run_options(&c, &cx, None, None).unwrap();
+    let o = shell_run_options(&c, &cx, None, None, None).unwrap();
     for want in [
         fs.root.clone(),
         real(&dir.path().join("repos")),
@@ -798,6 +798,60 @@ fn child_mounts_only_approved_directories() {
 }
 
 #[test]
+fn space_mounts_do_not_inherit_personal_directories_or_project_metadata() {
+    // workspace-mounts.test.ts: a space shell writes only the space's root:
+    // no approved extras, no project, no personal build caches, no host SSH agent.
+    let (dir, c, mut cx) = mounts_fixture(SandboxMode::Off);
+    cx.project_path = Some(s(&dir.path().join("repos")));
+    cx.space = Some(octipus_tools::environment::SpaceRun {
+        workspace_id: "bbbbbbbb-0000-4000-8000-0000000000b0".into(),
+        ..Default::default()
+    });
+    let fs = WorkspaceFs::for_agent(&c.workspace, &cx).unwrap();
+    assert!(fs.is_space);
+    let o = shell_run_options(&c, &cx, None, None, None).unwrap();
+    assert_eq!(o.extra_read_write, vec![real(Path::new(&fs.root))]);
+    assert!(!o.env.iter().any(|(k, _)| k == "GRADLE_USER_HOME"));
+    assert_eq!(o.allow_host_ssh_agent, Some(false));
+    assert_eq!(
+        resolve_shell_cwd(None, &cx, &c.workspace).unwrap(),
+        real(Path::new(&fs.root))
+    );
+    assert!(fs.resolve(&s(&dir.path().join("repos"))).is_err());
+}
+
+#[test]
+fn a_space_guest_reaches_only_their_folders() {
+    let (dir, c, mut cx) = mounts_fixture(SandboxMode::Off);
+    cx.space = Some(octipus_tools::environment::SpaceRun {
+        workspace_id: "bbbbbbbb-0000-4000-8000-0000000000b0".into(),
+        guest_folders: Some(vec!["shared".into()]),
+        ..Default::default()
+    });
+    let fs = WorkspaceFs::for_agent(&c.workspace, &cx).unwrap();
+    std::fs::create_dir_all(Path::new(&fs.root).join("shared")).unwrap();
+    std::fs::create_dir_all(Path::new(&fs.root).join("private")).unwrap();
+    assert!(fs.resolve("shared/a").is_ok());
+    assert!(fs.resolve("private/a").is_err());
+    assert!(
+        fs.refusal_message("private/a")
+            .contains("outside the folders you were given")
+    );
+    let o = shell_run_options(&c, &cx, None, None, None).unwrap();
+    assert_eq!(
+        o.extra_read_write,
+        vec![real(&Path::new(&fs.root).join("shared"))]
+    );
+    // An unresolved space turn reaches nothing (fail closed).
+    cx.space = None;
+    cx.in_space = true;
+    cx.workspace_id = Some("bbbbbbbb-0000-4000-8000-0000000000b0".into());
+    let fs = WorkspaceFs::for_agent(&c.workspace, &cx).unwrap();
+    assert!(fs.resolve("shared/a").is_err());
+    drop(dir);
+}
+
+#[test]
 fn a_leading_cd_cannot_add_an_unapproved_writable_mount() {
     let home = home_dir();
     in_child(
@@ -814,7 +868,7 @@ fn child_leading_cd_cannot_add_a_mount() {
     }
     let (dir, c, cx) = mounts_fixture(SandboxMode::Off);
     let fs = WorkspaceFs::for_agent(&c.workspace, &cx).unwrap();
-    let o = shell_run_options(&c, &cx, None, None).unwrap();
+    let o = shell_run_options(&c, &cx, None, None, None).unwrap();
     let outside = s(dir.path());
     assert!(
         not_executed(exec::exec(&format!("cd {outside} && pwd"), &fs.root, &o))
@@ -882,7 +936,7 @@ fn child_git_worktree_survives() {
     ]);
     let fs = WorkspaceFs::for_agent(&c.workspace, &cx).unwrap();
     fs.ensure_root().unwrap();
-    let mut o = shell_run_options(&c, &cx, None, None).unwrap();
+    let mut o = shell_run_options(&c, &cx, None, None, None).unwrap();
     o.timeout = ms(5000);
     let target = format!("{}/tagging/library", fs.root);
     let add = exec::exec(
@@ -944,7 +998,7 @@ fn child_unmounted_parents_reject_writes() {
     let (_dir, c, cx) = mounts_fixture(SandboxMode::Required);
     let fs = WorkspaceFs::for_agent(&c.workspace, &cx).unwrap();
     fs.ensure_root().unwrap();
-    let o = shell_run_options(&c, &cx, None, None).unwrap();
+    let o = shell_run_options(&c, &cx, None, None, None).unwrap();
     let home = std::env::var("HOME").unwrap();
     let target = format!(
         "{}/octipus-unmounted-{}",

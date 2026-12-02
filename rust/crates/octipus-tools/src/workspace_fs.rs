@@ -2,8 +2,9 @@
 //! part: the per-(user, workspace) root an agent's file tools resolve paths
 //! against, and the strict resolver that refuses anything outside it.
 //!
-//! Not here yet (each arrives with the item that needs it): space roots and
-//! guest folders, execution environments, the companion's source files.
+//! A space turn gets the space's root (`forSpace`), narrowed to a guest's
+//! folders. Not here yet (each arrives with the item that needs it):
+//! execution environments, the companion's source files.
 
 use std::path::Path;
 
@@ -53,6 +54,11 @@ pub struct WorkspaceFs {
     /// Absolute path of this workspace's files directory (lexical).
     pub root: String,
     extra_allowed: Vec<String>,
+    /// `isSpace`: rooted at a shared space's files, not a member's.
+    pub is_space: bool,
+    /// `guestFolders`: a guest reaches only these folders of the space
+    /// (`None`: every member role but guest).
+    guest_folders: Option<Vec<String>>,
 }
 
 impl WorkspaceFs {
@@ -73,6 +79,17 @@ impl WorkspaceFs {
             return Err(format!(
                 "agent context has no real user ({who}); a system job passes {{ system: true, root }}"
             ));
+        }
+        if let Some(space) = &ctx.space {
+            return Self::for_space(config, &space.workspace_id, space.guest_folders.clone());
+        }
+        // A space turn whose membership was not resolved: no folder at all (fail closed).
+        if ctx.in_space {
+            return Self::for_space(
+                config,
+                ctx.workspace_id.as_deref().unwrap_or_default(),
+                Some(Vec::new()),
+            );
         }
         let data_root = resolve(&[if config.root_path.is_empty() {
             "./workspace"
@@ -101,12 +118,40 @@ impl WorkspaceFs {
         Ok(Self::with_root(&root, &extra))
     }
 
+    /// `WorkspaceFS.forSpace`: `<rootPath>/spaces/<id>/files`, no extras;
+    /// a guest only under `guest_folders`.
+    ///
+    /// # Errors
+    /// `not a space id: <id>` for anything but a UUID.
+    pub fn for_space(
+        config: &WorkspaceConfig,
+        workspace_id: &str,
+        guest_folders: Option<Vec<String>>,
+    ) -> Result<Self, String> {
+        if !is_real_user_id(workspace_id) {
+            return Err(format!("not a space id: {workspace_id}"));
+        }
+        let data_root = if config.root_path.is_empty() {
+            "./workspace"
+        } else {
+            &config.root_path
+        };
+        Ok(Self {
+            root: resolve(&[data_root, "spaces", workspace_id, "files"]),
+            extra_allowed: Vec::new(),
+            is_space: true,
+            guest_folders,
+        })
+    }
+
     /// `WorkspaceFS.withRoot`: an explicit root and extra allowed prefixes.
     #[must_use]
     pub fn with_root(root: &str, extra_allowed: &[String]) -> Self {
         Self {
             root: resolve(&[root]),
             extra_allowed: extra_allowed.iter().map(|p| resolve(&[p])).collect(),
+            is_space: false,
+            guest_folders: None,
         }
     }
 
@@ -156,7 +201,20 @@ impl WorkspaceFs {
         {
             return Err(OutsideWorkspace);
         }
+        if !self.in_guest_folders(&real_root, &real) {
+            return Err(OutsideWorkspace);
+        }
         Ok(real)
+    }
+
+    /// A guest's path lies under one of their folders, judged on the real
+    /// path so a link inside a folder cannot reach the rest of the space.
+    fn in_guest_folders(&self, real_root: &str, real: &str) -> bool {
+        self.guest_folders.as_ref().is_none_or(|folders| {
+            folders
+                .iter()
+                .any(|f| is_inside(&resolve(&[real_root, f]), real))
+        })
     }
 
     /// Node's `WorkspaceFsError` message for a path [`Self::resolve`]
@@ -175,6 +233,16 @@ impl WorkspaceFs {
             return format!("path resolves outside workspace: {lexical}");
         }
         let real = real_path_best_effort(&lexical);
+        if (is_inside(&real_root, &real) || self.in_extra_allowed(&real))
+            && followed_path(&lexical) == real
+            && !self.in_guest_folders(&real_root, &real)
+        {
+            let inside = crate::paths::relative(&self.root, &lexical);
+            return format!(
+                "path is outside the folders you were given in this space: {}",
+                if inside.is_empty() { "." } else { &inside }
+            );
+        }
         let target = if !is_inside(&real_root, &real) && !self.in_extra_allowed(&real) {
             real
         } else {
@@ -189,8 +257,15 @@ impl WorkspaceFs {
     #[must_use]
     pub fn persistent_roots(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        let candidates = std::iter::once(&self.root)
-            .chain(self.extra_allowed.iter().filter(|p| !is_transient(p)))
+        let candidates: Vec<String> = match &self.guest_folders {
+            Some(folders) => folders.iter().map(|f| resolve(&[&self.root, f])).collect(),
+            None => std::iter::once(&self.root)
+                .chain(self.extra_allowed.iter().filter(|p| !is_transient(p)))
+                .cloned()
+                .collect(),
+        };
+        let candidates = candidates
+            .iter()
             .filter(|p| Path::new(p).exists())
             .filter_map(|p| self.resolve(p).ok());
         for r in candidates {
