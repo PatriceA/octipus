@@ -10,12 +10,23 @@ This doc lists what we are exploring. Order inside each section is rough priorit
 
 **Current priority.** The backend is being ported from Node.js to Rust.
 
-- **0.8.0 is the last Node.js release.** It is not tagged yet. After it, the
-  backend is Rust.
+- **[0.8.0](https://github.com/PatriceA/octipus/releases/tag/v0.8.0) is the
+  final Node.js release (2026-12-02).** The `v0.8.0` tag preserves that version;
+  the backend port to Rust is the next development phase. See the
+  [release notes](CHANGELOG.md#v080--the-final-nodejs-release-2026-12-02).
 - **Everything below the next divider describes the Node.js line** up to
   0.8.0. File paths in those sections and in the plans they link point to the
   Node.js code; they move with the port.
 - **New feature work is queued for after the port.**
+
+### Shipped in the final Node.js release
+
+Version 0.8.0 includes parallel pipeline items with isolated worktrees and merge
+checks; project evidence hooks; Today, redesigned notes/to-dos and links between
+them; terminal chat/editor improvements; signed skill exchange and registry
+browsing; runtime plugin roles; the inbound email channel; Live Artifact refresh;
+and declarative tool egress policy. The release notes cover compatibility changes
+and upgrading from 0.7.0. These capabilities form the Node.js baseline for the port.
 
 ### After the Rust port: first in line
 

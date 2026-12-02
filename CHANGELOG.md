@@ -7,6 +7,92 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+## v0.8.0 — The final Node.js release (2026-12-02)
+
+**0.8.0 closes the Node.js backend line.** The next backend is being ported to
+Rust; new feature work is queued for after that port. This tag contains the
+Node.js application, not the Rust backend. See the [roadmap](ROADMAP.md).
+
+### Highlights
+
+- **Parallel pipelines.** Independent plan items can run in separate git
+  worktrees, with dependency and file-overlap checks, serialized merges and
+  post-merge gates. Conflicts retry in isolation. Lane controls, progress and
+  spending estimates are visible while a run proceeds. Serial execution remains
+  the default (`maxParallelItems: 1`). Project evidence hooks can block a
+  deliverable when its configured checks fail.
+- **Today, notes and to-dos.** Today brings together My Day, due and overdue
+  work, calendar events and a daily note. To-dos gain lists, stars, ordering,
+  repeating schedules and quick capture. Note task lines can become linked
+  to-dos, with completion synchronized in both directions. Notes open in a
+  live-preview editor with autosave, draft recovery, archive/restore and moves
+  that preserve wikilinks.
+- **A stronger terminal workspace.** Chat gains a model picker, mentions,
+  older turns, search, message queues and session-scoped stopping. The editor
+  gains soft wrap, file search, mouse selection, vim improvements and review
+  of agent edits by hunk while preserving unsaved changes. Terminal support
+  and limitations are documented and tested.
+- **Skills that travel and reach agents.** Export/import signed skill bundles,
+  browse operator-configured registries and approve an offer to distil a
+  successful task into a skill. Learned skills are discoverable across roles;
+  topic lessons merge and expire, and archived knowledge stays out of recall.
+- **Plugins and roles.** Plugin packages can contribute roles at runtime,
+  alongside guided setup and owner-configured data access. Unknown roles fail
+  explicitly instead of silently running as `general`.
+- **Mail, calendar and voice.** Mail and calendar pages support everyday use;
+  triage gains a review/calibration workflow. An optional inbound email channel
+  accepts authenticated, allow-listed senders and drafts replies by default.
+  Voice uses shared server-side conversation handling, selectable speech
+  engines and voice profiles.
+- **Live Artifacts and interactive answers.** Live Artifacts gain scoped
+  viewer tokens, retention controls and optional agent refresh, by hand or on
+  a schedule. Interactive forms, tables and charts can send answers back.
+- **Providers and observability.** Meta (Muse) joins the direct providers and
+  Muse Code the CLI agents. Session CLI controls share the model catalog picker.
+  Passthrough chat completions stream token by token. Optional OpenTelemetry
+  SDK 3 tracing exports over OTLP and excludes user content by default.
+
+### Security and compatibility
+
+- A declarative egress policy can constrain tool destinations by host, address,
+  port, scheme and role. Enforcement depends on the tool and sandbox; see
+  [Egress Policy](docs/EGRESS-POLICY.md) for coverage and limitations.
+- **Breaking:** artifact HTTP/RSS sources, collectors and visual captures now
+  reject private/LAN addresses. The agent's git tool disables repository-supplied
+  hooks and executable configuration; operator global/system configuration
+  remains available. Git/GitHub inputs, workspace paths and profile ownership
+  checks are also hardened.
+- **Breaking:** use the skill exchange preview/install endpoints instead of
+  removed `POST /api/skills/import`. Recipe steps must name registered roles
+  when saved/imported; new operator role IDs cannot use reserved or model-lane
+  names. Plugin packages contributing roles require `apiVersion: "1.3.0"`.
+- Voice engine installation uses the engine-specific API in place of removed
+  `POST /api/voice/install`; the unused server wake-word setting is removed.
+  Review [Voice](docs/VOICE.md) before updating custom voice clients.
+- MCP agent messaging now returns explicit busy/not-found errors and
+  asynchronous acceptance receipts. Dependency updates include security fixes
+  for cross-spawn and the web app's minimatch.
+
+### Upgrading from 0.7.0
+
+1. Back up the database and workspace files, and retain the master key and
+   bootstrap configuration so saved credentials remain readable.
+2. Use Node.js 24.22.1+ or 26.12.1+, npm and Git. For a fixed Node.js checkout,
+   use tag `v0.8.0`; `main` is the development branch for the Rust transition.
+   Reinstall root, web and MCP-server dependencies and rebuild after updating.
+3. Database migrations run on startup. This release adds migrations through
+   `0213_parallel_plan_items`, including note/to-do links and pipeline lane state.
+4. Review custom recipes, skill import clients, voice integrations and workflows
+   that rely on private artifact sources or repository-specific git programs.
+   Check plugin permissions and role declarations before enabling updated packages.
+5. The Rust port is upcoming work. This release does not provide a Node.js-to-Rust
+   migration procedure or promise a drop-in replacement; follow the roadmap for
+   that work and its eventual upgrade instructions.
+
+## Development history for 0.8.0
+
+Detailed changes accumulated since v0.7.0 are retained below.
+
 - Upgrade tracing to OpenTelemetry SDK 3 with its unified `sdk-trace` package. Keep existing sampling, batching and span-limit environment settings; tracing stays off by default and still excludes user content.
 - Support Telegram bot identities without usernames after the grammY update; ID mentions and replies remain available.
 - Fix MCP agent messaging to report busy/not-found API errors and asynchronous acceptance as valid tool results instead of returning undefined response text.
