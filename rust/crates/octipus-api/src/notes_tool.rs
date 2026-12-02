@@ -24,6 +24,7 @@
 
 use octipus_models::js;
 use octipus_rag::slugify;
+use octipus_tools::middleware::CREDENTIAL_REFUSAL;
 use octipus_tools::permissions::{Level, Permission};
 use octipus_tools::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
 use serde_json::{Map, Value, json};
@@ -499,6 +500,11 @@ async fn embedding_guard(db: &PgPool, what: &str) -> Result<(), ToolError> {
     Ok(())
 }
 
+/// `ToolPolicyRefusalError` from `assertNoCredentialTemplates` in `save`.
+fn credentials_refused() -> ToolError {
+    ToolError::NotExecuted(CREDENTIAL_REFUSAL.into())
+}
+
 fn markers_refused() -> ToolError {
     not_ported(
         "a note write whose body carries to-do markers (^todo-)",
@@ -564,6 +570,7 @@ impl Notes {
             })),
             Ok(Err(Refused::NotFound)) => Err(not_found()),
             Ok(Err(Refused::Markers)) => Err(markers_refused()),
+            Ok(Err(Refused::Credentials)) => Err(credentials_refused()),
             Ok(Err(Refused::Duplicate)) => Err(ToolError::Failed(
                 "A note with this slug already exists".into(),
             )),
@@ -709,6 +716,7 @@ impl Notes {
                 "The note at {slug} is archived: restore it, or start a fresh one"
             ))),
             Captured::Refused(Refused::Markers) => Err(markers_refused()),
+            Captured::Refused(Refused::Credentials) => Err(credentials_refused()),
             Captured::Refused(_) => Err(ToolError::Failed(format!(
                 "Daily note daily/{day} could not take the capture"
             ))),

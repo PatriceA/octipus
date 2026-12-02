@@ -689,6 +689,9 @@ pub(crate) enum Refused {
     Duplicate,
     /// A to-do marker in the old or new body (`refuse_markers`).
     Markers,
+    /// `assertNoCredentialTemplates` on the assembled input (a capture's
+    /// body includes the daily note's stored text).
+    Credentials,
 }
 
 pub(crate) struct Saved {
@@ -725,6 +728,17 @@ pub(crate) async fn save(
     s: Scope<'_>,
     input: SaveInput<'_>,
 ) -> Result<Result<Saved, Refused>, Failure> {
+    let hit = |t: &str| carries_template(&Value::String(t.to_owned()));
+    if hit(input.title)
+        || input.body.is_some_and(hit)
+        || input.tags.iter().any(|t| hit(t))
+        || input
+            .frontmatter
+            .as_ref()
+            .is_some_and(|m| m.iter().any(|(k, v)| hit(k) || carries_template(v)))
+    {
+        return Ok(Err(Refused::Credentials));
+    }
     let p = patterns()?;
     // `movedFrom` is written by `move` alone.
     let frontmatter = input.frontmatter.map(|mut m| {
@@ -1056,6 +1070,8 @@ pub(crate) async fn save_route(
         ),
         // Not asked for here: marked bodies went to Node ([`to_node`]).
         Err(Refused::Markers) => return Err(Failure::internal("to-do markers")),
+        // Node rethrows `ToolPolicyRefusalError` (500); template bodies went to Node.
+        Err(Refused::Credentials) => return Err(Failure::internal("credential templates")),
     })
 }
 

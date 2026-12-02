@@ -708,6 +708,59 @@ async fn workspace_less_reads_keep_id_and_slug_scopes_distinct() {
     assert_eq!(rows(&rust_db).await, before, "a read changed stored data");
 }
 
+/// `assertNoCredentialTemplates` runs on the assembled save input: a
+/// capture into a daily note whose stored text holds a template is refused
+/// like Node, and neither side writes anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn credential_templates_in_the_assembled_save_are_refused_like_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let daily = r"INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256, note_kind, note_date,
+                            created_at, updated_at)
+         VALUES ('cccccccc-cccc-4ccc-8ccc-cccccccccccb', '11111111-1111-4111-8111-111111111111',
+          'dddddddd-dddd-4ddd-8ddd-ddddddddddd1', 'daily/2020-01-04', '2020-01-04',
+          E'# 2020-01-04\n\nkey {{ Secret :api}}\n', 'x', 'daily', '2020-01-04',
+          '2020-01-04 10:00:00+00', '2020-01-04 10:00:00+00');";
+    for db in [&node_db, &rust_db] {
+        sqlx::raw_sql(daily).execute(db).await.unwrap();
+    }
+    let a = || ctx(U1, Some(WS1), false);
+    let calls = [
+        // The line is clean; the stored body is not.
+        op(
+            a(),
+            "capture_note",
+            json!({ "text": "plain", "date": "2020-01-04" }),
+        ),
+        op(
+            a(),
+            "capture_note",
+            json!({ "text": "use ${ vault.k}", "date": "2020-01-04" }),
+        ),
+        op(
+            a(),
+            "write_note",
+            json!({ "title": "T", "body": "b", "tags": ["{{secret:x}}"] }),
+        ),
+    ];
+    let before = rows(&rust_db).await;
+    let node_answers = node(&node_url, &calls);
+    let rust_answers = rust(&rust_db, &calls).await;
+    for (i, (n, r)) in node_answers.iter().zip(&rust_answers).enumerate() {
+        let message = n["error"].as_str().unwrap_or_default();
+        assert!(
+            message.starts_with("Vault interpolation is disabled"),
+            "op {i}: Node {n}"
+        );
+        assert_eq!(r["notExecuted"].as_str(), Some(message), "op {i}: Rust {r}");
+    }
+    assert_eq!(rust_answers.len(), calls.len());
+    assert_eq!(rows(&node_db).await, before, "Node wrote");
+    assert_eq!(rows(&rust_db).await, before, "Rust wrote");
+}
+
 /// Each served personal handler must refuse a shared space before any write.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_personal_handler_refuses_space_without_mutation() {
