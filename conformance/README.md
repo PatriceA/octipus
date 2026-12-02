@@ -57,12 +57,17 @@ result; otherwise web search falls back to a browser search of the live web).
 ### Database
 
 Each run starts a `pgvector/pgvector:pg16` container named
-`octipus-conformance-<target>-<pid>` with the label `octipus-conformance=1`, on
+`octipus-conformance-<target>-<pid>` with the label `octipus-conformance=owned`, on
 tmpfs, initialised with `tests/integration/postgres-init.sql` (the backend
 connects as the non-superuser `octipus` role so RLS applies). It is removed in
 the run's `finally` and on SIGINT/SIGTERM; a run also removes every container
-with that label left behind by a killed run before it starts. Do not run two
-recordings at the same time.
+with an `octipus-conformance` label left behind by a killed run before it
+starts: one whose name ends in the pid of a live process belongs to a recording
+still in progress (a parallel plan-item lane) and stays. Two recordings may run
+at the same time in different worktrees (each has its own temporary work dir
+and database); the label value changed from `1` so that a harness from before
+this rule, which removes every `octipus-conformance=1` container, cannot remove
+a running recording's database.
 
 ## Scenarios
 
@@ -332,7 +337,7 @@ stubs against a real backend:
    project is unchanged.
 5. The stack, Playwright and its web server are stopped on exit and on
    SIGINT/SIGTERM; the database container carries the usual
-   `octipus-conformance=1` label.
+   `octipus-conformance` label.
 
 Exit code = Playwright's. The run takes about a minute plus the web build.
 
