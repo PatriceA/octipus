@@ -1124,6 +1124,75 @@ fn crop_boundaries_and_alias_view_caps_match_node() {
     assert_eq!(expected["requests"].as_array().unwrap().len(), 7);
 }
 
+/// Switching delivery paths must not reset an agent's cap. OCR remains usable
+/// after that cap, and a failed extraction must not poison the next request.
+#[test]
+fn mixed_vision_paths_share_the_view_cap_without_blocking_ocr() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let env = json!({
+        "rows": {
+            "seeing": row("seeing", "anthropic", "claude-x", true),
+            "cli": row("cli", "cli", "claude-code", true),
+            "blind": row("blind", "openai", "gpt-text", false),
+        },
+        "topics": { "vision": lane("vopenai", "openai", "gpt-4o") },
+        "secrets": { "openai_api_key": "sk-vault" },
+    });
+    let mut ops = Vec::new();
+    for model in ["seeing", "cli", "blind", "seeing"] {
+        ops.push(view(
+            json!({ "source": "photo.jpg" }),
+            Some(model),
+            env.clone(),
+        ));
+    }
+    ops.extend([
+        read(
+            json!({ "path": "doc.pdf" }),
+            json!({ "docError": "OCR lane failed: retryable" }),
+        ),
+        read(
+            json!({ "path": "doc.pdf" }),
+            json!({ "docText": "Recovered invoice text" }),
+        ),
+        read(json!({ "path": "../outside.pdf" }), json!({})),
+    ]);
+    for op in &mut ops {
+        op["agent"] = json!("mixed-paths");
+    }
+    let world = World::new();
+    let (answers, requests, files) = node(&world, &ops);
+    let expected = json!({ "answers": answers, "requests": requests, "files": files });
+    assert_side(&ops, &expected, rust(&world, &ops), "Node mixed paths");
+    let answers = expected["answers"].as_array().unwrap();
+    for (i, answer) in answers.iter().enumerate().take(3) {
+        assert!(answer.get("result").is_some(), "op {i}: {answer}");
+        assert_eq!(
+            answer["usage"].as_array().unwrap().len(),
+            usize::from(i == 2)
+        );
+    }
+    assert_eq!(
+        answers[3]["notExecuted"],
+        "You have looked at this image 3 times in this run. Work with what you saw, or ask about a region."
+    );
+    assert!(
+        answers[4]
+            .to_string()
+            .contains("OCR lane failed: retryable")
+    );
+    assert!(answers[5].to_string().contains("Recovered invoice text"));
+    for answer in &answers[4..6] {
+        assert_eq!(answer["extract"].as_array().unwrap().len(), 1);
+        assert_eq!(answer["usage"], json!([]));
+    }
+    assert!(answers[6]["notExecuted"].is_string());
+    assert_eq!(answers[6]["extract"], json!([]));
+    assert_eq!(expected["requests"].as_array().unwrap().len(), 1);
+}
+
 /// Everything refused (a `notExecuted` answer) reached no provider, read no
 /// document and recorded no usage; the refusals of the item's acceptance
 /// (bad region, path outside, missing, too large, not an image, the per-run
