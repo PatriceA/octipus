@@ -281,6 +281,22 @@ export async function testKnowledgeNative(runner: TestRunner, _client: APIClient
 
 const SAVED = 'conf_kb_saved';
 
+/**
+ * Wait until `sample` returns the same non-null value `stableRounds` times in a row. Throws when that does
+ * not happen within `tries` samples, so a scenario never records against a database still being written.
+ */
+export async function settle(sample: () => string | null, { stableRounds = 3, tries = 60, intervalMs = 1000 } = {}): Promise<void> {
+  let last: string | null = null;
+  for (let stable = 0, n = 0; n < tries; n++) {
+    const now = sample();
+    stable = now !== null && now === last ? stable + 1 : 0;
+    if (stable >= stableRounds) return;
+    last = now;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error(`not settled after ${tries} samples (last: ${last ?? 'pending'})`);
+}
+
 /** One value read in the recording's database: not through the API, so nothing of it is recorded. */
 function dbValue(sql: string): string {
   return execFileSync('docker', ['exec', process.env.CONFORMANCE_DB_CONTAINER ?? '', 'psql', '-U', 'postgres', '-d', 'octipus_test', '-At', '-c', sql], { encoding: 'utf8' }).trim();
@@ -328,13 +344,13 @@ async function withEmbeddingModel(runner: TestRunner, body: () => Promise<void>)
   // A model becoming configured starts Node's catch-up indexing (src/core/rag/index-backlog.ts): the notes of earlier
   // scenarios get chunks. Searched only once it is done, so what a search finds does not depend on timing.
   await runner.test('catch-up indexing settled', async () => {
-    let last = '';
-    for (let stable = 0, tries = 0; stable < 3 && tries < 60; tries++) {
-      const now = dbValue('SELECT count(*) || \':\' || coalesce(max(created_at)::text, \'\') FROM embeddings');
-      stable = now === last ? stable + 1 : 0;
-      last = now;
-      await new Promise((r) => setTimeout(r, 1000));
-    }
+    // Done when every backlog row this run had to try is gone or carries one more failed attempt
+    // (runIndexBacklog tries each row once per run, deletes it after indexing) and the chunks stopped changing.
+    await settle(() => {
+      const pending = dbValue(`SELECT count(*) FROM ${SAVED}_backlog s JOIN index_backlog b USING (kind, source_id)
+        WHERE s.attempts < 5 AND b.attempts = s.attempts`);
+      return pending === '0' ? dbValue('SELECT count(*) || \':\' || coalesce(max(created_at)::text, \'\') FROM embeddings') : null;
+    });
   });
   try {
     await body();
