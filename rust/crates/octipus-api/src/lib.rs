@@ -18,6 +18,7 @@
 pub mod cron;
 mod host_schema;
 mod native;
+pub mod notes_tool;
 pub mod oauth;
 pub mod pipeline;
 mod proxy;

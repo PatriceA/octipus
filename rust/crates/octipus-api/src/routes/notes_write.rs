@@ -34,15 +34,15 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres, QueryBuilder};
 
 use super::knowledge::embedding_on;
 use super::notes::{
-    OWNER, PERSONAL, ROW_JSON, body_object, by_slug, day_exists, day_shape, one_id, opt_str,
-    personal, rows, utf16_len,
+    OWNER, PERSONAL, PERSONAL_SLUG, ROW_JSON, body_object, by_slug, day_exists, day_shape, one_id,
+    opt_str, personal, rows, utf16_len,
 };
 use super::notifications::query_map;
 use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
 
 /// A to-do marker's prefix (src/shared/note-todos.ts).
-const MARKER: &str = "^todo-";
+pub(crate) const MARKER: &str = "^todo-";
 
 /// `INDEX_DEBOUNCE_MS`: a deferred re-index runs this long after the last save.
 const INDEX_DEBOUNCE: Duration = Duration::from_secs(5);
@@ -51,7 +51,7 @@ const INDEX_DEBOUNCE: Duration = Duration::from_secs(5);
 const E_NOT_IN_SPACE: &str = "(e.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = e.workspace_id AND pw.kind = 'personal'))";
 
 /// `linkScope` of a personal scope on `knowledge_links` (`k`): `$1` user.
-const K_PERSONAL: &str = "k.user_id = $1::uuid
+pub(crate) const K_PERSONAL: &str = "k.user_id = $1::uuid
     AND (k.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = k.workspace_id AND pw.kind = 'personal'))";
 
 macro_rules! scope_or_reply {
@@ -65,9 +65,9 @@ macro_rules! scope_or_reply {
 
 /// A personal scope: the user and the request's workspace.
 #[derive(Clone, Copy)]
-struct Scope<'a> {
-    user: &'a str,
-    ws: Option<&'a str>,
+pub(crate) struct Scope<'a> {
+    pub(crate) user: &'a str,
+    pub(crate) ws: Option<&'a str>,
 }
 
 fn invalid() -> Failure {
@@ -79,7 +79,7 @@ fn not_found() -> Reply {
 }
 
 /// A string member of a note row (`""` when absent or null).
-fn text<'a>(note: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(note: &'a Value, key: &str) -> &'a str {
     note.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
@@ -147,7 +147,7 @@ pub(crate) async fn to_node(
 
 /// `assertNoCredentialTemplates`: a `{{secret:` or `${vault.` in any
 /// string or key.
-fn carries_template(value: &Value) -> bool {
+pub(crate) fn carries_template(value: &Value) -> bool {
     static TEMPLATE: LazyLock<Option<Regex>> =
         LazyLock::new(|| Regex::with_flags(r"\{\{\s*secret\s*:|\$\{\s*vault\s*\.", "i").ok());
     let hit = |s: &str| TEMPLATE.as_ref().is_none_or(|re| re.find(s).is_some());
@@ -187,7 +187,7 @@ async fn owed_ticks(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
     }
 }
 
-fn today() -> String {
+pub(crate) fn today() -> String {
     chrono::Utc::now().format("%Y-%m-%d").to_string()
 }
 
@@ -300,7 +300,11 @@ fn parse_links(p: &Patterns, markdown: &str) -> (Vec<WikiLink>, Vec<String>) {
 // ── repository ───────────────────────────────────────────────────────────
 
 /// `getById` under the personal workspace rule.
-async fn note_by_id(db: &PgPool, s: Scope<'_>, id: &str) -> Result<Option<Value>, Failure> {
+pub(crate) async fn note_by_id(
+    db: &PgPool,
+    s: Scope<'_>,
+    id: &str,
+) -> Result<Option<Value>, Failure> {
     let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {ROW_JSON} FROM notes n WHERE n.id = $3::uuid AND {PERSONAL} LIMIT 1"
     )))
@@ -329,12 +333,16 @@ async fn notes_by_ids(db: &PgPool, s: Scope<'_>, ids: &[String]) -> Result<Vec<V
 }
 
 /// `resolveSlug`: the note at `slug`, else the active one moved away from it.
-async fn resolve_slug(db: &PgPool, s: Scope<'_>, slug: &str) -> Result<Option<Value>, Failure> {
+pub(crate) async fn resolve_slug(
+    db: &PgPool,
+    s: Scope<'_>,
+    slug: &str,
+) -> Result<Option<Value>, Failure> {
     if let Some(note) = by_slug(db, s.user, s.ws, slug).await? {
         return Ok(Some(note));
     }
     let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {ROW_JSON} FROM notes n WHERE {PERSONAL} AND n.archived_at IS NULL
+        "SELECT {ROW_JSON} FROM notes n WHERE {PERSONAL_SLUG} AND n.archived_at IS NULL
            AND (n.frontmatter -> 'movedFrom') @> $3::jsonb
          ORDER BY n.workspace_id IS NULL, n.created_at, n.id LIMIT 1"
     )))
@@ -394,6 +402,7 @@ async fn sync_wikilinks(
     note: &Value,
     links: &[WikiLink],
     tags: &[String],
+    agent: Option<&str>,
 ) -> Result<(usize, usize), Failure> {
     // (link type, to type, ref, label) by `${linkType}:${ref}`, first position kept.
     let mut desired: Vec<(&str, Option<&str>, &str, Option<&str>)> = vec![];
@@ -468,7 +477,7 @@ async fn sync_wikilinks(
                 .push_bind(*link_type)
                 .push_bind(*label)
                 .push("'wikilink'")
-                .push("NULL");
+                .push_bind(agent);
         });
         qb.push(" ON CONFLICT DO NOTHING");
         qb.build().execute(db).await?;
@@ -504,8 +513,9 @@ async fn relink(
     note: &Value,
     links: &[WikiLink],
     tags: &[String],
+    agent: Option<&str>,
 ) -> Result<(usize, usize), Failure> {
-    let counts = sync_wikilinks(db, note, links, tags).await?;
+    let counts = sync_wikilinks(db, note, links, tags, agent).await?;
     let (id, slug) = (text(note, "id"), text(note, "slug"));
     resolve_to(db, s.user, slug, id).await?;
     let mut refs: Vec<&str> = vec![];
@@ -648,22 +658,27 @@ fn cancel_reindex(id: &str) {
 /// A personal `SaveNoteInput` (no to-do markers: [`to_node`]). `id` and
 /// `slug` are `None` when absent or empty (JavaScript truthiness).
 #[derive(Default)]
-struct SaveInput<'a> {
-    id: Option<&'a str>,
-    slug: Option<&'a str>,
-    title: &'a str,
-    body: Option<&'a str>,
-    note_kind: Option<&'a str>,
-    note_date: Option<&'a str>,
-    tags: Vec<String>,
-    frontmatter: Option<Map<String, Value>>,
-    create_only: bool,
-    if_sha: Option<&'a str>,
-    defer_index: bool,
+pub(crate) struct SaveInput<'a> {
+    pub(crate) id: Option<&'a str>,
+    pub(crate) slug: Option<&'a str>,
+    pub(crate) title: &'a str,
+    pub(crate) body: Option<&'a str>,
+    pub(crate) note_kind: Option<&'a str>,
+    pub(crate) note_date: Option<&'a str>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) frontmatter: Option<Map<String, Value>>,
+    pub(crate) create_only: bool,
+    pub(crate) if_sha: Option<&'a str>,
+    pub(crate) defer_index: bool,
+    /// `createdByAgentId`: stamped on a new note and on the edges written.
+    pub(crate) created_by_agent_id: Option<&'a str>,
+    /// Refuse ([`Refused::Markers`]) a save whose old or new body carries a
+    /// to-do marker: Node reconciles the note's to-dos then (a task write, 3j).
+    pub(crate) refuse_markers: bool,
 }
 
 /// A save that wrote nothing.
-enum Refused {
+pub(crate) enum Refused {
     /// `Note … not found for this user`.
     NotFound,
     /// `NoteExistsError` (create-only).
@@ -672,14 +687,16 @@ enum Refused {
     Stale(String),
     /// A unique-index race on the slug.
     Duplicate,
+    /// A to-do marker in the old or new body (`refuse_markers`).
+    Markers,
 }
 
-struct Saved {
-    note: Value,
-    created: bool,
-    indexed: bool,
+pub(crate) struct Saved {
+    pub(crate) note: Value,
+    pub(crate) created: bool,
+    pub(crate) indexed: bool,
     queued: bool,
-    links: (usize, usize),
+    pub(crate) links: (usize, usize),
 }
 
 impl Saved {
@@ -703,7 +720,7 @@ impl Saved {
 /// `NoteService.save` in a personal scope.
 // One pipeline, kept in Node's order.
 #[allow(clippy::too_many_lines)]
-async fn save(
+pub(crate) async fn save(
     db: &PgPool,
     s: Scope<'_>,
     input: SaveInput<'_>,
@@ -744,6 +761,14 @@ async fn save(
         {
             return Ok(Err(Refused::Stale(text(e, "bodySha256").to_owned())));
         }
+    }
+    if input.refuse_markers
+        && (body.contains(MARKER)
+            || existing
+                .as_ref()
+                .is_some_and(|e| text(e, "body").contains(MARKER)))
+    {
+        return Ok(Err(Refused::Markers));
     }
     let (links, parsed_tags) = parse_links(p, strip_frontmatter(p, body));
     let tags = input.tags;
@@ -826,7 +851,7 @@ async fn save(
         let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
             "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter,
                tags, note_kind, note_date, created_by_agent_id)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, NULL)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11)
              RETURNING {ROW_JSON}"
         )))
         .bind(s.user)
@@ -839,6 +864,7 @@ async fn save(
         .bind(&tags)
         .bind(input.note_kind.unwrap_or("note"))
         .bind(input.note_date)
+        .bind(input.created_by_agent_id)
         .fetch_one(db)
         .await;
         match inserted {
@@ -848,7 +874,7 @@ async fn save(
         }
     };
 
-    let counts = relink(db, s, &note, &links, &tags).await?;
+    let counts = relink(db, s, &note, &links, &tags, input.created_by_agent_id).await?;
     if input.defer_index {
         schedule_reindex(db, &note);
         return Ok(Ok(Saved {
@@ -1028,6 +1054,8 @@ pub(crate) async fn save_route(
             StatusCode::CONFLICT,
             json!({ "error": "A note with this slug already exists" }),
         ),
+        // Not asked for here: marked bodies went to Node ([`to_node`]).
+        Err(Refused::Markers) => return Err(Failure::internal("to-do markers")),
     })
 }
 
@@ -1050,12 +1078,47 @@ pub(crate) async fn capture(
     if !day_shape(&day) || !day_exists(&day) {
         return Ok(invalid_date(&day));
     }
+    match capture_line(db, s, &day, line, false).await? {
+        Captured::Note(note) => Ok(Reply::ok(json!({
+            "id": text(&note, "id"),
+            "slug": text(&note, "slug"),
+        }))),
+        Captured::Archived { id, slug } => Ok(archived(&id, &slug)),
+        Captured::Refused(Refused::Stale(sha)) => Ok(stale(&sha)),
+        Captured::Refused(_) => Err(Failure::internal(format!(
+            "Daily note daily/{day} could not take the capture"
+        ))),
+    }
+}
+
+/// What [`capture_line`] did.
+pub(crate) enum Captured {
+    /// The daily note with the line.
+    Note(Value),
+    /// `NoteArchivedError`: the day's note is archived.
+    Archived { id: String, slug: String },
+    /// The save wrote nothing.
+    Refused(Refused),
+}
+
+/// `NoteService.capture` in a personal scope for a checked `YYYY-MM-DD`
+/// day: `- HH:MM line` at the end of the day's note (made on first use).
+pub(crate) async fn capture_line(
+    db: &PgPool,
+    s: Scope<'_>,
+    day: &str,
+    line: &str,
+    refuse_markers: bool,
+) -> Result<Captured, Failure> {
     let time = chrono::Utc::now().format("%H:%M").to_string();
-    let daily = get_or_create_daily(db, s, &day).await?;
+    let daily = get_or_create_daily(db, s, day).await?;
     let (id, slug) = (text(&daily, "id"), text(&daily, "slug"));
     // An archived day's note stays archived: the line is not hidden in it.
     if !daily["archivedAt"].is_null() {
-        return Ok(archived(id, slug));
+        return Ok(Captured::Archived {
+            id: id.to_owned(),
+            slug: slug.to_owned(),
+        });
     }
     let body = format!(
         "{}\n- {time} {line}\n",
@@ -1069,21 +1132,16 @@ pub(crate) async fn capture(
             title: text(&daily, "title"),
             body: Some(&body),
             note_kind: Some("daily"),
-            note_date: Some(&day),
+            note_date: Some(day),
+            refuse_markers,
             ..SaveInput::default()
         },
     )
     .await?;
-    match saved {
-        Ok(saved) => Ok(Reply::ok(json!({
-            "id": text(&saved.note, "id"),
-            "slug": text(&saved.note, "slug"),
-        }))),
-        Err(Refused::Stale(sha)) => Ok(stale(&sha)),
-        Err(_) => Err(Failure::internal(format!(
-            "Daily note {slug} could not take the capture"
-        ))),
-    }
+    Ok(match saved {
+        Ok(saved) => Captured::Note(saved.note),
+        Err(refused) => Captured::Refused(refused),
+    })
 }
 
 /// `POST /api/notes/daily` `{ date, restore?, fresh? }`: the day's note,
@@ -1213,25 +1271,30 @@ pub(crate) async fn remove(
             }
         }
     } else {
-        // Archive time and `updated_at` are one clock reading here (Node: two `new Date()`).
-        sqlx::query(AssertSqlSafe(format!(
-            "UPDATE notes n SET archived_at = date_trunc('milliseconds', clock_timestamp()),
-               updated_at = date_trunc('milliseconds', clock_timestamp()),
-               frontmatter = CASE WHEN n.note_kind = 'lesson' THEN n.frontmatter - 'archivedBy' - 'mergedInto' ELSE n.frontmatter END
-             WHERE n.id = $3::uuid AND {PERSONAL} AND n.archived_at IS NULL"
-        )))
-        .bind(s.user)
-        .bind(s.ws)
-        .bind(&id)
-        .execute(db)
-        .await?
-        .rows_affected()
-            > 0
+        archive(db, s, &id).await?
     };
     if !ok {
         return Ok(not_found());
     }
     Ok(Reply::ok(json!({ "deleted": true, "hard": hard })))
+}
+
+/// `PersonalNoteRepo.archive`: false when the note is archived already or
+/// not reached.
+pub(crate) async fn archive(db: &PgPool, s: Scope<'_>, id: &str) -> Result<bool, Failure> {
+    // Archive time and `updated_at` are one clock reading here (Node: two `new Date()`).
+    let done = sqlx::query(AssertSqlSafe(format!(
+        "UPDATE notes n SET archived_at = date_trunc('milliseconds', clock_timestamp()),
+           updated_at = date_trunc('milliseconds', clock_timestamp()),
+           frontmatter = CASE WHEN n.note_kind = 'lesson' THEN n.frontmatter - 'archivedBy' - 'mergedInto' ELSE n.frontmatter END
+         WHERE n.id = $3::uuid AND {PERSONAL} AND n.archived_at IS NULL"
+    )))
+    .bind(s.user)
+    .bind(s.ws)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 /// `POST /api/notes/{id}/restore`: undo an archive (a note that is not
@@ -1478,7 +1541,8 @@ pub(crate) async fn one(
             }
         })
         .collect();
-    let linked = linked_tasks(db, &principal, s, nid).await?;
+    let admin = principal.user.as_ref().is_some_and(|u| u.is_admin);
+    let linked = linked_tasks(db, admin, s, nid).await?;
     let Value::Object(mut out) = note else {
         return Err(Failure::internal("note row is not an object"));
     };
@@ -1490,9 +1554,9 @@ pub(crate) async fn one(
 
 /// `linkedTasksOf`: the to-dos of the note the reader reaches, oldest link
 /// first (ties in the order the links were read, as `Array.sort`).
-async fn linked_tasks(
+pub(crate) async fn linked_tasks(
     db: &PgPool,
-    principal: &Principal,
+    admin: bool,
     s: Scope<'_>,
     note: &str,
 ) -> Result<Vec<Value>, Failure> {
@@ -1507,7 +1571,6 @@ async fn linked_tasks(
         return Ok(vec![]);
     }
     links.sort_by_key(|l| l.2);
-    let admin = principal.user.as_ref().is_some_and(|u| u.is_admin);
     let ids: Vec<&str> = links.iter().map(|l| l.0.as_str()).collect();
     let tasks: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.id::text, json_build_object('id', t.id, 'title', t.title, 'status', t.status,

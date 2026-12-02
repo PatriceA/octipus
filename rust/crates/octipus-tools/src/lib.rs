@@ -77,6 +77,9 @@ pub struct ToolContext {
     pub session_id: String,
     pub topic: Option<String>,
     pub role: String,
+    /// `root`: the user's own agent (`isRootAgent`), whose writes are the
+    /// user's and carry no `createdByAgentId`.
+    pub root: bool,
     /// `metadata.projectPath`.
     pub project_path: Option<String>,
     /// The workspace row's `files_dir`; `None` = `default` (no workspace).
