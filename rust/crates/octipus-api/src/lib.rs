@@ -19,6 +19,7 @@ pub mod cron;
 pub mod data_host;
 mod host_schema;
 mod native;
+pub mod notes_tool;
 pub mod oauth;
 pub mod pipeline;
 mod proxy;
@@ -29,6 +30,7 @@ mod settings_registry;
 pub use octipus_models::ssrf;
 pub mod task_queue;
 pub mod task_wakeups;
+pub use routes::tasks::tool::Tasks;
 mod web;
 
 use std::path::PathBuf;

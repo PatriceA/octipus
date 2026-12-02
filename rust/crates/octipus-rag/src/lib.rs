@@ -28,7 +28,9 @@ pub use index::{
     index_text, sha256_hex, store,
 };
 
-pub use scope::{GuestKnowledge, KnowledgeScope, PRODUCT_DOCS_SOURCE, posix_join, slugify};
+pub use scope::{
+    GuestKnowledge, KnowledgeScope, PRODUCT_DOCS_SOURCE, posix_join, push_scope_predicate, slugify,
+};
 pub use search::{
     AnyTermCandidate, AnyTermOptions, AnyTermSearch, MAX_KEYWORD_LEXEMES, SearchResult,
     SearchScope, filtered_vector_scan, fts_search, hybrid_search, hybrid_search_any_term,

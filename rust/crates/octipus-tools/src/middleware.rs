@@ -21,7 +21,7 @@
 //!   attended ASK waits for a person through [`crate::approval`];
 //! - extension hooks (`tool:before`/`tool:after` subscribers other than the
 //!   run log; the native route hands every install that may hold one to
-//!   Node), module and capability gates (no wave-1 group has either),
+//!   Node), module gates (no wave-1 group has one),
 //!   egress coverage (no wave-1 group is in `UNJUDGED_EGRESS`) and metrics.
 
 use std::sync::Arc;
@@ -213,7 +213,7 @@ pub(crate) fn credential_template(v: &Value) -> bool {
     }
 }
 
-pub(crate) const CREDENTIAL_REFUSAL: &str = "Vault interpolation is disabled in general tool arguments and persisted content. Policy credential-boundary blocks general interpolation. Use connections__list and connections__request (or connections__git_fetch/git_push) with a configured connection name; MCP credentials belong in operator-configured credentialConnection bindings. If no profile exists, report missing connection configuration rather than invalid credentials; do not put credential values in commands, files, URLs, plans or notes.";
+pub const CREDENTIAL_REFUSAL: &str = "Vault interpolation is disabled in general tool arguments and persisted content. Policy credential-boundary blocks general interpolation. Use connections__list and connections__request (or connections__git_fetch/git_push) with a configured connection name; MCP credentials belong in operator-configured credentialConnection bindings. If no profile exists, report missing connection configuration rather than invalid credentials; do not put credential values in commands, files, URLs, plans or notes.";
 
 /// `auditRepository.log`.
 pub(crate) async fn audit(
@@ -343,6 +343,9 @@ pub async fn dispatch(
     };
     if credential_template(&Value::Object(args.clone())) {
         return Err(DispatchError::NotExecuted(CREDENTIAL_REFUSAL.into()));
+    }
+    if let Some(off) = group.capability_off(handler) {
+        return Ok(json!({ "error": off }));
     }
     let missing = missing_required_params(&handler.parameters, args);
     if !missing.is_empty() {

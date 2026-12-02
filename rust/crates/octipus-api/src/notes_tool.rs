@@ -1,0 +1,971 @@
+//! The `notes` tool group (`src/tools/notes/index.ts`) in the personal
+//! scope, over the note service the `/api/notes` routes already port
+//! ([`crate::routes::notes_write`]): `write_note`, `read_note`, `list_notes`,
+//! `capture_note`, `archive_note` and `query_notes`. It lives in this crate
+//! because that service does; it implements `octipus_tools::ToolGroup` like
+//! every other group.
+//!
+//! Not served by Rust yet, refused as `ToolNotExecutedError` before anything
+//! is written (each waits for the dependency named in its refusal):
+//! - every call in a shared space (Yjs `DocHub`, edit proposals: 4e + 3j);
+//! - `write_note` and `capture_note` while an embedding model is configured
+//!   (no Rust embedding client: the index and the ghost-link guess need one);
+//! - a write whose old or new body carries a to-do marker (`^todo-`: the
+//!   note's to-dos follow its ticks, a task write, 3j);
+//! - `capture_note` with a date other than `YYYY-MM-DD` or RFC 3339;
+//! - `search_notes`, `suggest_links` (embeddings), `write_meeting_note`,
+//!   `import_calendar_meetings` (meetings ingest, calendar providers),
+//!   `export_canvas` (knowledge-graph traversal, 3e-5d) and `sync_vault`
+//!   (vault sync).
+//!
+//! Deliberate fix (known issue #10): a database error answers
+//! `Note query failed.` and an id Postgres cannot read as a uuid answers as
+//! an unknown note, where Node throws Drizzle's `Failed query: …`.
+
+use octipus_models::js;
+use octipus_rag::slugify;
+use octipus_tools::middleware::CREDENTIAL_REFUSAL;
+use octipus_tools::permissions::{Level, Permission};
+use octipus_tools::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
+use serde_json::{Map, Value, json};
+// The dynamic SQL interpolates only constants of the notes routes.
+use sqlx::{AssertSqlSafe, PgPool};
+
+use crate::pipeline::Failure;
+use crate::routes::knowledge::embedding_on;
+use crate::routes::notes::{PERSONAL, ROW_JSON, day_exists, day_shape, rows};
+use crate::routes::notes_write::{
+    Captured, K_PERSONAL, MARKER, Refused, SaveInput, Scope, archive, capture_line, linked_tasks,
+    note_by_id, resolve_slug, save, text, today,
+};
+
+const ID: &str = "notes";
+
+const PERMISSIONS: &[Permission] = &[
+    Permission {
+        action: "write",
+        description: "Create, edit, capture, and archive notes",
+        default_level: Level::Allow,
+        dangerous: false,
+    },
+    Permission {
+        action: "read",
+        description: "Read, list, and search notes",
+        default_level: Level::Allow,
+        dangerous: false,
+    },
+];
+
+const QUERY_FAILED: &str = "Note query failed.";
+
+/// The `notes` group on a database pool. Handlers run on the blocking pool
+/// (see `octipus_tools::middleware::run_handler`) and block on the runtime.
+pub struct Notes {
+    db: PgPool,
+    handlers: Vec<Handler>,
+}
+
+impl Notes {
+    #[must_use]
+    pub fn new(db: PgPool) -> Self {
+        Self {
+            db,
+            handlers: handlers(),
+        }
+    }
+}
+
+type Param = (
+    &'static str,
+    &'static str,
+    &'static str,
+    bool,
+    Option<Value>,
+);
+
+#[allow(clippy::too_many_lines)] // one declaration per handler, Node's texts
+fn handlers() -> Vec<Handler> {
+    let h = |name, description, permission_action, params: &[Param]| Handler {
+        name,
+        description,
+        parameters: parameter_schema(params),
+        permission_action,
+    };
+    let mut write_note = h(
+        "write_note",
+        "Create or update a markdown note. Use [[Wikilinks]] to connect to other notes/entities and #tags to categorise — both are wired into the knowledge graph automatically. Pass id to edit an existing note; omit it to create (slug derives from slug or title). In a shared space that takes the agent's changes as suggestions (the default), a change to an existing note becomes your pending edit proposal for a member to accept; a new note is created.",
+        "write",
+        &[
+            ("title", "string", "Note title", true, None),
+            (
+                "body",
+                "string",
+                "Markdown body (may contain [[wikilinks]] and #tags)",
+                false,
+                None,
+            ),
+            (
+                "id",
+                "string",
+                "Existing note id to update (omit to create)",
+                false,
+                None,
+            ),
+            (
+                "slug",
+                "string",
+                "Explicit slug (defaults to a slug of the title)",
+                false,
+                None,
+            ),
+            (
+                "note_kind",
+                "string",
+                "note (default) | moc | literature | …",
+                false,
+                None,
+            ),
+            (
+                "tags",
+                "array",
+                "Explicit tags (unioned with #tags from the body)",
+                false,
+                None,
+            ),
+            (
+                "base_sha256",
+                "string",
+                "Required to change the body of an existing shared-space note: the sha256 read_note returned (read_note first). Your change is merged with what others wrote since; a clash is refused — read the note again and reapply.",
+                false,
+                None,
+            ),
+        ],
+    );
+    write_note.parameters["properties"]["tags"]["items"] = json!({ "type": "string" });
+    let mut meeting = h(
+        "write_meeting_note",
+        "Save what happened in a meeting, so it can be searched later and connected to the people who were there. Pass the attendees and each becomes an edge to their profile — bound when a profile exists, and left as a ghost that binds automatically if the profile is created later. Re-saving the same title on the same date updates the same note, so this is safe to call again with fuller notes. Use this rather than write_note whenever the content is a meeting: it is what makes \"what did we agree with Ada in March\" answerable.",
+        // No `permissionAction`: Node checks the tool's own name.
+        "write_meeting_note",
+        &[
+            (
+                "title",
+                "string",
+                "What the meeting was — used with the date to identify the note",
+                true,
+                None,
+            ),
+            (
+                "body",
+                "string",
+                "The notes: decisions, actions and who owns them",
+                false,
+                None,
+            ),
+            (
+                "at",
+                "string",
+                "When it happened, ISO-8601. Defaults to now.",
+                false,
+                None,
+            ),
+            (
+                "attendees",
+                "array",
+                "Who was there — names, email addresses, or \"Name <email>\"",
+                false,
+                None,
+            ),
+            (
+                "source",
+                "string",
+                "Where this came from, e.g. pasted, transcript, google",
+                false,
+                None,
+            ),
+        ],
+    );
+    meeting.parameters["properties"]["attendees"]["items"] = json!({ "type": "string" });
+    vec![
+        write_note,
+        h(
+            "read_note",
+            "Read a note by id or slug, including its backlinks (what links to it) and its linked to-dos (`linkedTasks`: made from its lines — `line` is the marker ` ^todo-…` at the end of that line — or attached). To make to-dos from a note's task lines use the tasks tool's todos_from_note.",
+            "read",
+            &[
+                ("id", "string", "Note id", false, None),
+                (
+                    "slug",
+                    "string",
+                    "Note slug (alternative to id)",
+                    false,
+                    None,
+                ),
+            ],
+        ),
+        h(
+            "list_notes",
+            "List notes (newest first), optionally filtered by kind or tag.",
+            "read",
+            &[
+                (
+                    "kind",
+                    "string",
+                    "Filter by note_kind (e.g. daily, moc)",
+                    false,
+                    None,
+                ),
+                ("tag", "string", "Filter by tag", false, None),
+                (
+                    "limit",
+                    "number",
+                    "Max results (default 50)",
+                    false,
+                    Some(json!(50)),
+                ),
+            ],
+        ),
+        h(
+            "search_notes",
+            "Hybrid (semantic + keyword) search over note content. Returns matching notes; use read_note for the full body.",
+            "read",
+            &[
+                ("query", "string", "Search query", true, None),
+                (
+                    "limit",
+                    "number",
+                    "Max results (default 5)",
+                    false,
+                    Some(json!(5)),
+                ),
+            ],
+        ),
+        h(
+            "capture_note",
+            "Quick capture — append a timestamped line to today's daily note (created on first use). [[wikilinks]] and #tags in the text are wired immediately.",
+            "write",
+            &[
+                ("text", "string", "Text to capture", true, None),
+                (
+                    "date",
+                    "string",
+                    "Target day (YYYY-MM-DD); defaults to today",
+                    false,
+                    None,
+                ),
+            ],
+        ),
+        meeting,
+        h(
+            "import_calendar_meetings",
+            "Create a meeting note for each event on the user's connected calendars (Google and/or Microsoft) in a window around today, with the attendees linked. Skips all-day entries, and never overwrites a note somebody has already written into — so it is safe to run every morning. Reports which calendars answered; if none are connected it says so rather than returning an empty list as if the diary were empty.",
+            "import_calendar_meetings",
+            &[
+                (
+                    "days_back",
+                    "number",
+                    "How many days before today to import (default 1)",
+                    false,
+                    Some(json!(1)),
+                ),
+                (
+                    "days_ahead",
+                    "number",
+                    "How many days after today to import (default 1)",
+                    false,
+                    Some(json!(1)),
+                ),
+                (
+                    "include_all_day",
+                    "boolean",
+                    "Include all-day entries (holidays, out-of-office). Default false.",
+                    false,
+                    Some(json!(false)),
+                ),
+            ],
+        ),
+        h(
+            "suggest_links",
+            "Suggest related but not-yet-linked entities for a note, using semantic similarity. Returns candidates — use link_knowledge (knowledge tool) to accept one.",
+            "read",
+            &[
+                ("note_id", "string", "Note id", true, None),
+                (
+                    "limit",
+                    "number",
+                    "Max suggestions (default 5)",
+                    false,
+                    Some(json!(5)),
+                ),
+            ],
+        ),
+        h(
+            "archive_note",
+            "Archive (soft-delete) a note. It is hidden from default listings but not destroyed. In a shared space that takes the agent's changes as suggestions, it is proposed instead.",
+            "write",
+            &[("id", "string", "Note id", true, None)],
+        ),
+        h(
+            "query_notes",
+            "Bases-style query — list notes filtered by kind, tag, and frontmatter property equality, with a chosen sort. Returns a table of matching notes.",
+            "read",
+            &[
+                ("kind", "string", "Filter by note_kind", false, None),
+                ("tag", "string", "Filter by tag", false, None),
+                (
+                    "frontmatter",
+                    "object",
+                    "Frontmatter property equality filter, e.g. {\"status\":\"active\"}",
+                    false,
+                    None,
+                ),
+                (
+                    "sort",
+                    "string",
+                    "updated (default) | created | title | date",
+                    false,
+                    None,
+                ),
+                ("order", "string", "asc | desc (default)", false, None),
+                (
+                    "limit",
+                    "number",
+                    "Max rows (default 100)",
+                    false,
+                    Some(json!(100)),
+                ),
+            ],
+        ),
+        h(
+            "export_canvas",
+            "Build a JSON Canvas (jsoncanvas.org) of the neighbourhood around a note — the note at the centre, linked entities on a ring. Opens natively in Obsidian; persist it by writing it to the vault as a .canvas file.",
+            "read",
+            &[
+                (
+                    "entry_type",
+                    "string",
+                    "Entry entity type (e.g. note)",
+                    true,
+                    None,
+                ),
+                ("entry_id", "string", "Entry entity id", true, None),
+                (
+                    "hops",
+                    "number",
+                    "Neighbourhood radius (default 1)",
+                    false,
+                    Some(json!(1)),
+                ),
+            ],
+        ),
+        h(
+            "sync_vault",
+            "Sync notes to/from a real Obsidian vault directory. Requires vaultSync enabled in config. DB is authoritative — on import, files that differ from existing notes are reported as conflicts and skipped unless force=true.",
+            "write",
+            &[
+                (
+                    "direction",
+                    "string",
+                    "export (DB→vault) | import (vault→DB)",
+                    true,
+                    None,
+                ),
+                (
+                    "force",
+                    "boolean",
+                    "On import, let the file win over a differing DB note",
+                    false,
+                    Some(json!(false)),
+                ),
+            ],
+        ),
+    ]
+}
+
+// ── helpers ──────────────────────────────────────────────────────────────
+
+/// `reposFor` → `agentPrincipal`: a tool on user data needs the user.
+fn user(ctx: &ToolContext) -> Result<&str, ToolError> {
+    if ctx.user_id.is_empty() {
+        return Err(ToolError::Failed(
+            "Agent context has no userId: a tool reading user data needs the user it works for"
+                .into(),
+        ));
+    }
+    Ok(&ctx.user_id)
+}
+
+fn not_ported(what: &str, waits_for: &str) -> ToolError {
+    ToolError::NotExecuted(format!(
+        "notes: {what} is not served by the Rust backend yet (needs {waits_for}); nothing was changed."
+    ))
+}
+
+/// A database failure (known issue #10: no SQL in the answer).
+fn failed(e: &Failure) -> ToolError {
+    tracing::warn!(error = %e, "notes tool: query failed");
+    ToolError::Failed(QUERY_FAILED.into())
+}
+
+/// Postgres refused the id as a uuid (`22P02`): Node's Drizzle query throws
+/// there; the note simply does not exist.
+fn bad_uuid(e: &Failure) -> bool {
+    e.to_string().contains("invalid input syntax for type uuid")
+}
+
+/// JavaScript's `String(v)` for the argument types a model sends.
+// ponytail: objects/arrays stringify as JSON, not "[object Object]"; add when a caller sends them.
+fn js_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => js::stringify(other),
+    }
+}
+
+/// `(args.x as string) || undefined`.
+fn truthy_text(args: &Map<String, Value>, key: &str) -> Option<String> {
+    args.get(key).filter(|v| js::truthy(v)).map(js_string)
+}
+
+/// `Number(v)` of a JSON argument (`None` is `NaN`).
+fn js_number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Null => Some(0.0),
+        Value::Bool(b) => Some(f64::from(u8::from(*b))),
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => js::string_to_number(s),
+        Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
+/// `(args.x as number) || fallback` as a SQL limit: a value Postgres would
+/// refuse as `bigint` (a fraction, `NaN`) is a query failure, as in Node.
+fn limit(
+    args: &Map<String, Value>,
+    key: &str,
+    fallback: f64,
+    clamp: Option<(f64, f64)>,
+) -> Result<i64, ToolError> {
+    let n = args
+        .get(key)
+        .filter(|v| js::truthy(v))
+        .map_or(Some(fallback), js_number);
+    let n = match (n, clamp) {
+        (Some(n), Some((lo, hi))) => Some(n.clamp(lo, hi)),
+        (n, _) => n,
+    };
+    match n {
+        // Whole and within i64 by the checks.
+        #[allow(clippy::cast_possible_truncation)]
+        Some(n) if n.fract() == 0.0 && n.abs() < 9.0e15 => Ok(n as i64),
+        _ => Err(ToolError::Failed(QUERY_FAILED.into())),
+    }
+}
+
+/// `createdByAgentId`: a spawned agent's write is stamped, the root's is the user's.
+fn agent_of(ctx: &ToolContext) -> Option<&str> {
+    (!ctx.role.is_empty() && !ctx.root).then_some(ctx.agent_id.as_str())
+}
+
+/// `normalizeDay` for the shapes Rust reads: `YYYY-MM-DD` (the day must
+/// exist) and RFC 3339 (its UTC day). Node also reads every other string
+/// `new Date` parses.
+fn normalize_day(day: &str) -> Result<String, ToolError> {
+    if day_shape(day) {
+        if day_exists(day) {
+            return Ok(day.to_owned());
+        }
+        return Err(ToolError::Failed(format!(
+            "Invalid date for daily note: {day}"
+        )));
+    }
+    chrono::DateTime::parse_from_rfc3339(day)
+        .map(|d| d.with_timezone(&chrono::Utc).format("%Y-%m-%d").to_string())
+        .map_err(|_| {
+            not_ported(
+                "capture_note with a date other than YYYY-MM-DD or RFC 3339",
+                "a port of `new Date` parsing",
+            )
+        })
+}
+
+/// The writes refuse while an embedding model is configured (or the check fails).
+async fn embedding_guard(db: &PgPool, what: &str) -> Result<(), ToolError> {
+    if embedding_on(db).await.unwrap_or(true) {
+        return Err(not_ported(
+            &format!("{what} while an embedding model is configured"),
+            "a Rust embedding client (follow-up 20e07d33)",
+        ));
+    }
+    Ok(())
+}
+
+/// `ToolPolicyRefusalError` from `assertNoCredentialTemplates` in `save`.
+fn credentials_refused() -> ToolError {
+    ToolError::NotExecuted(CREDENTIAL_REFUSAL.into())
+}
+
+fn markers_refused() -> ToolError {
+    not_ported(
+        "a note write whose body carries to-do markers (^todo-)",
+        "the to-do reconciliation of item 3j",
+    )
+}
+
+// ── handlers ─────────────────────────────────────────────────────────────
+
+impl Notes {
+    async fn write_note(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let user = user(ctx)?;
+        embedding_guard(&self.db, "write_note").await?;
+        let id = truthy_text(args, "id");
+        let slug = truthy_text(args, "slug");
+        let title = args.get("title").map(js_string).unwrap_or_default();
+        let body = args.get("body").and_then(Value::as_str);
+        let note_kind = truthy_text(args, "note_kind");
+        let tags = match args.get("tags") {
+            Some(Value::Array(items)) => items.iter().map(js_string).collect(),
+            _ => vec![],
+        };
+        if body.is_some_and(|b| b.contains(MARKER)) {
+            return Err(markers_refused());
+        }
+        let s = Scope {
+            user,
+            ws: ctx.workspace_id.as_deref(),
+        };
+        let saved = save(
+            &self.db,
+            s,
+            SaveInput {
+                id: id.as_deref(),
+                slug: slug.as_deref(),
+                title: &title,
+                body,
+                note_kind: note_kind.as_deref(),
+                tags,
+                created_by_agent_id: agent_of(ctx),
+                refuse_markers: true,
+                ..SaveInput::default()
+            },
+        )
+        .await;
+        let not_found = || {
+            ToolError::Failed(format!(
+                "Note {} not found for this user",
+                id.as_deref().unwrap_or_default()
+            ))
+        };
+        match saved {
+            Ok(Ok(saved)) => Ok(json!({
+                "id": text(&saved.note, "id"),
+                "slug": text(&saved.note, "slug"),
+                "created": saved.created,
+                "indexed": saved.indexed,
+                "links": { "added": saved.links.0, "removed": saved.links.1 },
+            })),
+            Ok(Err(Refused::NotFound)) => Err(not_found()),
+            Ok(Err(Refused::Markers)) => Err(markers_refused()),
+            Ok(Err(Refused::Credentials)) => Err(credentials_refused()),
+            Ok(Err(Refused::Duplicate)) => Err(ToolError::Failed(
+                "A note with this slug already exists".into(),
+            )),
+            // Neither `createOnly` nor `ifSha256` is asked for here.
+            Ok(Err(Refused::Exists { .. } | Refused::Stale(_))) => {
+                Err(ToolError::Failed(QUERY_FAILED.into()))
+            }
+            Err(e) if bad_uuid(&e) => Err(not_found()),
+            Err(e) => Err(failed(&e)),
+        }
+    }
+
+    async fn read_note(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let (id, slug) = (truthy_text(args, "id"), truthy_text(args, "slug"));
+        if id.is_none() && slug.is_none() {
+            return Err(ToolError::Failed("read_note requires id or slug".into()));
+        }
+        let user = user(ctx)?;
+        let narrow = Scope {
+            user,
+            ws: ctx.workspace_id.as_deref(),
+        };
+        let found = match (&id, &slug) {
+            // By id: across the user's personal workspaces (`notesScope(context, false)`).
+            (Some(id), _) => note_by_id(&self.db, Scope { user, ws: None }, id).await,
+            // A slug the note was moved away from still finds it.
+            (None, Some(slug)) => resolve_slug(&self.db, narrow, &slugify(slug)).await,
+            (None, None) => Ok(None),
+        };
+        let note = match found {
+            Ok(Some(note)) => note,
+            Ok(None) => return Ok(json!({ "error": "Note not found." })),
+            Err(e) if bad_uuid(&e) => return Ok(json!({ "error": "Note not found." })),
+            Err(e) => return Err(failed(&e)),
+        };
+        let nid = text(&note, "id");
+        // `getBacklinks(userId, …)`: the user's personal edges, in read order.
+        let backlinks: Vec<(String, String, String, Option<String>)> =
+            sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT k.from_type, k.from_id::text, k.link_type, k.label FROM knowledge_links k
+             WHERE {K_PERSONAL} AND k.to_type = 'note' AND k.to_id = $2::uuid"
+            )))
+            .bind(user)
+            .bind(nid)
+            .fetch_all(&self.db)
+            .await
+            .map_err(|e| failed(&e.into()))?;
+        let backlinks: Vec<Value> = backlinks
+            .into_iter()
+            .map(|(from_type, from_id, link_type, label)| {
+                json!({ "from": { "type": from_type, "id": from_id }, "linkType": link_type, "label": label })
+            })
+            .collect();
+        let tasks = linked_tasks(&self.db, false, narrow, nid)
+            .await
+            .map_err(|e| failed(&e))?;
+        let linked: Vec<Value> = tasks
+            .iter()
+            .map(|t| {
+                let mut out = json!({ "id": t["id"], "title": t["title"], "status": t["status"], "dueAt": t["dueAt"] });
+                if let Some(anchor) = t["anchor"].as_str().filter(|a| !a.is_empty()) {
+                    out["line"] = format!("^todo-{anchor}").into();
+                }
+                out
+            })
+            .collect();
+        Ok(json!({
+            "id": note["id"],
+            "slug": note["slug"],
+            "title": note["title"],
+            "body": note["body"],
+            "tags": note["tags"],
+            "noteKind": note["noteKind"],
+            "sha256": note["bodySha256"],
+            "backlinks": backlinks,
+            "linkedTasks": linked,
+        }))
+    }
+
+    async fn list_notes(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let user = user(ctx)?;
+        let limit = limit(args, "limit", 50.0, None)?;
+        // `notesScope(context, false)`: every personal workspace of the user.
+        let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT {ROW_JSON} FROM notes n
+             WHERE {PERSONAL} AND ($3::text IS NULL OR n.note_kind = $3) AND ($4::text IS NULL OR $4 = ANY(n.tags))
+               AND n.archived_at IS NULL
+             ORDER BY n.pinned DESC, (n.note_kind = 'lesson' OR 'session-learning' = ANY(n.tags)) ASC,
+               n.updated_at DESC, n.id DESC
+             LIMIT $5 OFFSET 0"
+        )))
+        .bind(user)
+        .bind(None::<&str>)
+        .bind(truthy_text(args, "kind"))
+        .bind(truthy_text(args, "tag"))
+        .bind(limit)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| failed(&e.into()))?;
+        let notes = rows(&texts).map_err(|e| failed(&e))?;
+        let notes: Vec<Value> = notes
+            .iter()
+            .map(|n| json!({ "id": n["id"], "slug": n["slug"], "title": n["title"], "kind": n["noteKind"], "tags": n["tags"], "updatedAt": n["updatedAt"] }))
+            .collect();
+        Ok(json!({ "notes": notes }))
+    }
+
+    async fn capture_note(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let user = user(ctx)?;
+        embedding_guard(&self.db, "capture_note").await?;
+        let line = args.get("text").map(js_string).unwrap_or_default();
+        if line.contains(MARKER) {
+            return Err(markers_refused());
+        }
+        let day = match truthy_text(args, "date") {
+            Some(day) => normalize_day(&day)?,
+            None => today(),
+        };
+        let s = Scope {
+            user,
+            ws: ctx.workspace_id.as_deref(),
+        };
+        match capture_line(&self.db, s, &day, &line, true)
+            .await
+            .map_err(|e| failed(&e))?
+        {
+            Captured::Note(note) => Ok(
+                json!({ "id": text(&note, "id"), "slug": text(&note, "slug"), "captured": true }),
+            ),
+            Captured::Archived { slug, .. } => Err(ToolError::Failed(format!(
+                "The note at {slug} is archived: restore it, or start a fresh one"
+            ))),
+            Captured::Refused(Refused::Markers) => Err(markers_refused()),
+            Captured::Refused(Refused::Credentials) => Err(credentials_refused()),
+            Captured::Refused(_) => Err(ToolError::Failed(format!(
+                "Daily note daily/{day} could not take the capture"
+            ))),
+        }
+    }
+
+    async fn archive_note(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let user = user(ctx)?;
+        let id = args.get("id").map(js_string).unwrap_or_default();
+        let archived = match archive(&self.db, Scope { user, ws: None }, &id).await {
+            Ok(done) => done,
+            Err(e) if bad_uuid(&e) => false,
+            Err(e) => return Err(failed(&e)),
+        };
+        Ok(json!({ "archived": archived }))
+    }
+
+    async fn query_notes(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let sort = args.get("sort").filter(|v| !v.is_null()).map(js_string);
+        let order = args.get("order").filter(|v| !v.is_null()).map(js_string);
+        if let Some(sort) = sort
+            .as_deref()
+            .filter(|s| !s.is_empty() && !["updated", "created", "title", "date"].contains(s))
+        {
+            return Err(ToolError::Failed(format!(
+                "Unknown sort \"{sort}\" — use updated | created | title | date."
+            )));
+        }
+        if let Some(order) = order
+            .as_deref()
+            .filter(|o| !o.is_empty() && !["asc", "desc"].contains(o))
+        {
+            return Err(ToolError::Failed(format!(
+                "Unknown order \"{order}\" — use asc | desc."
+            )));
+        }
+        let user = user(ctx)?;
+        let limit = limit(args, "limit", 100.0, Some((1.0, 1000.0)))?;
+        let col = match sort.as_deref() {
+            Some("created") => "n.created_at",
+            Some("title") => "n.title",
+            Some("date") => "n.note_date",
+            _ => "n.updated_at",
+        };
+        let dir = if order.as_deref() == Some("asc") {
+            "asc"
+        } else {
+            "desc"
+        };
+        // `Object.keys(frontmatter).length > 0`, as JSON.
+        let fm = args.get("frontmatter").and_then(|f| match f {
+            Value::Object(m) if !m.is_empty() => Some(f.to_string()),
+            Value::Array(a) if !a.is_empty() => Some(f.to_string()),
+            Value::String(s) if !s.is_empty() => Some(f.to_string()),
+            _ => None,
+        });
+        // `NoteRepository.query(userId, …)`: every personal workspace of the user.
+        let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT {ROW_JSON} FROM notes n
+             WHERE {PERSONAL} AND ($3::text IS NULL OR n.note_kind = $3) AND ($4::text IS NULL OR $4 = ANY(n.tags))
+               AND ($5::text IS NULL OR n.frontmatter @> $5::jsonb) AND n.archived_at IS NULL
+             ORDER BY {col} {dir}
+             LIMIT $6"
+        )))
+        .bind(user)
+        .bind(None::<&str>)
+        .bind(truthy_text(args, "kind"))
+        .bind(truthy_text(args, "tag"))
+        .bind(fm)
+        .bind(limit)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| failed(&e.into()))?;
+        let notes = rows(&texts).map_err(|e| failed(&e))?;
+        let notes: Vec<Value> = notes
+            .iter()
+            .map(|n| json!({ "id": n["id"], "slug": n["slug"], "title": n["title"], "kind": n["noteKind"], "tags": n["tags"], "noteDate": n["noteDate"], "frontmatter": n["frontmatter"], "updatedAt": n["updatedAt"] }))
+            .collect();
+        Ok(json!({ "notes": notes }))
+    }
+
+    async fn run_async(
+        &self,
+        name: &str,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        if ctx.in_space {
+            return Err(not_ported(
+                &format!("{name} in a shared space"),
+                "the Yjs DocHub and edit proposals (4e, 3j)",
+            ));
+        }
+        match name {
+            "write_note" => self.write_note(args, ctx).await,
+            "read_note" => self.read_note(args, ctx).await,
+            "list_notes" => self.list_notes(args, ctx).await,
+            "capture_note" => self.capture_note(args, ctx).await,
+            "archive_note" => self.archive_note(args, ctx).await,
+            "query_notes" => self.query_notes(args, ctx).await,
+            "search_notes" | "suggest_links" => Err(not_ported(
+                name,
+                "a Rust embedding client (follow-up 20e07d33)",
+            )),
+            "write_meeting_note" => Err(not_ported(
+                name,
+                "a port of the meetings ingest (src/core/knowledge/meetings.ts)",
+            )),
+            "import_calendar_meetings" => Err(not_ported(
+                name,
+                "the calendar providers (src/core/calendar/import-meetings.ts)",
+            )),
+            "export_canvas" => Err(not_ported(
+                name,
+                "the knowledge-graph traversal (item 3e-5d)",
+            )),
+            "sync_vault" => Err(not_ported(
+                name,
+                "a port of the vault sync (src/core/knowledge/vault.ts)",
+            )),
+            _ => Ok(json!({ "error": format!("Tool '{ID}__{name}' not found") })),
+        }
+    }
+}
+
+impl ToolGroup for Notes {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn handlers(&self) -> &[Handler] {
+        &self.handlers
+    }
+
+    fn permissions(&self) -> &[Permission] {
+        PERMISSIONS
+    }
+
+    fn run(
+        &self,
+        name: &str,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        tokio::runtime::Handle::try_current()
+            .map_err(|e| ToolError::Failed(e.to_string()))?
+            .block_on(self.run_async(name, args, ctx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_follow_js_or_and_clamp() {
+        let args = |v: Value| v.as_object().cloned().unwrap();
+        assert_eq!(limit(&args(json!({})), "limit", 50.0, None), Ok(50));
+        assert_eq!(
+            limit(&args(json!({ "limit": 0 })), "limit", 50.0, None),
+            Ok(50)
+        );
+        assert_eq!(
+            limit(&args(json!({ "limit": "7" })), "limit", 50.0, None),
+            Ok(7)
+        );
+        assert_eq!(
+            limit(
+                &args(json!({ "limit": 5000 })),
+                "limit",
+                100.0,
+                Some((1.0, 1000.0))
+            ),
+            Ok(1000)
+        );
+        assert_eq!(
+            limit(
+                &args(json!({ "limit": -3 })),
+                "limit",
+                100.0,
+                Some((1.0, 1000.0))
+            ),
+            Ok(1)
+        );
+        assert!(limit(&args(json!({ "limit": 2.5 })), "limit", 50.0, None).is_err());
+        assert!(limit(&args(json!({ "limit": "abc" })), "limit", 50.0, None).is_err());
+    }
+
+    #[test]
+    fn days_are_checked_or_refused() {
+        assert_eq!(normalize_day("2024-02-29"), Ok("2024-02-29".into()));
+        assert_eq!(
+            normalize_day("2026-02-31"),
+            Err(ToolError::Failed(
+                "Invalid date for daily note: 2026-02-31".into()
+            ))
+        );
+        assert_eq!(
+            normalize_day("2026-12-01T23:30:00-02:00"),
+            Ok("2026-12-02".into())
+        );
+        assert!(matches!(
+            normalize_day("Dec 2, 2026"),
+            Err(ToolError::NotExecuted(_))
+        ));
+    }
+
+    #[test]
+    fn capture_days_use_utc_across_leap_and_year_boundaries() {
+        for (input, expected) in [
+            ("2024-03-01T00:30:00+01:00", "2024-02-29"),
+            ("2026-01-01T00:30:00+01:00", "2025-12-31"),
+            ("2025-12-31T23:30:00-01:00", "2026-01-01"),
+            ("2000-02-29", "2000-02-29"),
+        ] {
+            assert_eq!(normalize_day(input), Ok(expected.into()), "{input}");
+        }
+        for input in ["1900-02-29", "2024-00-01", "2024-13-01", "2024-01-00"] {
+            assert_eq!(
+                normalize_day(input),
+                Err(ToolError::Failed(format!(
+                    "Invalid date for daily note: {input}"
+                ))),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn schemas_match_node() {
+        let hs = handlers();
+        assert_eq!(hs.len(), 12);
+        let write = &hs[0];
+        assert_eq!(write.parameters["required"], json!(["title"]));
+        assert_eq!(
+            write.parameters["properties"]["tags"]["items"],
+            json!({ "type": "string" })
+        );
+        assert_eq!(
+            hs.iter().filter(|h| h.permission_action == "write").count(),
+            4
+        );
+    }
+}

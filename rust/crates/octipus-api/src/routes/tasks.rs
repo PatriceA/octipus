@@ -79,6 +79,8 @@ macro_rules! task_fields {
     };
 }
 
+pub mod tool;
+
 /// A raw `tasks` row.
 const ROW_JSON: &str = concat!(
     "json_build_object(",

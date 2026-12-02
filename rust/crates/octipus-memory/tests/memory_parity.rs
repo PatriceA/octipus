@@ -371,14 +371,21 @@ async fn rust(db: &PgPool, op: &Value) -> Value {
                         v.ok_or_else(|| "provider down".to_owned())
                     });
             let rows = retrieve_for_context(db, &ctx, embed).await.unwrap();
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            let after = counters(db).await;
-            let mut accessed: Vec<String> = before
-                .iter()
-                .zip(&after)
-                .filter(|(b, a)| b.1 != a.1)
-                .map(|(b, _)| b.0.clone())
-                .collect();
+            // record_access is spawned, one UPDATE for all ids: poll until it
+            // lands (a fixed 300 ms missed it under a loaded gate). Calls that
+            // touch nothing pay the full 3 s.
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let mut accessed: Vec<String> = Vec::new();
+            while accessed.is_empty() && std::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let after = counters(db).await;
+                accessed = before
+                    .iter()
+                    .zip(&after)
+                    .filter(|(b, a)| b.1 != a.1)
+                    .map(|(b, _)| b.0.clone())
+                    .collect();
+            }
             accessed.sort();
             for (id, count, at) in &before {
                 sqlx::query("UPDATE memories SET access_count = $2, last_accessed_at = $3::timestamptz WHERE id = $1::uuid")

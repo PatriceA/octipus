@@ -43,10 +43,15 @@ const scope = (op: Op) => ({ userId: op.userId, agentScope: op.agentScope ?? nul
 async function accessed<T>(run: () => Promise<T>): Promise<{ out: T; accessed: string[] }> {
   const before = (await queryRaw('SELECT id::text AS id, access_count, last_accessed_at::text AS at FROM memories')).rows as Array<{ id: string; access_count: number; at: string | null }>;
   const out = await run();
-  // recordAccess is fire-and-forget: give it time to land.
-  await new Promise((r) => setTimeout(r, 300));
-  const after = new Map(((await queryRaw('SELECT id::text AS id, access_count FROM memories')).rows as Array<{ id: string; access_count: number }>).map((r) => [r.id, r.access_count]));
-  const moved = before.filter((b) => after.get(b.id) !== b.access_count).map((b) => b.id).sort();
+  // recordAccess is fire-and-forget, one UPDATE for all ids: poll until it
+  // lands. A fixed 300 ms wait read [] under a loaded gate. Calls that touch
+  // nothing pay the full 3 s.
+  let moved: string[] = [];
+  for (const deadline = Date.now() + 3000; moved.length === 0 && Date.now() < deadline; ) {
+    await new Promise((r) => setTimeout(r, 50));
+    const after = new Map(((await queryRaw('SELECT id::text AS id, access_count FROM memories')).rows as Array<{ id: string; access_count: number }>).map((r) => [r.id, r.access_count]));
+    moved = before.filter((b) => after.get(b.id) !== b.access_count).map((b) => b.id).sort();
+  }
   for (const b of before) {
     await queryRaw('UPDATE memories SET access_count = $2, last_accessed_at = $3::timestamptz WHERE id = $1::uuid', [b.id, b.access_count, b.at]);
   }
