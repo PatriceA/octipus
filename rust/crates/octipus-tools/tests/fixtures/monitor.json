@@ -1,0 +1,2230 @@
+{
+  "answers": [
+    {
+      "result": [
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Armed",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "2020-01-01T00:00:00.123Z",
+          "lastCheckedAt": "2020-01-01T00:00:00.000Z",
+          "previous": {
+            "value": 1
+          },
+          "observation": null,
+          "lastError": "flaky",
+          "leaseToken": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "leaseUntil": "2020-01-01T00:01:00.000Z",
+          "createdAt": "2020-01-01T00:00:00.000Z",
+          "updatedAt": "2020-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Paused",
+          "continuation": "go on",
+          "source": {
+            "kind": "event",
+            "type": "agent.completed",
+            "condition": {
+              "path": "",
+              "operator": "changed"
+            }
+          },
+          "status": "paused",
+          "intervalSeconds": 60,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "2020-01-01T00:00:00.000Z",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-02T00:00:00.000Z",
+          "updatedAt": "2020-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Ready",
+          "continuation": "go on",
+          "source": {
+            "at": "2020-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "ready",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "2020-01-01T00:00:00.000Z",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": {
+            "value": "2020-01-01T00:00:00Z",
+            "reason": "matched",
+            "observedAt": "2020-01-01T00:00:00.000Z"
+          },
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-03T00:00:00.000Z",
+          "updatedAt": "2020-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Blocked",
+          "continuation": "go on",
+          "source": {
+            "at": "2020-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "blocked",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "2020-01-01T00:00:00.000Z",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": "Continuation was interrupted.",
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-04T00:00:00.000Z",
+          "updatedAt": "2020-01-04T00:00:00.000Z"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Done",
+          "continuation": "go on",
+          "source": {
+            "at": "2020-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "completed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "2020-01-01T00:00:00.000Z",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-05T00:00:00.000Z",
+          "updatedAt": "2020-01-05T00:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "result": []
+    },
+    {
+      "result": {
+        "id": "<new 1>",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Nightly",
+        "continuation": "Report the build.",
+        "source": {
+          "at": "<time>",
+          "kind": "time"
+        },
+        "status": "armed",
+        "intervalSeconds": 3600,
+        "deadline": "<time>",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "<time>",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "result": {
+        "id": "<new 2>",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Watch",
+        "continuation": "Check the result.",
+        "source": {
+          "args": {},
+          "kind": "tool",
+          "name": "scheduling__list_hooks",
+          "condition": {
+            "path": "hooks",
+            "value": [],
+            "operator": "equals"
+          }
+        },
+        "status": "armed",
+        "intervalSeconds": 30,
+        "deadline": "<time>",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "<time>",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "result": {
+        "id": "<new 3>",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Browser",
+        "continuation": "c",
+        "source": {
+          "url": "https://ci.example/run/1",
+          "kind": "browser",
+          "tabId": 7,
+          "selector": "#status",
+          "condition": {
+            "path": "text",
+            "value": [
+              "Succeeded",
+              "Failed"
+            ],
+            "operator": "in"
+          }
+        },
+        "status": "armed",
+        "intervalSeconds": 10,
+        "deadline": "<time>",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "<time>",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "result": {
+        "id": "<new 4>",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Watch",
+        "continuation": "Check the result.",
+        "source": {
+          "kind": "event",
+          "type": "agent.completed",
+          "condition": {
+            "path": "payload.agentId",
+            "value": "a-1",
+            "operator": "equals"
+          }
+        },
+        "status": "armed",
+        "intervalSeconds": 30,
+        "deadline": "<time>",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "<time>",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "result": {
+        "id": "<new 5>",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Watch",
+        "continuation": "Check the result.",
+        "source": {
+          "kind": "event",
+          "type": "agent.failed",
+          "fallback": {
+            "args": {
+              "pipelineId": "p"
+            },
+            "kind": "tool",
+            "name": "get_pipeline_status",
+            "condition": {
+              "path": "status",
+              "value": "done",
+              "operator": "contains"
+            }
+          },
+          "condition": {
+            "path": "",
+            "operator": "changed"
+          }
+        },
+        "status": "armed",
+        "intervalSeconds": 30,
+        "deadline": "<time>",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "<time>",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "result": {
+        "id": "<new 6>",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "watcher",
+        "name": "Watch",
+        "continuation": "Check the result.",
+        "source": {
+          "args": {},
+          "kind": "tool",
+          "name": "scheduling__list_hooks",
+          "condition": {
+            "path": "hooks",
+            "value": [],
+            "operator": "equals"
+          }
+        },
+        "status": "armed",
+        "intervalSeconds": 30,
+        "deadline": "<time>",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "<time>",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "error": "Probe is outside this agent’s tool scope"
+    },
+    {
+      "error": "Probe is outside this agent’s tool scope"
+    },
+    {
+      "error": "Probe is outside this agent’s tool scope"
+    },
+    {
+      "error": "Role 'ghost' is not registered. It may have been removed, or the plugin package that contributed it disabled or uninstalled; nothing was run as another role in its place."
+    },
+    {
+      "result": {
+        "id": "<new 7>",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "ghost",
+        "name": "Watch",
+        "continuation": "Check the result.",
+        "source": {
+          "at": "<time>",
+          "kind": "time"
+        },
+        "status": "armed",
+        "intervalSeconds": 30,
+        "deadline": "<time>",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "<time>",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "error": "Monitor probe must be a declared read-only action: scheduling__create_hook"
+    },
+    {
+      "error": "Monitor probe must be a declared read-only action: browser-ext__screenshot"
+    },
+    {
+      "error": "Unknown monitor probe: nope__list"
+    },
+    {
+      "error": "Unknown monitor probe: scheduling"
+    },
+    {
+      "result": {
+        "id": "<new 8>",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Watch",
+        "continuation": "Check the result.",
+        "source": {
+          "args": {},
+          "kind": "tool",
+          "name": "scheduling__list_hooks__x",
+          "condition": {
+            "path": "hooks",
+            "value": [],
+            "operator": "equals"
+          }
+        },
+        "status": "armed",
+        "intervalSeconds": 30,
+        "deadline": "<time>",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "<time>",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "error": "Wake time must be in the future and before the deadline"
+    },
+    {
+      "error": "Wake time must be in the future and before the deadline"
+    },
+    {
+      "error": "Wake time must be in the future and before the deadline"
+    },
+    {
+      "error": "Session not found"
+    },
+    {
+      "error": "Session not found"
+    },
+    {
+      "error": "Session not found"
+    },
+    {
+      "error": "This session already has 20 active monitors"
+    },
+    {
+      "error": "Session not found"
+    },
+    {
+      "error": "Monitor configuration is too large"
+    },
+    {
+      "result": {
+        "error": "Missing required parameters: continuation, source"
+      }
+    },
+    {
+      "error": "[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"name\"\n    ],\n    \"message\": \"Invalid input: expected string, received number\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"object\",\n    \"path\": [\n      \"source\"\n    ],\n    \"message\": \"Invalid input: expected object, received array\"\n  },\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"intervalSeconds\"\n    ],\n    \"message\": \"Invalid input: expected number, received string\"\n  },\n  {\n    \"code\": \"unrecognized_keys\",\n    \"keys\": [\n      \"zz\",\n      \"aa\"\n    ],\n    \"path\": [],\n    \"message\": \"Unrecognized keys: \\\"zz\\\", \\\"aa\\\"\"\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_small\",\n    \"minimum\": 1,\n    \"inclusive\": true,\n    \"path\": [\n      \"name\"\n    ],\n    \"message\": \"Too small: expected string to have >=1 characters\"\n  },\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [],\n    \"note\": \"No matching discriminator\",\n    \"discriminator\": \"kind\",\n    \"options\": [\n      \"tool\",\n      \"browser\",\n      \"time\",\n      \"event\"\n    ],\n    \"path\": [\n      \"source\",\n      \"kind\"\n    ],\n    \"message\": \"Invalid discriminator value. Expected 'tool' | 'browser' | 'time' | 'event'\"\n  },\n  {\n    \"code\": \"too_big\",\n    \"maximum\": 9007199254740991,\n    \"note\": \"Integers must be within the safe integer range.\",\n    \"origin\": \"int\",\n    \"inclusive\": true,\n    \"path\": [\n      \"timeoutSeconds\"\n    ],\n    \"message\": \"Too big: expected int to be <=9007199254740991\"\n  },\n  {\n    \"origin\": \"number\",\n    \"code\": \"too_big\",\n    \"maximum\": 604800,\n    \"inclusive\": true,\n    \"path\": [\n      \"timeoutSeconds\"\n    ],\n    \"message\": \"Too big: expected number to be <=604800\"\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"expected\": \"int\",\n    \"format\": \"safeint\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"source\",\n      \"tabId\"\n    ],\n    \"message\": \"Invalid input: expected int, received number\"\n  },\n  {\n    \"code\": \"invalid_format\",\n    \"format\": \"url\",\n    \"path\": [\n      \"source\",\n      \"url\"\n    ],\n    \"message\": \"Invalid URL\"\n  },\n  {\n    \"code\": \"custom\",\n    \"path\": [\n      \"source\",\n      \"url\"\n    ],\n    \"message\": \"Browser monitors require an HTTP(S) URL\"\n  },\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_small\",\n    \"minimum\": 1,\n    \"inclusive\": true,\n    \"path\": [\n      \"source\",\n      \"selector\"\n    ],\n    \"message\": \"Too small: expected string to have >=1 characters\"\n  },\n  {\n    \"origin\": \"number\",\n    \"code\": \"too_small\",\n    \"minimum\": 10,\n    \"inclusive\": true,\n    \"path\": [\n      \"intervalSeconds\"\n    ],\n    \"message\": \"Too small: expected number to be >=10\"\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"origin\": \"number\",\n    \"code\": \"too_small\",\n    \"minimum\": 0,\n    \"inclusive\": true,\n    \"path\": [\n      \"source\",\n      \"tabId\"\n    ],\n    \"message\": \"Too small: expected number to be >=0\"\n  },\n  {\n    \"code\": \"custom\",\n    \"path\": [\n      \"source\",\n      \"url\"\n    ],\n    \"message\": \"Browser monitors require an HTTP(S) URL\"\n  },\n  {\n    \"code\": \"too_small\",\n    \"minimum\": -9007199254740991,\n    \"note\": \"Integers must be within the safe integer range.\",\n    \"origin\": \"int\",\n    \"inclusive\": true,\n    \"path\": [\n      \"intervalSeconds\"\n    ],\n    \"message\": \"Too small: expected int to be >=-9007199254740991\"\n  },\n  {\n    \"origin\": \"number\",\n    \"code\": \"too_small\",\n    \"minimum\": 10,\n    \"inclusive\": true,\n    \"path\": [\n      \"intervalSeconds\"\n    ],\n    \"message\": \"Too small: expected number to be >=10\"\n  },\n  {\n    \"code\": \"custom\",\n    \"message\": \"condition.value is required\",\n    \"path\": [\n      \"source\"\n    ]\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"code\": \"too_big\",\n    \"maximum\": 9007199254740991,\n    \"note\": \"Integers must be within the safe integer range.\",\n    \"origin\": \"int\",\n    \"inclusive\": true,\n    \"path\": [\n      \"source\",\n      \"tabId\"\n    ],\n    \"message\": \"Too big: expected int to be <=9007199254740991\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"source\",\n      \"url\"\n    ],\n    \"message\": \"Invalid input: expected string, received number\"\n  },\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_big\",\n    \"maximum\": 500,\n    \"inclusive\": true,\n    \"path\": [\n      \"source\",\n      \"selector\"\n    ],\n    \"message\": \"Too big: expected string to have <=500 characters\"\n  },\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_big\",\n    \"maximum\": 200,\n    \"inclusive\": true,\n    \"path\": [\n      \"source\",\n      \"condition\",\n      \"path\"\n    ],\n    \"message\": \"Too big: expected string to have <=200 characters\"\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"origin\": \"string\",\n    \"code\": \"invalid_format\",\n    \"format\": \"datetime\",\n    \"pattern\": \"/^(?:(?:\\\\d\\\\d[2468][048]|\\\\d\\\\d[13579][26]|\\\\d\\\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\\\d|30)|(?:02)-(?:0[1-9]|1\\\\d|2[0-8])))T(?:(?:[01]\\\\d|2[0-3]):[0-5]\\\\d:[0-5]\\\\d(?:\\\\.\\\\d+)?(?:Z))$/\",\n    \"path\": [\n      \"source\",\n      \"at\"\n    ],\n    \"message\": \"Invalid ISO datetime\"\n  },\n  {\n    \"code\": \"unrecognized_keys\",\n    \"keys\": [\n      \"x\"\n    ],\n    \"path\": [\n      \"source\"\n    ],\n    \"message\": \"Unrecognized key: \\\"x\\\"\"\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"origin\": \"string\",\n    \"code\": \"invalid_format\",\n    \"format\": \"datetime\",\n    \"pattern\": \"/^(?:(?:\\\\d\\\\d[2468][048]|\\\\d\\\\d[13579][26]|\\\\d\\\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\\\d|30)|(?:02)-(?:0[1-9]|1\\\\d|2[0-8])))T(?:(?:[01]\\\\d|2[0-3]):[0-5]\\\\d:[0-5]\\\\d(?:\\\\.\\\\d+)?(?:Z))$/\",\n    \"path\": [\n      \"source\",\n      \"at\"\n    ],\n    \"message\": \"Invalid ISO datetime\"\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_small\",\n    \"minimum\": 1,\n    \"inclusive\": true,\n    \"path\": [\n      \"source\",\n      \"type\"\n    ],\n    \"message\": \"Too small: expected string to have >=1 characters\"\n  },\n  {\n    \"expected\": \"object\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"source\",\n      \"condition\"\n    ],\n    \"message\": \"Invalid input: expected object, received null\"\n  },\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"tool\"\n    ],\n    \"path\": [\n      \"source\",\n      \"fallback\",\n      \"kind\"\n    ],\n    \"message\": \"Invalid input: expected \\\"tool\\\"\"\n  },\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_small\",\n    \"minimum\": 1,\n    \"inclusive\": true,\n    \"path\": [\n      \"source\",\n      \"fallback\",\n      \"name\"\n    ],\n    \"message\": \"Too small: expected string to have >=1 characters\"\n  },\n  {\n    \"expected\": \"record\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"source\",\n      \"fallback\",\n      \"args\"\n    ],\n    \"message\": \"Invalid input: expected record, received array\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"source\",\n      \"fallback\",\n      \"condition\",\n      \"path\"\n    ],\n    \"message\": \"Invalid input: expected string, received number\"\n  },\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"equals\",\n      \"in\",\n      \"contains\",\n      \"changed\"\n    ],\n    \"path\": [\n      \"source\",\n      \"fallback\",\n      \"condition\",\n      \"operator\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"equals\\\"|\\\"in\\\"|\\\"contains\\\"|\\\"changed\\\"\"\n  },\n  {\n    \"code\": \"unrecognized_keys\",\n    \"keys\": [\n      \"q\"\n    ],\n    \"path\": [\n      \"source\",\n      \"fallback\",\n      \"condition\"\n    ],\n    \"message\": \"Unrecognized key: \\\"q\\\"\"\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"code\": \"custom\",\n    \"message\": \"condition.value is required\",\n    \"path\": [\n      \"source\"\n    ]\n  },\n  {\n    \"code\": \"custom\",\n    \"message\": \"in requires an array\",\n    \"path\": [\n      \"source\"\n    ]\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"code\": \"unrecognized_keys\",\n    \"keys\": [\n      \"x\"\n    ],\n    \"path\": [],\n    \"message\": \"Unrecognized key: \\\"x\\\"\"\n  },\n  {\n    \"code\": \"custom\",\n    \"message\": \"condition.value is required\",\n    \"path\": [\n      \"source\"\n    ]\n  },\n  {\n    \"code\": \"custom\",\n    \"message\": \"in requires an array\",\n    \"path\": [\n      \"source\"\n    ]\n  }\n]"
+    },
+    {
+      "error": "[\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_big\",\n    \"maximum\": 8000,\n    \"inclusive\": true,\n    \"path\": [\n      \"continuation\"\n    ],\n    \"message\": \"Too big: expected string to have <=8000 characters\"\n  },\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [],\n    \"note\": \"No matching discriminator\",\n    \"discriminator\": \"kind\",\n    \"options\": [\n      \"tool\",\n      \"browser\",\n      \"time\",\n      \"event\"\n    ],\n    \"path\": [\n      \"source\",\n      \"kind\"\n    ],\n    \"message\": \"Invalid discriminator value. Expected 'tool' | 'browser' | 'time' | 'event'\"\n  }\n]"
+    },
+    {
+      "result": {
+        "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Armed",
+        "continuation": "go on",
+        "source": {
+          "at": "2099-01-01T00:00:00Z",
+          "kind": "time"
+        },
+        "status": "paused",
+        "intervalSeconds": 30,
+        "deadline": "2099-01-02T00:00:00.000Z",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": "2020-01-01T00:00:00.000Z",
+        "previous": {
+          "value": 1
+        },
+        "observation": null,
+        "lastError": "flaky",
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "2020-01-01T00:00:00.000Z",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "error": "Monitor state changed or continuation has already started"
+    },
+    {
+      "result": {
+        "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Paused",
+        "continuation": "go on",
+        "source": {
+          "kind": "event",
+          "type": "agent.completed",
+          "condition": {
+            "path": "",
+            "operator": "changed"
+          }
+        },
+        "status": "armed",
+        "intervalSeconds": 60,
+        "deadline": "2099-01-02T00:00:00.000Z",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "2020-01-02T00:00:00.000Z",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "result": {
+        "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Armed",
+        "continuation": "go on",
+        "source": {
+          "at": "2099-01-01T00:00:00Z",
+          "kind": "time"
+        },
+        "status": "armed",
+        "intervalSeconds": 30,
+        "deadline": "2099-01-02T00:00:00.000Z",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": "2020-01-01T00:00:00.000Z",
+        "previous": {
+          "value": 1
+        },
+        "observation": null,
+        "lastError": "flaky",
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "2020-01-01T00:00:00.000Z",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "result": {
+        "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Ready",
+        "continuation": "go on",
+        "source": {
+          "at": "2020-01-01T00:00:00Z",
+          "kind": "time"
+        },
+        "status": "cancelled",
+        "intervalSeconds": 30,
+        "deadline": "2099-01-02T00:00:00.000Z",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": {
+          "value": "2020-01-01T00:00:00Z",
+          "reason": "matched",
+          "observedAt": "2020-01-01T00:00:00.000Z"
+        },
+        "lastError": null,
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "2020-01-03T00:00:00.000Z",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "result": {
+        "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4",
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "generation": "gen-1",
+        "role": "general",
+        "name": "Blocked",
+        "continuation": "go on",
+        "source": {
+          "at": "2020-01-01T00:00:00Z",
+          "kind": "time"
+        },
+        "status": "cancelled",
+        "intervalSeconds": 30,
+        "deadline": "2099-01-02T00:00:00.000Z",
+        "nextCheckAt": "<time>",
+        "lastCheckedAt": null,
+        "previous": null,
+        "observation": null,
+        "lastError": "Continuation was interrupted.",
+        "leaseToken": null,
+        "leaseUntil": null,
+        "createdAt": "2020-01-04T00:00:00.000Z",
+        "updatedAt": "<time>"
+      }
+    },
+    {
+      "error": "Monitor state changed or continuation has already started"
+    },
+    {
+      "error": "Monitor state changed or continuation has already started"
+    },
+    {
+      "error": "Monitor not found"
+    },
+    {
+      "error": "Monitor not found"
+    },
+    {
+      "error": "Monitor not found"
+    },
+    {
+      "result": {
+        "error": "Missing required parameter: id"
+      }
+    },
+    {
+      "result": [
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Armed",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": "2020-01-01T00:00:00.000Z",
+          "previous": {
+            "value": 1
+          },
+          "observation": null,
+          "lastError": "flaky",
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-01T00:00:00.000Z",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Paused",
+          "continuation": "go on",
+          "source": {
+            "kind": "event",
+            "type": "agent.completed",
+            "condition": {
+              "path": "",
+              "operator": "changed"
+            }
+          },
+          "status": "armed",
+          "intervalSeconds": 60,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-02T00:00:00.000Z",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Ready",
+          "continuation": "go on",
+          "source": {
+            "at": "2020-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "cancelled",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": {
+            "value": "2020-01-01T00:00:00Z",
+            "reason": "matched",
+            "observedAt": "2020-01-01T00:00:00.000Z"
+          },
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-03T00:00:00.000Z",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Blocked",
+          "continuation": "go on",
+          "source": {
+            "at": "2020-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "cancelled",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": "Continuation was interrupted.",
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-04T00:00:00.000Z",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Done",
+          "continuation": "go on",
+          "source": {
+            "at": "2020-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "completed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "2020-01-01T00:00:00.000Z",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-05T00:00:00.000Z",
+          "updatedAt": "2020-01-05T00:00:00.000Z"
+        },
+        {
+          "id": "<new 1>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Nightly",
+          "continuation": "Report the build.",
+          "source": {
+            "at": "<time>",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 3600,
+          "deadline": "<time>",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "<new 2>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Watch",
+          "continuation": "Check the result.",
+          "source": {
+            "args": {},
+            "kind": "tool",
+            "name": "scheduling__list_hooks",
+            "condition": {
+              "path": "hooks",
+              "value": [],
+              "operator": "equals"
+            }
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "<time>",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "<new 3>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Browser",
+          "continuation": "c",
+          "source": {
+            "url": "https://ci.example/run/1",
+            "kind": "browser",
+            "tabId": 7,
+            "selector": "#status",
+            "condition": {
+              "path": "text",
+              "value": [
+                "Succeeded",
+                "Failed"
+              ],
+              "operator": "in"
+            }
+          },
+          "status": "armed",
+          "intervalSeconds": 10,
+          "deadline": "<time>",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "<new 4>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Watch",
+          "continuation": "Check the result.",
+          "source": {
+            "kind": "event",
+            "type": "agent.completed",
+            "condition": {
+              "path": "payload.agentId",
+              "value": "a-1",
+              "operator": "equals"
+            }
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "<time>",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "<new 5>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Watch",
+          "continuation": "Check the result.",
+          "source": {
+            "kind": "event",
+            "type": "agent.failed",
+            "fallback": {
+              "args": {
+                "pipelineId": "p"
+              },
+              "kind": "tool",
+              "name": "get_pipeline_status",
+              "condition": {
+                "path": "status",
+                "value": "done",
+                "operator": "contains"
+              }
+            },
+            "condition": {
+              "path": "",
+              "operator": "changed"
+            }
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "<time>",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "<new 6>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "watcher",
+          "name": "Watch",
+          "continuation": "Check the result.",
+          "source": {
+            "args": {},
+            "kind": "tool",
+            "name": "scheduling__list_hooks",
+            "condition": {
+              "path": "hooks",
+              "value": [],
+              "operator": "equals"
+            }
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "<time>",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "<new 7>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "ghost",
+          "name": "Watch",
+          "continuation": "Check the result.",
+          "source": {
+            "at": "<time>",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "<time>",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        },
+        {
+          "id": "<new 8>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "generation": "gen-1",
+          "role": "general",
+          "name": "Watch",
+          "continuation": "Check the result.",
+          "source": {
+            "args": {},
+            "kind": "tool",
+            "name": "scheduling__list_hooks__x",
+            "condition": {
+              "path": "hooks",
+              "value": [],
+              "operator": "equals"
+            }
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "<time>",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>"
+        }
+      ]
+    },
+    {
+      "result": [
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "2020-02-02T00:00:00.000Z",
+          "role": "general",
+          "name": "Elsewhere",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "2020-01-01T00:00:00.000Z",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-01-06T00:00:00.000Z",
+          "updatedAt": "2020-01-06T00:00:00.000Z"
+        },
+        {
+          "id": "<new 9>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 01",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "paused",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:01:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 10>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 02",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "ready",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:02:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 11>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 03",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "delivering",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:03:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 12>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 04",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "cancelled",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:04:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 13>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 05",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "completed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:05:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 14>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 06",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:06:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 15>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 07",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "paused",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:07:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 16>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 08",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "ready",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:08:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 17>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 09",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "delivering",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:09:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 18>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 10",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "cancelled",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:10:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 19>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 11",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "completed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:11:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 20>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 12",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:12:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 21>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 13",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "paused",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:13:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 22>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 14",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "ready",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:14:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 23>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 15",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "delivering",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:15:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 24>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 16",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "cancelled",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:16:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 25>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 17",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "completed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:17:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 26>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 18",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:18:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 27>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 19",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "paused",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:19:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 28>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 20",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "ready",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:20:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 29>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 21",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "delivering",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:21:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 30>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 22",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "cancelled",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:22:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 31>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 23",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "completed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:23:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 32>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 24",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:24:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 33>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 25",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "paused",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:25:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 34>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 26",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "ready",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:26:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 35>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 27",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "delivering",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:27:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 36>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 28",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "cancelled",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:28:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 37>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 29",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "completed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:29:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "<new 38>",
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+          "generation": "",
+          "role": "general",
+          "name": "Filler 30",
+          "continuation": "go on",
+          "source": {
+            "at": "2099-01-01T00:00:00Z",
+            "kind": "time"
+          },
+          "status": "armed",
+          "intervalSeconds": 30,
+          "deadline": "2099-01-02T00:00:00.000Z",
+          "nextCheckAt": "<time>",
+          "lastCheckedAt": null,
+          "previous": null,
+          "observation": null,
+          "lastError": null,
+          "leaseToken": null,
+          "leaseUntil": null,
+          "createdAt": "2020-02-01T00:30:00.000Z",
+          "updatedAt": "2020-02-01T00:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "result": {
+        "error": "Tool 'monitor__nope' not found"
+      }
+    }
+  ],
+  "meta": {
+    "handlers": [
+      {
+        "name": "create",
+        "description": "Persist a condition that wakes this session to continue later. Use for background jobs, browser pipelines, events, state changes, and deadlines. End the turn after arming; do not sleep or poll in the agent loop. source.kind=browser requires tabId, exact url, selector, condition {path:\"text\",operator:\"in\",value:[\"Succeeded\",\"Failed\",\"Cancelled\"]}. Tool probes require a declared read-only action and a field condition. Event types are gateway event names (e.g. agent.completed); filter by payload identity, optionally add a tool fallback. changed establishes a baseline on the first successful check. Always save a precise continuation and timeout.",
+        "parameters": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "continuation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8000
+            },
+            "source": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "tool"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "args": {
+                      "default": {},
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "condition": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "default": "",
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "equals",
+                            "in",
+                            "contains",
+                            "changed"
+                          ]
+                        },
+                        "value": {}
+                      },
+                      "required": [
+                        "operator"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "name",
+                    "condition"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "browser"
+                    },
+                    "tabId": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "selector": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "condition": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "default": "",
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "equals",
+                            "in",
+                            "contains",
+                            "changed"
+                          ]
+                        },
+                        "value": {}
+                      },
+                      "required": [
+                        "operator"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "tabId",
+                    "url",
+                    "selector",
+                    "condition"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "time"
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "at"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "event"
+                    },
+                    "type": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "condition": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "default": "",
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "equals",
+                            "in",
+                            "contains",
+                            "changed"
+                          ]
+                        },
+                        "value": {}
+                      },
+                      "required": [
+                        "operator"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "fallback": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "tool"
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "args": {
+                          "default": {},
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        },
+                        "condition": {
+                          "type": "object",
+                          "properties": {
+                            "path": {
+                              "default": "",
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "operator": {
+                              "type": "string",
+                              "enum": [
+                                "equals",
+                                "in",
+                                "contains",
+                                "changed"
+                              ]
+                            },
+                            "value": {}
+                          },
+                          "required": [
+                            "operator"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name",
+                        "condition"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "type",
+                    "condition"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "intervalSeconds": {
+              "default": 30,
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 3600
+            },
+            "timeoutSeconds": {
+              "default": 1800,
+              "type": "integer",
+              "minimum": 30,
+              "maximum": 604800
+            }
+          },
+          "required": [
+            "name",
+            "continuation",
+            "source"
+          ],
+          "additionalProperties": false
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "list",
+        "description": "List this session’s monitors, status, last check, next check, deadline and errors.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        },
+        "permissionAction": "read"
+      },
+      {
+        "name": "pause",
+        "description": "pause a monitor in this session. Cancellation cannot undo a continuation that already started. Pausing does not extend its deadline.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Monitor ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "resume",
+        "description": "resume a monitor in this session. Cancellation cannot undo a continuation that already started. Pausing does not extend its deadline.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Monitor ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "cancel",
+        "description": "cancel a monitor in this session. Cancellation cannot undo a continuation that already started. Pausing does not extend its deadline.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Monitor ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "permissionAction": "write"
+      }
+    ],
+    "permissions": [
+      {
+        "action": "read",
+        "description": "List session monitors",
+        "defaultLevel": "ALLOW"
+      },
+      {
+        "action": "write",
+        "description": "Manage session continuation monitors",
+        "defaultLevel": "ALLOW"
+      }
+    ]
+  },
+  "rows": {
+    "monitors": [
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Armed | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | 2020-01-01T00:00:00.000Z | {\"value\": 1} | - | flaky | - | - | f | t | t",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Blocked | go on | {\"at\": \"2020-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | Continuation was interrupted. | - | - | f | t | t",
+      "<new 3> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Browser | c | {\"url\": \"https://ci.example/run/1\", \"kind\": \"browser\", \"tabId\": 7, \"selector\": \"#status\", \"condition\": {\"path\": \"text\", \"value\": [\"Succeeded\", \"Failed\"], \"operator\": \"in\"}} | armed | 10 | <time> | <time> | - | - | - | - | - | - | t | t | f",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Done | go on | {\"at\": \"2020-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | 2020-01-01T00:00:00.000Z | - | - | - | - | - | - | f | f | t",
+      "<new 1> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Nightly | Report the build. | {\"at\": \"<time>\", \"kind\": \"time\"} | armed | 3600 | <time> | <time> | - | - | - | - | - | - | t | t | t",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Paused | go on | {\"kind\": \"event\", \"type\": \"agent.completed\", \"condition\": {\"path\": \"\", \"operator\": \"changed\"}} | armed | 60 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | t | t",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Ready | go on | {\"at\": \"2020-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | {\"value\": \"2020-01-01T00:00:00Z\", \"reason\": \"matched\", \"observedAt\": \"2020-01-01T00:00:00.000Z\"} | - | - | - | f | t | t",
+      "<new 8> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Watch | Check the result. | {\"args\": {}, \"kind\": \"tool\", \"name\": \"scheduling__list_hooks__x\", \"condition\": {\"path\": \"hooks\", \"value\": [], \"operator\": \"equals\"}} | armed | 30 | <time> | <time> | - | - | - | - | - | - | t | t | t",
+      "<new 7> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | ghost | Watch | Check the result. | {\"at\": \"<time>\", \"kind\": \"time\"} | armed | 30 | <time> | <time> | - | - | - | - | - | - | t | t | t",
+      "<new 2> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Watch | Check the result. | {\"args\": {}, \"kind\": \"tool\", \"name\": \"scheduling__list_hooks\", \"condition\": {\"path\": \"hooks\", \"value\": [], \"operator\": \"equals\"}} | armed | 30 | <time> | <time> | - | - | - | - | - | - | t | t | t",
+      "<new 5> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Watch | Check the result. | {\"kind\": \"event\", \"type\": \"agent.failed\", \"fallback\": {\"args\": {\"pipelineId\": \"p\"}, \"kind\": \"tool\", \"name\": \"get_pipeline_status\", \"condition\": {\"path\": \"status\", \"value\": \"done\", \"operator\": \"contains\"}}, \"condition\": {\"path\": \"\", \"operator\": \"changed\"}} | armed | 30 | <time> | <time> | - | - | - | - | - | - | t | t | t",
+      "<new 4> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Watch | Check the result. | {\"kind\": \"event\", \"type\": \"agent.completed\", \"condition\": {\"path\": \"payload.agentId\", \"value\": \"a-1\", \"operator\": \"equals\"}} | armed | 30 | <time> | <time> | - | - | - | - | - | - | t | t | t",
+      "<new 6> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | watcher | Watch | Check the result. | {\"args\": {}, \"kind\": \"tool\", \"name\": \"scheduling__list_hooks\", \"condition\": {\"path\": \"hooks\", \"value\": [], \"operator\": \"equals\"}} | armed | 30 | <time> | <time> | - | - | - | - | - | - | t | t | t",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 | 2020-02-02T00:00:00.000Z | general | Elsewhere | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | 2020-01-01T00:00:00.000Z | - | - | - | - | - | - | f | f | t",
+      "<new 9> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 01 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | paused | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 10> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 02 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 11> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 03 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 12> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 04 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 13> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 05 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 14> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 06 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 15> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 07 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | paused | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 16> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 08 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 17> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 09 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 18> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 10 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 19> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 11 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 20> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 12 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 21> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 13 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | paused | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 22> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 14 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 23> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 15 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 24> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 16 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 25> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 17 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 26> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 18 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 27> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 19 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | paused | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 28> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 20 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 29> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 21 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 30> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 22 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 31> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 23 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 32> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 24 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 33> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 25 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | paused | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 34> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 26 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 35> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 27 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 36> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 28 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 37> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 29 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+      "<new 38> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 30 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t"
+    ]
+  }
+}
