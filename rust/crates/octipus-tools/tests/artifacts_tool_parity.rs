@@ -581,6 +581,8 @@ fn node(url: &str, root: &Path, ops: &[Value]) -> Value {
 struct Host {
     role: Arc<Mutex<String>>,
     events: Arc<Mutex<Vec<String>>>,
+    /// A source whose refresh fails at once.
+    fail_source: Option<&'static str>,
 }
 
 impl Host {
@@ -613,6 +615,12 @@ impl ArtifactsHost for Host {
 
     async fn refresh_source(&self, source_id: &str) -> Result<Value, String> {
         self.log(format!("refresh {source_id}"));
+        if self.fail_source == Some(source_id) {
+            return Err(format!("refresh of {source_id} failed"));
+        }
+        // Suspend so a cancelling join drops this run before it ends.
+        tokio::task::yield_now().await;
+        self.log(format!("refreshed {source_id}"));
         Ok(json!({ "sourceId": source_id, "ok": true }))
     }
 
@@ -954,6 +962,49 @@ async fn host_sees_the_side_effects() {
         1,
         "{events:?}"
     );
+}
+
+/// `Promise.all` keeps the siblings of a failed refresh running: every
+/// source starts and finishes, and the failure is the answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_failure_does_not_cancel_siblings() {
+    const S3: &str = "c3000000-0000-4000-8000-000000000003";
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    sqlx::query(
+        "INSERT INTO artifact_data_sources (id, artifact_id, name, kind, config_json, refresh_seconds, principal_id) \
+         VALUES ($1::uuid, $2::uuid, 'second', 'http', '{}', 300, '11111111-1111-4111-8111-111111111111')",
+    )
+    .bind(S3)
+    .bind(A1)
+    .execute(&db)
+    .await
+    .unwrap();
+    let root = seed_bundles();
+    for fail in [S1, S3] {
+        let host = Host {
+            fail_source: Some(fail),
+            ..Host::default()
+        };
+        let answers = rust_with(
+            &db,
+            root.path(),
+            host.clone(),
+            &[p("refresh_live_artifact", json!({ "id": A1 }))],
+        )
+        .await;
+        assert_eq!(answers[0]["error"], format!("refresh of {fail} failed"));
+        let events = host.events.lock().unwrap().clone();
+        let ok = if fail == S1 { S3 } else { S1 };
+        for e in [
+            format!("refresh {S1}"),
+            format!("refresh {S3}"),
+            format!("refreshed {ok}"),
+        ] {
+            assert!(events.contains(&e), "{e} missing: {events:?}");
+        }
+    }
 }
 
 /// A closed pool exercises real query failures: plain answer, no SQL.

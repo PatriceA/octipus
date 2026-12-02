@@ -1401,10 +1401,16 @@ impl<H: ArtifactsHost> Artifacts<H> {
             .iter()
             .map(|s| js_str(s.get("id")))
             .collect::<Vec<_>>();
-        // `Promise.all`: the first failure is the answer.
+        // `Promise.all`: every refresh starts and runs to its end even when a
+        // sibling fails; a failure is the answer. `try_join_all` would drop
+        // (cancel) the siblings at the first `Err`.
+        // ponytail: waits for every refresh before answering where Node answers
+        // at the first rejection; spawn the runs if that latency ever matters.
         let results =
-            futures_util::future::try_join_all(runs.iter().map(|id| self.host.refresh_source(id)))
+            futures_util::future::join_all(runs.iter().map(|id| self.host.refresh_source(id)))
                 .await
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()
                 .map_err(ToolError::Failed)?;
         Ok(json!({ "refreshed": sources.len(), "results": results }))
     }
