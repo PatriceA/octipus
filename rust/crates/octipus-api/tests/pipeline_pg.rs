@@ -2900,6 +2900,81 @@ async fn notes_write_conflicts_lifecycle_and_owner_isolation() {
 }
 
 #[tokio::test]
+async fn notes_hard_delete_preserves_incoming_refs_and_rebinds_recreated_slug() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("notes-links-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer notes-links-alice")];
+    for (slug, body) in [
+        ("qa-target", "[[qa-source]]"),
+        ("qa-source", "[[qa-target]] #retained"),
+    ] {
+        let (status, reply, kind) = w
+            .call_json(
+                "POST",
+                "/api/notes",
+                &alice,
+                &json!({"title": slug, "slug": slug, "body": body}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+    }
+    let target = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'qa-target'")
+        .await
+        .unwrap();
+    let incoming = "SELECT to_jsonb(k)::text FROM knowledge_links k
+        WHERE to_ref = 'qa-target' AND origin = 'wikilink'";
+    let edge: Value = serde_json::from_str(&w.scalar(incoming).await.unwrap()).unwrap();
+    assert_eq!(edge["to_id"], target);
+    let path = format!("/api/notes/{target}?hard=true");
+    let (status, reply, kind, _) = w.call("DELETE", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(reply, json!({"deleted": true, "hard": true}));
+    let ghost: Value = serde_json::from_str(&w.scalar(incoming).await.unwrap()).unwrap();
+    assert_eq!(ghost["id"], edge["id"]);
+    assert_eq!(ghost["to_ref"], "qa-target");
+    assert!(ghost["to_id"].is_null());
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM knowledge_links WHERE from_id = '{target}'"
+        ))
+        .await
+        .unwrap(),
+        "0"
+    );
+    let snapshot = w.scalar(incoming).await;
+    let (status, _, kind, _) = w.call("DELETE", &path, &alice).await;
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
+    assert_eq!(w.scalar(incoming).await, snapshot);
+
+    let (status, reply, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"title": "Recreated", "slug": "qa-target", "body": "Replacement"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+    let replacement = w
+        .scalar("SELECT id::text FROM notes WHERE slug = 'qa-target'")
+        .await
+        .unwrap();
+    assert_ne!(replacement, target);
+    let rebound: Value = serde_json::from_str(&w.scalar(incoming).await.unwrap()).unwrap();
+    assert_eq!(rebound["id"], edge["id"]);
+    assert_eq!(rebound["to_id"], replacement);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM knowledge_links WHERE link_type = 'tagged'")
+            .await
+            .unwrap(),
+        "1"
+    );
+}
+
+#[tokio::test]
 async fn notes_daily_leap_day_capture_and_archived_restore() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
