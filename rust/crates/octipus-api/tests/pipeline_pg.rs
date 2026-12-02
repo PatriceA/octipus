@@ -2655,6 +2655,92 @@ async fn deferred_note_reindex_resave_delete_empty_and_refused_write() {
     }
 }
 
+/// Deferred re-indexes record their catch-up rows in save order, as Node's
+/// in-order timers do; the catch-up embeds in that order and a semantic
+/// search tie follows it (item 0b02b7f4: Lesson one / Session learning
+/// swapped). The first note's re-index is held on a row lock of its earlier
+/// chunk: before the fix the second note's ran past it and was recorded first.
+#[tokio::test]
+async fn deferred_note_reindexes_record_catch_up_rows_in_save_order() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("order-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer order-alice")];
+    let mut ids = Vec::new();
+    for title in ["Lesson one", "Session learning"] {
+        let (status, reply, kind) = w
+            .call_json(
+                "POST",
+                "/api/notes",
+                &alice,
+                &json!({"title": title, "body": title}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+        assert_eq!(reply["indexQueued"], true);
+        ids.push(reply["note"]["id"].as_str().unwrap().to_owned());
+    }
+    w.exec(&format!(
+        "INSERT INTO embeddings (source_id, content, model, purpose, user_id, embedding, content_sha256, embedding_version)
+         VALUES ('note:{}', 'old', 'qa', 'note', '{ALICE}', '[1,0,0]', md5('old'), 'qa-v1')",
+        ids[0]
+    ))
+    .await;
+    let mut hold = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM embeddings WHERE source_id = $1 FOR UPDATE")
+        .bind(format!("note:{}", ids[0]))
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    // Superseding the second timer must release its old queue slot without
+    // letting the new timer overtake the blocked first note. A rejected save
+    // must leave that latest valid timer intact.
+    let (status, reply, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"id": ids[1], "title": "Session learning", "body": "latest revision"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+    assert_eq!(reply["indexQueued"], true);
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"id": ids[1], "title": "Session learning", "body": "rejected revision", "ifSha256": "0".repeat(64)}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+    // Both timers have fired; the first re-index waits on the lock.
+    tokio::time::sleep(Duration::from_millis(6_500)).await;
+    let count = || w.scalar("SELECT count(*)::text FROM index_backlog");
+    assert_eq!(
+        count().await.as_deref(),
+        Some("0"),
+        "second overtook the first"
+    );
+    hold.commit().await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while count().await.as_deref() != Some("2") {
+        assert!(Instant::now() < deadline, "catch-up rows not recorded");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let order = w
+        .scalar("SELECT string_agg(source_id, ',' ORDER BY created_at) FROM index_backlog")
+        .await;
+    assert_eq!(order, Some(ids.join(",")));
+    let body: String = sqlx::query_scalar("SELECT body FROM notes WHERE id = $1::uuid")
+        .bind(&ids[1])
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(body, "latest revision");
+}
+
 /// The native notes reads and pin follow the personal workspace rule (own
 /// workspace plus user-level rows, never another workspace's or user's), the
 /// space-only routes answer 404 in the personal scope, personal writes are
