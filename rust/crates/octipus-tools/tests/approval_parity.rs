@@ -751,11 +751,21 @@ async fn cancellation_preserves_other_agents_and_resolved_rows() {
 /// Observational benchmark: deterministic assertions, no timing threshold.
 #[test]
 fn envelope_splice_benchmark() {
-    let input = format!(
-        "<untrusted_tool_result source=\"web\">\n{}\n</untrusted_tool_result>",
-        "x".repeat(60_000)
-    );
+    // The real wrapper output, not a hand-written envelope without the preamble.
+    let input = octipus_agent::wrap_untrusted("web", &"x".repeat(60_000));
     let expected = spill::preview_for(&input, "/workspace/spill.txt");
+    // Independent of `expected`: the cut runs through the envelope, so the
+    // notice sits between a close and a reopen, and the original close ends it.
+    let notice = expected.find("[... ").unwrap();
+    assert!(expected[..notice].ends_with("\n</untrusted_tool_result>\n\n"));
+    assert!(expected[notice..].contains("\n\n<untrusted_tool_result source=\"web\">"));
+    assert!(expected.ends_with("</untrusted_tool_result>"));
+    assert_eq!(
+        expected
+            .matches("<untrusted_tool_result source=\"web\">")
+            .count(),
+        2
+    );
     let started = std::time::Instant::now();
     for _ in 0..100 {
         let output = spill::preview_for(std::hint::black_box(&input), "/workspace/spill.txt");
