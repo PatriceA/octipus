@@ -28,6 +28,7 @@ pub mod github;
 pub mod google_workspace;
 pub mod imagegen;
 mod js_regex;
+pub mod knowledge;
 pub mod mail;
 pub mod microsoft365;
 pub mod middleware;
@@ -35,6 +36,7 @@ pub mod monitor;
 pub mod paths;
 pub mod permissions;
 pub mod plan;
+pub mod product_docs;
 pub mod profiles;
 pub mod recovery;
 pub mod scheduling;
@@ -59,6 +61,7 @@ pub use git::Git;
 pub use github::Github;
 pub use google_workspace::GoogleWorkspace;
 pub use imagegen::ImageGen;
+pub use knowledge::Knowledge;
 pub use mail::Mail;
 pub use microsoft365::Microsoft365;
 pub use monitor::Monitor;
@@ -174,6 +177,13 @@ pub trait ToolGroup: Send + Sync {
     fn permission_action(&self, handler: &Handler, _args: &Map<String, Value>) -> &'static str {
         handler.permission_action
     }
+    /// `firstOffCapability(handler.requires)` as `capabilityOffMessage`: the
+    /// refusal of a function whose capability (an embedding model, …) is
+    /// off. Answered as a result `{ error }` before the required-argument
+    /// check, as Node does.
+    fn capability_off(&self, _handler: &Handler) -> Option<String> {
+        None
+    }
     /// The handler body, after the base checks.
     ///
     /// # Errors
@@ -237,6 +247,9 @@ pub fn call(
             serde_json::json!({ "error": format!("Tool '{}__{name}' not found", group.id()) }),
         );
     };
+    if let Some(off) = group.capability_off(handler) {
+        return Ok(serde_json::json!({ "error": off }));
+    }
     let missing = missing_required_params(&handler.parameters, args);
     if !missing.is_empty() {
         let s = if missing.len() > 1 { "s" } else { "" };

@@ -21,7 +21,7 @@
 //!   attended ASK waits for a person through [`crate::approval`];
 //! - extension hooks (`tool:before`/`tool:after` subscribers other than the
 //!   run log; the native route hands every install that may hold one to
-//!   Node), module and capability gates (no wave-1 group has either),
+//!   Node), module gates (no wave-1 group has one),
 //!   egress coverage (no wave-1 group is in `UNJUDGED_EGRESS`) and metrics.
 
 use std::sync::Arc;
@@ -343,6 +343,9 @@ pub async fn dispatch(
     };
     if credential_template(&Value::Object(args.clone())) {
         return Err(DispatchError::NotExecuted(CREDENTIAL_REFUSAL.into()));
+    }
+    if let Some(off) = group.capability_off(handler) {
+        return Ok(json!({ "error": off }));
     }
     let missing = missing_required_params(&handler.parameters, args);
     if !missing.is_empty() {
