@@ -1,7 +1,8 @@
-//! `POST /api/tools/filesystem/tools/:toolName/execute` (src/api/routes/tools.ts):
-//! a filesystem function run directly over the API, through the tool
-//! middleware of [`octipus_tools::middleware::dispatch`]. Every other tool id
-//! and every other `/api/tools` route stays with Node.
+//! `POST /api/tools/{filesystem,shell}/tools/:toolName/execute`
+//! (src/api/routes/tools.ts): a filesystem or shell function run directly
+//! over the API, through the tool middleware of
+//! [`octipus_tools::middleware::dispatch`]. Every other tool id and every
+//! other `/api/tools` route stays with Node.
 //!
 //! Requests Node answers instead (decided before the pipeline): an
 //! `Idempotency-Key` (the replay store is Node's), a body that is not plain
@@ -9,7 +10,9 @@
 //! environments configured (they change the workspace root, the approval
 //! route and the handlers; not ported), and any install where Node may run
 //! `tool:before`/`tool:after` subscribers besides the run log (their deny,
-//! rewrite and redaction are not ported; see [`node_hooks`]).
+//! rewrite and redaction are not ported; see [`node_hooks`]). For `shell`
+//! also: an active egress policy (the shell egress proxy is not ported) and
+//! any approved kubeconfig (`security.cliKubeconfigs`).
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,7 +23,8 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use octipus_tools::middleware::{Caller, DispatchError, dispatch};
 use octipus_tools::permissions::Rules;
-use octipus_tools::{Filesystem, ToolContext, ToolGroup, WorkspaceConfig};
+use octipus_tools::shell::sandbox::{CliRuntime, SandboxMode};
+use octipus_tools::{Filesystem, Shell, ShellConfig, ToolContext, ToolGroup, WorkspaceConfig};
 use serde_json::{Map, Value, json};
 
 use super::notes::body_object;
@@ -28,15 +32,26 @@ use super::persona::json_body;
 use crate::AppState;
 use crate::pipeline::{Failure, Native, Principal, Reply, Workspace};
 
-const EXECUTE: &str = "/filesystem/tools/";
+/// The tool ids served natively.
+const GROUPS: [&str; 2] = ["filesystem", "shell"];
 
-/// Whether `rest` (after `/api/tools`) is the native execute route.
-pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
-    method == Method::POST
-        && rest
-            .strip_prefix(EXECUTE)
+/// The tool id of a native execute route (`rest` after `/api/tools`).
+fn native_group(method: &Method, rest: &str) -> Option<&'static str> {
+    if method != Method::POST {
+        return None;
+    }
+    GROUPS.into_iter().find(|g| {
+        rest.strip_prefix('/')
+            .and_then(|r| r.strip_prefix(g))
+            .and_then(|r| r.strip_prefix("/tools/"))
             .and_then(|r| r.strip_suffix("/execute"))
             .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+    })
+}
+
+/// Whether `rest` (after `/api/tools`) is a native execute route.
+pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
+    native_group(method, rest).is_some()
 }
 
 /// Whether Node answers this `/api/tools…` request.
@@ -47,9 +62,9 @@ pub(crate) async fn to_node(
     headers: &HeaderMap,
     body: &[u8],
 ) -> bool {
-    if !reads_body(method, rest) {
+    let Some(group) = native_group(method, rest) else {
         return false;
-    }
+    };
     let keyed = ["idempotency-key", "x-idempotency-key"].iter().any(|h| {
         headers
             .get(*h)
@@ -62,10 +77,19 @@ pub(crate) async fn to_node(
     let Some(settings) = native.settings().current().await else {
         return true;
     };
-    settings
-        .service
-        .get("security.executionEnvironments")
-        .is_some_and(|e| e.as_array().is_none_or(|a| !a.is_empty()))
+    let listed = |key: &str| {
+        settings
+            .service
+            .get(key)
+            .is_some_and(|e| e.as_array().is_none_or(|a| !a.is_empty()))
+    };
+    listed("security.executionEnvironments")
+        || (group == "shell"
+            && (listed("security.cliKubeconfigs")
+                || settings
+                    .service
+                    .get("security.egressPolicy")
+                    .is_some_and(super::settings_host::egress_policy_active)))
         || node_hooks(native, &settings.service).await
 }
 
@@ -120,6 +144,29 @@ fn workspace_config(service: &std::collections::HashMap<String, Value>) -> Works
     }
 }
 
+/// `security.*` the shell reads, with `workspace.*`.
+fn shell_config(service: &std::collections::HashMap<String, Value>) -> ShellConfig {
+    let s = |k: &str| service.get(k).and_then(Value::as_str);
+    ShellConfig {
+        workspace: workspace_config(service),
+        sandbox_mode: SandboxMode::from_setting(s("security.shellSandbox")),
+        ssh_agent: service.get("security.shellSshAgent") == Some(&Value::Bool(true)),
+        cli_runtimes: service
+            .get("security.cliRuntimes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| {
+                Some(CliRuntime {
+                    name: e.get("name")?.as_str()?.to_owned(),
+                    path: e.get("path")?.as_str()?.to_owned(),
+                    resolved_path: e.get("resolvedPath")?.as_str()?.to_owned(),
+                })
+            })
+            .collect(),
+    }
+}
+
 /// `Date.now().toString(36)`.
 fn now_base36() -> String {
     let mut n = SystemTime::now()
@@ -139,6 +186,26 @@ fn now_base36() -> String {
 
 /// `POST /api/tools/filesystem/tools/:toolName/execute`.
 pub(crate) async fn execute(
+    state: State<Arc<AppState>>,
+    principal: Extension<Principal>,
+    name: Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    execute_group("filesystem", state, principal, name, bytes).await
+}
+
+/// `POST /api/tools/shell/tools/:toolName/execute`.
+pub(crate) async fn execute_shell(
+    state: State<Arc<AppState>>,
+    principal: Extension<Principal>,
+    name: Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    execute_group("shell", state, principal, name, bytes).await
+}
+
+async fn execute_group(
+    id: &'static str,
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
     Path(name): Path<String>,
@@ -156,7 +223,7 @@ pub(crate) async fn execute(
             json!({ "error": "Authentication required" }),
         ));
     };
-    // `filesystem` is one of the general agent's own tools: anyone may run it.
+    // `filesystem` and `shell` are the general agent's own tools: anyone may run them.
     let native = state
         .native
         .as_ref()
@@ -166,11 +233,14 @@ pub(crate) async fn execute(
         .current()
         .await
         .ok_or_else(|| Failure::internal("settings unavailable"))?;
-    let config = workspace_config(&settings.service);
-    let group: Arc<dyn ToolGroup> = Arc::new(Filesystem::new(config));
+    let group: Arc<dyn ToolGroup> = if id == "shell" {
+        Arc::new(Shell::new(shell_config(&settings.service)))
+    } else {
+        Arc::new(Filesystem::new(workspace_config(&settings.service)))
+    };
     if !group.handlers().iter().any(|h| h.name == name) {
         return Ok(Reply::ok(
-            json!({ "error": format!("Tool 'filesystem__{name}' not found") }),
+            json!({ "error": format!("Tool '{id}__{name}' not found") }),
         ));
     }
     let workspace_id = match &principal.workspace {
@@ -235,7 +305,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_filesystem_execute_route_reads_its_body() {
+    fn only_the_native_execute_routes_read_their_body() {
+        assert!(reads_body(&Method::POST, "/shell/tools/run/execute"));
+        assert!(!reads_body(&Method::POST, "/shellx/tools/run/execute"));
+        assert!(!reads_body(&Method::POST, "/shell/tools//execute"));
         assert!(reads_body(
             &Method::POST,
             "/filesystem/tools/read_file/execute"
