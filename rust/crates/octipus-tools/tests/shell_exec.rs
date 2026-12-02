@@ -454,6 +454,14 @@ fn child_reader_cleanup() {
     )
     .unwrap();
     assert!(r.timed_out, "{r:?}");
+    // A joined thread can stay listed in /proc for a moment after `join`
+    // returns (its tid is cleared before the task is released), so allow
+    // that, but not a reader still blocked on the pipe (the descendant
+    // holds it for 5 s).
+    let settled = Instant::now();
+    while threads() > before && settled.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(threads(), before, "output reader threads outlived the call");
 }
 
