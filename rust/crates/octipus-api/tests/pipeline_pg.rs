@@ -118,12 +118,16 @@ struct World {
 
 impl World {
     fn new(pool: PgPool, env: &[(&str, &str)]) -> Self {
+        // Nothing listens on port 1: a delegated request comes back as a proxied 502.
+        Self::with_upstream(pool, env, "http://127.0.0.1:1")
+    }
+
+    fn with_upstream(pool: PgPool, env: &[(&str, &str)], upstream: &str) -> Self {
         let env: Env = env
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        // Nothing listens on port 1: a delegated request comes back as a proxied 502.
-        let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        let state = AppState::new(None, &upstream.parse().unwrap(), None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env));
         Self {
@@ -5422,6 +5426,41 @@ async fn mounted_skill_aliases_are_user_scoped_and_failed_reload_preserves_snaps
         "SELECT count(*)::text FROM hidden_skills WHERE user_id = '{ALICE}' AND skill_id IN ('{canonical}', '{alias}')"
     )).await;
     assert_eq!(hidden.as_deref(), Some("2"));
+}
+
+/// Elysia serves `/api/skills/reload-mounted/` as the same route; after
+/// Node's 200 on that form the front must rescan too, or it keeps serving
+/// the old mounted file while Node shows the new one.
+#[tokio::test]
+async fn slash_form_reload_refreshes_the_mounted_snapshot() {
+    // A stand-in Node that accepts every request.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let ok = Router::new().fallback(|| async { axum::Json(json!({"reloaded": 1})) });
+        axum::serve(listener, ok).await.unwrap();
+    });
+    let (home, _pg, w) = mounted_skill_world().await;
+    let w = World::with_upstream(
+        w.pool,
+        &[("HOME", home.path().to_str().unwrap())],
+        &upstream,
+    );
+    let admin = [("authorization", "Bearer mounted-admin")];
+    let path = "/api/skills/external:agents-user:qa-mounted:SKILL";
+    let (status, body, _, _) = w.call("GET", path, &admin).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "QA mounted");
+    std::fs::write(
+        home.path().join(".agents/skills/qa-mounted/SKILL.md"),
+        "---\nname: QA changed\ndescription: Changed after mount\n---\nBody\n",
+    )
+    .unwrap();
+    let (status, _, kind, _) = w.call("POST", "/api/skills/reload-mounted/", &admin).await;
+    assert_eq!((status, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
+    let (status, body, _, _) = w.call("GET", path, &admin).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "QA changed");
 }
 
 async fn mounted_skill_world() -> (tempfile::TempDir, Pg, World) {

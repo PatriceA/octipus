@@ -111,7 +111,9 @@ impl Native {
     /// show it; catch up before the client sees the answer.
     pub(crate) async fn after_node_write(&self, path: &str, status: StatusCode) {
         // Node rescanned its mounted skills; rescan the front's copy too.
-        if path == "/api/skills/reload-mounted" && status == StatusCode::OK {
+        // Elysia's loose paths: one trailing slash reaches the same route.
+        let route = path.strip_suffix('/').unwrap_or(path);
+        if route == "/api/skills/reload-mounted" && status == StatusCode::OK {
             self.skills.reload(self).await;
         }
         // `setOverride`/`clearOverride` drop the user's entry (admin.ts).

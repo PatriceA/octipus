@@ -736,25 +736,43 @@ fn key_string(n: &Node) -> Option<String> {
     }
 }
 
-/// A scalar the way the loader resolves it (core schema, explicit tags).
+/// js-yaml's prefix for the core schema tags (`!!str` and friends).
+const CORE_TAG: &str = "tag:yaml.org,2002:";
+
+/// The resolved tag name; `None` without one or for the non-specific `!`.
+fn tag_name(tag: Option<&Tag>) -> Option<String> {
+    tag.map(|t| format!("{}{}", t.handle, t.suffix))
+        .filter(|n| n != "!")
+}
+
+/// A scalar the way the loader resolves it: js-yaml's core schema, where an
+/// explicit tag applies to quoted scalars too and any tag outside the schema
+/// (`!custom`, `!!binary`, `!!timestamp`, ...) fails the whole document.
 fn resolve_scalar(v: String, style: TScalarStyle, tag: Option<&Tag>) -> Yaml {
-    if style != TScalarStyle::Plain {
-        return Yaml::String(v);
-    }
-    match tag {
-        Some(t) if t.handle == "tag:yaml.org,2002:" => match t.suffix.as_str() {
-            "bool" | "int" | "float" | "null" => match Yaml::from_str(&v) {
-                y @ Yaml::Boolean(_) if t.suffix == "bool" => y,
-                y @ Yaml::Integer(_) if t.suffix == "int" => y,
-                y @ (Yaml::Real(_) | Yaml::Integer(_)) if t.suffix == "float" => y,
-                y @ Yaml::Null if t.suffix == "null" => y,
-                _ => Yaml::BadValue,
-            },
-            _ => Yaml::String(v),
+    let Some(name) = tag_name(tag) else {
+        return if style == TScalarStyle::Plain {
+            Yaml::from_str(&v)
+        } else {
+            Yaml::String(v)
+        };
+    };
+    match name.strip_prefix(CORE_TAG) {
+        Some("str") => Yaml::String(v),
+        Some("null") if v.is_empty() => Yaml::Null,
+        Some(kind @ ("bool" | "int" | "float" | "null")) => match (kind, Yaml::from_str(&v)) {
+            ("bool", y @ Yaml::Boolean(_))
+            | ("int", y @ Yaml::Integer(_))
+            | ("float", y @ (Yaml::Real(_) | Yaml::Integer(_)))
+            | ("null", y @ Yaml::Null) => y,
+            _ => Yaml::BadValue,
         },
-        Some(_) => Yaml::String(v),
-        None => Yaml::from_str(&v),
+        _ => Yaml::BadValue,
     }
+}
+
+/// js-yaml's core schema knows `!!map` and `!!seq` for collections only.
+fn collection_tag_ok(tag: Option<&Tag>, mapping: bool) -> bool {
+    tag_name(tag).is_none_or(|n| n == format!("{CORE_TAG}{}", if mapping { "map" } else { "seq" }))
 }
 
 impl TopScalars {
@@ -822,7 +840,10 @@ impl MarkedEventReceiver for TopScalars {
                 let n = self.anchors.get(&id).cloned().unwrap_or(Node::Nested);
                 self.node(&n);
             }
-            Event::MappingStart(anchor, _) | Event::SequenceStart(anchor, _) => {
+            Event::MappingStart(anchor, ref tag) | Event::SequenceStart(anchor, ref tag) => {
+                if !collection_tag_ok(tag.as_ref(), matches!(ev, Event::MappingStart(..))) {
+                    self.error = true;
+                }
                 if anchor > 0 {
                     self.anchors.insert(anchor, Node::Nested);
                 }
@@ -992,6 +1013,39 @@ mod tests {
     }
 
     #[test]
+    fn tags_follow_the_js_yaml_core_schema() {
+        // js-yaml fails the document on tags outside the core schema, and
+        // on core tags whose value does not resolve, quoted or not.
+        for fm in [
+            "x: !custom v",
+            "x: !custom 'v'",
+            "x: !!binary aGk=",
+            "x: !!timestamp 2020-01-01",
+            "x: !!int x",
+            "x: !!int \"x\"",
+            "x: !!bool yes",
+            "x: !!set {a: null}",
+            "x: !!omap [{a: 1}]",
+            "x: !custom {a: 1}",
+            "x: !!str [1]",
+            "x: !!seq {a: 1}",
+            "!custom\nx: v",
+        ] {
+            let (meta, _) =
+                parse_frontmatter(&format!("---\nname: n\ndescription: d\n{fm}\n---\n"));
+            assert!(meta.is_empty(), "{fm}");
+        }
+        let (meta, _) = parse_frontmatter(
+            "---\nname: !!str 1\ndescription: ! d\nn: !!int \"7\"\nc: !!null ''\nm: !!map {a: 1}\ns: !!seq [1]\nt: !<tag:yaml.org,2002:str> v\n---\n",
+        );
+        assert_eq!(meta.get("name").map(String::as_str), Some("1"));
+        assert_eq!(meta.get("description").map(String::as_str), Some("d"));
+        assert_eq!(meta.get("n").map(String::as_str), Some("7"));
+        assert_eq!(meta.get("t").map(String::as_str), Some("v"));
+        assert!(!meta.contains_key("c"));
+    }
+
+    #[test]
     fn anchors_resolve_scalars_and_never_expand_collections() {
         let bomb = "a: &a [x, x, x, x, x, x, x, x, x]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a]\n\
                     c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b]\nd: [*c, *c, *c, *c, *c, *c, *c, *c, *c]\n\
@@ -1108,6 +1162,23 @@ mod tests {
             "home/.agents/skills/group/nested/Skill.md",
             "\u{feff}---\r\nname: Nested\r\ndescription: Structured\r\n---\r\n## Principles\r\n- one\r\n## Frameworks\r\na, b\r\n",
         );
+        // Tags: core ones resolve; unknown or unresolvable ones fail the
+        // frontmatter, so js-yaml leaves the skill without a name.
+        put(
+            "home/.agents/skills/tag-core/SKILL.md",
+            &skill("Tagged", "category: !!str 1\nm: !!map {a: 1}\n"),
+        );
+        for (dir, extra) in [
+            ("tag-custom", "x: !custom v\n"),
+            ("tag-quoted", "x: !!int \"x\"\n"),
+            ("tag-binary", "x: !!binary aGk=\n"),
+            ("tag-set", "x: !!set {a: null}\n"),
+        ] {
+            put(
+                &format!("home/.agents/skills/{dir}/SKILL.md"),
+                &skill(dir, extra),
+            );
+        }
         // Skipped: noise directories, missing description, too deep.
         put(
             "home/.agents/skills/node_modules/dep/SKILL.md",
@@ -1234,6 +1305,11 @@ mod tests {
                 .any(|id| id.contains("deep:SKILL") && id.contains(":9:"))
         );
         assert!(ids.contains(&"external:agents-user:1:2:3:4:5:6:7:8:ok:SKILL"));
+        assert!(ids.contains(&"external:agents-user:tag-core:SKILL"));
+        assert!(
+            !ids.iter()
+                .any(|id| id.contains(":tag-") && !id.contains("tag-core"))
+        );
     }
     #[test]
     fn loader_enforces_byte_limit_and_disabled_discovery() {
