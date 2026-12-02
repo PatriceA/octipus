@@ -860,6 +860,72 @@ fn a_space_guest_reaches_only_their_folders() {
 }
 
 #[test]
+fn space_guest_rejects_traversal_prefix_collisions_and_symlinks() {
+    let (_dir, c, mut cx) = mounts_fixture(SandboxMode::Off);
+    cx.space = Some(octipus_tools::environment::SpaceRun {
+        workspace_id: "bbbbbbbb-0000-4000-8000-0000000000b0".into(),
+        guest_folders: Some(vec!["shared".into()]),
+        ..Default::default()
+    });
+    let fs = WorkspaceFs::for_agent(&c.workspace, &cx).unwrap();
+    let root = Path::new(&fs.root);
+    for folder in ["shared", "shared-private", "private"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::os::unix::fs::symlink(root.join("private"), root.join("shared/link")).unwrap();
+    std::os::unix::fs::symlink(root.join("private/missing"), root.join("shared/dangling")).unwrap();
+    std::os::unix::fs::symlink(root.join("shared/missing"), root.join("shared/allowed")).unwrap();
+    assert!(fs.resolve("shared/new/nested/file").is_ok());
+    assert!(fs.resolve("shared/allowed/new/file").is_ok());
+    assert!(
+        fs.refusal_message("shared/dangling/new/file")
+            .contains("outside the folders you were given")
+    );
+    for path in [
+        ".",
+        "shared-private/file",
+        "shared/../private/file",
+        "shared/link/new/nested/file",
+        "shared/dangling/new/nested/file",
+        "shared/invalid\0name",
+    ] {
+        assert!(fs.resolve(path).is_err(), "accepted guest path {path:?}");
+        assert!(
+            shell_run_options(&c, &cx, None, None, Some(path)).is_err(),
+            "accepted guest cwd {path:?}"
+        );
+    }
+    let options = shell_run_options(&c, &cx, None, None, None).unwrap();
+    assert_eq!(options.extra_read_write, vec![real(&root.join("shared"))]);
+}
+
+#[test]
+fn empty_or_unresolved_space_membership_never_launches_a_command() {
+    let (dir, c, mut cx) = mounts_fixture(SandboxMode::Off);
+    let marker = dir.path().join("must-not-exist");
+    for resolved in [true, false] {
+        cx.space = resolved.then(|| octipus_tools::environment::SpaceRun {
+            workspace_id: "bbbbbbbb-0000-4000-8000-0000000000b0".into(),
+            guest_folders: Some(Vec::new()),
+            ..Default::default()
+        });
+        cx.in_space = true;
+        cx.workspace_id = Some("bbbbbbbb-0000-4000-8000-0000000000b0".into());
+        let fs = WorkspaceFs::for_agent(&c.workspace, &cx).unwrap();
+        let options = shell_run_options(&c, &cx, None, None, None).unwrap();
+        assert!(options.extra_read_write.is_empty());
+        assert_eq!(options.allowed_cwd_roots, Some(Vec::new()));
+        assert_eq!(options.allow_host_ssh_agent, Some(false));
+        assert!(shell_run_options(&c, &cx, None, None, Some(&fs.root)).is_err());
+        let command = format!("touch {}", quote(&s(&marker)));
+        assert!(
+            not_executed(exec::exec(&command, &fs.root, &options)).contains("outside approved")
+        );
+        assert!(!marker.exists());
+    }
+}
+
+#[test]
 fn a_leading_cd_cannot_add_an_unapproved_writable_mount() {
     let home = home_dir();
     in_child(

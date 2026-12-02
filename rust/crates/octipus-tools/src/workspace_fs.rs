@@ -201,7 +201,11 @@ impl WorkspaceFs {
         {
             return Err(OutsideWorkspace);
         }
-        if !self.in_guest_folders(&real_root, &real) {
+        // A dangling link can still point into another folder of this space.
+        // The best-effort real path retains its lexical name; check its target too.
+        if !self.in_guest_folders(&real_root, &real)
+            || !self.in_guest_folders(&real_root, &followed)
+        {
             return Err(OutsideWorkspace);
         }
         Ok(real)
@@ -233,9 +237,11 @@ impl WorkspaceFs {
             return format!("path resolves outside workspace: {lexical}");
         }
         let real = real_path_best_effort(&lexical);
+        let followed = followed_path(&lexical);
         if (is_inside(&real_root, &real) || self.in_extra_allowed(&real))
-            && followed_path(&lexical) == real
-            && !self.in_guest_folders(&real_root, &real)
+            && (is_inside(&real_root, &followed) || self.in_extra_allowed(&followed))
+            && (!self.in_guest_folders(&real_root, &real)
+                || !self.in_guest_folders(&real_root, &followed))
         {
             let inside = crate::paths::relative(&self.root, &lexical);
             return format!(
