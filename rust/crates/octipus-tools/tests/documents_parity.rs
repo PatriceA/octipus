@@ -64,6 +64,8 @@ fn doc(n: u8, user: &str, category: Option<&str>, status: &str, level: Value, da
 fn seed() -> Value {
     let hit = |id: &str, source: Value, abs: Value, content: &str, sim: f64, meta: Value| json!({ "id": id, "sourceId": source, "abstract": abs, "content": content, "similarity": sim, "metadata": meta });
     let long = "Ä".repeat(150) + &"😀".repeat(60);
+    // 1 + 2·99 units, then the 200th unit is a high surrogate.
+    let split = "a".to_owned() + &"😀".repeat(150);
     json!({
         "documents": [
             doc(1, U1, Some("invoices"), "completed", json!(2), 1),
@@ -78,6 +80,7 @@ fn seed() -> Value {
                 hit("k2", "note:abc".into(), Value::Null, "note content", 0.5, json!({})),
                 hit("k3", format!("doc:{}", doc_id(3)).into(), "".into(), &long, 0.016_393_442, json!({ "filePath": null })),
             ],
+            "split": [hit("k6", Value::Null, Value::Null, &split, 0.25, json!({}))],
             "notes only": [
                 hit("k4", "note:x".into(), "First".into(), "x", 0.1875, json!({})),
                 hit("k5", Value::Null, Value::Null, "plain", 0.333_333_33, json!({ "filePath": "/n" })),
@@ -124,6 +127,7 @@ fn ops() -> Vec<Value> {
             json!({ "query": "invoice", "limit": 2 }),
         ),
         op("search_documents", json!({ "query": "notes only" })),
+        op("search_documents", json!({ "query": "split" })),
         op("search_documents", json!({ "query": "nothing" })),
         op("search_documents", json!({})),
         as_user(op("search_documents", json!({ "query": "invoice" })), ""),
@@ -523,6 +527,18 @@ fn rust_matches_node() {
         rust_side.as_array().unwrap().len(),
         want.as_array().unwrap().len()
     );
+}
+
+/// A 200-unit abstract cut through a surrogate pair keeps 200 units, the
+/// lone half as U+FFFD (Node's slice; the stored text).
+#[test]
+fn abstract_cut_inside_surrogate_pair_keeps_200_units() {
+    let answers = rust(&[op("search_documents", json!({ "query": "split" }))]);
+    let summary = answers[0]["result"]["results"][0]["abstract"]
+        .as_str()
+        .unwrap();
+    assert_eq!(summary.encode_utf16().count(), 200);
+    assert_eq!(summary, "a".to_owned() + &"😀".repeat(99) + "\u{fffd}");
 }
 
 #[test]

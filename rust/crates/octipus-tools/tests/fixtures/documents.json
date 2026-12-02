@@ -567,6 +567,20 @@
   {
     "action": "search",
     "result": {
+      "results": [
+        {
+          "id": "k6",
+          "abstract": "a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀�",
+          "similarity": "0.250",
+          "sourceId": null
+        }
+      ],
+      "hint": "Use get_document with the document ID (from sourceId, format \"doc:<uuid>\") to get full details."
+    }
+  },
+  {
+    "action": "search",
+    "result": {
       "results": [],
       "message": "No matching documents found."
     }
@@ -792,6 +806,12 @@
         "s1",
         [
           "note:x",
+          null
+        ]
+      ],
+      [
+        "s1",
+        [
           null
         ]
       ]

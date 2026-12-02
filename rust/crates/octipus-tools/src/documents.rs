@@ -432,8 +432,14 @@ impl<H: DocumentsHost> ToolGroup for Documents<H> {
 
 fn hit_answer(r: &KnowledgeHit) -> Value {
     let summary = match r.r#abstract.as_deref() {
-        Some(a) if !a.is_empty() => a,
-        _ => &r.content[..js::utf16_to_byte(&r.content, 200)],
+        Some(a) if !a.is_empty() => a.to_owned(),
+        // `r.content.slice(0, 200)` in UTF-16 units. A cut inside a surrogate
+        // pair leaves Node a lone surrogate, which the pg driver stores as
+        // U+FFFD; U+FFFD stands in for it here (same length, same stored text).
+        _ => {
+            let units: Vec<u16> = r.content.encode_utf16().take(200).collect();
+            String::from_utf16_lossy(&units)
+        }
     };
     let mut v = json!({
         "id": r.id,

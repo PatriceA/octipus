@@ -147,5 +147,7 @@ test('documents peer', async () => {
     }
     answers.push(JSON.parse(JSON.stringify(answer)));
   }
-  writeFileSync(process.env.DOCS_OUT as string, JSON.stringify(answers));
+  // A lone surrogate (a slice through a pair) becomes U+FFFD, as the pg
+  // driver stores it; JSON.stringify would emit an escape serde_json rejects.
+  writeFileSync(process.env.DOCS_OUT as string, JSON.stringify(answers, (_k, v: unknown) => (typeof v === 'string' ? Buffer.from(v).toString() : v)));
 }, 120_000);
