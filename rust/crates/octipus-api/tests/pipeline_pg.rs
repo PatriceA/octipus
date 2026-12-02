@@ -2693,6 +2693,28 @@ async fn deferred_note_reindexes_record_catch_up_rows_in_save_order() {
         .execute(&mut *hold)
         .await
         .unwrap();
+    // Superseding the second timer must release its old queue slot without
+    // letting the new timer overtake the blocked first note. A rejected save
+    // must leave that latest valid timer intact.
+    let (status, reply, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"id": ids[1], "title": "Session learning", "body": "latest revision"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+    assert_eq!(reply["indexQueued"], true);
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"id": ids[1], "title": "Session learning", "body": "rejected revision", "ifSha256": "0".repeat(64)}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::CONFLICT, None));
     // Both timers have fired; the first re-index waits on the lock.
     tokio::time::sleep(Duration::from_millis(6_500)).await;
     let count = || w.scalar("SELECT count(*)::text FROM index_backlog");
@@ -2711,6 +2733,12 @@ async fn deferred_note_reindexes_record_catch_up_rows_in_save_order() {
         .scalar("SELECT string_agg(source_id, ',' ORDER BY created_at) FROM index_backlog")
         .await;
     assert_eq!(order, Some(ids.join(",")));
+    let body: String = sqlx::query_scalar("SELECT body FROM notes WHERE id = $1::uuid")
+        .bind(&ids[1])
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(body, "latest revision");
 }
 
 /// The native notes reads and pin follow the personal workspace rule (own

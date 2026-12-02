@@ -1705,6 +1705,65 @@ pub(crate) async fn suggestions(
 mod tests {
     use super::*;
 
+    #[test]
+    fn deferred_turns_release_cancelled_slots_and_runtime_shutdown() {
+        use std::{future::Future, pin::pin, task::Context};
+
+        #[derive(Default)]
+        struct WakeCount(std::sync::atomic::AtomicUsize);
+        impl std::task::Wake for WakeCount {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let notifications = std::sync::Arc::new(WakeCount::default());
+        let waker = std::task::Waker::from(notifications.clone());
+        let mut cx = Context::from_waker(&waker);
+        let started = std::time::Instant::now();
+        for _ in 0..1_000 {
+            let first = Turn::take();
+            let cancelled = Turn::take();
+            let last = Turn::take();
+            assert!(first.0 < cancelled.0 && cancelled.0 < last.0);
+            let mut waiting = pin!(last.wait());
+            assert!(waiting.as_mut().poll(&mut cx).is_pending());
+            // Removing a middle slot cannot let the last save pass the first.
+            let before = notifications.0.load(Ordering::SeqCst);
+            drop(cancelled);
+            assert!(notifications.0.load(Ordering::SeqCst) > before);
+            assert!(waiting.as_mut().poll(&mut cx).is_pending());
+            let before = notifications.0.load(Ordering::SeqCst);
+            drop(first);
+            assert!(notifications.0.load(Ordering::SeqCst) > before);
+            assert!(waiting.as_mut().poll(&mut cx).is_ready());
+        }
+        // Observational only: machine load must not decide correctness.
+        eprintln!(
+            "1,000 deferred-turn cancellation chains: {:?}",
+            started.elapsed()
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (ready, received) = tokio::sync::oneshot::channel();
+        runtime.spawn(async move {
+            let turn = Turn::take();
+            ready.send(turn.0).unwrap();
+            // Shutdown must drop a turn even before its debounce completes.
+            std::future::pending::<()>().await;
+            drop(turn);
+        });
+        let earlier = runtime.block_on(received).unwrap();
+        let successor = Turn::take();
+        assert!(earlier < successor.0);
+        let mut waiting = pin!(successor.wait());
+        assert!(waiting.as_mut().poll(&mut cx).is_pending());
+        let before = notifications.0.load(Ordering::SeqCst);
+        drop(runtime);
+        assert!(notifications.0.load(Ordering::SeqCst) > before);
+        assert!(waiting.as_mut().poll(&mut cx).is_ready());
+    }
+
     fn parse(md: &str) -> (Vec<(String, Option<String>)>, Vec<String>) {
         let p = patterns().unwrap();
         let (links, tags) = parse_links(p, strip_frontmatter(p, md));
