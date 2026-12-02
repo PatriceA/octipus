@@ -393,3 +393,16 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 **Required behaviour.** Not a Rust backend requirement. Parity gates must not depend on this test; a failure of this single case in `test:reference` is triaged against this entry, not treated as a port regression.
 
 **Regression test.** When the cause is fixed in the TUI: 50 random resizes followed by a final resize must produce a frame at the final size with the status on the last row, in 100 of 100 runs under a CPU-saturating background load.
+
+## 39. QA keeps failing an item against acceptance criteria the owner already waived
+
+**Symptom.** Pipeline `1b1a42d5`, lane `a1e3b253` (knowledge readiness/search native). On 2 Dec 2026 at 02:58 UTC the owner approved closing the item as partial, with the open parts moved to `27a6555f` and `212ef262`. Every later stage confirmed that decision (Testing, Code Review "Ship owner-approved partial close", Address Review "nothing to address"), yet QA Validation reported "FAIL against original acceptance" on an unchanged tree (`3bbb4c1b`) three times and then escalated "Continue pipeline despite QA failures, or abort?" at 03:36 UTC.
+
+**Cause.** The QA verdict is judged against the item's stored `acceptance` list only. An owner decision that narrows the scope is recorded in the handoff and the stage outputs, but not in the acceptance criteria QA is held to, and the QA retry loop has no input that says the criteria changed. Each loop re-runs Implementation to QA with nothing to do, which costs a full loop per attempt and holds the lane (and, via the merge order, the serial item queued behind it).
+
+**Required Rust behaviour.**
+- A decision that closes an item partially rewrites the item's acceptance to the accepted scope, keeps the original criteria as "deferred to <item>", and QA validates against the rewritten list.
+- QA on a tree identical to the last verified one, with no change in acceptance, does not trigger another implementation loop; it returns the previous verdict.
+- The escalation names the decision that the failing criteria conflict with.
+
+**Regression test.** An item with two criteria; the owner accepts a partial close that defers criterion 2 to a new item. QA must pass on criterion 1 alone, the deferred criterion must appear on the new item, and no second loop may start.
