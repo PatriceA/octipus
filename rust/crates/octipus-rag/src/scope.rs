@@ -43,6 +43,12 @@ fn push_product_docs(qb: &mut QueryBuilder<Postgres>) {
 
 /// `scopePredicate(scope, 'read')`, one parenthesised boolean expression.
 pub(crate) fn push_read_predicate(qb: &mut QueryBuilder<Postgres>, scope: &KnowledgeScope) {
+    push_scope_predicate(qb, scope, true);
+}
+
+/// `scopePredicate(scope, read ? 'read' : 'write')` over unaliased
+/// `embeddings` columns: writing never reaches the product docs.
+pub fn push_scope_predicate(qb: &mut QueryBuilder<Postgres>, scope: &KnowledgeScope, read: bool) {
     match scope {
         KnowledgeScope::Install => {
             qb.push("TRUE");
@@ -59,8 +65,11 @@ pub(crate) fn push_read_predicate(qb: &mut QueryBuilder<Postgres>, scope: &Knowl
                     .push_bind(ws.clone())
                     .push("::uuid OR workspace_id IS NULL)");
             }
-            qb.push(" AND ").push(NOT_IN_SPACE).push(") OR ");
-            push_product_docs(qb);
+            qb.push(" AND ").push(NOT_IN_SPACE).push(")");
+            if read {
+                qb.push(" OR ");
+                push_product_docs(qb);
+            }
             qb.push(")");
         }
         KnowledgeScope::Space {
@@ -74,8 +83,11 @@ pub(crate) fn push_read_predicate(qb: &mut QueryBuilder<Postgres>, scope: &Knowl
                 qb.push(" AND ");
                 push_guest_rows(qb, workspace_id, guest);
             }
-            qb.push(") OR ");
-            push_product_docs(qb);
+            qb.push(")");
+            if read {
+                qb.push(" OR ");
+                push_product_docs(qb);
+            }
             qb.push(")");
         }
     }

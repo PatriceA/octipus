@@ -1154,8 +1154,16 @@ async fn merged_file_sources_cannot_escape_raw_policy() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn docker_runs_past_their_deadline_are_terminated() {
+    // Time only the Rust run: Postgres start and database cloning take
+    // 30-60 s under a loaded workspace suite and say nothing about the kill.
+    let w = World::new();
+    let ops = slow(&w);
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool, &w).await;
     let started = std::time::Instant::now();
-    let (_, rust_side, _, _) = run_both(true, slow).await;
+    let answers = rust(&w, &rust_url, &ops);
+    let took = started.elapsed();
+    let rust_side = json!({ "answers": answers, "docker": split_secret(w.take_log()).0 });
     let error = rust_side["answers"][0]["error"].as_str().unwrap();
     let ms = error
         .strip_prefix("Docker command timed out after ")
@@ -1167,5 +1175,6 @@ async fn docker_runs_past_their_deadline_are_terminated() {
         log.iter().any(|e| e["terminated"].is_array()),
         "the fake saw no SIGTERM: {log:?}"
     );
-    assert!(started.elapsed() < std::time::Duration::from_mins(1));
+    // The fake sleeps 20 s; finishing well before proves the kill ended it.
+    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
 }

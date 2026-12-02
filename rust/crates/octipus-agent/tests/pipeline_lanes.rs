@@ -154,6 +154,9 @@ struct Log {
     heavy_uses: usize,
     red_gates: usize,
     held_gates: usize,
+    /// First item-stage spawn: the `busyMs` outside load starts here, not at
+    /// fixture creation, so a slow Plan stage under host load cannot use it up.
+    busy_from: Option<Instant>,
 }
 
 struct Fx {
@@ -167,7 +170,6 @@ struct Fx {
     /// The item whose first decision expires unanswered.
     expire: Option<&'static str>,
     release: tokio::sync::Notify,
-    born: Instant,
 }
 
 impl Fx {
@@ -181,7 +183,6 @@ impl Fx {
             hold: None,
             expire: None,
             release: tokio::sync::Notify::new(),
-            born: Instant::now(),
         }
     }
 
@@ -255,10 +256,13 @@ impl Fx {
     /// refused while `busyMs` of outside load lasts.
     async fn slot(&self, run: StageRun) -> StageResult {
         if let Some(cap) = self.meta["agentCap"].as_u64() {
-            let busy = run.item.is_some()
-                && self.born.elapsed().as_millis()
-                    < u128::from(self.meta["busyMs"].as_u64().unwrap_or(0));
             let mut l = self.log.lock().unwrap();
+            let busy = run.item.is_some()
+                && l.busy_from
+                    .get_or_insert_with(Instant::now)
+                    .elapsed()
+                    .as_millis()
+                    < u128::from(self.meta["busyMs"].as_u64().unwrap_or(0));
             if busy || l.slots + 1 + run.keep_free_slots > usize::try_from(cap).unwrap() {
                 l.refusals += 1;
                 return StageResult::AtCapacity;
@@ -327,6 +331,24 @@ impl Fx {
                     };
                     text.push_str(&format!("{title}\n"));
                     std::fs::write(path, text).unwrap();
+                }
+                // R4 probes choose a winner by observing its committed merge,
+                // rather than by racing worker sleep durations. The losing
+                // worktree already contains its edit against the old tip.
+                if let Some(first) = self.meta["mergeFirst"].as_str()
+                    && title != first
+                {
+                    tokio::time::timeout(Duration::from_secs(20), async {
+                        loop {
+                            let o = outcome(&self.pool, &run.pipeline_id).await;
+                            if o.history.contains(&format!("merged:{first}")) {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await
+                    .expect("selected winner never merged");
                 }
                 if item.skip_self {
                     sqlx::query("UPDATE plan_items SET status = 'skipped' WHERE title = $1")
@@ -855,22 +877,36 @@ async fn r3_each_lane_sees_only_its_own_worktree() {
 
 /// R4: two items wrongly declared independent both append to one file. The
 /// second merge conflicts; that item is requeued serially with the conflict
-/// as evidence, redone on the new tip and merged green.
+/// as evidence, redone on the new tip and merged green. Which lane reaches the
+/// merge queue first is not part of the contract, so the test reads the
+/// winner from the history and checks the loser, whichever it is.
 #[tokio::test]
 async fn r4_conflicting_merge_is_requeued_serially_and_finishes_green() {
+    check_conflict_requeue(None).await;
+}
+
+#[tokio::test]
+async fn r4_a_wins_and_b_is_requeued_serially() {
+    check_conflict_requeue(Some("A")).await;
+}
+
+#[tokio::test]
+async fn r4_b_wins_and_a_is_requeued_serially() {
+    check_conflict_requeue(Some("B")).await;
+}
+
+async fn check_conflict_requeue(merge_first: Option<&str>) {
     let (_pg, pool) = migrated().await;
     let (_dir, git) = repo();
     let items = vec![
         Item {
             file: Some("shared.txt"),
             append: true,
-            implement_ms: 30,
             ..item("A", lane(&["part-a"]))
         },
         Item {
             file: Some("shared.txt"),
             append: true,
-            implement_ms: 200,
             ..item("B", lane(&["part-b"]))
         },
     ];
@@ -879,15 +915,37 @@ async fn r4_conflicting_merge_is_requeued_serially_and_finishes_green() {
         &pool,
         git,
         items,
-        json!({ "maxParallelItems": 2 }),
+        json!({ "maxParallelItems": 2, "mergeFirst": merge_first }),
         &["Implement", "QA"],
     )
     .await;
     let o = outcome(&pool, &id).await;
     assert_eq!(o.status, "completed", "{}", o.summary);
     let h = &o.history;
-    assert!(at(h, "merged:A") < at(h, "requeued_serially:B"), "{h:?}");
-    assert!(at(h, "requeued_serially:B") < at(h, "merged:B"));
+    let first = h
+        .iter()
+        .find_map(|e| e.strip_prefix("merged:"))
+        .unwrap_or_else(|| panic!("no merge in {h:?}"));
+    assert!(matches!(first, "A" | "B"), "unexpected winner: {h:?}");
+    if let Some(expected) = merge_first {
+        assert_eq!(first, expected, "{h:?}");
+    }
+    let (winner, loser) = if first == "A" { ("A", "B") } else { ("B", "A") };
+    // Both lanes ran side by side off the old tip, so the second merge must conflict.
+    assert!(
+        at(h, &format!("started:{loser}")) < at(h, &format!("merged:{winner}")),
+        "{h:?}"
+    );
+    let requeued = format!("requeued_serially:{loser}");
+    assert!(
+        at(h, &format!("merged:{winner}")) < at(h, &requeued),
+        "{h:?}"
+    );
+    assert!(
+        at(h, &requeued) < at(h, &format!("merged:{loser}")),
+        "{h:?}"
+    );
+    assert!(!h.contains(&format!("requeued_serially:{winner}")), "{h:?}");
     let requeue = o.meta["laneHistory"]
         .as_array()
         .unwrap()
@@ -900,21 +958,24 @@ async fn r4_conflicting_merge_is_requeued_serially_and_finishes_green() {
             .unwrap()
             .contains("touches declaration was wrong")
     );
-    let b_id = o.meta["lanes"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .find(|(_, l)| l["title"] == "B")
-        .map(|(k, _)| k.clone())
-        .unwrap();
-    assert_eq!(o.meta["lanes"][&b_id]["serial"], true);
+    let lanes = o.meta["lanes"].as_object().unwrap();
+    let serial = |title: &str| {
+        lanes
+            .values()
+            .find(|l| l["title"] == title)
+            .map(|l| l["serial"] == true)
+            .unwrap()
+    };
+    assert!(serial(loser));
+    assert!(!serial(winner));
     assert!(o.items.values().all(|s| s == "done"));
     assert_eq!(
         std::fs::read_to_string(repo_dir.join("shared.txt")).unwrap(),
-        "base\nA\nB\n"
+        format!("base\n{winner}\n{loser}\n")
     );
     let log = manager.effects().log.lock().unwrap();
-    let inputs = &log.implement_inputs["B"];
+    assert_eq!(log.implement_inputs[winner].len(), 1);
+    let inputs = &log.implement_inputs[loser];
     assert_eq!(inputs.len(), 2);
     assert!(inputs[1].starts_with("Previous attempt had issues:"));
     assert!(inputs[1].contains("merge conflict"));

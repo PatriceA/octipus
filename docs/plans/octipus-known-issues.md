@@ -420,3 +420,45 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - The status names how long an exclusive item has waited and which items it is blocking.
 
 **Regression test.** Items A (exclusive, ordinal 5) and B, C, D (ordinals 1–3, mutually overlapping, each finishing after one tick), plus E–H independent behind A. A must start as soon as the lane running when it became exclusive finishes, before C or D start; E–H must start in parallel right after A merges.
+
+## 41. Lane footprints with wildcards in the same folder always count as overlapping
+
+**Symptom.** Pipeline `1b1a42d5`, 2 Dec 2026 around 12:30 UTC. While the shell item (`a53b156f`, footprint includes `rust/crates/octipus-tools/tests/shell_*`) ran, all ten tool-group items queued with "touches overlap with 3e-3b shell execution …", although each declared only its own `tests/<group>*` files. One lane ran out of eight.
+
+**Cause.** `touchesOverlap` in `src/shared/pipeline-lanes.ts`, glob-versus-glob branch: when both patterns have a wildcard in the same path segment, it skips the comparison and moves on, so `tests/shell_*` and `tests/tasks*` are treated as overlapping. Only a literal segment that differs proves the two are disjoint.
+
+**Workaround used.** The tool groups' footprints were rewritten with literal file and directory paths (2 Dec 12:40 UTC).
+
+**Required Rust behaviour.** Two glob segments are disjoint when their literal prefixes (or suffixes) differ, e.g. `shell_*` and `tasks*`. Conservative overlap stays only for patterns that can match the same name.
+
+**Regression test.** `touches_overlap("x/tests/shell_*", "x/tests/tasks*") == false`; `touches_overlap("x/tests/shell_*", "x/tests/sh*") == true`; `touches_overlap("x/**", "x/tests/tasks*") == true`.
+
+## 42. Lane worktrees lack the repository's installed dependencies
+
+**Symptom.** Pipeline `1b1a42d5`, skills lane `8d0068fe`, 2 Dec 2026 13:02 UTC: QA Validation was blocked with "Environment blocked … `npm test` … Cannot find package 'lib0' … also missing @playwright/test". The lane stayed blocked for over four hours.
+
+**Cause.** `conformance/` imports `lib0` and `@playwright/test` from the repository root's `node_modules`, and does not declare them itself. The main checkout has that folder, but a new git worktree contains only tracked files, so lanes start without it. Declaring the two packages in `conformance/package.json` does not help: it puts a second copy of `@playwright/test` next to the root one, and the full-stack test then fails with "Requiring @playwright/test second time".
+
+**Workaround used.** The main checkout's root `node_modules` was symlinked into the lane worktree; git ignores it.
+
+**Required Rust behaviour.** When a lane worktree is created, the declared dependency set-up (package installs, a shared read-only dependency folder, or a configured setup command) runs before the first stage. A missing toolchain blocks the lane with a repair hint, and the coordinator can run the repair and resume in one step.
+
+**Regression test.** A repository whose test command needs a package installed only at the repository root. A new lane runs the test command and passes without manual intervention.
+
+## 43. A clock-deferred lane deadlocks the run behind an item that must run alone
+
+**Symptom.** Pipeline `1b1a42d5`, 2 Dec 2026, 20:34 to 21:20 UTC. The artifacts lane (`f7829c34`) deferred itself until 07:00 the next day, "waiting for 52159e16 … to merge". `52159e16` is a plan item, a lane-merge test flake fix, that had not started. The upstream-merge item (`61e7a6f4`, runs alone) then waited for "1 lane to finish", which meant the blocked artifacts lane. Every other item queued behind it, and the run paused with "No plan item can make progress without you", ten hours before the deferral would have woken.
+
+**Cause.**
+- A stage can express "wait for another plan item" only as a wall-clock deferral, not as a dependency.
+- A blocked or deferred lane keeps counting as busy for an item that must run alone.
+- The awaited item sat behind the head-of-line item, so it could never start.
+
+**Workaround used.** `52159e16` moved to the front, and the artifacts wait was rewritten as `dependsOn: [52159e16]`.
+
+**Required Rust behaviour.**
+- A stage that names another plan item as a precondition records a dependency, not a time.
+- A deferred or blocked lane does not count as busy for an exclusive item; its worktree is parked.
+- The scheduler detects a cycle where the head-of-line item waits on a lane that waits on an item behind the head, and starts the awaited item.
+
+**Regression test.** Items X (exclusive), L (blocked, waiting on Y) and Y (behind X). The scheduler must start Y, then resume L, then run X, without any manual step.

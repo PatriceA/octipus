@@ -48,6 +48,8 @@ async fn kv_keys_cross_both_ways() {
     let (pg, db) = migrated().await;
     kv::set(&db, "a", "v1", 0).await.unwrap();
     kv::set(&db, "b", "v2", 60).await.unwrap();
+    // TTLs count down while Node starts; under a loaded gate that takes seconds.
+    let set_b = std::time::Instant::now();
     assert_eq!(kv::increment(&db, "c:n", 5).await.unwrap(), 5);
     kv::set(&db, "f", "owner-1", 60).await.unwrap();
 
@@ -65,7 +67,12 @@ async fn kv_keys_cross_both_ways() {
         ]),
     );
     assert_eq!(got[0], "v1");
-    assert!(matches!(got[1].as_i64(), Some(59 | 60)), "{}", got[1]);
+    let floor = 59 - i64::try_from(set_b.elapsed().as_secs()).unwrap();
+    assert!(
+        got[1].as_i64().is_some_and(|t| (floor..=60).contains(&t)),
+        "{}",
+        got[1]
+    );
     assert_eq!(got[2], 7);
     assert_eq!(got[3], "v1");
     assert_eq!(got[4], Value::Null);
@@ -74,7 +81,9 @@ async fn kv_keys_cross_both_ways() {
     assert_eq!(kv::get(&db, "a").await.unwrap(), None);
     assert_eq!(kv::get(&db, "d").await.unwrap().as_deref(), Some("node"));
     assert_eq!(kv::ttl(&db, "d").await.unwrap(), -1);
-    assert!(matches!(kv::ttl(&db, "e").await.unwrap(), 29 | 30));
+    // Node set "e" after `set_b`, so that bounds its countdown too.
+    let floor = 29 - i64::try_from(set_b.elapsed().as_secs()).unwrap();
+    assert!((floor..=30).contains(&kv::ttl(&db, "e").await.unwrap()));
     assert_eq!(kv::get(&db, "c:n").await.unwrap().as_deref(), Some("7"));
     assert_eq!(kv::take(&db, "e").await.unwrap().as_deref(), Some("x"));
     assert_eq!(kv::take(&db, "e").await.unwrap(), None);

@@ -107,14 +107,26 @@ export const RULES = {
    */
   dropGatewayEvents: ['session.stats'],
   /**
+   * Gateway `event` frames by `event.type` whose emitter awaits I/O before publishing, so their place among the other
+   * events is scheduling: the narration bridge (src/core/personas/narration-bridge.ts handleSpawn/handleCompleted)
+   * reads the session and the persona from the DB before publishing `swarm.narration`, while the agent loop publishes
+   * `agent.event`/`agent.iteration` synchronously. Each gets its own WS frame group; order within the type is kept.
+   */
+  asyncGatewayEvents: ['swarm.narration'],
+  /**
    * HTTP response arrays compared as multisets in concurrent scenarios — only these, every other array keeps its order.
    * `at` is the key path of the array inside the response.
    * - GET /api/swarm/nodes: findByRootSession orders by created_at desc (src/core/swarm/node-repository.ts:92); sibling
    *   nodes spawned in one parallel group are created concurrently, so their relative order is scheduling.
+   * - GET /api/vault (`always`: sequential scenarios too): vault.list has no ORDER BY (src/security/vault.ts list, and
+   *   the Rust port's identical query in octipus-api routes/vault.rs), so rows come in heap order. An UPDATE writes a
+   *   new tuple version and page pruning reuses freed line pointers whenever it happens to run, so a row updated
+   *   earlier in the scenario lands before or after its siblings from run to run.
    */
   unorderedArrays: [
     { method: 'GET', path: /^\/api\/swarm\/nodes\?/, at: ['nodes'] },
-  ] as Array<{ method: string; path: RegExp; at: string[] }>,
+    { method: 'GET', path: /^\/api\/vault(\?|$)/, at: ['credentials'], always: true },
+  ] as Array<{ method: string; path: RegExp; at: string[]; always?: boolean }>,
   /** Tables whose content is runtime bookkeeping that differs run to run. */
   excludeTables: [
     '__drizzle_migrations', // migration bookkeeping (hashes, timestamps)
@@ -333,10 +345,13 @@ export function sortRows(rows: unknown[]): unknown[] {
   return rows.map((r) => [JSON.stringify(r), r] as const).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([, r]) => r);
 }
 
-/** `unorderedArrays` applied to normalised HTTP pairs: only the listed response arrays are sorted, nothing else. */
-export function sortUnorderedArrays<T extends { method: string; path: string; response: unknown }>(http: T[]): T[] {
+/**
+ * `unorderedArrays` applied to normalised HTTP pairs: only the listed response arrays are sorted, nothing else.
+ * Outside concurrent scenarios (`concurrent` false) only the `always` rules apply.
+ */
+export function sortUnorderedArrays<T extends { method: string; path: string; response: unknown }>(http: T[], concurrent = true): T[] {
   return http.map((pair) => {
-    const rule = RULES.unorderedArrays.find((r) => r.method === pair.method && r.path.test(pair.path));
+    const rule = RULES.unorderedArrays.find((r) => (concurrent || r.always) && r.method === pair.method && r.path.test(pair.path));
     if (!rule) return pair;
     const sortAt = (v: unknown, [head, ...rest]: string[]): unknown => {
       if (head === undefined) return Array.isArray(v) ? sortRows(v) : v;
@@ -347,10 +362,15 @@ export function sortUnorderedArrays<T extends { method: string; path: string; re
   });
 }
 
-const frameType = (f: { dir: string; data: unknown }) => `${f.dir}:${f.data && typeof f.data === 'object' ? String((f.data as { type?: unknown }).type) : ''}`;
+const frameType = (f: { dir: string; data: unknown }) => {
+  const d = f.data && typeof f.data === 'object' ? (f.data as { type?: unknown; event?: { type?: unknown } }) : undefined;
+  const async = d?.type === 'event' && RULES.asyncGatewayEvents.includes(String(d.event?.type));
+  return `${f.dir}:${d ? String(d.type) : ''}${async ? `:${String(d.event?.type)}` : ''}`;
+};
 
 /**
- * One WS stream in canonical form: `dropWsTypes` and `dropGatewayEvents` removed, frames grouped by direction + type (groups sorted),
+ * One WS stream in canonical form: `dropWsTypes` and `dropGatewayEvents` removed, frames grouped by direction + type, an
+ * `asyncGatewayEvents` event type counting as its own type (groups sorted),
  * arrival order kept within a group. Command replies, bus events and the close frame come from independent
  * emitters whose interleaving is not part of the contract; the order of frames of one type is.
  */

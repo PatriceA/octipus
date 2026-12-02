@@ -9,6 +9,7 @@
 //! the whole registered `execute` (permission, approval, audit, recovery).
 
 pub mod approval;
+pub mod artifacts;
 pub mod browser;
 pub mod browser_ext;
 #[cfg(unix)]
@@ -16,8 +17,11 @@ pub mod cli_agent;
 pub mod codemode;
 pub mod credential_redaction;
 pub mod cron_date;
+pub mod data;
 pub mod diff;
 pub mod docker;
+pub mod documents;
+pub mod egress_policy;
 pub mod egress_proxy;
 pub mod environment;
 pub mod filesystem;
@@ -26,12 +30,16 @@ pub mod git;
 pub mod github;
 pub mod google_workspace;
 pub mod imagegen;
+mod js_regex;
+pub mod knowledge;
 pub mod mail;
 pub mod microsoft365;
 pub mod middleware;
+pub mod monitor;
 pub mod paths;
 pub mod permissions;
 pub mod plan;
+pub mod product_docs;
 pub mod profiles;
 pub mod recovery;
 pub mod scheduling;
@@ -42,27 +50,35 @@ pub mod tool_media;
 pub mod turn_media;
 pub mod vision;
 pub mod voice;
+pub mod websearch;
 pub mod workspace_fs;
 
 use serde_json::{Map, Value};
 
+pub use artifacts::{ArtifactUrls, Artifacts, ArtifactsHost};
 pub use browser::{Browser, BrowserConfig};
 pub use browser_ext::BrowserExt;
 pub use codemode::Codemode;
+pub use data::{Data, DataHost};
 pub use docker::{Docker, DockerConfig};
+pub use documents::Documents;
 pub use filesystem::Filesystem;
 pub use git::Git;
 pub use github::Github;
 pub use google_workspace::GoogleWorkspace;
 pub use imagegen::ImageGen;
+pub use knowledge::Knowledge;
 pub use mail::Mail;
 pub use microsoft365::Microsoft365;
+pub use monitor::Monitor;
 pub use plan::Plan;
 pub use profiles::Profiles;
 pub use scheduling::Scheduling;
+pub use shell::{Shell, ShellConfig};
 pub use task_state::TaskState;
 pub use vision::Vision;
 pub use voice::Voice;
+pub use websearch::{WebSearch, WebSearchConfig};
 pub use workspace_fs::{WorkspaceConfig, WorkspaceFs};
 
 /// The fields of Node's `AgentContext` the wave-1 tools read.
@@ -75,6 +91,9 @@ pub struct ToolContext {
     pub session_id: String,
     pub topic: Option<String>,
     pub role: String,
+    /// `root`: the user's own agent (`isRootAgent`), whose writes are the
+    /// user's and carry no `createdByAgentId`.
+    pub root: bool,
     /// `metadata.projectPath`.
     pub project_path: Option<String>,
     /// The workspace row's `files_dir`; `None` = `default` (no workspace).
@@ -164,6 +183,13 @@ pub trait ToolGroup: Send + Sync {
     fn permission_action(&self, handler: &Handler, _args: &Map<String, Value>) -> &'static str {
         handler.permission_action
     }
+    /// `firstOffCapability(handler.requires)` as `capabilityOffMessage`: the
+    /// refusal of a function whose capability (an embedding model, …) is
+    /// off. Answered as a result `{ error }` before the required-argument
+    /// check, as Node does.
+    fn capability_off(&self, _handler: &Handler) -> Option<String> {
+        None
+    }
     /// The handler body, after the base checks.
     ///
     /// # Errors
@@ -227,6 +253,9 @@ pub fn call(
             serde_json::json!({ "error": format!("Tool '{}__{name}' not found", group.id()) }),
         );
     };
+    if let Some(off) = group.capability_off(handler) {
+        return Ok(serde_json::json!({ "error": off }));
+    }
     let missing = missing_required_params(&handler.parameters, args);
     if !missing.is_empty() {
         let s = if missing.len() > 1 { "s" } else { "" };

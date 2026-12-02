@@ -42,6 +42,63 @@ pub fn credential_variants(values: &[String]) -> Vec<String> {
     out
 }
 
+/// `databaseCredentialValues(dsn)`: the DSN, its URL password (as written
+/// and `decodeURIComponent`-decoded) and password-like query parameters;
+/// an unparsable DSN is masked whole.
+#[must_use]
+pub fn database_credential_values(dsn: &str) -> Vec<String> {
+    let mut values = vec![dsn.to_owned()];
+    if let Ok(url) = url::Url::parse(dsn) {
+        if let Some(p) = url.password().filter(|p| !p.is_empty()) {
+            values.push(p.to_owned());
+            if let Some(decoded) = decode_uri_component(p) {
+                values.push(decoded);
+            }
+        }
+        for (name, value) in url.query_pairs() {
+            let password_like = [
+                "password",
+                "passwd",
+                "pwd",
+                "pass",
+                "sslpassword",
+                "ssl_password",
+                "sslkey_password",
+            ]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n));
+            if !value.is_empty() && password_like {
+                values.push(value.into_owned());
+            }
+        }
+    }
+    let mut unique: Vec<String> = Vec::new();
+    for v in values {
+        if !unique.contains(&v) {
+            unique.push(v);
+        }
+    }
+    unique
+}
+
+/// `decodeURIComponent`; `None` where it throws (bad escape, bad UTF-8).
+fn decode_uri_component(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// `redactCredentialData` over a JSON answer (strings, keys included).
 #[must_use]
 pub fn redact_credential_data(value: &Value, secrets: &[String]) -> Value {
@@ -72,6 +129,24 @@ pub fn redact_credential_data(value: &Value, secrets: &[String]) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn database_values_match_node() {
+        assert_eq!(
+            database_credential_values("postgres://u:p%40ss@h/db?sslpassword=k&Pwd=&app=x"),
+            [
+                "postgres://u:p%40ss@h/db?sslpassword=k&Pwd=&app=x",
+                "p%40ss",
+                "p@ss",
+                "k"
+            ]
+        );
+        assert_eq!(
+            database_credential_values("postgres://u:bad%zz@h/db"),
+            ["postgres://u:bad%zz@h/db", "bad%zz"]
+        );
+        assert_eq!(database_credential_values("not a url"), ["not a url"]);
+    }
 
     #[test]
     fn masks_values_and_encodings_longest_first() {

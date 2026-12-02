@@ -133,9 +133,14 @@ export async function testGatewayWS(runner: TestRunner, client: APIClient) {
 
   await runner.test('WS disconnect closes cleanly without hanging server', async () => {
     const ws = new GatewayWSClient();
-    await subscribed(ws);
-    const connId = ws.connectionId;
-    ws.close();
+    let connId: string | null = null;
+    try {
+      await subscribed(ws);
+      connId = ws.connectionId;
+    } finally {
+      // Close even when the subscription wait rejects, so a failed run leaks no socket.
+      ws.close();
+    }
     // Give the server a moment to register the close.
     await new Promise(r => setTimeout(r, 200));
     // /gateway/status should still work (sanity: server didn't die).

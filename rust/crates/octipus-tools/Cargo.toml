@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
+# The `data` group's csv_query reads xlsx/xls (SheetJS in Node).
+calamine = { version = "0.39", default-features = false, features = ["chrono"] }
 # The `browser` group drives Chromium over the DevTools protocol (Node uses
 # Playwright). No fetcher: the binary is the install's (Playwright's cache).
 chromiumoxide = { version = "0.9.1", default-features = false }
@@ -24,6 +26,8 @@ fancy-regex = "0.20"
 # Node's fs errors name the errno (`ENOENT: …`); the code comes from libc.
 libc = "0.2"
 octipus-agent = { path = "../octipus-agent" }
+# The artifacts group's versions, slugs and row shapes.
+octipus-artifacts = { path = "../octipus-artifacts" }
 octipus-db.workspace = true
 octipus-models.workspace = true
 # `slugify` for binding past meeting links to a new profile.
@@ -35,7 +39,7 @@ oxc_ast = { version = "=0.152.0", features = ["serialize"] }
 oxc_parser = "=0.152.0"
 oxc_span = "=0.152.0"
 # SIGTERM for a docker run past its deadline (`unsafe` is forbidden).
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }
 # Microsoft Graph and Google API calls of the microsoft365 and google-workspace groups.
 reqwest.workspace = true
 # Codemode scripts run in QuickJS (decision D2); no Node or WebAssembly.
@@ -55,6 +59,8 @@ toml = { version = "1.1", default-features = false, features = ["std", "parse", 
 # The worker's abort signal a codemode script stops on.
 tokio-util.workspace = true
 tracing.workspace = true
+# Product-docs search words are NFKC-normalised (`String.prototype.normalize`).
+unicode-normalization = "0.1"
 # Generated images get random names (`randomUUID()`).
 uuid = { workspace = true, features = ["v7"] }
 # WHATWG URL parsing of git remotes, as Node's `new URL`.

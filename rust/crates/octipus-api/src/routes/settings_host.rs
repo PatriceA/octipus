@@ -191,6 +191,26 @@ fn sandbox_runner(mode: &str) -> Option<&'static str> {
         .map(|(r, _)| r)
 }
 
+fn policy_scopes(policy: &Value) -> Vec<&Value> {
+    ["tools", "roles"]
+        .iter()
+        .filter_map(|k| policy.get(k).and_then(Value::as_object))
+        .flat_map(Map::values)
+        .collect()
+}
+
+/// `egressPolicyActive(policy)`: a deny default, required enforcement, or
+/// any rule (or deny default) in a tool or role scope.
+pub(crate) fn egress_policy_active(policy: &Value) -> bool {
+    let rules = |v: &Value| v.get("rules").and_then(Value::as_array).map_or(0, Vec::len);
+    str_of(policy, "default") == Some("deny")
+        || policy.get("requireEnforcement") == Some(&Value::Bool(true))
+        || rules(policy) > 0
+        || policy_scopes(policy)
+            .iter()
+            .any(|s| rules(s) > 0 || str_of(s, "default") == Some("deny"))
+}
+
 /// `GET /api/settings/egress`: `egressEnforcementStatus()`.
 pub(crate) async fn egress(
     State(state): State<Arc<AppState>>,
@@ -207,17 +227,8 @@ pub(crate) async fn egress(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let rules = |v: &Value| v.get("rules").and_then(Value::as_array).map_or(0, Vec::len);
-    let scopes: Vec<&Value> = ["tools", "roles"]
-        .iter()
-        .filter_map(|k| policy.get(k).and_then(Value::as_object))
-        .flat_map(Map::values)
-        .collect();
-    let active = default == "deny"
-        || require
-        || rules(&policy) > 0
-        || scopes
-            .iter()
-            .any(|s| rules(s) > 0 || str_of(s, "default") == Some("deny"));
+    let scopes = policy_scopes(&policy);
+    let active = egress_policy_active(&policy);
     let rule_count = rules(&policy) + scopes.iter().map(|s| rules(s)).sum::<usize>();
 
     let mode = match c.get("security.shellSandbox").await?.as_str() {
