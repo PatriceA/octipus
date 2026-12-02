@@ -16,6 +16,7 @@
 //! (`DATABASE_URL` unset) they are proxied like everything else.
 
 pub mod cron;
+pub mod data_host;
 mod host_schema;
 mod native;
 pub mod oauth;
