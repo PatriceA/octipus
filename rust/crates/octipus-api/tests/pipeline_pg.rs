@@ -386,7 +386,7 @@ async fn filesystem_execute_native_errors_and_proxy_boundaries() {
         (path, vec![("idempotency-key", "qa-replay")]),
         (path, vec![("x-idempotency-key", "qa-replay")]),
         ("/api/tools/filesystem/tools/%77rite_file/execute", vec![]),
-        ("/api/tools/shell/tools/run/execute", vec![]),
+        ("/api/tools/git/tools/status/execute", vec![]),
     ] {
         let (status, _, kind) = w.call_json("POST", route, &headers, &args).await;
         assert_eq!(
