@@ -228,7 +228,7 @@ async fn linked_cases(
 // ------------------------------------------------------------- time zones
 
 /// Lower-cased names of every zone Postgres knows, read once.
-async fn zones(db: &PgPool) -> Result<&'static HashSet<String>, sqlx::Error> {
+pub(crate) async fn zones(db: &PgPool) -> Result<&'static HashSet<String>, sqlx::Error> {
     static ZONES: OnceCell<HashSet<String>> = OnceCell::const_new();
     ZONES
         .get_or_try_init(|| async {
@@ -242,7 +242,7 @@ async fn zones(db: &PgPool) -> Result<&'static HashSet<String>, sqlx::Error> {
 }
 
 /// `isValidTimezone`: an IANA zone name, never a bare offset.
-fn is_valid_tz(zones: &HashSet<String>, tz: &str) -> bool {
+pub(crate) fn is_valid_tz(zones: &HashSet<String>, tz: &str) -> bool {
     let t = tz.trim_start().to_ascii_lowercase();
     let offset = t.starts_with(['+', '-'])
         || ["utc", "gmt"].iter().any(|p| {
@@ -255,7 +255,7 @@ fn is_valid_tz(zones: &HashSet<String>, tz: &str) -> bool {
 /// `resolveSeriesTimezone` without a requested zone: the user's stored zone
 /// when valid (named or a fixed offset alike, there being one candidate),
 /// else `UTC`.
-async fn series_tz(
+pub(crate) async fn series_tz(
     db: &PgPool,
     zones: &HashSet<String>,
     user_id: &str,
@@ -275,15 +275,15 @@ async fn series_tz(
 
 /// Calendar wall clock of an instant in a zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct WallClock {
-    date: NaiveDate,
-    hour: u32,
-    minute: u32,
-    second: u32,
+pub(crate) struct WallClock {
+    pub(crate) date: NaiveDate,
+    pub(crate) hour: u32,
+    pub(crate) minute: u32,
+    pub(crate) second: u32,
 }
 
 /// `localWallClock(ms, zone)`; `zone` is valid.
-async fn wall_clock(db: &PgPool, ms: i64, zone: &str) -> Result<WallClock, sqlx::Error> {
+pub(crate) async fn wall_clock(db: &PgPool, ms: i64, zone: &str) -> Result<WallClock, sqlx::Error> {
     let text: String = sqlx::query_scalar(
         "SELECT to_char((timestamptz 'epoch' + $1::bigint * interval '1 millisecond') AT TIME ZONE $2,
                         'YYYY-MM-DD HH24 MI SS')",
@@ -334,16 +334,16 @@ async fn local_date_time_in(
 
 /// `TaskRepeat` as `normalizeRepeat` returns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Repeat {
-    unit: &'static str,
-    interval: u32,
-    weekdays: Option<Vec<u32>>,
-    tz: Option<String>,
-    anchor_day: Option<u32>,
+pub(crate) struct Repeat {
+    pub(crate) unit: &'static str,
+    pub(crate) interval: u32,
+    pub(crate) weekdays: Option<Vec<u32>>,
+    pub(crate) tz: Option<String>,
+    pub(crate) anchor_day: Option<u32>,
 }
 
 impl Repeat {
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         let mut o = json!({ "unit": self.unit, "interval": self.interval });
         if let Some(d) = &self.weekdays {
             o["weekdays"] = json!(d);
@@ -369,7 +369,10 @@ fn js_int(v: &Value, lo: u32, hi: u32) -> Option<u32> {
 ///
 /// # Errors
 /// A rule Node would refuse.
-fn normalize_repeat(value: &Value, zones: &HashSet<String>) -> Result<Option<Repeat>, String> {
+pub(crate) fn normalize_repeat(
+    value: &Value,
+    zones: &HashSet<String>,
+) -> Result<Option<Repeat>, String> {
     const UNITS: [&str; 4] = ["day", "week", "month", "year"];
     let preset = |unit, weekdays: Option<Vec<u32>>| Repeat {
         unit,
@@ -445,7 +448,7 @@ fn normalize_repeat(value: &Value, zones: &HashSet<String>) -> Result<Option<Rep
     Ok(Some(rule))
 }
 
-fn days_in_month(year: i32, month: u32) -> u32 {
+pub(crate) fn days_in_month(year: i32, month: u32) -> u32 {
     let (y, m) = if month == 12 {
         (year + 1, 1)
     } else {
@@ -550,17 +553,17 @@ async fn next_occurrence(
 
 /// A finished repeating to-do without a next occurrence.
 #[derive(Debug)]
-struct Orphan {
-    id: String,
-    user_id: String,
-    repeat: String,
-    due_ms: Option<i64>,
-    remind_ms: Option<i64>,
+pub(crate) struct Orphan {
+    pub(crate) id: String,
+    pub(crate) user_id: String,
+    pub(crate) repeat: String,
+    pub(crate) due_ms: Option<i64>,
+    pub(crate) remind_ms: Option<i64>,
 }
 
 /// `spawnNextOccurrence` with `claim`: make the next occurrence of `finished`
 /// if it is still finished and has none. The new id, or `None`.
-async fn spawn_next(
+pub(crate) async fn spawn_next(
     db: &PgPool,
     zones: &HashSet<String>,
     finished: &Orphan,

@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
+# The `data` group's csv_query reads xlsx/xls (SheetJS in Node).
+calamine = { version = "0.39", default-features = false, features = ["chrono"] }
 # The `browser` group drives Chromium over the DevTools protocol (Node uses
 # Playwright). No fetcher: the binary is the install's (Playwright's cache).
 chromiumoxide = { version = "0.9.1", default-features = false }
@@ -57,6 +59,8 @@ toml = { version = "1.1", default-features = false, features = ["std", "parse", 
 # The worker's abort signal a codemode script stops on.
 tokio-util.workspace = true
 tracing.workspace = true
+# Product-docs search words are NFKC-normalised (`String.prototype.normalize`).
+unicode-normalization = "0.1"
 # Generated images get random names (`randomUUID()`).
 uuid = { workspace = true, features = ["v7"] }
 # WHATWG URL parsing of git remotes, as Node's `new URL`.
