@@ -16,7 +16,7 @@
 //! heal writes the note); writes carrying a credential template (Node's
 //! policy refusal).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
@@ -604,6 +604,58 @@ async fn reindex(db: &PgPool, note: &Value) -> bool {
 static PENDING: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Mutex::default);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// Deferred re-indexes not yet finished, by generation. Node's timers fire
+/// in the order they were set and run on one thread, so the catch-up rows of
+/// two notes saved a moment apart are recorded in save order. Here the two
+/// tasks woke in the same timer tick and ran side by side: the second note
+/// could reach `index_backlog` first, the catch-up then embedded it first,
+/// and its older `created_at` put it ahead in a semantic search tie (Lesson
+/// one / Session learning, item 0b02b7f4). Each task now waits its turn.
+static IN_FLIGHT: LazyLock<Mutex<BTreeSet<u64>>> = LazyLock::new(Mutex::default);
+static TURN: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// A deferred re-index's place in [`IN_FLIGHT`], given up when its task ends
+/// or is dropped (a runtime shut down mid-sleep), so no later one waits forever.
+struct Turn(u64);
+
+impl Turn {
+    fn take() -> Self {
+        let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+        // Numbered under the lock: a smaller generation is always in the set
+        // before a larger one can look for it.
+        let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+        in_flight.insert(generation);
+        Self(generation)
+    }
+
+    /// Resolves once every earlier deferred re-index has finished.
+    async fn wait(&self) {
+        loop {
+            // Registered before the check, so a release in between is not missed.
+            let released = TURN.notified();
+            if IN_FLIGHT
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .first()
+                == Some(&self.0)
+            {
+                return;
+            }
+            released.await;
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        IN_FLIGHT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+        TURN.notify_waiters();
+    }
+}
+
 /// `scheduleReindex`: re-index the note once it has been quiet for
 /// [`INDEX_DEBOUNCE`], from its row as it is then. In-process, as Node's.
 ///
@@ -615,7 +667,8 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// differed from Node's (item df06c7a4). A write that leaves the body as it
 /// was (pin, move) does not re-arm Node's timer and does not stop this one.
 fn schedule_reindex(db: &PgPool, note: &Value) {
-    let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    let turn = Turn::take();
+    let generation = turn.0;
     let (id, user) = (text(note, "id").to_owned(), text(note, "userId").to_owned());
     let sha = text(note, "bodySha256").to_owned();
     PENDING
@@ -625,6 +678,7 @@ fn schedule_reindex(db: &PgPool, note: &Value) {
     let db = db.clone();
     tokio::spawn(async move {
         tokio::time::sleep(INDEX_DEBOUNCE).await;
+        turn.wait().await;
         {
             let mut pending = PENDING.lock().unwrap_or_else(PoisonError::into_inner);
             if pending.get(&id) != Some(&generation) {
