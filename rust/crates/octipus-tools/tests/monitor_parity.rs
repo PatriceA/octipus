@@ -222,6 +222,15 @@ fn ops() -> Vec<Value> {
             "create",
             create(json!({ "kind": "time", "at": "2099-01-01T00:00:00.123456Z" })),
         ),
+        // Non-ASCII digits: JS `\d` is ASCII-only.
+        op1(
+            "create",
+            create(json!({ "kind": "time", "at": "２０９９-01-01T00:00:00Z" })),
+        ),
+        op1(
+            "create",
+            create(json!({ "kind": "time", "at": "2099-01-01T00:00:00.１２Z" })),
+        ),
         op1(
             "create",
             json!({ "name": "Soon", "continuation": "c", "timeoutSeconds": 30,

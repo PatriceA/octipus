@@ -76,8 +76,9 @@ const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 /// zod 4's ISO datetime pattern (`z.string().datetime()`: `Z` only).
 const DATETIME: &str = r"^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$";
 
+/// Compiled with JS semantics: `\d` is ASCII-only there, Unicode in Rust.
 static DATETIME_RE: LazyLock<Option<fancy_regex::Regex>> =
-    LazyLock::new(|| fancy_regex::Regex::new(DATETIME).ok());
+    LazyLock::new(|| fancy_regex::Regex::new(&DATETIME.replace(r"\d", "[0-9]")).ok());
 
 /// A monitor row as Drizzle hands it back (timestamps as `Date` JSON).
 const ROW: &str = r#"json_build_object(
@@ -941,8 +942,11 @@ mod tests {
     }
 
     #[test]
-    fn datetime_pattern_compiles() {
-        assert!(DATETIME_RE.is_some());
+    fn datetime_pattern_is_ascii_like_js() {
+        let re = DATETIME_RE.as_ref().unwrap();
+        assert!(re.is_match("2099-01-01T00:00:00.12Z").unwrap());
+        assert!(!re.is_match("２０９９-01-01T00:00:00Z").unwrap());
+        assert!(!re.is_match("2099-01-01T00:00:00.１２Z").unwrap());
     }
 
     #[test]
