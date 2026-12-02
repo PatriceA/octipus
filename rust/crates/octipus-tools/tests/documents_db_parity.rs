@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use octipus_tools::documents::{KnowledgeHit, PgDocuments, RenderError};
+use octipus_tools::documents::{DocumentsHost, KnowledgeHit, PgDocuments, RenderError};
 use octipus_tools::{Documents, ToolContext, ToolError, ToolGroup, call};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -93,6 +93,12 @@ INSERT INTO documents (id, user_id, workspace_id, filename, original_name, mime_
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/documents-db.json")
+}
+
+async fn start_pg() -> (common::Pg, String, PgPool) {
+    let pg = common::start_pg().await;
+    eprintln!("documents test container: {}", pg.0.0);
+    pg
 }
 
 fn hit(id: &str, source: Option<&str>, content: &str, similarity: f64) -> Value {
@@ -577,7 +583,7 @@ fn assert_semantics(doc: &Value) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_node_rows() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = start_pg().await;
     let (node_url, rust_url) = databases(&url, pool).await;
     let ops = ops();
 
@@ -616,7 +622,7 @@ async fn rust_matches_node_rows() {
 /// but no answer carries it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn protection_off_hides_levels_but_still_raises_them() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = start_pg().await;
     let (node_url, rust_url) = databases(&url, pool).await;
     let ops = vec![
         op(U1, S1, None, "list_documents", json!({ "limit": 1 })),
@@ -638,7 +644,7 @@ async fn protection_off_hides_levels_but_still_raises_them() {
 /// The recorded Node result, replayed against Rust alone (no Node needed).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_rows() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = start_pg().await;
     let (_, rust_url) = databases(&url, pool).await;
     let got = rust_side(&rust_url, true, &ops()).await;
     assert_eq!(got, recorded());
@@ -650,7 +656,7 @@ async fn rust_matches_the_recorded_rows() {
 /// the personal scope (its repository comes with item 4c).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failures_send_no_sql_and_space_turns_are_refused() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = start_pg().await;
     let (_, rust_url) = databases(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -692,4 +698,114 @@ async fn failures_send_no_sql_and_space_turns_are_refused() {
         0,
         "a refused call wrote a file"
     );
+}
+
+/// Falsy limits use the handler default; filename sanitization must preserve
+/// exactly 120 UTF-16 units without letting a title choose the storage path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn limit_and_export_boundaries_match_live_node_rows() {
+    let (_pg, url, pool) = start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let mut ops = Vec::new();
+    for limit in [json!(0), Value::Null, json!(false), json!(""), json!(1)] {
+        ops.push(op(
+            U1,
+            "",
+            Some(W1),
+            "list_documents",
+            json!({ "limit": limit }),
+        ));
+    }
+    let long_title = format!("{}😀ignored", "a".repeat(118));
+    for title in [long_title.as_str(), "../a\\b:<c>|?*\t\nname", "?*<>"] {
+        ops.push(op(
+            U1,
+            "",
+            Some(W1),
+            "export_document",
+            json!({ "title": title, "markdown": "body ✓", "summary": "" }),
+        ));
+    }
+    let node_root = tempfile::tempdir().unwrap();
+    let answers = node(&node_url, node_root.path(), true, &ops);
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let got = snapshot(&node_db, node_root.path(), answers).await;
+    assert_eq!(rust_side(&rust_url, true, &ops).await, got);
+
+    let answers = got["answers"].as_array().unwrap();
+    for answer in &answers[1..4] {
+        assert_eq!(answer, &answers[0], "falsy limit changed the default");
+    }
+    assert_ne!(answers[4], answers[0], "limit 1 must constrain the query");
+    let rows = got["documents"].as_array().unwrap();
+    assert_eq!(rows.len(), 9);
+    let names: Vec<_> = rows[6..]
+        .iter()
+        .map(|r| r["original_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            format!("{}😀.docx", "a".repeat(118)),
+            ".. a b c name.docx".into(),
+            "export.docx".into()
+        ]
+    );
+    for row in &rows[6..] {
+        assert_eq!(row["summary"], "");
+        assert!(
+            row["storage_path"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("<root>/users/{U1}/workspaces/{W1}/exports/"))
+        );
+    }
+}
+
+/// Concurrent write-throughs converge on the highest level, regardless of
+/// task scheduling; a second host/session stays independent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_levels_converge_without_touching_other_sessions() {
+    let (_pg, url, pool) = start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let host = Arc::new(host(&db, root.path(), true));
+    let mut tasks = Vec::new();
+    for level in [1, 4, 2, 3, 1, 4, 2] {
+        let host = Arc::clone(&host);
+        tasks.push(tokio::spawn(async move {
+            assert_eq!(host.read_level(S1, Some(level)), Some(level));
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    // Unknown levels are conservatively 4, and invalid/empty sessions must
+    // never update a real row. Non-document knowledge sources do nothing.
+    assert_eq!(host.read_level("not-a-uuid", Some(0)), Some(4));
+    assert_eq!(host.read_level("", Some(5)), Some(4));
+    host.read_knowledge(S2, &[None, Some("note:n1".into())])
+        .await;
+    host.settle().await;
+    let levels: Vec<Option<i16>> =
+        sqlx::query_scalar("SELECT protection_level FROM sessions ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(levels, [Some(4), None, Some(3), None, None, None, None]);
+
+    let independent = self::host(&db, root.path(), true);
+    assert_eq!(independent.read_level(S2, Some(2)), Some(2));
+    independent.settle().await;
+    // A lower write from another host cannot undo a stored higher level.
+    assert_eq!(independent.read_level(S1, Some(2)), Some(2));
+    independent.settle().await;
+    let levels: Vec<Option<i16>> =
+        sqlx::query_scalar("SELECT protection_level FROM sessions ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(levels, [Some(4), Some(2), Some(3), None, None, None, None]);
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 }
