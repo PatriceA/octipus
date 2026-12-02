@@ -13,10 +13,14 @@
 //! What stays Node-owned (consistency audit, plan item 20a34fbe): checking,
 //! delivering and event matching (`tickMonitors`, `startMonitors`). Node's
 //! in-process `eventTypes` set, which `create` extends for an event source,
-//! is refilled from `eventSources()` on Node's next tick with work, and
-//! Node's `hasWork` idle verdict is trusted for up to 30 s; so a monitor
-//! written here is checked, and its gateway events matched, within about
-//! 35 s rather than on Node's next 5 s tick.
+//! is refilled from `eventSources()` only on Node's next tick with work, and
+//! Node's `hasWork` idle verdict is trusted for up to 30 s. Until then Node's
+//! gateway subscriber drops events of a type it has not learnt: an event
+//! monitor created here misses, for good, every matching event published in
+//! that window (up to about 35 s; none if Node already knows the type), and
+//! a one-shot event lost there leaves the monitor waiting for its fallback
+//! or deadline. A monitor written here is first checked within the same
+//! window. Test: `rust_created_event_monitor_misses_events_until_nodes_refill`.
 //!
 //! Role tool scope is read from the `roles` table (the rows Node's
 //! `loadRolesFromDb` overlays onto its built-in roles at boot). A plugin's
@@ -801,7 +805,8 @@ impl Monitor {
             }
         }
         // Node also adds an event source's type to its in-process `eventTypes`
-        // set here; Node's next tick with work reads it from the row instead.
+        // set here; Node's next tick with work reads it from the row instead,
+        // and drops this type's events until then (see the module docs).
 
         let row = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
             "INSERT INTO monitors (user_id, session_id, generation, role, name, continuation, source,

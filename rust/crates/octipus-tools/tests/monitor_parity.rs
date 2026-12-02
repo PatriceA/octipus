@@ -25,8 +25,9 @@
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 
 use octipus_tools::permissions::Level;
@@ -382,18 +383,54 @@ fn snapshot(answers: Vec<Value>, meta: Value, rows: Value) -> Value {
     mask(&json!({ "answers": answers, "meta": meta, "rows": rows }))
 }
 
-fn node(url: &str, ops: &[Value]) -> (Vec<Value>, Value) {
+/// `got == want` for two snapshots; on failure names only the entries that
+/// differ (first five per part) instead of dumping both (~40 KB each).
+fn assert_same(got: &Value, want: &Value, what: &str) {
+    if got == want {
+        return;
+    }
+    let mut diffs = Vec::new();
+    if got["meta"] != want["meta"] {
+        diffs.push("meta differs".to_owned());
+    }
+    for (part, g, w) in [
+        ("answers", &got["answers"], &want["answers"]),
+        ("rows", &got["rows"]["monitors"], &want["rows"]["monitors"]),
+    ] {
+        let (g, w) = (
+            g.as_array().map_or(&[][..], Vec::as_slice),
+            w.as_array().map_or(&[][..], Vec::as_slice),
+        );
+        if g.len() != w.len() {
+            diffs.push(format!("{part}: {} entries, want {}", g.len(), w.len()));
+        }
+        let differing: Vec<_> = g
+            .iter()
+            .zip(w)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .collect();
+        if !differing.is_empty() {
+            diffs.push(format!("{part}: {} entries differ", differing.len()));
+        }
+        for (i, (a, b)) in differing.into_iter().take(5) {
+            diffs.push(format!("{part}[{i}]\n  got:  {a}\n  want: {b}"));
+        }
+    }
+    panic!("{what}\n{}", diffs.join("\n"));
+}
+
+/// `tsx` running the peer `script` against `url`, with `home` as `HOME`.
+fn peer(script: &str, url: &str, home: &Path) -> Command {
     let root = common::repo();
-    let home = tempfile::tempdir().unwrap();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
+    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
+    cmd.arg("--import")
         .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/monitor-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
+        .arg(root.join("rust/crates/octipus-tools/tests").join(script))
         .current_dir(&root)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
+        .env("HOME", home)
         .env("TMPDIR", "/tmp")
         .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
         .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
@@ -405,7 +442,14 @@ fn node(url: &str, ops: &[Value]) -> (Vec<Value>, Value) {
         .env("NODE_ENV", "test")
         .env("LOG_LEVEL", "fatal")
         .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url)
+        .env("DATABASE_URL", url);
+    cmd
+}
+
+fn node(url: &str, ops: &[Value]) -> (Vec<Value>, Value) {
+    let home = tempfile::tempdir().unwrap();
+    let out = peer("monitor-peer.ts", url, home.path())
+        .arg(Value::Array(ops.to_vec()).to_string())
         .output()
         .expect("the repository's node_modules (tsx) is required");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -509,7 +553,7 @@ async fn rows(db: &PgPool) -> Value {
                 coalesce(to_char(lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
                 created_at > '2020-12-31', updated_at > '2020-12-31',
                 deadline - created_at > interval '1 hour')
-            FROM monitors ORDER BY session_id, name, status"#,
+            FROM monitors ORDER BY session_id, name, status, role, source::text, created_at"#,
     )
     .fetch_all(db)
     .await
@@ -615,8 +659,7 @@ async fn rust_matches_node() {
             "op {i} differs from Node: {op}"
         );
     }
-    assert_eq!(rust_got["meta"], got["meta"], "the declarations differ");
-    assert_eq!(rust_got["rows"], got["rows"], "the rows differ");
+    assert_same(&rust_got, &got, "Rust differs from Node");
     assert_semantics(&got);
 
     // Node still leaks the query (#10).
@@ -634,7 +677,11 @@ async fn rust_matches_node() {
         let text = serde_json::to_string_pretty(&got).unwrap();
         std::fs::write(fixture(), format!("{text}\n")).unwrap();
     }
-    assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
+    assert_same(
+        &got,
+        &recorded(),
+        "Node no longer gives the recorded answers",
+    );
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).
@@ -648,7 +695,11 @@ async fn rust_matches_the_recorded_fixture() {
         meta(group(&db).as_ref()),
         rows(&db).await,
     );
-    assert_eq!(got, recorded());
+    assert_same(
+        &got,
+        &recorded(),
+        "Rust differs from the recorded Node result",
+    );
 }
 
 /// Known issue #10: no SQL in an answer, and refused calls write nothing.
@@ -720,13 +771,14 @@ async fn cap_boundary_and_session_isolation_match_node() {
         );
     }
     let (node_answers, node_meta) = node(&node_url, &calls);
-    assert_eq!(
-        snapshot(
+    assert_same(
+        &snapshot(
             answers,
             meta(group(&rust_db).as_ref()),
-            rows(&rust_db).await
+            rows(&rust_db).await,
         ),
-        snapshot(node_answers, node_meta, rows(&node_db).await),
+        &snapshot(node_answers, node_meta, rows(&node_db).await),
+        "Rust differs from Node at the cap",
     );
 }
 
@@ -776,4 +828,97 @@ fn fixture_is_not_degenerate() {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
     assert_semantics(&recorded());
+}
+
+/// tests/monitor-events-peer.ts: Node's gateway subscriber, one step a line.
+struct EventsPeer {
+    child: Child,
+    out: BufReader<std::process::ChildStdout>,
+    _home: tempfile::TempDir,
+}
+
+impl EventsPeer {
+    fn start(url: &str) -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let mut child = peer("monitor-events-peer.ts", url, home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the repository's node_modules (tsx) is required");
+        let out = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            out,
+            _home: home,
+        }
+    }
+
+    /// Sends `line`, answers the peer's reply line.
+    fn step(&mut self, line: &str) -> String {
+        let stdin = self.child.stdin.as_mut().unwrap();
+        writeln!(stdin, "{line}").unwrap();
+        stdin.flush().unwrap();
+        let mut reply = String::new();
+        self.out.read_line(&mut reply).unwrap();
+        assert!(!reply.is_empty(), "the events peer exited at {line}");
+        reply.trim_end().to_owned()
+    }
+}
+
+impl Drop for EventsPeer {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        if !matches!(self.child.wait(), Ok(s) if s.success()) {
+            let _ = self.child.kill();
+        }
+    }
+}
+
+/// Deviation boundary (docs/handoffs/d0b6b649.md): Node's subscriber drops
+/// a gateway event whose type is not in its in-process `eventTypes`, and a
+/// monitor created through Rust does not add its type. So an event published
+/// before Node's next tick with work is lost for good, not replayed; from
+/// that tick on, the same event matches.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rust_created_event_monitor_misses_events_until_nodes_refill() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, _) = databases(&url, pool).await;
+    let db = PgPool::connect(&node_url).await.unwrap();
+    let mut node = EventsPeer::start(&node_url);
+    // No armed event monitor is seeded: Node's first tick learns no type.
+    assert_eq!(node.step("start"), "ready");
+
+    let source = json!({ "kind": "event", "type": "agent.completed",
+        "condition": { "path": "payload.agentId", "operator": "equals", "value": "a-9" } });
+    let created = rust(&db, &[op1("create", create(source))]).await;
+    let id = created[0]["result"]["id"].as_str().unwrap().to_owned();
+    let status = || {
+        sqlx::query_scalar::<_, String>("SELECT status FROM monitors WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&db)
+    };
+    let event = json!({ "id": "e-1", "source": "agent", "type": "agent.completed", "userId": U1,
+        "sessionId": S1, "timestamp": 0, "payload": { "agentId": "a-9" } });
+    let publish = format!("publish {event}");
+
+    assert_eq!(
+        node.step(&publish),
+        "published false",
+        "matched before the refill"
+    );
+    assert_eq!(node.step("tick"), "ticked");
+    assert_eq!(
+        status().await.unwrap(),
+        "armed",
+        "the dropped event was replayed"
+    );
+
+    assert_eq!(node.step(&publish), "published true");
+    for _ in 0..50 {
+        if status().await.unwrap() == "ready" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the event after Node's refill did not match");
 }
