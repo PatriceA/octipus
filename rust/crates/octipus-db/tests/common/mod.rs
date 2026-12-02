@@ -24,7 +24,8 @@ pub fn docker(args: &[&str]) -> String {
         .expect("docker must be installed for the octipus-db integration tests");
     assert!(
         out.status.success(),
-        "docker {args:?} failed: {}",
+        "docker {args:?} failed ({}): {}",
+        out.status,
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap()

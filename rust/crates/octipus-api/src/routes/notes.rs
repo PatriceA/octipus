@@ -53,7 +53,16 @@ pub(crate) const OWNER: &str = owner_sql!();
 
 /// `owner(scope)` + `inWorkspace` of a personal scope: `$1` user id, `$2`
 /// the request's workspace (its rows plus user-level ones, never a space's).
+/// No workspace (`$2` null) applies no workspace rule, as `inWorkspace`
+/// with `undefined` (`PersonalNoteRepo.ws` of a `null` workspace).
 pub(crate) const PERSONAL: &str = concat!(
+    owner_sql!(),
+    "\n    AND ($2::uuid IS NULL OR n.workspace_id = $2::uuid OR n.workspace_id IS NULL)"
+);
+
+/// [`PERSONAL`] for a slug lookup (`getBySlug`, `resolveSlug`): no
+/// workspace means user-level notes only.
+pub(crate) const PERSONAL_SLUG: &str = concat!(
     owner_sql!(),
     "\n    AND (n.workspace_id = $2::uuid OR n.workspace_id IS NULL)"
 );
@@ -500,7 +509,7 @@ pub(crate) async fn by_slug(
     slug: &str,
 ) -> Result<Option<Value>, Failure> {
     let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {ROW_JSON} FROM notes n WHERE {PERSONAL} AND n.slug = $3
+        "SELECT {ROW_JSON} FROM notes n WHERE {PERSONAL_SLUG} AND n.slug = $3
          ORDER BY n.workspace_id IS NULL LIMIT 1"
     )))
     .bind(user)
