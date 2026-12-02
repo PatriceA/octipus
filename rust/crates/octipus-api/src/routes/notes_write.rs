@@ -1707,6 +1707,60 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn save_checks_credentials_before_database_access_or_frontmatter_filtering() {
+        // A closed pool deterministically fails any attempted database access.
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgresql://localhost/unused")
+            .unwrap();
+        db.close().await;
+        for value in [
+            json!({"title": "{{secret:title}}"}),
+            json!({"body": "${vault.body}"}),
+            json!({"tags": ["{{secret:tag}}"]}),
+            json!({"frontmatter": {"nested": [{"value": "${vault.entry}"}]}}),
+            json!({"frontmatter": {"{{secret:key}}": false}}),
+            json!({"frontmatter": {"movedFrom": ["{{secret:old}}"]}}),
+        ] {
+            let result = save(
+                &db,
+                Scope {
+                    user: "not-a-uuid",
+                    ws: None,
+                },
+                SaveInput {
+                    title: value["title"].as_str().unwrap_or("Clean"),
+                    body: value["body"].as_str(),
+                    tags: value["tags"].as_array().map_or_else(Vec::new, |tags| {
+                        tags.iter()
+                            .map(|t| t.as_str().unwrap().to_owned())
+                            .collect()
+                    }),
+                    frontmatter: value["frontmatter"].as_object().cloned(),
+                    ..SaveInput::default()
+                },
+            )
+            .await;
+            assert!(matches!(result, Ok(Err(Refused::Credentials))), "{value}");
+        }
+        // Near-miss syntax is allowed through validation and reaches the closed pool.
+        assert!(
+            save(
+                &db,
+                Scope {
+                    user: "not-a-uuid",
+                    ws: None
+                },
+                SaveInput {
+                    title: "{{secrets:key}} ${vaults.entry}",
+                    ..SaveInput::default()
+                },
+            )
+            .await
+            .is_err()
+        );
+    }
+
     #[test]
     fn credential_templates_and_base36() {
         assert!(carries_template(&json!({ "body": "x {{ Secret :a}}" })));

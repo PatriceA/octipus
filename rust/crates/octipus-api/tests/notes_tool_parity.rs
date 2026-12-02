@@ -761,6 +761,74 @@ async fn credential_templates_in_the_assembled_save_are_refused_like_node() {
     assert_eq!(rows(&rust_db).await, before, "Rust wrote");
 }
 
+/// Capture validates the stored title as well as incoming arguments.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn capture_checks_stored_title_before_saving() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let calls = [op(
+        ctx(U1, Some(WS1), false),
+        "capture_note",
+        json!({ "text": "clean capture", "date": "2040-01-05" }),
+    )];
+    for title in ["{{secret:title}}", "${vault.title}", "{{ Secret :title}}"] {
+        for db in [&node_db, &rust_db] {
+            sqlx::query(
+                "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256,
+                                    tags, frontmatter, note_kind, note_date, created_at, updated_at)
+                 VALUES ('cccccccc-cccc-4ccc-8ccc-cccccccccccb', $1::uuid, $2::uuid,
+                         'daily/2040-01-05', $3, 'clean body', 'x', $4, $5::jsonb, 'daily', '2040-01-05',
+                         '2040-01-05 10:00:00+00', '2040-01-05 10:00:00+00')
+                 ON CONFLICT (id) DO UPDATE SET title = $3, tags = $4, frontmatter = $5::jsonb",
+            )
+            .bind(U1)
+            .bind(WS1)
+            .bind(title)
+            .bind(Vec::<String>::new())
+            .bind("{}")
+            .execute(db)
+            .await
+            .unwrap();
+        }
+        let before = rows(&rust_db).await;
+        assert_eq!(rows(&node_db).await, before);
+        let n = node(&node_url, &calls);
+        let r = rust(&rust_db, &calls).await;
+        assert_eq!(n.len(), 1);
+        assert_eq!(r.len(), 1);
+        assert_eq!(
+            n[0]["error"],
+            json!(octipus_tools::middleware::CREDENTIAL_REFUSAL),
+            "title={title}"
+        );
+        assert_eq!(r[0]["notExecuted"], n[0]["error"]);
+        assert_eq!(rows(&node_db).await, before, "Node wrote");
+        assert_eq!(rows(&rust_db).await, before, "Rust wrote");
+    }
+    // Clean metadata remains usable after a refusal. Both peers append once.
+    for db in [&node_db, &rust_db] {
+        sqlx::query("UPDATE notes SET title = 'Daily', tags = '{}', frontmatter = '{}' WHERE slug = 'daily/2040-01-05'")
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let node_answers = node(&node_url, &calls);
+    let started = std::time::Instant::now();
+    let rust_answers = rust(&rust_db, &calls).await;
+    eprintln!(
+        "clean daily capture: {:?} (informational, no timing threshold)",
+        started.elapsed()
+    );
+    assert_eq!(rust_answers[0]["result"]["captured"], true);
+    assert_eq!(rust_answers, node_answers);
+    assert_eq!(
+        snapshot(rust_answers, rows(&rust_db).await),
+        snapshot(node_answers, rows(&node_db).await)
+    );
+}
+
 /// Each served personal handler must refuse a shared space before any write.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_personal_handler_refuses_space_without_mutation() {
