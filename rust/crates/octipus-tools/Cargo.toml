@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
+# The `data` group's csv_query reads xlsx/xls (SheetJS in Node).
+calamine = { version = "0.39", default-features = false, features = ["chrono"] }
 # The `browser` group drives Chromium over the DevTools protocol (Node uses
 # Playwright). No fetcher: the binary is the install's (Playwright's cache).
 chromiumoxide = { version = "0.9.1", default-features = false }
