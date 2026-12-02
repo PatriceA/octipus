@@ -3318,16 +3318,22 @@ async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
         .await;
     assert_eq!(kind, Some(RouteKind::Proxied));
     for path in [
-        "/api/tasks/my-day",
         "/api/tasks/role-agents",
-        "/api/tasks?view=next",
         "/api/tasks?due=today",
-        "/api/tasks?tz=UTC",
         "/api/tasks?status=open&status=done",
         "/api/tasks/a%2Fb",
     ] {
         let (_, _, kind, _) = w.call("GET", path, &alice).await;
         assert_eq!(kind, Some(RouteKind::Proxied), "{path}");
+    }
+    // My Day, the next-action view and a reported zone are native (item 2-g4b).
+    for path in [
+        "/api/tasks/my-day",
+        "/api/tasks?view=next",
+        "/api/tasks?tz=UTC",
+    ] {
+        let (status, _, kind, _) = w.call("GET", path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{path}");
     }
     let (_, _, kind, _) = w
         .call(
