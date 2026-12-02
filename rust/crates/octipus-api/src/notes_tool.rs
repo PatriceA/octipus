@@ -925,6 +925,27 @@ mod tests {
     }
 
     #[test]
+    fn capture_days_use_utc_across_leap_and_year_boundaries() {
+        for (input, expected) in [
+            ("2024-03-01T00:30:00+01:00", "2024-02-29"),
+            ("2026-01-01T00:30:00+01:00", "2025-12-31"),
+            ("2025-12-31T23:30:00-01:00", "2026-01-01"),
+            ("2000-02-29", "2000-02-29"),
+        ] {
+            assert_eq!(normalize_day(input), Ok(expected.into()), "{input}");
+        }
+        for input in ["1900-02-29", "2024-00-01", "2024-13-01", "2024-01-00"] {
+            assert_eq!(
+                normalize_day(input),
+                Err(ToolError::Failed(format!(
+                    "Invalid date for daily note: {input}"
+                ))),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
     fn schemas_match_node() {
         let hs = handlers();
         assert_eq!(hs.len(), 12);

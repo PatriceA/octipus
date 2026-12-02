@@ -621,6 +621,132 @@ async fn rust_fixes_node_defects() {
     assert_eq!(rows(&db).await, before, "a refused call wrote");
 }
 
+/// A missing workspace widens id/list/query reads, but never slug lookup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workspace_less_reads_keep_id_and_slug_scopes_distinct() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    // Even a member's space notes are absent from personal-scope reads.
+    let shared = "INSERT INTO workspaces (id, kind, name, slug, files_dir) VALUES
+          ('dddddddd-dddd-4ddd-8ddd-ddddddddddd3', 'shared', 'Team', 'team', '/w/team');
+         INSERT INTO workspace_members (workspace_id, user_id, role) VALUES
+          ('dddddddd-dddd-4ddd-8ddd-ddddddddddd3', '11111111-1111-4111-8111-111111111111', 'editor');
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+          ('cccccccc-cccc-4ccc-8ccc-ccccccccccca', '11111111-1111-4111-8111-111111111111',
+           'dddddddd-dddd-4ddd-8ddd-ddddddddddd3', 'shared-secret', 'Shared', '', 'x');";
+    for db in [&node_db, &rust_db] {
+        sqlx::raw_sql(shared).execute(db).await.unwrap();
+    }
+    let c = || ctx(U1, None, false);
+    let calls = [
+        op(c(), "list_notes", json!({})),
+        op(
+            c(),
+            "query_notes",
+            json!({ "sort": "title", "order": "asc" }),
+        ),
+        op(c(), "read_note", json!({ "id": N3 })),
+        op(c(), "read_note", json!({ "slug": "gamma" })),
+        op(c(), "read_note", json!({ "slug": "beta-notes" })),
+        op(c(), "read_note", json!({ "id": N8 })),
+        op(
+            c(),
+            "read_note",
+            json!({ "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccca" }),
+        ),
+        op(c(), "list_notes", json!({ "limit": 1 })),
+        op(c(), "query_notes", json!({ "limit": -1 })),
+        op(c(), "query_notes", json!({ "tag": "absent" })),
+    ];
+    let before = rows(&rust_db).await;
+    let started = std::time::Instant::now();
+    let answers = rust(&rust_db, &calls).await;
+    eprintln!(
+        "notes tool read benchmark: {} calls in {:?}",
+        calls.len(),
+        started.elapsed()
+    );
+    assert_eq!(answers, node(&node_url, &calls));
+    for answer in &answers[..2] {
+        let mut slugs: Vec<_> = answer["result"]["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["slug"].as_str().unwrap())
+            .collect();
+        slugs.sort_unstable();
+        assert_eq!(
+            slugs,
+            [
+                "a-lesson",
+                "alpha-plan",
+                "beta-notes",
+                "gamma",
+                "marked",
+                "moved-here"
+            ]
+        );
+    }
+    assert_eq!(answers[2]["result"]["id"], N3);
+    assert_eq!(
+        answers[3],
+        json!({ "result": { "error": "Note not found." } })
+    );
+    assert_eq!(answers[4]["result"]["id"], N2);
+    for i in [5, 6] {
+        assert_eq!(
+            answers[i],
+            json!({ "result": { "error": "Note not found." } })
+        );
+    }
+    for i in [7, 8] {
+        assert_eq!(answers[i]["result"]["notes"].as_array().unwrap().len(), 1);
+    }
+    assert_eq!(answers[9]["result"]["notes"], json!([]));
+    assert_eq!(rows(&rust_db).await, before, "a read changed stored data");
+}
+
+/// Each served personal handler must refuse a shared space before any write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_personal_handler_refuses_space_without_mutation() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let before = rows(&db).await;
+    let c = || json!({ "userId": U1, "workspaceId": WS1, "role": "general", "root": false, "space": true });
+    let calls = [
+        op(
+            c(),
+            "write_note",
+            json!({ "id": N1, "title": "Changed", "body": "changed" }),
+        ),
+        op(c(), "read_note", json!({ "id": N1 })),
+        op(c(), "list_notes", json!({})),
+        op(
+            c(),
+            "capture_note",
+            json!({ "text": "changed", "date": "2020-01-03" }),
+        ),
+        op(c(), "archive_note", json!({ "id": N1 })),
+        op(c(), "query_notes", json!({})),
+    ];
+    for (call, answer) in calls.iter().zip(rust(&db, &calls).await) {
+        let message = answer["notExecuted"].as_str().unwrap();
+        assert!(message.contains(call["tool"].as_str().unwrap()), "{answer}");
+        assert!(
+            message.contains("Yjs DocHub and edit proposals"),
+            "{answer}"
+        );
+    }
+    assert_eq!(
+        rows(&db).await,
+        before,
+        "a space refusal changed stored data"
+    );
+}
+
 /// The fixture exercises every outcome the test claims to cover.
 #[test]
 fn fixture_is_not_degenerate() {
