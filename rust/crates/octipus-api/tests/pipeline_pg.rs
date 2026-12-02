@@ -5311,3 +5311,142 @@ async fn settings_percent_values_preserve_native_refusals_and_address_handover()
         .await;
     assert_eq!((body["value"].clone(), kind), (json!([valid]), None));
 }
+
+/// Mounted aliases share personal removal, while other users retain access.
+/// A failed upstream reload must leave the front's cached snapshot intact.
+#[tokio::test]
+async fn mounted_skill_aliases_are_user_scoped_and_failed_reload_preserves_snapshot() {
+    let (home, _pg, w) = mounted_skill_world().await;
+    let canonical = "external:agents-user:qa-mounted:SKILL";
+    let alias = "external:codex-user:.system:qa-mounted:SKILL";
+    let alice = [("authorization", "Bearer mounted-alice")];
+    let bob = [("authorization", "Bearer mounted-bob")];
+    let admin = [("authorization", "Bearer mounted-admin")];
+    let canonical_path = format!("/api/skills/{canonical}");
+    let alias_path = format!("/api/skills/{alias}");
+    let (status, _, _, _) = w.call("GET", &alias_path, &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    for path in [&canonical_path, &alias_path] {
+        let (status, body, kind, _) = w.call("GET", path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body["id"], canonical);
+        assert_eq!(body["name"], "QA mounted");
+        assert_eq!(body["sources"].as_array().unwrap().len(), 2);
+    }
+    let (status, body, _, _) = w.call("GET", "/api/skills", &alice).await;
+    assert_eq!(status, StatusCode::OK);
+    let mounted: Vec<_> = body["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["id"] == canonical)
+        .collect();
+    assert_eq!(mounted.len(), 1);
+    assert_eq!(mounted[0]["mounted"], true);
+    assert_eq!(mounted[0]["removeOnly"], true);
+
+    let topic = json!({"skillId": alias, "topic": "qa-mounted"});
+    let (status, _, _) = w
+        .call_json("POST", "/api/skills/topics", &alice, &topic)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body, _) = w
+        .call_json("POST", "/api/skills/topics", &admin, &topic)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body, _) = w
+        .call_json(
+            "POST",
+            "/api/skills/topics",
+            &admin,
+            &json!({"skillId": canonical, "topic": "qa-mounted"}),
+        )
+        .await;
+    assert_eq!(body["error"], "Assignment already exists");
+
+    // Exercise the warm native read path, recording elapsed time without a
+    // machine-speed assertion. Every response must retain the canonical id.
+    let begin = Instant::now();
+    for _ in 0..20 {
+        let (status, body, kind, _) = w.call("GET", &alias_path, &bob).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["id"], canonical);
+    }
+    eprintln!(
+        "mounted alias: 20 warm native GETs in {:?}",
+        begin.elapsed()
+    );
+
+    for location in [
+        ".agents/skills/qa-mounted",
+        ".codex/skills/.system/qa-mounted",
+    ] {
+        std::fs::remove_file(home.path().join(location).join("SKILL.md")).unwrap();
+    }
+    let (status, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    let (status, body, _, _) = w.call("GET", &alias_path, &bob).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["name"], "QA mounted");
+
+    let (status, body, kind, _) = w.call("DELETE", &alias_path, &alice).await;
+    assert_eq!(
+        (status, kind, body),
+        (
+            StatusCode::OK,
+            None,
+            json!({"deleted": true, "removal": "personal"})
+        )
+    );
+    for path in [&canonical_path, &alias_path] {
+        let (status, _, _, _) = w.call("GET", path, &alice).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, body, _, _) = w.call("GET", path, &bob).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["id"], canonical);
+    }
+    let (status, body, _, _) = w.call("GET", "/api/skills", &alice).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["id"] != canonical)
+    );
+    let hidden = w.scalar(&format!(
+        "SELECT count(*)::text FROM hidden_skills WHERE user_id = '{ALICE}' AND skill_id IN ('{canonical}', '{alias}')"
+    )).await;
+    assert_eq!(hidden.as_deref(), Some("2"));
+}
+
+async fn mounted_skill_world() -> (tempfile::TempDir, Pg, World) {
+    let home = tempfile::tempdir().unwrap();
+    for location in [
+        ".agents/skills/qa-mounted",
+        ".codex/skills/.system/qa-mounted",
+    ] {
+        let bundle = home.path().join(location);
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(
+            bundle.join("SKILL.md"),
+            "---\nname: QA mounted\ndescription: Isolated mounted fixture\n---\nBody\n",
+        )
+        .unwrap();
+    }
+    let (pg, pool) = start().await;
+    let w = World::new(pool, &[("HOME", home.path().to_str().unwrap())]);
+    seed(&w).await;
+    for (token, user) in [
+        ("mounted-alice", ALICE),
+        ("mounted-bob", BOB),
+        ("mounted-admin", ADMIN),
+    ] {
+        w.session(token, user, 3_600_000, 0).await;
+    }
+    (home, pg, w)
+}

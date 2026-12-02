@@ -1235,4 +1235,106 @@ mod tests {
         );
         assert!(ids.contains(&"external:agents-user:1:2:3:4:5:6:7:8:ok:SKILL"));
     }
+    #[test]
+    fn loader_enforces_byte_limit_and_disabled_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let cwd = dir.path().join("project");
+        fs::create_dir_all(&cwd).unwrap();
+        let root = home.join(".agents/skills");
+        let max_bytes = usize::try_from(MAX_BYTES).unwrap();
+        let header = "---\nname: Boundary\ndescription: Exact byte limit\n---\n";
+        // Multibyte content makes a character-count implementation fail.
+        let mut exact = format!("{header}{}", "é".repeat((max_bytes - header.len()) / 2));
+        if exact.len() < max_bytes {
+            exact.push('x');
+        }
+        assert_eq!(exact.len(), max_bytes);
+        for (name, suffix) in [("exact", ""), ("over", "x")] {
+            let path = root.join(name);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("SKILL.md"), format!("{exact}{suffix}")).unwrap();
+        }
+        let mut opts = Options {
+            cwd: cwd.to_string_lossy().into_owned(),
+            home: home.to_string_lossy().into_owned(),
+            dirs: vec!["~/missing".into()],
+            enabled: true,
+        };
+        let snap = load(&opts);
+        assert_eq!(snap.skills.len(), 1);
+        assert_eq!(snap.skills[0].id, "external:agents-user:exact:SKILL");
+        assert_eq!(
+            safe_read(root.join("exact/SKILL.md").to_str().unwrap()).unwrap(),
+            exact
+        );
+        assert!(safe_read(root.join("over/SKILL.md").to_str().unwrap()).is_none());
+        assert!(safe_read(root.join("missing/SKILL.md").to_str().unwrap()).is_none());
+        opts.enabled = false;
+        let disabled = load(&opts);
+        assert!(disabled.skills.is_empty());
+        assert_eq!(
+            disabled.source_ids("external:agents-user:exact:SKILL"),
+            ["external:agents-user:exact:SKILL"]
+        );
+    }
+
+    #[test]
+    fn rescanning_does_not_mutate_existing_snapshot_or_retain_removed_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cwd, home) = fixture(dir.path());
+        let opts = Options {
+            cwd,
+            home: home.clone(),
+            dirs: vec![],
+            enabled: true,
+        };
+        let old = load(&opts);
+        let canonical = "external:agents-user:shared:SKILL";
+        let alias = "external:codex-user:.system:shared:SKILL";
+        assert_eq!(old.canonical_id(alias), canonical);
+        fs::write(
+            Path::new(&home).join(".agents/skills/shared/SKILL.md"),
+            "---\nname: Changed\ndescription: Changed file\n---\nNew body\n",
+        )
+        .unwrap();
+        let changed = load(&opts);
+        assert_eq!(old.get(canonical).unwrap().name, "Shared");
+        assert_eq!(old.canonical_id(alias), canonical);
+        assert_eq!(changed.get(canonical).unwrap().name, "Changed");
+        assert_eq!(changed.canonical_id(alias), alias);
+        assert_eq!(changed.source_ids(alias), [alias]);
+        assert_eq!(changed.get(alias).unwrap().name, "Shared");
+    }
+
+    #[test]
+    fn linked_assets_prevent_bundle_deduplication_and_cycles_are_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let root = home.join(".agents/skills");
+        for name in ["a", "b"] {
+            let bundle = root.join(name);
+            fs::create_dir_all(&bundle).unwrap();
+            fs::write(
+                bundle.join("SKILL.md"),
+                "---\nname: Linked\ndescription: Same markdown, unsafe bundle\n---\n",
+            )
+            .unwrap();
+            fs::write(bundle.join("asset.txt"), "asset").unwrap();
+            std::os::unix::fs::symlink("asset.txt", bundle.join("link.txt")).unwrap();
+            assert!(bundle_fingerprint(bundle.join("SKILL.md").to_str().unwrap(), false).is_none());
+        }
+        fs::create_dir_all(root.join("cycle")).unwrap();
+        std::os::unix::fs::symlink(".", root.join("cycle/again")).unwrap();
+        let snap = load(&Options {
+            cwd: dir.path().to_string_lossy().into_owned(),
+            home: home.to_string_lossy().into_owned(),
+            dirs: vec![],
+            enabled: true,
+        });
+        assert_eq!(snap.skills.len(), 2);
+        assert_eq!(snap.skills[0].id, "external:agents-user:a:SKILL");
+        assert_eq!(snap.skills[1].id, "external:agents-user:b:SKILL");
+        assert!(snap.skills.iter().all(|s| s.sources.len() == 1));
+    }
 }
