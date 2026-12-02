@@ -804,3 +804,274 @@ async fn a_completed_line_todo_owes_its_tick() {
     .await;
     assert_eq!(pending().await, ["false", "-"]);
 }
+
+/// Every public mutation must scope its lookup before writing or emitting
+/// audit/notification rows, including a structurally valid foreign task id.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn foreign_tasks_are_invisible_to_every_mutation() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+        .execute(&db)
+        .await
+        .unwrap();
+    let before = rows(&db).await;
+    let calls = vec![
+        op(
+            "update_task",
+            json!({ "id": t(20), "title": "stolen", "important": true, "myDay": true }),
+        ),
+        op("complete_task", json!({ "id": t(20) })),
+        op("checkout_task", json!({ "id": t(20) })),
+        op("checkout_task", json!({ "id": t(20), "release": true })),
+        op(
+            "add_task_comment",
+            json!({ "id": t(20), "body": "foreign" }),
+        ),
+    ];
+    for (call, answer) in calls.iter().zip(rust(&db, &calls).await) {
+        assert_eq!(
+            answer,
+            json!({ "result": { "error": "Task not found" } }),
+            "{call}"
+        );
+    }
+    assert_eq!(
+        rows(&db).await,
+        before,
+        "refused calls changed persistent state"
+    );
+}
+
+/// The SQL lease guard must choose exactly one holder even when two turns
+/// read an unclaimed task together. No sleeps or scheduler-order assumptions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_checkout_has_one_holder_and_guards_writes() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+        .execute(&db)
+        .await
+        .unwrap();
+    let a = op_as(
+        json!({ "userId": U1, "sessionId": "a", "agentId": "run-a" }),
+        "checkout_task",
+        json!({ "id": t(2) }),
+    );
+    let b = op_as(
+        json!({ "userId": U1, "sessionId": "b", "agentId": "run-b" }),
+        "checkout_task",
+        json!({ "id": t(2) }),
+    );
+    let group: Arc<dyn ToolGroup> = Arc::new(Tasks::new(db.clone()));
+    let (a_result, b_result) = tokio::join!(
+        run_one(Arc::clone(&group), &a, context(&a["ctx"])),
+        run_one(group, &b, context(&b["ctx"]))
+    );
+    let won = |r: &Value| r["result"]["checkedOut"] == json!(true);
+    assert_ne!(won(&a_result), won(&b_result), "{a_result}; {b_result}");
+    let (winner, loser, denied) = if won(&a_result) {
+        (&a, &b, &b_result)
+    } else {
+        (&b, &a, &a_result)
+    };
+    let holder = format!("general@{}", winner["ctx"]["sessionId"].as_str().unwrap());
+    assert_eq!(denied["result"]["holder"], holder);
+    let before = rows(&db).await;
+    for (tool, args) in [
+        ("update_task", json!({ "id": t(2), "title": "stolen" })),
+        ("complete_task", json!({ "id": t(2) })),
+        ("checkout_task", json!({ "id": t(2), "release": true })),
+    ] {
+        let denied = rust(&db, &[op_as(loser["ctx"].clone(), tool, args)]).await;
+        assert_eq!(denied[0]["result"]["holder"], holder, "{denied:?}");
+    }
+    assert_eq!(rows(&db).await, before);
+    let renewed = rust(&db, std::slice::from_ref(winner)).await;
+    assert_eq!(renewed[0]["result"]["checkedOut"], true);
+    let released = rust(
+        &db,
+        &[op_as(
+            winner["ctx"].clone(),
+            "checkout_task",
+            json!({ "id": t(2), "release": true }),
+        )],
+    )
+    .await;
+    assert_eq!(released[0]["result"]["released"], true);
+    let taken = rust(&db, std::slice::from_ref(loser)).await;
+    assert_eq!(taken[0]["result"]["checkedOut"], true);
+    let stored: (String, String, String) = sqlx::query_as(
+        "SELECT checked_out_by, checkout_run_id, status FROM tasks WHERE id = $1::uuid",
+    )
+    .bind(t(2))
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        (
+            format!("general@{}", loser["ctx"]["sessionId"].as_str().unwrap()),
+            loser["ctx"]["agentId"].as_str().unwrap().to_owned(),
+            "in_progress".to_owned()
+        )
+    );
+}
+
+/// Reopening a repeating task may retract only an untouched successor.
+/// A comment is durable work even when successor itself was never edited.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reopening_preserves_a_commented_successor() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+        .execute(&db)
+        .await
+        .unwrap();
+    let done = rust(&db, &[op("complete_task", json!({ "id": t(11) }))]).await;
+    let next = done[0]["result"]["next"]["id"].as_str().unwrap();
+    let commented = rust(
+        &db,
+        &[op(
+            "add_task_comment",
+            json!({ "id": next, "body": "Keep this work" }),
+        )],
+    )
+    .await;
+    assert_eq!(commented[0]["result"]["commented"], true);
+    let reopened = rust(
+        &db,
+        &[op("update_task", json!({ "id": t(11), "status": "open" }))],
+    )
+    .await;
+    assert_eq!(reopened[0]["result"]["updated"], true);
+    let linked: Option<String> =
+        sqlx::query_scalar("SELECT repeat_next_id::text FROM tasks WHERE id = $1::uuid")
+            .bind(t(11))
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(linked.as_deref(), Some(next));
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM task_comments WHERE task_id = $1::uuid AND body = 'Keep this work'",
+    )
+    .bind(next)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+}
+
+/// Invalid ids are absence, not database cast failures; the comment
+/// length cap includes its exact boundary and applies before persistence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn invalid_ids_and_comment_length_boundaries() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+        .execute(&db)
+        .await
+        .unwrap();
+    for id in ["", "not-a-uuid", ABSENT] {
+        for tool in [
+            "update_task",
+            "complete_task",
+            "checkout_task",
+            "add_task_comment",
+        ] {
+            let answer = rust(
+                &db,
+                &[op(tool, json!({ "id": id, "body": "x", "title": "x" }))],
+            )
+            .await;
+            assert_eq!(
+                answer[0],
+                json!({ "result": { "error": "Task not found" } }),
+                "{tool}({id}): {answer:?}"
+            );
+        }
+    }
+    for length in [1, 9_999, 10_000, 10_001] {
+        let body = "x".repeat(length);
+        let answer = rust(
+            &db,
+            &[op("add_task_comment", json!({ "id": t(2), "body": body }))],
+        )
+        .await;
+        assert_eq!(answer[0]["result"]["commented"], true);
+        assert_eq!(
+            answer[0]["result"]["comment"]["body"]
+                .as_str()
+                .unwrap()
+                .len(),
+            length.min(10_000)
+        );
+    }
+    let lengths: Vec<i32> =
+        sqlx::query_scalar("SELECT length(body) FROM task_comments ORDER BY length(body)")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(lengths, [1, 9_999, 10_000, 10_000]);
+}
+
+/// Lease age is set in SQL well away from its boundary, so this test never
+/// sleeps and cannot pass or fail according to scheduling speed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn checkout_takes_over_only_an_expired_lease() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+        .execute(&db)
+        .await
+        .unwrap();
+    for (age, allowed) in [("1 minute", false), ("31 minutes", true)] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE tasks SET checked_out_by = 'other@turn', checked_out_at = now() - interval '{age}',
+             checkout_run_id = 'old-run', status = 'in_progress' WHERE id = $1::uuid"
+        ))).bind(t(2)).execute(&db).await.unwrap();
+        let answer = rust(&db, &[op("checkout_task", json!({ "id": t(2) }))]).await;
+        if allowed {
+            assert_eq!(answer[0]["result"]["checkedOut"], true, "{answer:?}");
+        } else {
+            assert_eq!(answer[0]["result"]["holder"], "other@turn", "{answer:?}");
+        }
+    }
+}
+
+/// Small repeatable benchmark of the critical write flow. Timing is
+/// diagnostic only: a machine-load-dependent deadline is not correctness.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn benchmark_create_checkout_complete() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username, preferences) VALUES ($1::uuid, 'bench', '{}')")
+        .bind(U1)
+        .execute(&db)
+        .await
+        .unwrap();
+    let start = std::time::Instant::now();
+    for i in 0..20 {
+        let created = rust(
+            &db,
+            &[op(
+                "create_task",
+                json!({ "title": format!("Benchmark {i}") }),
+            )],
+        )
+        .await;
+        let id = created[0]["result"]["task"]["id"].as_str().unwrap();
+        let answers = rust(
+            &db,
+            &[
+                op("checkout_task", json!({ "id": id })),
+                op("complete_task", json!({ "id": id })),
+            ],
+        )
+        .await;
+        assert_eq!(answers[0]["result"]["checkedOut"], true);
+        assert_eq!(answers[1]["result"]["completed"], true);
+    }
+    eprintln!("20 create/checkout/complete flows: {:?}", start.elapsed());
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM tasks WHERE status = 'done' AND checked_out_by IS NULL",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(count, 20);
+}

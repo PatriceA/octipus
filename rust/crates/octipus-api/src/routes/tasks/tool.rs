@@ -2754,6 +2754,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn completion_timestamp_survives_repeated_completion_and_clears_on_reopen() {
+        let mut first = Map::new();
+        completion_patch(Some("done"), false, &mut first);
+        let stamped = first["completedAt"].as_str().unwrap();
+        assert!(chrono::DateTime::parse_from_rfc3339(stamped).is_ok());
+
+        for status in [None, Some(""), Some("done")] {
+            let mut patch = Map::new();
+            completion_patch(status, true, &mut patch);
+            assert!(!patch.contains_key("completedAt"), "{status:?}");
+        }
+        for status in ["open", "in_progress", "archived"] {
+            let mut patch = Map::new();
+            completion_patch(Some(status), true, &mut patch);
+            assert_eq!(patch.get("completedAt"), Some(&Value::Null));
+            let mut never_completed = Map::new();
+            completion_patch(Some(status), false, &mut never_completed);
+            assert!(never_completed.is_empty());
+        }
+    }
+
+    #[test]
+    fn checkout_identity_prefers_pipeline_node_and_survives_agent_restarts() {
+        let mut ctx = ToolContext {
+            session_id: "session".into(),
+            role: "reviewer".into(),
+            agent_id: "first-run".into(),
+            ..ToolContext::default()
+        };
+        assert_eq!(agent_actor(&ctx), "reviewer@session");
+        ctx.agent_id = "restarted-run".into();
+        assert_eq!(agent_actor(&ctx), "reviewer@session");
+        ctx.pipeline_id = Some("pipeline".into());
+        // A pipeline without its node still uses the session identity.
+        assert_eq!(agent_actor(&ctx), "reviewer@session");
+        ctx.node_key = Some("node".into());
+        assert_eq!(agent_actor(&ctx), "pipeline:pipeline/node");
+        ctx.pipeline_id = None;
+        ctx.role.clear();
+        assert_eq!(agent_actor(&ctx), "agent@session");
+        ctx.session_id.clear();
+        assert_eq!(agent_actor(&ctx), "agent");
+    }
+
+    #[test]
     fn repeat_arg_reads_every_n_units() {
         assert_eq!(
             repeat_arg(Some(&json!(" Every 2 Weeks "))),
