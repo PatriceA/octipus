@@ -14,6 +14,7 @@
 
 use std::collections::HashSet;
 use std::io::{Read, Write as _};
+use std::os::fd::AsFd;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -22,6 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use octipus_models::js;
+use rustix::event::{PollFd, PollFlags};
 
 use super::sandbox::{self, CliRuntime, SandboxMode, WrapOptions};
 use super::temp::ManagedTemp;
@@ -166,7 +168,8 @@ fn live_groups() -> &'static Mutex<HashSet<i32>> {
 }
 
 /// Kill every group a foreground command still holds (Node's `exit`
-/// handler). The server calls it once it has shut down; a stopped backend
+/// handler). The server calls it when the shutdown signal arrives and again
+/// once it has stopped; a stopped backend
 /// must not leave `npm test` running with its pipes on a dead parent.
 pub fn reap_live_groups() {
     let groups = std::mem::take(&mut *live_groups().lock().unwrap_or_else(PoisonError::into_inner));
@@ -518,24 +521,40 @@ fn wait_closed(
 }
 
 /// A pipe read to its end on a thread, keeping at most [`MAX_OUTPUT_BYTES`]
-/// (the rest is read and discarded so the writer never blocks).
+/// (the rest is read and discarded so the writer never blocks). Dropping it
+/// stops and joins the reader even while an escaped descendant still holds
+/// the pipe open.
 struct Drain {
     buf: Arc<Mutex<Vec<u8>>>,
-    handle: std::thread::JoinHandle<()>,
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
 }
 
+/// How often a reader blocked on an open, silent pipe checks its stop flag.
+const DRAIN_POLL: rustix::event::Timespec = rustix::event::Timespec {
+    tv_sec: 0,
+    tv_nsec: 20_000_000,
+};
+
 impl Drain {
-    fn spawn<R: Read + Send + 'static>(
+    fn spawn<R: Read + AsFd + Send + 'static>(
         pipe: Option<R>,
         stream: Stream,
         on_data: Option<OnData>,
     ) -> Self {
         let buf = Arc::new(Mutex::new(Vec::new()));
-        let shared = Arc::clone(&buf);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (shared, stopped) = (Arc::clone(&buf), Arc::clone(&stop));
         let handle = std::thread::spawn(move || {
             let Some(mut p) = pipe else { return };
             let mut chunk = [0u8; 16 * 1024];
-            loop {
+            while !stopped.load(Ordering::SeqCst) {
+                let mut fds = [PollFd::new(&p, PollFlags::IN)];
+                match rustix::event::poll(&mut fds, Some(&DRAIN_POLL)) {
+                    Ok(0) | Err(rustix::io::Errno::INTR) => continue,
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
                 match p.read(&mut chunk) {
                     Ok(0) => return,
                     Ok(n) => {
@@ -553,11 +572,17 @@ impl Drain {
                 }
             }
         });
-        Self { buf, handle }
+        Self {
+            buf,
+            stop,
+            handle: Some(handle),
+        }
     }
 
     fn is_finished(&self) -> bool {
-        self.handle.is_finished()
+        self.handle
+            .as_ref()
+            .is_none_or(std::thread::JoinHandle::is_finished)
     }
 
     /// The text read, capped at [`MAX_OUTPUT_SIZE`] UTF-16 units.
@@ -567,6 +592,17 @@ impl Drain {
         let text = String::from_utf8_lossy(&b);
         let end = js::utf16_to_byte(&text, MAX_OUTPUT_SIZE);
         text[..end].to_owned()
+    }
+}
+
+impl Drop for Drain {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.handle.take()
+            && h.join().is_err()
+        {
+            tracing::debug!("shell output reader panicked");
+        }
     }
 }
 

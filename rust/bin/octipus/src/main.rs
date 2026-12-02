@@ -190,9 +190,15 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    // Reap when the signal arrives: the graceful drain waits for in-flight
+    // requests, and a foreground shell request runs until its group dies.
+    .with_graceful_shutdown(async {
+        shutdown_signal().await;
+        octipus_tools::shell::exec::reap_live_groups();
+    })
     .await
     .context("server failed")?;
+    // Again for a command a still-open connection started during the drain.
     octipus_tools::shell::exec::reap_live_groups();
     if let Some(tasks) = cron {
         for task in tasks {

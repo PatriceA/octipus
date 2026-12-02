@@ -399,6 +399,65 @@ fn the_deadline_kills_grandchildren_that_hold_the_pipes() {
 }
 
 #[test]
+fn shutdown_reaping_ends_a_running_foreground_call_but_not_background_jobs() {
+    in_child("child_shutdown_reaping", &[]);
+}
+
+#[test]
+#[ignore = "run by shutdown_reaping_ends_a_running_foreground_call_but_not_background_jobs"]
+fn child_shutdown_reaping() {
+    if !child() {
+        return;
+    }
+    let job = exec::spawn_background("sleep 30", &cwd(), &ExecOptions::default(), None)
+        .unwrap()
+        .unwrap();
+    let job = rustix::process::Pid::from_raw(i32::try_from(job).unwrap()).unwrap();
+    let call = std::thread::spawn(|| exec::exec("sleep 30", &cwd(), &ExecOptions::default()));
+    std::thread::sleep(Duration::from_millis(300));
+    let started = Instant::now();
+    // What `octipus serve` does when SIGTERM arrives, before the drain.
+    exec::reap_live_groups();
+    let r = call.join().unwrap().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3), "{r:?}");
+    assert_eq!(r.signal, Some("SIGKILL"), "{r:?}");
+    assert!(!r.timed_out && !r.aborted, "{r:?}");
+    // The background job survives; clean it up here.
+    assert!(rustix::process::test_kill_process(job).is_ok());
+    rustix::process::kill_process(job, rustix::process::Signal::KILL).unwrap();
+}
+
+#[test]
+fn readers_stop_when_an_escaped_descendant_keeps_the_pipes_open() {
+    in_child("child_reader_cleanup", &[]);
+}
+
+#[test]
+#[ignore = "run by readers_stop_when_an_escaped_descendant_keeps_the_pipes_open"]
+fn child_reader_cleanup() {
+    if !child() {
+        return;
+    }
+    let threads = || std::fs::read_dir("/proc/self/task").unwrap().count();
+    // A first call starts the process-wide scratch sweeper; count after it.
+    exec::exec("true", &cwd(), &ExecOptions::default()).unwrap();
+    let before = threads();
+    // `setsid` leaves the group, so the deadline kill cannot reach it.
+    let r = exec::exec(
+        "setsid sleep 5 & sleep 10",
+        &cwd(),
+        &ExecOptions {
+            timeout: ms(200),
+            unsafe_shell: true,
+            ..ExecOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(r.timed_out, "{r:?}");
+    assert_eq!(threads(), before, "output reader threads outlived the call");
+}
+
+#[test]
 fn an_already_cancelled_call_never_starts_the_command() {
     // pre-abort.test.ts: aborted, marked not executed, nothing spawned.
     let dir = tempfile::tempdir().unwrap();
