@@ -287,6 +287,14 @@ fn fixed() -> Vec<(Value, Value)> {
             ),
             json!({ "error": "from_id must be an entity UUID, got \"bad\"." }),
         ),
+        (
+            op(
+                U1,
+                "link_knowledge",
+                json!({ "from_type": "note", "from_id": N1, "to_id": "bad", "to_ref": "target" }),
+            ),
+            json!({ "error": "to_id must be an entity UUID, got \"bad\"." }),
+        ),
     ]
 }
 
@@ -509,6 +517,36 @@ async fn rust_fixes_node_defects() {
     let (ops, expected): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
     assert_eq!(rust(&db, &ops, true).await, expected);
     assert_eq!(rows(&db).await, before, "a refused call wrote");
+
+    // A mixed request must not mark another user's rows, shared-space rows,
+    // or the globally readable manual as verified. Duplicates and malformed
+    // IDs count as missing rather than multiplying the affected-row count.
+    let answers = rust(
+        &db,
+        &[op(
+            U1,
+            "verify_knowledge",
+            json!({ "ids": [
+            E1, E1, E9, E10, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee11", "bad"
+        ] }),
+        )],
+        true,
+    )
+    .await;
+    assert_eq!(
+        answers,
+        vec![json!({"result": {
+            "verified": 1, "missing": 5,
+            "message": "1 entry is now marked verified as of today."
+        }})]
+    );
+    let verified: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM embeddings WHERE last_verified_at IS NOT NULL ORDER BY id",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(verified, [E1]);
 }
 
 /// The fixture exercises every outcome the test claims to cover.
@@ -573,4 +611,377 @@ async fn database_failures_never_expose_queries() {
         rust(&db, &calls, true).await,
         vec![json!({ "error": "Knowledge query failed." }); calls.len()]
     );
+}
+
+mod boundaries {
+    //! Knowledge boundaries not covered by the recorded DB-peer transcript.
+    //! Each test owns its docs directory; the closed pool proves early refusals
+    //! cannot reach SQL. No provider, network, or shared mutable state.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use std::fs;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use octipus_tools::middleware::{self, Caller};
+    use octipus_tools::permissions::Rules;
+    use octipus_tools::product_docs::ProductDocs;
+    use octipus_tools::{Knowledge, ToolContext, ToolGroup, call};
+    use serde_json::{Map, Value, json};
+    use sqlx::PgPool;
+
+    fn manual(text: &str) -> (tempfile::TempDir, ProductDocs) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("guide.md"), text).unwrap();
+        let docs = ProductDocs::new(dir.path().into());
+        (dir, docs)
+    }
+
+    #[test]
+    fn search_validates_utf16_length_and_limits() {
+        let (_dir, docs) = manual("# Setup\nGateway setup instructions");
+        for query in [
+            String::new(),
+            " \u{feff}\t".into(),
+            "x".repeat(501),
+            "😀".repeat(251),
+        ] {
+            assert_eq!(
+                docs.search(&json!(query), None).unwrap_err().message(),
+                "Use a documentation query between 1 and 500 characters."
+            );
+        }
+        // Exactly 500 UTF-16 units is accepted, even with supplementary characters.
+        assert_eq!(
+            docs.search(&json!("😀".repeat(250)), None).unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            docs.search(&json!("x".repeat(500)), None).unwrap(),
+            json!([])
+        );
+        for limit in [
+            json!(0),
+            json!(11),
+            json!(-1),
+            json!(1.5),
+            json!("1"),
+            Value::Null,
+        ] {
+            assert_eq!(
+                docs.search(&json!("gateway"), Some(&limit))
+                    .unwrap_err()
+                    .message(),
+                "Documentation result limit must be between 1 and 10."
+            );
+        }
+        for limit in [json!(1), json!(10)] {
+            assert_eq!(
+                docs.search(&json!("gateway"), Some(&limit))
+                    .unwrap()
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+        }
+        for query in [Value::Null, json!(1), json!([])] {
+            assert_eq!(
+                docs.search(&query, None).unwrap_err().message(),
+                "query.trim is not a function"
+            );
+        }
+    }
+
+    #[test]
+    fn read_paginates_crlf_and_handles_eof() {
+        let (_dir, docs) = manual("# Guide\r\none\r\ntwo\r\n");
+        assert_eq!(
+            docs.read(&json!("guide.md"), Some(&json!(2)), Some(&json!(1)))
+                .unwrap(),
+            json!({"file":"guide.md", "line":2, "totalLines":4, "content":"2: one", "truncated":true})
+        );
+        assert_eq!(
+            docs.read(&json!("guide.md"), Some(&json!(4)), Some(&json!(120)))
+                .unwrap(),
+            json!({"file":"guide.md", "line":4, "totalLines":4, "content":"4: ", "truncated":false})
+        );
+        assert_eq!(
+            docs.read(&json!("guide.md"), Some(&json!(999)), None)
+                .unwrap(),
+            json!({"file":"guide.md", "line":999, "totalLines":4, "content":"", "truncated":false})
+        );
+        for (line, max) in [
+            (json!(0), json!(1)),
+            (json!(-1), json!(1)),
+            (json!(1.5), json!(1)),
+            (json!(1), json!(0)),
+            (json!(1), json!(121)),
+            (json!("1"), json!(60)),
+            (Value::Null, json!(60)),
+        ] {
+            assert_eq!(
+                docs.read(&json!("guide.md"), Some(&line), Some(&max))
+                    .unwrap_err()
+                    .message(),
+                "Use a positive start line and 1–120 lines."
+            );
+        }
+    }
+
+    #[test]
+    fn read_and_search_cap_long_output() {
+        let (_dir, docs) = manual(&format!("# Gateway\n{}", "x".repeat(25_000)));
+        let read = docs.read(&json!("guide.md"), None, None).unwrap();
+        assert_eq!(read["content"].as_str().unwrap().len(), 24_000);
+        assert_eq!(read["truncated"], true);
+        let hits = docs.search(&json!("gateway"), None).unwrap();
+        assert_eq!(hits[0]["excerpt"].as_str().unwrap().len(), 1800);
+    }
+
+    #[test]
+    fn search_deduplicates_tokens_and_limits_hits_per_file() {
+        let (_dir, docs) = manual(
+            "# Manual\n## Gateway alpha\nalpha\n## Gateway beta\nbeta\n## Gateway gamma\ngamma",
+        );
+        let hits = docs.search(&json!("gateway"), Some(&json!(10))).unwrap();
+        assert_eq!(hits.as_array().unwrap().len(), 2);
+        assert_eq!(hits[0]["heading"], "Gateway alpha");
+        assert_eq!(hits[1]["heading"], "Gateway beta");
+        assert_eq!(
+            docs.search(&json!("gateway gateway"), Some(&json!(10)))
+                .unwrap(),
+            hits
+        );
+        assert_eq!(
+            docs.search(&json!("the and what"), None).unwrap(),
+            json!([])
+        );
+        assert_eq!(docs.search(&json!("nonexistent"), None).unwrap(), json!([]));
+    }
+
+    #[test]
+    fn scan_only_allows_bundled_docs_and_normalizes_read_separators() {
+        let (dir, docs) = manual("# Visible\nneedle");
+        for file in [
+            "architecture/a.md",
+            "guides/deep/a.MD",
+            "other/a.md",
+            "architecture/generated/a.md",
+            "CHANGELOG.md",
+            "qa.md",
+            "not-markdown.txt",
+        ] {
+            let path = dir.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "# Hidden\nneedle").unwrap();
+        }
+        let hits = docs.search(&json!("needle"), Some(&json!(10))).unwrap();
+        let mut files: Vec<_> = hits
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["file"].as_str().unwrap())
+            .collect();
+        files.sort_unstable();
+        assert_eq!(files, ["architecture/a.md", "guide.md", "guides/deep/a.MD"]);
+        assert_eq!(
+            docs.read(&json!(r"guides\deep\a.MD"), None, None).unwrap()["file"],
+            "guides/deep/a.MD"
+        );
+        for path in [
+            "../guide.md",
+            "/etc/passwd",
+            "other/a.md",
+            "architecture/generated/a.md",
+            "qa.md",
+        ] {
+            assert_eq!(
+                docs.read(&json!(path), None, None).unwrap_err().message(),
+                "Choose a bundled documentation file returned by search_product_docs."
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_never_follows_symlink_files_directories_or_root() {
+        use std::os::unix::fs::symlink;
+        let (dir, docs) = manual("# Visible\nneedle");
+        let (outside, _) = manual("# Outside\nneedle");
+        symlink(
+            outside.path().join("guide.md"),
+            dir.path().join("linked.md"),
+        )
+        .unwrap();
+        symlink(outside.path(), dir.path().join("guides")).unwrap();
+        let hits = docs.search(&json!("needle"), None).unwrap();
+        assert_eq!(hits.as_array().unwrap().len(), 1);
+        assert_eq!(hits[0]["file"], "guide.md");
+        assert!(docs.read(&json!("linked.md"), None, None).is_err());
+        let root = dir.path().join("root-link");
+        symlink(outside.path(), &root).unwrap();
+        assert_eq!(
+            ProductDocs::new(root)
+                .search(&json!("needle"), None)
+                .unwrap_err()
+                .message(),
+            "The bundled documentation directory is missing or is a symbolic link."
+        );
+    }
+
+    #[test]
+    fn file_count_limit_accepts_400_and_refuses_401() {
+        let (dir, docs) = manual("# Guide\nneedle");
+        for i in 1..400 {
+            fs::write(dir.path().join(format!("doc-{i}.md")), "# Guide\nneedle").unwrap();
+        }
+        assert_eq!(
+            docs.search(&json!("needle"), Some(&json!(10)))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            10
+        );
+        fs::write(dir.path().join("overflow.md"), "# Overflow").unwrap();
+        assert_eq!(
+            docs.search(&json!("needle"), None).unwrap_err().message(),
+            "Bundled documentation exceeds the local search file limit."
+        );
+    }
+
+    #[test]
+    fn file_size_limit_accepts_exact_boundary_and_refuses_one_byte_more() {
+        let (dir, docs) = manual("# Guide");
+        let path = dir.path().join("guide.md");
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(2 * 1024 * 1024).unwrap();
+        assert!(docs.read(&json!("guide.md"), None, None).is_ok());
+        file.set_len(2 * 1024 * 1024 + 1).unwrap();
+        assert_eq!(
+            docs.read(&json!("guide.md"), None, None)
+                .unwrap_err()
+                .message(),
+            "Bundled documentation exceeds the local search size limit."
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_embedding_refuses_before_validation_or_database_in_both_entry_points() {
+        let (dir, _) = manual("# Guide");
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        db.close().await;
+        let group: Arc<dyn ToolGroup> =
+            Arc::new(Knowledge::new(db.clone(), dir.path().into(), false));
+        let expected = json!({"error":"Search & memory is not configured on this install: it needs an embedding model. An admin sets it up on the Topics page. This is not available; do not retry."});
+        for name in [
+            "knowledge_stats",
+            "search_knowledge",
+            "read_knowledge",
+            "index_file",
+            "index_directory",
+            "cleanup_knowledge",
+            "verify_knowledge",
+        ] {
+            assert_eq!(
+                call(group.as_ref(), name, &Map::new(), &ToolContext::default()).unwrap(),
+                expected,
+                "call {name}"
+            );
+            assert_eq!(
+                middleware::dispatch(
+                    &db,
+                    &Rules::defaults(),
+                    &group,
+                    name,
+                    &Map::new(),
+                    &Caller::default(),
+                    &ToolContext::default()
+                )
+                .await
+                .unwrap(),
+                expected,
+                "dispatch {name}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shared_space_refuses_database_handlers_but_keeps_bundled_help() {
+        let (dir, _) = manual("# Gateway\nSetup instructions");
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        db.close().await;
+        let group = Arc::new(Knowledge::new(db.clone(), dir.path().into(), true));
+        let ctx = ToolContext {
+            in_space: true,
+            ..ToolContext::default()
+        };
+        let args = json!({"query":"gateway", "id":"bad", "ids":["bad"], "from_type":"note",
+            "from_id":"bad", "to_ref":"target", "entry_type":"note", "entry_id":"bad"});
+        for name in [
+            "knowledge_stats",
+            "search_knowledge",
+            "read_knowledge",
+            "verify_knowledge",
+            "cleanup_knowledge",
+            "link_knowledge",
+            "get_backlinks",
+            "traverse_knowledge",
+        ] {
+            let group = Arc::clone(&group);
+            let args = args.as_object().unwrap().clone();
+            let ctx = ctx.clone();
+            let error =
+                tokio::task::spawn_blocking(move || call(group.as_ref(), name, &args, &ctx))
+                    .await
+                    .unwrap()
+                    .unwrap_err();
+            let expected = if name == "traverse_knowledge" {
+                "traverse_knowledge is not available in a shared space: the graph walk is per user. Use get_backlinks instead."
+            } else {
+                "The knowledge tools are not available in a shared space on this backend yet."
+            };
+            assert_eq!(error.message(), expected, "{name}");
+        }
+        // Help remains usable without embeddings or a signed-in personal user.
+        let group = Arc::new(Knowledge::new(db, dir.path().into(), false));
+        let answer = tokio::task::spawn_blocking(move || {
+            call(
+                group.as_ref(),
+                "search_product_docs",
+                json!({"query":"gateway"}).as_object().unwrap(),
+                &ctx,
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(answer[0]["file"], "guide.md");
+    }
+
+    /// Informational benchmark: no elapsed-time assertion, so host load cannot
+    /// make correctness flaky. Run explicitly with --run-ignored ignored-only.
+    #[test]
+    #[ignore = "informational product-doc search/read benchmark"]
+    fn product_docs_search_read_benchmark() {
+        let (dir, docs) = manual("# Gateway\n## Setup\nConnect gateway with setup instructions.");
+        for i in 0..19 {
+            fs::write(
+                dir.path().join(format!("manual-{i}.md")),
+                "# Gateway\n## Setup\nConnect gateway with setup instructions.",
+            )
+            .unwrap();
+        }
+        let start = Instant::now();
+        for _ in 0..20 {
+            let hits = docs
+                .search(&json!("gateway setup"), Some(&json!(10)))
+                .unwrap();
+            assert_eq!(hits.as_array().unwrap().len(), 10);
+            let read = docs.read(&hits[0]["file"], None, None).unwrap();
+            assert!(read["content"].as_str().unwrap().contains("Gateway"));
+        }
+        eprintln!("20 search+read pairs, 20 documents: {:?}", start.elapsed());
+    }
 }
