@@ -379,16 +379,36 @@ fn shaped(b: &[u8], i: usize, pattern: &str) -> bool {
 
 const ISO: &str = "9999-99-99T99:99:99.999Z";
 const UUID: &str = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
+const WRITE_STAMPS: [&str; 4] = ["completedAt", "createdAt", "updatedAt", "checkedOutAt"];
+
+/// Whether the time following `before` is a write stamp: its field name
+/// (`"completedAt":"`, escaped `\"completedAt\": \"`, or `completedAt=`)
+/// is one of `WRITE_STAMPS`.
+fn write_stamp(before: &str) -> bool {
+    let quoted = |s: &str| s.trim_end_matches(['"', '\\', ' ']).len();
+    let k = &before[..quoted(before)];
+    let Some(k) = k.strip_suffix(':').or_else(|| k.strip_suffix('=')) else {
+        return false;
+    };
+    let k = &k[..quoted(k)];
+    let name = k
+        .rsplit(|c: char| !c.is_ascii_alphanumeric())
+        .next()
+        .unwrap_or("");
+    WRITE_STAMPS.contains(&name)
+}
+
 const SEEDED: [&str; 5] = ["11111111", "22222222", "aaaaaaaa", "cccccccc", "dddddddd"];
 
 /// Fresh times (years other than the seeded 2020, 2030, 2099), today's and
 /// yesterday's date and new ids masked: each new id becomes `<new N>`, N
 /// counting distinct ids in order of first appearance, so mask answers and
-/// rows as ONE document. A fresh time within ten minutes of now (a write's
-/// stamp) becomes `<now>`; any other keeps its time of day and its day
-/// relative to today (`<day+1>T09:00:00.000Z`), so a scheduling difference
-/// such as a next occurrence on the wrong day or hour still differs. Row
-/// lists are sorted after masking (their raw order follows random ids).
+/// rows as ONE document. A write stamp (a `WRITE_STAMPS` field, in rows
+/// `completedAt=`) within ten minutes of now becomes `<now>`; any other time,
+/// scheduled ones included however close to now, keeps its time of day and
+/// its day relative to today (`<day+1>T09:00:00.000Z`), so a scheduling
+/// difference such as a due time minutes off still differs. Row lists are
+/// sorted after masking (their raw order follows random ids).
 fn mask(v: &Value) -> Value {
     let text = v.to_string();
     let b = text.as_bytes();
@@ -399,7 +419,7 @@ fn mask(v: &Value) -> Value {
         if shaped(b, i, ISO) && !["2020-", "2030-", "2099-"].contains(&&text[i..i + 5]) {
             let at = chrono::DateTime::parse_from_rfc3339(&text[i..i + ISO.len()]).unwrap();
             let now = chrono::Utc::now();
-            if (now - at.to_utc()).num_seconds().abs() <= 600 {
+            if write_stamp(&text[..i]) && (now - at.to_utc()).num_seconds().abs() <= 600 {
                 out.push_str("<now>");
             } else {
                 let days = (at.date_naive() - now.date_naive()).num_days();
@@ -529,7 +549,7 @@ async fn rows(db: &PgPool) -> Value {
                 coalesce(to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
                 coalesce(to_char(remind_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
                 coalesce(to_char(reminded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
-                coalesce(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
+                coalesce('completedAt=' || to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
                 coalesce(repeat::text, '-'), coalesce(repeat_next_id::text, '-'), source,
                 coalesce(source_ref::text, '-'), updated_at <> created_at) FROM tasks"#).await,
         "states": q(r"SELECT concat_ws(' | ', task_id, user_id, important, coalesce(my_day_on::text, '-'),
@@ -649,6 +669,41 @@ async fn rust_matches_the_recorded_fixture() {
 }
 
 /// The fixture exercises the outcomes the test claims to cover.
+/// Distinct scheduled times close to now stay distinct after masking; only
+/// write stamps collapse to `<now>` (review finding on 3d28c55f).
+#[test]
+fn mask_keeps_near_term_schedules_apart() {
+    let at = |mins: i64| {
+        (chrono::Utc::now() + chrono::Duration::minutes(mins))
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string()
+    };
+    let (soon, later, done) = (at(2), at(7), at(-1));
+    let doc = mask(&json!({
+        "answers": [
+            { "dueAt": soon, "completedAt": done },
+            { "dueAt": later, "remindAt": soon },
+            format!("{{\"dueAt\": \"{soon}\", \"updatedAt\": \"{done}\"}}"),
+        ],
+        "rows": { "tasks": [format!("x | {soon} | completedAt={done}")] },
+    }));
+    let a = &doc["answers"];
+    assert_ne!(a[0]["dueAt"], a[1]["dueAt"], "{doc}");
+    assert!(a[0]["dueAt"].as_str().unwrap().starts_with("<day"), "{doc}");
+    assert_eq!(a[1]["remindAt"], a[0]["dueAt"], "{doc}");
+    assert_eq!(a[0]["completedAt"], "<now>", "{doc}");
+    let text = a[2].as_str().unwrap();
+    assert!(
+        text.contains("\"updatedAt\": \"<now>\"") && text.contains("\"dueAt\": \"<day"),
+        "{text}"
+    );
+    let row = doc["rows"]["tasks"][0].as_str().unwrap();
+    assert!(
+        row.contains("| <day") && row.ends_with("completedAt=<now>"),
+        "{row}"
+    );
+}
+
 #[test]
 fn fixture_is_not_degenerate() {
     let text = recorded().to_string();
