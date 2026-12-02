@@ -406,3 +406,17 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - The escalation names the decision that the failing criteria conflict with.
 
 **Regression test.** An item with two criteria; the owner accepts a partial close that defers criterion 2 to a new item. QA must pass on criterion 1 alone, the deferred criterion must appear on the new item, and no second loop may start.
+
+## 40. An item requeued to run alone starves behind earlier items that start one by one
+
+**Symptom.** Pipeline `1b1a42d5`: item 3e-2b (`32fc2637`) hit a merge conflict on 1 Dec around 19:00 UTC and was requeued to run alone. It waited about 12 hours. Its queue reason stayed "runs alone; waiting for 1–2 lanes to finish", because each time a lane ended, the scheduler started the next pending item with a lower ordinal (notes, knowledge, task reads, skills, …). Those items overlap each other, so only one ran at a time, yet the lane set was never empty. Roughly 15 independent tool-group items queued behind 3e-2b ("queued behind … runs alone") sat idle, and the run used one lane out of eight.
+
+**Cause.** `scheduleLanes` (`src/core/agent/pipeline-lanes.ts`) admits pending items in ordinal order. A serial item blocks everything after it but nothing before it, and a requeued item keeps its original ordinal. Items ahead of it keep starting, so the "run alone" condition, no busy lane, is never reached while earlier items remain.
+
+**Workaround used.** `update_pipeline_items` `order` moved 3e-2b to the front (2 Dec 06:45 UTC), with the independent tool groups right after it.
+
+**Required Rust behaviour.**
+- An item waiting to run alone reserves the next free slot: once it is the oldest waiting exclusive item, no new lane starts until it has run.
+- The status names how long an exclusive item has waited and which items it is blocking.
+
+**Regression test.** Items A (exclusive, ordinal 5) and B, C, D (ordinals 1–3, mutually overlapping, each finishing after one tick), plus E–H independent behind A. A must start as soon as the lane running when it became exclusive finishes, before C or D start; E–H must start in parallel right after A merges.
