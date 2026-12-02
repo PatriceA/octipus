@@ -902,6 +902,11 @@
     },
     {
       "result": {
+        "error": "there is no parameter $0"
+      }
+    },
+    {
+      "result": {
         "error": "Two output columns are both named \"a\" — alias one of them (e.g. SELECT a.id AS a_id)"
       }
     },
@@ -1274,6 +1279,11 @@
     },
     {
       "result": {
+        "error": "there is no parameter $0"
+      }
+    },
+    {
+      "result": {
         "error": "Read-only queries only: the statement must start with SELECT, WITH, EXPLAIN, SHOW, TABLE, VALUES (got DROP)"
       }
     },
@@ -1620,7 +1630,7 @@
       "11111111-1111-4111-8111-111111111111 | user | mysql | 1 | t",
       "11111111-1111-4111-8111-111111111111 | user | refused | 1 | t",
       "11111111-1111-4111-8111-111111111111 | user | restricted | 0 | f",
-      "11111111-1111-4111-8111-111111111111 | user | warehouse | 19 | t",
+      "11111111-1111-4111-8111-111111111111 | user | warehouse | 20 | t",
       "11111111-1111-4111-8111-111111111111 | workspace | team | 0 | f",
       "system | system | federation.identity | 0 | f",
       "system | system | shared | 2 | t"
@@ -1630,7 +1640,7 @@
       "11111111-1111-4111-8111-111111111111 | credential_accessed | credential | blank | 1",
       "11111111-1111-4111-8111-111111111111 | credential_accessed | credential | mysql | 1",
       "11111111-1111-4111-8111-111111111111 | credential_accessed | credential | refused | 1",
-      "11111111-1111-4111-8111-111111111111 | credential_accessed | credential | warehouse | 19",
+      "11111111-1111-4111-8111-111111111111 | credential_accessed | credential | warehouse | 20",
       "system | credential_accessed | credential | shared | 2"
     ]
   }

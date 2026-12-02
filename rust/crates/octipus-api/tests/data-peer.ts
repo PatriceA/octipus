@@ -17,13 +17,14 @@ import { closeDb, initializeDb } from '@/db/postgres';
 import type { AgentContext } from '@/core/types';
 import { DataTool } from '@/tools/data';
 import { initializeVault } from '@/security/vault';
+import type { ToolExecutionOptions } from '@/tools/base-tool';
 
-type Handler = { parameters: Record<string, unknown>; execute: (args: Record<string, unknown>, context: AgentContext) => Promise<unknown> };
+type Handler = { description: string; parameters: Record<string, unknown>; permissionAction: ToolExecutionOptions['permissionAction']; execute: (args: Record<string, unknown>, context: AgentContext) => Promise<unknown> };
 
 class Probe extends DataTool {
   readonly handlers = new Map<string, Handler>();
-  protected override registerTool(name: string, _description: string, parameters: Record<string, unknown>, execute: Handler['execute']): void {
-    this.handlers.set(name, { parameters, execute });
+  protected override registerTool(name: string, description: string, parameters: Record<string, unknown>, execute: Handler['execute'], options?: ToolExecutionOptions): void {
+    this.handlers.set(name, { description, parameters, execute, permissionAction: options?.permissionAction });
   }
 }
 
@@ -42,6 +43,14 @@ await probe.initialize();
 const answers: unknown[] = [];
 try {
   for (const op of JSON.parse(process.argv[2]) as Array<{ tool: string; args: Record<string, unknown>; ctx: { userId: string; workspaceId?: string | null } }>) {
+    if (op.tool === '__metadata') {
+      answers.push({ result: {
+        id: probe.id,
+        handlers: [...probe.handlers].map(([name, handler]) => ({ name, description: handler.description, parameters: handler.parameters, permissionAction: handler.permissionAction })),
+        permissions: probe.getManifest().permissions.map(permission => ({ ...permission, dangerous: permission.dangerous ?? false })),
+      } });
+      continue;
+    }
     const handler = probe.handlers.get(op.tool);
     if (!handler) {
       answers.push({ result: { error: `Tool 'data__${op.tool}' not found` } });

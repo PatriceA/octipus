@@ -509,4 +509,63 @@ mod tests {
         assert_eq!(m["rows"].as_array().unwrap().len(), 250);
         assert_eq!(m["truncated"], json!(true));
     }
+    #[test]
+    fn table_name_identifier_boundaries() {
+        for name in ["a".repeat(63), "_".into(), " Sales_2 ".into()] {
+            assert!(table_name(Some(&json!(name))).is_ok(), "{name}");
+        }
+        for name in [
+            "a".repeat(64),
+            "a-b".into(),
+            "a.b".into(),
+            "é".into(),
+            "a;select".into(),
+        ] {
+            assert!(table_name(Some(&json!(name))).is_err(), "{name}");
+        }
+        for value in [Value::Null, json!(42), json!("\u{feff} \t")] {
+            assert_eq!(table_name(Some(&value)).unwrap(), "data");
+        }
+    }
+
+    #[test]
+    fn result_cap_counts_utf16_and_keeps_boundary() {
+        // JSON framing [["..."]] costs six UTF-16 units.
+        for (text, kept) in [
+            ("x".repeat(MAX_RESULT_CHARS - 6), true),
+            ("x".repeat(MAX_RESULT_CHARS - 5), false),
+            ("😀".repeat((MAX_RESULT_CHARS - 6) / 2), true),
+            ("😀".repeat((MAX_RESULT_CHARS - 6) / 2 + 1), false),
+        ] {
+            let input = json!({ "rows": [[text]], "rowCount": 1, "truncated": false });
+            let result = cap_result(input.as_object().unwrap().clone());
+            assert_eq!(result["rows"].as_array().unwrap().len(), usize::from(kept));
+            assert_eq!(result["truncated"], json!(!kept));
+            assert_eq!(result["rowCount"], 1);
+        }
+    }
+
+    #[test]
+    fn result_cap_benchmark_preserves_order() {
+        let input = json!({
+            "rows": (0..1000).map(|i| json!([i, "😀".repeat(400)])).collect::<Vec<_>>(),
+            "rowCount": 1000, "truncated": false
+        });
+        let started = std::time::Instant::now();
+        for _ in 0..10 {
+            let result = cap_result(input.as_object().unwrap().clone());
+            let rows = result["rows"].as_array().unwrap();
+            assert!(!rows.is_empty());
+            assert_eq!(rows, &input["rows"].as_array().unwrap()[..rows.len()]);
+            assert!(
+                octipus_models::js::utf16_len(&octipus_models::js::stringify(&result["rows"]))
+                    <= MAX_RESULT_CHARS
+            );
+            assert_eq!(result["truncated"], true);
+        }
+        eprintln!(
+            "cap_result benchmark: 10 x 1000 rows, {:?}",
+            started.elapsed()
+        );
+    }
 }

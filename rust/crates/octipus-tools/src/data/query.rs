@@ -171,6 +171,10 @@ pub fn inline_params(statement: &str, params: &[Value]) -> Result<String, String
         }
         i += 1;
     }
+    // Postgres' paramref hooks reject `$0` before typing or binding.
+    if spots.iter().any(|s| s.2 == 0) {
+        return Err("there is no parameter $0".into());
+    }
     let needed = spots.iter().map(|s| s.2).max().unwrap_or(0);
     // Parse: a declared (untyped) or skipped parameter nothing references
     // cannot be typed. Bind: too few values.
@@ -786,6 +790,16 @@ mod tests {
         assert_eq!(
             inline_params("select $1", &[json!(1), json!(false)]).unwrap_err(),
             "could not determine data type of parameter $2"
+        );
+        for params in [&[][..], &[json!(1)][..]] {
+            assert_eq!(
+                inline_params("select $1, $0", params).unwrap_err(),
+                "there is no parameter $0"
+            );
+        }
+        assert_eq!(
+            inline_params("select '$0', a$0", &[]).unwrap(),
+            "select '$0', a$0"
         );
         assert_eq!(
             inline_params("select $2", &[json!(1)]).unwrap_err(),

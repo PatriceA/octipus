@@ -173,6 +173,7 @@ fn ops() -> Vec<Value> {
             "sql_query",
             json!({ "connection": "warehouse", "query": "select pg_sleep(3)", "timeout_ms": 10 }),
         ),
+        sql("select $0"),
         sql("select 1 as a, 2 as a"),
         sql("select * from missing_table"),
         sql("select nextval('seq')"),
@@ -194,6 +195,7 @@ fn ops() -> Vec<Value> {
             json!({ "path": "sales.csv", "query": "select closed, signed, note from data where signed is not null order by signed" }),
         ),
         csv(json!({ "path": "sales.csv", "query": "select $1" })),
+        csv(json!({ "path": "sales.csv", "query": "select $0" })),
         csv(json!({ "path": "sales.csv", "query": "drop table data" })),
         csv(json!({ "path": "sales.csv", "query": "select 1 from nowhere" })),
         csv(json!({ "path": "sales.csv", "table": "1bad" })),
@@ -539,6 +541,32 @@ async fn rust(env: &Env, db: &PgPool, ops: &[Value]) -> Vec<Value> {
     let group: Arc<dyn ToolGroup> = Arc::new(Data::new(host, workspace, Some(env.scratch.clone())));
     let mut answers = Vec::new();
     for op in ops {
+        if op["tool"] == "__metadata" {
+            let handlers: Vec<Value> = group.handlers().iter().map(|handler| json!({
+                "name": handler.name,
+                "description": handler.description,
+                "parameters": handler.parameters,
+                "permissionAction": group.permission_action(handler, &serde_json::Map::new()),
+            })).collect();
+            let permissions: Vec<Value> = group
+                .permissions()
+                .iter()
+                .map(|permission| {
+                    json!({
+                        "action": permission.action,
+                        "description": permission.description,
+                        "defaultLevel": match permission.default_level {
+                            octipus_tools::permissions::Level::Allow => "ALLOW",
+                            octipus_tools::permissions::Level::Ask => "ASK",
+                            octipus_tools::permissions::Level::Deny => "DENY",
+                        },
+                        "dangerous": permission.dangerous,
+                    })
+                })
+                .collect();
+            answers.push(json!({ "result": { "id": group.id(), "handlers": handlers, "permissions": permissions } }));
+            continue;
+        }
         let ctx = ToolContext {
             agent_id: "agent-1".into(),
             user_id: op["ctx"]["userId"].as_str().unwrap().into(),
@@ -659,6 +687,42 @@ async fn rust_matches_node() {
     assert_eq!(rust_got["rows"], got["rows"], "the rows differ");
     assert!(!got.to_string().contains(SECRET), "the password leaked");
 
+    // Keep metadata out of the recorded answer fixture: compare registration
+    // directly, including permission actions used by the shared executor.
+    let metadata = [op(U1, "__metadata", json!({}))];
+    let before = rows(&rust_db).await;
+    let node_before = rows(&node_db).await;
+    let rust_metadata = rust(&env, &rust_db, &metadata).await;
+    let node_metadata = node(&env, &metadata);
+    assert_eq!(
+        rust_metadata[0]["result"]["handlers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        rust_metadata[0]["result"]["permissions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        rust_metadata, node_metadata,
+        "data registration contract differs"
+    );
+    assert_eq!(
+        rows(&rust_db).await,
+        before,
+        "metadata touched Rust vault rows"
+    );
+    assert_eq!(
+        rows(&node_db).await,
+        node_before,
+        "metadata touched Node vault rows"
+    );
+
     if std::env::var_os("RECORD_DATA_FIXTURE").is_some() {
         let text = serde_json::to_string_pretty(&got).unwrap();
         std::fs::write(fixture(), format!("{text}\n")).unwrap();
@@ -726,4 +790,47 @@ async fn csv_query_without_a_scratch_database() {
             .unwrap(),
         json!({ "error": octipus_tools::data::NO_SCRATCH })
     );
+}
+
+/// Scratch queries must stay read-only and leave no tables after success or error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scratch_queries_rollback_and_recover_after_errors() {
+    let env = env().await;
+    let db = PgPool::connect(&env.rust_url).await.unwrap();
+    let scratch = PgPool::connect(&env.scratch).await.unwrap();
+    let before = rows(&db).await;
+    let calls = [
+        csv(
+            json!({ "path": "sales.csv", "query": "select current_setting('transaction_read_only') as mode" }),
+        ),
+        csv(json!({ "path": "sales.csv", "query": "select 1/0" })),
+        csv(
+            json!({ "path": "sales.csv", "query": "with changed as (delete from data returning *) select * from changed" }),
+        ),
+        csv(json!({ "path": "semi.txt", "query": "select count(*)::int as n from data" })),
+        csv(json!({ "path": "sales.csv", "query": "select count(*)::int as n from data" })),
+    ];
+    let got = rust(&env, &db, &calls).await;
+    assert_eq!(got[0]["result"]["rows"], json!([["on"]]));
+    assert_eq!(got[1]["result"]["error"], "division by zero");
+    assert_eq!(
+        got[2]["result"]["error"],
+        "Read-only queries only: DELETE is not allowed. Use SELECT / WITH / EXPLAIN / SHOW."
+    );
+    assert_eq!(got[3]["result"]["rows"], json!([[2]]));
+    assert_eq!(got[4]["result"]["rows"], json!([[4]]));
+    assert_eq!(
+        rows(&db).await,
+        before,
+        "CSV reads must not touch the vault"
+    );
+    let leaked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_class WHERE relname = 'data' AND relkind = 'r'",
+    )
+    .fetch_one(&scratch)
+    .await
+    .unwrap();
+    assert_eq!(leaked, 0, "scratch table survived its query connection");
+    scratch.close().await;
+    db.close().await;
 }
