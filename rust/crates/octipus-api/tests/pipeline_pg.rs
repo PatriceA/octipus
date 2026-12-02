@@ -2560,6 +2560,101 @@ async fn deferred_note_reindex_yields_to_a_later_node_body_write() {
     );
 }
 
+/// A later native save must take ownership back after a Node body rewrite.
+/// Deleted/empty notes must not reach catch-up; rejected writes must not
+/// suppress the valid save's timer. Each case shares only this private DB.
+#[tokio::test]
+async fn deferred_note_reindex_resave_delete_empty_and_refused_write() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("reindex-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer reindex-alice")];
+    let mut ids = Vec::new();
+    for title in ["resaved", "deleted", "empty", "refused"] {
+        let (status, reply, kind) = w
+            .call_json(
+                "POST",
+                "/api/notes",
+                &alice,
+                &json!({"title": title, "body": "original"}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+        assert_eq!(reply["indexQueued"], true);
+        ids.push(reply["note"]["id"].as_str().unwrap().to_owned());
+    }
+    sqlx::query("UPDATE notes SET body = $1, body_sha256 = $2 WHERE id = $3::uuid")
+        .bind("Node rewrite")
+        .bind(sha256_hex(b"Node rewrite"))
+        .bind(&ids[0])
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    for (id, title, body) in [
+        (&ids[0], "resaved", "latest native body"),
+        (&ids[2], "empty", " \t\n"),
+    ] {
+        let (status, reply, kind) = w
+            .call_json(
+                "POST",
+                "/api/notes",
+                &alice,
+                &json!({"id": id, "title": title, "body": body}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{reply}");
+        assert_eq!(reply["note"]["bodySha256"], sha256_hex(body.as_bytes()));
+    }
+    let (status, _, kind, _) = w
+        .call(
+            "DELETE",
+            &format!("/api/notes/{}?hard=true", ids[1]),
+            &alice,
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/notes",
+            &alice,
+            &json!({"id": ids[3], "title": "refused", "body": "must not save", "ifSha256": "0".repeat(64)}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+
+    // Allow the production debounce, then poll for both positive witnesses
+    // rather than assuming database work completed at a fixed instant.
+    tokio::time::sleep(Duration::from_millis(6_500)).await;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if w.scalar("SELECT count(*)::text FROM index_backlog")
+            .await
+            .as_deref()
+            == Some("2")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "valid notes did not reach catch-up"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for (id, expected) in ids.iter().zip(["1", "0", "0", "1"]) {
+        assert_eq!(
+            w.scalar(&format!(
+                "SELECT count(*)::text FROM index_backlog WHERE source_id = '{id}'"
+            ))
+            .await
+            .as_deref(),
+            Some(expected),
+            "unexpected deferred indexing for {id}"
+        );
+    }
+}
+
 /// The native notes reads and pin follow the personal workspace rule (own
 /// workspace plus user-level rows, never another workspace's or user's), the
 /// space-only routes answer 404 in the personal scope, personal writes are
