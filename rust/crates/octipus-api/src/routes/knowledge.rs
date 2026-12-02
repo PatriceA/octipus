@@ -2,14 +2,17 @@
 //!
 //! Native: the list (`listAll`), one entry (`readById`) and the cleanup
 //! history (`getCleanupHistory`) in the personal and the audited install
-//! scope (src/core/rag/knowledge-scope.ts, src/core/rag/embeddings.ts), and
-//! the answers of readiness, stats and search while no embedding model is
-//! configured (the capability gate, src/core/capabilities/gates.ts).
+//! scope (src/core/rag/knowledge-scope.ts, src/core/rag/embeddings.ts), the
+//! stats (`getStats`, DB only) whatever the embedding capability, and the
+//! answers of readiness and search while no embedding model is configured
+//! (the capability gate, src/core/capabilities/gates.ts).
 //!
 //! Node keeps: every request acting in a space (space scope, guest folders),
-//! readiness, stats and search once an embedding model is bound (the KB
-//! self-check and the vector search need the embedding client, 2c), and the
-//! writes (`DELETE /{id}`, `/cleanup`, `/index`: consistency audit, MOVE-WITH-4c).
+//! readiness and search once an embedding model is bound (the KB self-check,
+//! its cached verdict and the vector search need an embedding client and the
+//! provider router, neither ported yet; search also needs the repo graph),
+//! and the writes (`DELETE /{id}`, `/cleanup`, `/index`: consistency audit,
+//! MOVE-WITH-4c).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -83,7 +86,7 @@ pub(crate) async fn to_node(
     }
     let gated = matches!(
         (method, rest),
-        (&Method::GET, "/readiness" | "/stats") | (&Method::POST, "/search")
+        (&Method::GET, "/readiness") | (&Method::POST, "/search")
     );
     // Unknown capability state: Node decides.
     gated && embedding_on(db).await.unwrap_or(true)
@@ -258,10 +261,60 @@ pub(crate) async fn readiness() -> Reply {
     }))
 }
 
-/// `GET /api/knowledge/stats?scope` while no embedding model is configured.
-pub(crate) async fn stats(RawQuery(raw): RawQuery) -> Result<Reply, Failure> {
-    scope_param(&query_map(raw.as_deref()))?;
-    Ok(embedding_refused())
+/// `GET /api/knowledge/stats?scope`: the route schema, the capability gate,
+/// the scope, then `getStats` (grouped by purpose, models, content length,
+/// age and abstract coverage; no archived-note filter, like Node).
+pub(crate) async fn stats(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    RawQuery(raw): RawQuery,
+) -> Result<Reply, Failure> {
+    let install = scope_param(&query_map(raw.as_deref()))?;
+    let db = state.db()?;
+    if !embedding_on(db).await? {
+        return Ok(embedding_refused());
+    }
+    let (user, ws, all) =
+        scope_or_reply!(request_scope(db, &principal, install, "stats", Map::new()).await);
+    // Node's counts in one statement; `min/max(created_at)::text` is the
+    // session's text form, as Node's `pg` reads it.
+    let text: String = sqlx::query_scalar(AssertSqlSafe(format!(
+        "WITH v AS (SELECT e.* FROM embeddings e WHERE {VISIBLE})
+         SELECT json_build_object(
+           'total', (SELECT count(*)::int FROM v),
+           'byPurpose', (SELECT coalesce(json_object_agg(purpose, n), '{{}}')
+                           FROM (SELECT purpose, count(*)::int AS n FROM v GROUP BY purpose) p),
+           'avgContentLength', (SELECT coalesce(avg(length(content)), 0)::int FROM v),
+           'oldestEntry', (SELECT min(created_at)::text FROM v),
+           'newestEntry', (SELECT max(created_at)::text FROM v),
+           'ageDistribution', (SELECT json_build_object(
+              'last24h', count(*) FILTER (WHERE created_at >= now() - interval '24 hours')::int,
+              'last7d', count(*) FILTER (WHERE created_at >= now() - interval '7 days' AND created_at < now() - interval '24 hours')::int,
+              'last30d', count(*) FILTER (WHERE created_at >= now() - interval '30 days' AND created_at < now() - interval '7 days')::int,
+              'older', count(*) FILTER (WHERE created_at < now() - interval '30 days')::int) FROM v),
+           'abstractCoverage', (SELECT json_build_object(
+              'withAbstract', count(*) FILTER (WHERE abstract IS NOT NULL)::int,
+              'withoutAbstract', count(*) FILTER (WHERE abstract IS NULL)::int) FROM v)
+         )::text"
+    )))
+    .bind(&user)
+    .bind(&ws)
+    .bind(all)
+    .fetch_one(db)
+    .await?;
+    // Node's own statement: `DISTINCT` has no order, so the plan (and with it
+    // the order Node returns) has to be the same one.
+    let models: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT DISTINCT model FROM embeddings e WHERE model IS NOT NULL AND {VISIBLE}"
+    )))
+    .bind(&user)
+    .bind(&ws)
+    .bind(all)
+    .fetch_all(db)
+    .await?;
+    let mut out = rows(&[text])?.remove(0);
+    out["models"] = json!(models);
+    Ok(Reply::ok(out))
 }
 
 /// `POST /api/knowledge/search?scope` while no embedding model is

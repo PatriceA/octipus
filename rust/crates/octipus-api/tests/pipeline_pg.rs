@@ -578,6 +578,58 @@ async fn knowledge_read_isolation_audit_and_boundaries() {
             assert_eq!(audit["details"]["purpose"], "document");
         }
     }
+    // Stats with an embedding model bound: native, scoped like the list,
+    // archived-note rows counted (Node's getStats has no archive filter).
+    w.exec("INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('kb-embed', 'openai', 'qa', '{\"embedding\":\"primary\"}')").await;
+    let (status, kb_stats, kind, _) = w.call("GET", "/api/knowledge/stats", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        kb_stats,
+        json!({
+            "total": 3, "byPurpose": {"document": 3}, "models": ["qa"], "avgContentLength": 5,
+            "oldestEntry": "2026-01-01 00:00:01+00", "newestEntry": "2026-01-01 00:00:07+00",
+            "ageDistribution": {"last24h": 0, "last7d": 0, "last30d": 0, "older": 3},
+            "abstractCoverage": {"withAbstract": 0, "withoutAbstract": 3},
+        })
+    );
+    let (status, kb_stats, _, _) = w
+        .call("GET", "/api/knowledge/stats?scope=install", &admin)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(kb_stats["total"], 7);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM audit_log WHERE details->>'op' = 'stats'")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    let (status, body, _, _) = w
+        .call("GET", "/api/knowledge/stats?scope=install", &alice)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, json!({"error":"Install scope requires an admin"}));
+    // Schema validation still precedes capability/scope checks with a model bound.
+    for headers in [&alice[..], &admin[..]] {
+        let (status, body, kind, _) = w
+            .call("GET", "/api/knowledge/stats?scope=Install", headers)
+            .await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+        assert!(body.get("total").is_none());
+    }
+    let side_stats = w.call("GET", "/api/knowledge/stats", &side_headers).await;
+    assert_eq!((side_stats.0, side_stats.2), (StatusCode::OK, None));
+    assert_eq!(side_stats.1["total"], 3);
+    assert_eq!(side_stats.1["avgContentLength"], 4);
+    let begin_stats = Instant::now();
+    for _ in 0..50 {
+        let (status, body, kind, _) = w.call("GET", "/api/knowledge/stats", &alice).await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["total"], 3);
+    }
+    eprintln!(
+        "knowledge native stats: 50 requests in {:?} (observational)",
+        begin_stats.elapsed()
+    );
     let begin = Instant::now();
     for _ in 0..50 {
         assert_eq!(
@@ -604,6 +656,79 @@ async fn knowledge_read_isolation_audit_and_boundaries() {
         w.call("GET", "/api/knowledge", &alice).await.0,
         StatusCode::OK
     );
+    let (status, body, kind, _) = w
+        .call("GET", "/api/knowledge/stats?scope=install", &admin)
+        .await;
+    assert_eq!((status, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
+    assert!(body.get("total").is_none());
+    assert_eq!(
+        w.call("GET", "/api/knowledge/stats", &alice).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn knowledge_stats_empty_unicode_and_abstract_boundaries() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("kb-stats", ALICE, 3_600_000, 0).await;
+    let headers = [("authorization", "Bearer kb-stats")];
+    w.exec("INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('kb-embed', 'openai', 'qa', '{\"embedding\":\"primary\"}')").await;
+    let empty = json!({
+        "total": 0, "byPurpose": {}, "models": [], "avgContentLength": 0,
+        "oldestEntry": null, "newestEntry": null,
+        "ageDistribution": {"last24h": 0, "last7d": 0, "last30d": 0, "older": 0},
+        "abstractCoverage": {"withAbstract": 0, "withoutAbstract": 0},
+    });
+    let (status, body, kind, _) = w.call("GET", "/api/knowledge/stats", &headers).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body, empty);
+    // Future/old timestamps avoid wall-clock boundary flakes. Empty abstract is
+    // present; Unicode length counts characters, not UTF-8 bytes.
+    w.exec(&format!(
+        "INSERT INTO embeddings (source_id, content, model, purpose, abstract, user_id, created_at, embedding, content_sha256, embedding_version)
+         VALUES ('unicode', 'é🦀', 'qa', 'document', '', '{ALICE}', '2999-01-01', '[1,0,0]', md5('é🦀'), 'qa-v1'),
+                ('empty', '', 'other-model', 'memory', NULL, '{ALICE}', '2000-01-01', '[1,0,0]', md5(''), 'qa-v1')"
+    ))
+    .await;
+    let before = w
+        .scalar("SELECT json_agg(e ORDER BY source_id)::text FROM embeddings e")
+        .await;
+    let (status, body, kind, _) = w.call("GET", "/api/knowledge/stats", &headers).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["byPurpose"], json!({"document": 1, "memory": 1}));
+    assert_eq!(body["avgContentLength"], 1);
+    assert_eq!(body["oldestEntry"], "2000-01-01 00:00:00+00");
+    assert_eq!(body["newestEntry"], "2999-01-01 00:00:00+00");
+    assert_eq!(
+        body["ageDistribution"],
+        json!({"last24h": 1, "last7d": 0, "last30d": 0, "older": 1})
+    );
+    assert_eq!(
+        body["abstractCoverage"],
+        json!({"withAbstract": 1, "withoutAbstract": 1})
+    );
+    let mut models: Vec<_> = body["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m.as_str().unwrap())
+        .collect();
+    models.sort_unstable();
+    assert_eq!(models, ["other-model", "qa"]);
+    assert_eq!(
+        w.scalar("SELECT json_agg(e ORDER BY source_id)::text FROM embeddings e")
+            .await,
+        before
+    );
+    // Binding removal takes effect immediately, even with embeddings in DB.
+    w.exec("DELETE FROM model_config WHERE name = 'kb-embed'")
+        .await;
+    let (status, body, kind, _) = w.call("GET", "/api/knowledge/stats", &headers).await;
+    assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+    assert!(body.get("total").is_none());
 }
 
 #[tokio::test]
@@ -718,7 +843,13 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
         w.exec(change).await;
         for path in ["/api/knowledge/readiness", "/api/knowledge/stats"] {
             let (status, body, kind, _) = w.call("GET", path, &alice).await;
-            if enabled {
+            if enabled && path.ends_with("stats") {
+                // DB only: native whatever the self-check would say.
+                assert_eq!((status, kind), (StatusCode::OK, None), "{change}");
+                assert_eq!(body["total"], 0);
+                assert_eq!(body["byPurpose"], json!({}));
+                assert_eq!(body["oldestEntry"], Value::Null);
+            } else if enabled {
                 assert_eq!(
                     (status, kind),
                     (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
