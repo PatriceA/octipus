@@ -79,6 +79,12 @@ pub enum RenderError {
 /// `markdownToDocx(markdown, { title })` or `sheetsToXlsx(markdownToSheets(markdown))`.
 pub type Render = Box<dyn Fn(&ExportRequest) -> Result<Vec<u8>, RenderError> + Send + Sync>;
 
+/// Session id → (level, last-use tick).
+type Levels = HashMap<String, (i64, u64)>;
+
+/// session-level.ts `MAX_SESSIONS`.
+const MAX_SESSIONS: usize = 2_000;
+
 pub struct PgDocuments {
     db: PgPool,
     /// `config.workspace.documentsPath`, resolved.
@@ -87,9 +93,10 @@ pub struct PgDocuments {
     protection_on: bool,
     search: Search,
     render: Render,
-    /// Session id → level read (session-level.ts `levels`).
-    // ponytail: unbounded, Node keeps 2,000 by LRU; bound it when the host lives in the runtime.
-    levels: Mutex<HashMap<String, i64>>,
+    /// Session id → (level read, last use) (session-level.ts `levels`),
+    /// bounded to [`MAX_SESSIONS`] least recently used like Node.
+    // ponytail: O(n) scan on eviction, fine at 2,000; an LRU crate if the bound grows.
+    levels: Mutex<(u64, Levels)>,
     /// Pending write-throughs, awaited by [`PgDocuments::settle`].
     writes: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -136,14 +143,30 @@ impl PgDocuments {
         }
         let next = effective(level);
         {
-            let mut levels = self
+            let mut guard = self
                 .levels
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if next <= levels.get(session_id).copied().unwrap_or(1) {
+            let (tick, levels) = &mut *guard;
+            *tick += 1;
+            let known = levels.get_mut(session_id).map(|entry| {
+                entry.1 = *tick; // a session in use stays in the cache
+                entry.0
+            });
+            if next <= known.unwrap_or(1) {
                 return;
             }
-            levels.insert(session_id.to_owned(), next);
+            levels.insert(session_id.to_owned(), (next, *tick));
+            if levels.len() > MAX_SESSIONS {
+                // An evicted session is written through again: `greatest` keeps the row right.
+                if let Some(oldest) = levels
+                    .iter()
+                    .min_by_key(|(_, (_, used))| *used)
+                    .map(|(id, _)| id.clone())
+                {
+                    levels.remove(&oldest);
+                }
+            }
         }
         if !is_uuid(session_id) {
             return;
@@ -169,10 +192,12 @@ impl PgDocuments {
                 tracing::error!(%err, session_id = id, "protection level: persisting the session level failed");
             }
         });
-        self.writes
+        let mut writes = self
+            .writes
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(write);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        writes.retain(|w| !w.is_finished());
+        writes.push(write);
     }
 
     async fn rows(
@@ -453,5 +478,29 @@ mod tests {
         assert_eq!(effective(Some(0)), 4);
         assert_eq!(effective(Some(5)), 4);
         assert_eq!(effective(None), 4);
+    }
+
+    #[tokio::test]
+    async fn level_cache_keeps_the_most_recent_sessions() {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+            .unwrap();
+        let docs = PgDocuments::new(
+            db,
+            PathBuf::new(),
+            true,
+            Box::new(|_, _, _| Ok(Vec::new())),
+            Box::new(|_| Ok(Vec::new())),
+        );
+        docs.raise("s-0", Some(2));
+        for i in 1..=MAX_SESSIONS {
+            docs.raise(&format!("s-{i}"), Some(2));
+            docs.raise("s-0", Some(2)); // in use: stays cached
+        }
+        let (_, levels) = &*docs.levels.lock().unwrap();
+        assert_eq!(levels.len(), MAX_SESSIONS);
+        assert!(levels.contains_key("s-0"));
+        assert!(!levels.contains_key("s-1"));
+        assert!(levels.contains_key(&format!("s-{MAX_SESSIONS}")));
     }
 }
