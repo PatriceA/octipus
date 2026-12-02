@@ -1,0 +1,806 @@
+//! Tasks tool parity: the same calls run through Node's handlers
+//! (tests/tasks-peer.ts, src/tools/tasks/index.ts) and through
+//! [`octipus_api::Tasks`], each against its own copy of one migrated and
+//! seeded database. Answers and the resulting `tasks`, `task_user_state`,
+//! `task_comments`, `task_note_links`, `task_mutated` audit and
+//! `notifications` rows (the wakeups' §2.1 obligations) must be equal, with
+//! fresh times, today's date and new ids masked (new ids numbered by first
+//! appearance across answers and rows together, so a row pointing at the
+//! wrong new id differs). Seeded times (2020, 2030, 2099) are kept.
+//! `fixtures/tasks.json` is Node's result, recorded with
+//! `RECORD_TASKS_FIXTURE=1`, so the check outlives src/.
+//!
+//! Deliberate differences are checked by Rust-only tests below: a database
+//! error answers `Task query failed.` (known issue #10), `dueToday` ends in
+//! the user's zone, and the unported paths (a space turn, `todos_from_note`,
+//! the note-line tick, which is recorded as owed) say so.
+//!
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
+//! comparison also needs the repository's `node_modules`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::needless_pass_by_value,
+    clippy::format_push_string
+)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use octipus_api::Tasks;
+use octipus_tools::{ToolContext, ToolError, ToolGroup, call};
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+
+const U1: &str = "11111111-1111-4111-8111-111111111111";
+const U2: &str = "22222222-2222-4222-8222-222222222222";
+const S1: &str = "dddddddd-dddd-4ddd-8ddd-000000000001";
+const N1: &str = "cccccccc-cccc-4ccc-8ccc-000000000001";
+const N3: &str = "cccccccc-cccc-4ccc-8ccc-000000000003";
+const ABSENT: &str = "aaaaaaaa-aaaa-4aaa-8aaa-000000000099";
+
+fn t(n: u8) -> String {
+    format!("aaaaaaaa-aaaa-4aaa-8aaa-0000000000{n:02}")
+}
+
+fn seed() -> String {
+    let row = |n: u8, user: &str, title: &str, extra: &str, values: &str| {
+        format!(
+            "INSERT INTO tasks (id, user_id, title, created_at, updated_at{extra}) VALUES ('{}', '{user}', '{title}', {values});\n",
+            t(n)
+        )
+    };
+    let at = |day: &str| format!("'2020-01-{day} 10:00:00+00', '2020-01-{day} 10:00:00+00'");
+    let mut sql = format!(
+        "INSERT INTO users (id, username, preferences) VALUES ('{U1}', 'u1', '{{}}'), ('{U2}', 'u2', '{{}}');
+         INSERT INTO sessions (id, user_id, channel_type, channel_id, protection_level, flow_label)
+           VALUES ('{S1}', '{U1}', 'webchat', 'x', 3, '{{\"private\": \"Mail\"}}');
+         INSERT INTO notes (id, user_id, slug, title, body_sha256, archived_at) VALUES
+           ('{N1}', '{U1}', 'shopping', 'Shopping list', 'x', NULL),
+           ('cccccccc-cccc-4ccc-8ccc-000000000002', '{U1}', 'ideas', 'Ideas', 'y', '2020-01-01'),
+           ('{N3}', '{U2}', 'theirs', 'Theirs', 'z', NULL);\n"
+    );
+    sql += &row(
+        1,
+        U1,
+        "Write report",
+        ", status, priority, category, due_at",
+        &format!("{}, 'open', 2, 'Work', '2099-01-01 10:00:00+00'", at("01")),
+    );
+    sql += &row(
+        2,
+        U1,
+        "Buy milk",
+        ", category",
+        &format!("{}, 'Shopping'", at("02")),
+    );
+    sql += &row(
+        3,
+        U1,
+        "Phase",
+        ", category",
+        &format!("{}, 'Work'", at("03")),
+    );
+    sql += &row(
+        4,
+        U1,
+        "Step one",
+        ", parent_id",
+        &format!("{}, '{}'", at("04"), t(3)),
+    );
+    sql += &row(
+        5,
+        U1,
+        "Step two",
+        ", parent_id, status, completed_at",
+        &format!("{}, '{}', 'done', '2020-01-05 11:00:00+00'", at("05"), t(3)),
+    );
+    sql += &row(
+        6,
+        U1,
+        "Blocked task",
+        ", blocked_by",
+        &format!("{}, '{{{}}}'", at("06"), t(1)),
+    );
+    sql += &row(
+        7,
+        U1,
+        "Old done",
+        ", status, completed_at",
+        &format!("{}, 'done', '2020-02-01 10:00:00.123+00'", at("07")),
+    );
+    sql += &row(
+        8,
+        U1,
+        "Archived",
+        ", status",
+        &format!("{}, 'archived'", at("08")),
+    );
+    sql += &row(
+        9,
+        U1,
+        "Held",
+        ", status, checked_out_by, checked_out_at",
+        &format!("{}, 'in_progress', 'other@s', now()", at("09")),
+    );
+    sql += &row(
+        10,
+        U1,
+        "Stale hold",
+        ", status, checked_out_by, checked_out_at",
+        &format!("{}, 'in_progress', 'other@x', '2020-01-01'", at("10")),
+    );
+    sql += &row(
+        11,
+        U1,
+        "Daily standup",
+        ", repeat, due_at",
+        &format!(
+            "{}, '{{\"unit\": \"day\", \"interval\": 1, \"tz\": \"UTC\"}}', '2020-03-01 09:00:00+00'",
+            at("11")
+        ),
+    );
+    sql += &row(
+        12,
+        U1,
+        "Future occurrence",
+        ", repeat, due_at",
+        &format!(
+            "{}, '{{\"unit\": \"week\", \"interval\": 1, \"tz\": \"UTC\"}}', '2099-06-01 09:00:00+00'",
+            at("12")
+        ),
+    );
+    sql += &row(
+        13,
+        U1,
+        "Overdue",
+        ", due_at",
+        &format!("{}, now() - interval '3 days'", at("13")),
+    );
+    sql += &row(
+        14,
+        U1,
+        "Due today",
+        ", due_at",
+        &format!(
+            "{}, date_trunc('day', now()) + interval '23:59:59.999'",
+            at("14")
+        ),
+    );
+    sql += &row(15, U1, "Earlier pick", "", &at("15"));
+    sql += &row(16, U1, "Starred", "", &at("16"));
+    sql += &row(
+        17,
+        U1,
+        "Inbound mail",
+        ", source",
+        "now() - interval '1 hour', now() - interval '1 hour', 'email'",
+    );
+    sql += &row(
+        18,
+        U1,
+        "Done today",
+        ", status, completed_at",
+        &format!("{}, 'done', now()", at("18")),
+    );
+    sql += &row(
+        19,
+        U1,
+        "Waits on milk",
+        ", blocked_by",
+        &format!("{}, '{{{}}}'", at("19"), t(2)),
+    );
+    sql += &row(20, U2, "Other user task", "", &at("20"));
+    sql += &format!(
+        "INSERT INTO task_user_state (task_id, user_id, important, my_day_on, sort_order) VALUES
+           ('{}', '{U1}', false, current_date - 1, NULL),
+           ('{}', '{U1}', true, NULL, 5),
+           ('{}', '{U1}', false, current_date, NULL);
+         INSERT INTO task_note_links (task_id, note_id, anchor, created_by, created_at) VALUES
+           ('{}', '{N1}', 'abc123', '{U1}', '2020-01-02'),
+           ('{}', 'cccccccc-cccc-4ccc-8ccc-000000000002', NULL, '{U1}', '2020-01-03');",
+        t(15),
+        t(16),
+        t(18),
+        t(2),
+        t(2)
+    );
+    sql
+}
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tasks.json")
+}
+
+fn op(tool: &str, args: Value) -> Value {
+    json!({ "ctx": { "userId": U1 }, "tool": tool, "args": args })
+}
+
+fn op_as(ctx: Value, tool: &str, args: Value) -> Value {
+    json!({ "ctx": ctx, "tool": tool, "args": args })
+}
+
+fn ops() -> Vec<Value> {
+    let pm = json!({ "userId": U1, "sessionId": S1, "role": "pm", "agentId": "agent-2" });
+    let session = json!({ "userId": U1, "sessionId": S1 });
+    let pipeline = json!({ "userId": U1, "metadata": { "pipelineId": "p1", "nodeKey": "n1" } });
+    vec![
+        op("list_tasks", json!({})),
+        op("list_tasks", json!({ "status": "all" })),
+        op("list_tasks", json!({ "status": "done" })),
+        op("list_tasks", json!({ "category": "Work" })),
+        op("list_tasks", json!({ "category": "none" })),
+        op("list_tasks", json!({ "view": "next" })),
+        op(
+            "list_tasks",
+            json!({ "view": "next", "limit": 2, "category": "Work" }),
+        ),
+        op("list_tasks", json!({ "view": "today" })),
+        op("list_tasks", json!({ "dueToday": true })),
+        op("checkout_task", json!({ "id": t(12) })),
+        op("checkout_task", json!({ "id": t(12), "now": true })),
+        op(
+            "create_task",
+            json!({ "title": "New errand", "notes": "n", "priority": "2", "category": " Errands ",
+                "dueAt": "2030-05-01", "remindAt": "2030-04-30", "estimate": " M ", "important": true,
+                "myDay": true, "noteId": N1, "blockedBy": [t(1), t(1), " "], "parentId": t(16),
+                "repeat": "every 2 weeks", "assigneeKind": "role", "assigneeRef": " pm ", "source": "email" }),
+        ),
+        op(
+            "create_task",
+            json!({ "title": "x", "remindAt": "garbage" }),
+        ),
+        op("create_task", json!({ "title": "x", "remindAt": 5 })),
+        op("create_task", json!({ "title": "x", "repeat": "hourly" })),
+        op("create_task", json!({ "title": "x", "parentId": t(20) })),
+        op(
+            "create_task",
+            json!({ "title": "x", "blockedBy": ["not-a-uuid"] }),
+        ),
+        op(
+            "create_task",
+            json!({ "title": "x", "assigneeKind": "user", "assigneeRef": U2 }),
+        ),
+        op("create_task", json!({ "title": "x", "noteId": N3 })),
+        op("create_task", json!({})),
+        op_as(
+            session.clone(),
+            "create_task",
+            json!({ "title": "From session", "dueAt": "2030-06-01T08:30:00Z" }),
+        ),
+        op(
+            "create_task",
+            json!({ "title": "Monthly", "repeat": "monthly", "dueAt": "2030-01-31T12:00:00Z" }),
+        ),
+        op(
+            "create_task",
+            json!({ "title": "Weekdays", "repeat": { "unit": "week", "weekdays": [5, 1, 1] },
+                "assigneeKind": "user", "assigneeRef": U1 }),
+        ),
+        op(
+            "add_tasks",
+            json!({ "items": [
+                { "title": "Plan", "phase": "Q1", "children": ["Design",
+                    { "title": "Build", "blockedBy": ["design", t(1)], "estimate": " L ", "detail": " d " }] },
+                { "title": "Ship", "dependsOn": "#3", "due": "2030-02-02", "priority": 3 },
+            ] }),
+        ),
+        op(
+            "add_tasks",
+            json!({ "items": [{ "title": "x", "blockedBy": ["missing"] }] }),
+        ),
+        op(
+            "add_tasks",
+            json!({ "items": [{ "title": "x", "blockedBy": [t(20)] }] }),
+        ),
+        op("add_tasks", json!({ "items": [] })),
+        op_as(
+            session,
+            "add_tasks",
+            json!({ "items": ["Solo"], "source": "research" }),
+        ),
+        op(
+            "update_task",
+            json!({ "id": t(2), "title": "Buy oat milk", "dueAt": "", "category": "", "important": true }),
+        ),
+        op("update_task", json!({ "id": t(4), "parentId": t(4) })),
+        op("update_task", json!({ "id": t(3), "parentId": t(4) })),
+        op("update_task", json!({ "id": t(9), "title": "steal" })),
+        op("update_task", json!({ "id": ABSENT, "title": "x" })),
+        op(
+            "update_task",
+            json!({ "id": t(1), "status": "in_progress", "assigneeKind": "", "myDay": false, "priority": 9 }),
+        ),
+        op("update_task", json!({ "id": t(7), "status": "open" })),
+        op("update_task", json!({ "id": t(12), "repeat": "none" })),
+        op(
+            "update_task",
+            json!({ "id": t(16), "dueAt": "2030-03-03", "remindAt": "2030-03-02T10:00:00Z",
+                "estimate": "", "blockedBy": [t(19)] }),
+        ),
+        op("complete_task", json!({ "id": t(4) })),
+        op("complete_task", json!({ "id": t(1) })),
+        op("complete_task", json!({ "id": t(11) })),
+        op("complete_task", json!({ "id": t(11) })),
+        op("update_task", json!({ "id": t(11), "status": "open" })),
+        op("complete_task", json!({ "id": t(9) })),
+        op("complete_task", json!({ "id": ABSENT })),
+        op_as(pm.clone(), "checkout_task", json!({ "id": t(2) })),
+        op_as(pm.clone(), "checkout_task", json!({ "id": t(2) })),
+        op("checkout_task", json!({ "id": t(2) })),
+        op("checkout_task", json!({ "id": t(19) })),
+        op("checkout_task", json!({ "id": t(8) })),
+        op("checkout_task", json!({ "id": t(10) })),
+        op("checkout_task", json!({ "id": t(2), "release": true })),
+        op_as(
+            pm.clone(),
+            "checkout_task",
+            json!({ "id": t(2), "release": true }),
+        ),
+        op_as(pm, "checkout_task", json!({ "id": t(2), "release": true })),
+        op("checkout_task", json!({ "id": ABSENT, "release": true })),
+        op_as(pipeline, "checkout_task", json!({ "id": t(15) })),
+        op(
+            "add_task_comment",
+            json!({ "id": t(2), "body": "  progress  " }),
+        ),
+        op("add_task_comment", json!({ "id": t(2), "body": "   " })),
+        op("add_task_comment", json!({ "id": t(20), "body": "x" })),
+        op("add_task_comment", json!({ "id": t(2), "body": 5 })),
+        op("list_tasks", json!({})),
+        op("list_tasks", json!({ "view": "today" })),
+        op(
+            "list_tasks",
+            json!({ "status": "all", "assigneeKind": "role", "assigneeRef": "pm" }),
+        ),
+        op_as(json!({ "userId": U2 }), "list_tasks", json!({})),
+        op("nope", json!({})),
+    ]
+}
+
+/// Whether `b` at `i` has the shape `pattern` (`9` a digit, `x` lower hex,
+/// anything else itself).
+fn shaped(b: &[u8], i: usize, pattern: &str) -> bool {
+    b.len() >= i + pattern.len()
+        && pattern.bytes().zip(&b[i..]).all(|(p, c)| match p {
+            b'9' => c.is_ascii_digit(),
+            b'x' => c.is_ascii_digit() || (b'a'..=b'f').contains(c),
+            _ => p == *c,
+        })
+}
+
+const ISO: &str = "9999-99-99T99:99:99.999Z";
+const UUID: &str = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
+const SEEDED: [&str; 5] = ["11111111", "22222222", "aaaaaaaa", "cccccccc", "dddddddd"];
+
+/// Fresh times (years other than the seeded 2020, 2030, 2099), today's and
+/// yesterday's date and new ids masked: each new id becomes `<new N>`, N
+/// counting distinct ids in order of first appearance, so mask answers and
+/// rows as ONE document. Row lists are sorted after masking (their raw order
+/// follows random ids).
+fn mask(v: &Value) -> Value {
+    let text = v.to_string();
+    let b = text.as_bytes();
+    let mut out = String::new();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if shaped(b, i, ISO) && !["2020-", "2030-", "2099-"].contains(&&text[i..i + 5]) {
+            out.push_str("<time>");
+            i += ISO.len();
+        } else if shaped(b, i, UUID) && !SEEDED.contains(&&text[i..i + 8]) {
+            let id = &text[i..i + UUID.len()];
+            let n = seen.iter().position(|s| *s == id).unwrap_or_else(|| {
+                seen.push(id);
+                seen.len() - 1
+            });
+            out.push_str(&format!("<new {}>", n + 1));
+            i += UUID.len();
+        } else {
+            let c = text[i..].chars().next().unwrap();
+            out.push(c);
+            i += c.len_utf8();
+        }
+    }
+    let today = chrono::Utc::now().date_naive();
+    let out = out
+        .replace(&today.format("%Y-%m-%d").to_string(), "<today>")
+        .replace(
+            &today.pred_opt().unwrap().format("%Y-%m-%d").to_string(),
+            "<yesterday>",
+        );
+    let mut doc: Value = serde_json::from_str(&out).unwrap();
+    if let Some(Value::Object(tables)) = doc.get_mut("rows") {
+        for rows in tables.values_mut() {
+            if let Value::Array(list) = rows {
+                list.sort_by_key(Value::to_string);
+            }
+        }
+    }
+    doc
+}
+
+fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
+    mask(&json!({ "answers": answers, "rows": rows }))
+}
+
+fn node(url: &str, ops: &[Value]) -> Vec<Value> {
+    let root = common::repo();
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(root.join("node_modules/.bin/tsx"))
+        .arg("--import")
+        .arg(root.join("scripts/md-loader.mjs"))
+        .arg(root.join("rust/crates/octipus-api/tests/tasks-peer.ts"))
+        .arg(Value::Array(ops.to_vec()).to_string())
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home.path())
+        .env("TMPDIR", "/tmp")
+        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env(
+            "SESSION_SECRET",
+            "test-only-session-secret-0123456789abcdef",
+        )
+        .env("NODE_ENV", "test")
+        .env("TZ", "UTC")
+        .env("LOG_LEVEL", "fatal")
+        .env("STORAGE_MODE", "external")
+        .env("DATABASE_URL", url)
+        .output()
+        .expect("the repository's node_modules (tsx) is required");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "tasks peer failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
+}
+
+fn context(ctx: &Value) -> ToolContext {
+    let s = |k: &str| ctx.get(k).and_then(Value::as_str).map(str::to_owned);
+    ToolContext {
+        agent_id: s("agentId").unwrap_or_else(|| "agent-1".into()),
+        user_id: s("userId").unwrap_or_default(),
+        session_id: s("sessionId").unwrap_or_default(),
+        role: s("role").unwrap_or_else(|| "general".into()),
+        pipeline_id: ctx["metadata"]["pipelineId"].as_str().map(str::to_owned),
+        node_key: ctx["metadata"]["nodeKey"].as_str().map(str::to_owned),
+        ..ToolContext::default()
+    }
+}
+
+async fn run_one(group: Arc<dyn ToolGroup>, op: &Value, ctx: ToolContext) -> Value {
+    let (name, args) = (
+        op["tool"].as_str().unwrap().to_owned(),
+        op["args"].as_object().cloned().unwrap(),
+    );
+    let answer = tokio::task::spawn_blocking(move || call(group.as_ref(), &name, &args, &ctx))
+        .await
+        .unwrap();
+    match answer {
+        Ok(result) => json!({ "result": result }),
+        Err(e) => json!({ "error": e.message() }),
+    }
+}
+
+async fn rust(db: &PgPool, ops: &[Value]) -> Vec<Value> {
+    let group: Arc<dyn ToolGroup> = Arc::new(Tasks::new(db.clone()));
+    let mut answers = Vec::new();
+    for op in ops {
+        answers.push(run_one(Arc::clone(&group), op, context(&op["ctx"])).await);
+    }
+    answers
+}
+
+async fn rows(db: &PgPool) -> Value {
+    let q = |sql: &'static str| async move {
+        sqlx::query_scalar::<_, String>(sql)
+            .fetch_all(db)
+            .await
+            .unwrap()
+    };
+    json!({
+        "tasks": q(r#"SELECT concat_ws(' | ', id, user_id, title, coalesce(notes, '-'), status, priority,
+                coalesce(category, '-'), coalesce(parent_id::text, '-'), blocked_by::text, coalesce(estimate, '-'),
+                coalesce(assignee_kind, '-'), coalesce(assignee_ref, '-'), coalesce(checked_out_by, '-'),
+                checked_out_at IS NOT NULL, coalesce(checkout_run_id, '-'),
+                coalesce(to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
+                coalesce(to_char(remind_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
+                coalesce(to_char(reminded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
+                coalesce(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '-'),
+                coalesce(repeat::text, '-'), coalesce(repeat_next_id::text, '-'), source,
+                coalesce(source_ref::text, '-'), updated_at <> created_at) FROM tasks"#).await,
+        "states": q(r"SELECT concat_ws(' | ', task_id, user_id, important, coalesce(my_day_on::text, '-'),
+                coalesce(sort_order::text, '-')) FROM task_user_state").await,
+        "comments": q(r"SELECT concat_ws(' | ', task_id, user_id, author_kind, author_ref, body) FROM task_comments").await,
+        "links": q(r"SELECT concat_ws(' | ', task_id, note_id, coalesce(anchor, '-'), coalesce(pending_checked::text, '-'))
+                FROM task_note_links").await,
+        "audit": q(r"SELECT concat_ws(' | ', user_id, resource_type, resource_id, coalesce(session_id::text, '-'), details::text)
+                FROM audit_log WHERE action = 'task_mutated'").await,
+        "notifications": q(r"SELECT concat_ws(' | ', user_id, coalesce(workspace_id::text, '-'), type, title,
+                coalesce(body, '-'), coalesce(metadata::text, '-')) FROM notifications").await,
+    })
+}
+
+async fn databases(url: &str, pool: PgPool) -> (String, String) {
+    pool.close().await;
+    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
+        .await
+        .unwrap();
+    for name in ["node_side", "rust_side"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE DATABASE {name} TEMPLATE octipus"
+        )))
+        .execute(&admin)
+        .await
+        .unwrap();
+        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
+            .await
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+            .execute(&db)
+            .await
+            .unwrap();
+        db.close().await;
+    }
+    admin.close().await;
+    (
+        url.replace("/octipus", "/node_side"),
+        url.replace("/octipus", "/rust_side"),
+    )
+}
+
+fn recorded() -> Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(fixture())
+            .expect("fixtures/tasks.json (record with RECORD_TASKS_FIXTURE=1)"),
+    )
+    .unwrap()
+}
+
+/// The parameter schemas of the Rust handlers, by name (Node's `__schemas`).
+fn rust_schemas() -> Value {
+    let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+    let group = Tasks::new(db);
+    Value::Object(
+        group
+            .handlers()
+            .iter()
+            .map(|h| (h.name.to_owned(), h.parameters.clone()))
+            .collect::<Map<_, _>>(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rust_matches_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let ops = ops();
+
+    let node_answers = node(&node_url, &ops);
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let got = snapshot(node_answers, rows(&node_db).await);
+
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let rust_answers = rust(&rust_db, &ops).await;
+    let rust_got = snapshot(rust_answers, rows(&rust_db).await);
+
+    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(
+            rust_got["answers"][i], got["answers"][i],
+            "op {i} differs from Node: {op}"
+        );
+    }
+    for table in got["rows"].as_object().unwrap().keys() {
+        assert_eq!(
+            rust_got["rows"][table], got["rows"][table],
+            "the {table} rows differ"
+        );
+    }
+
+    let schemas = node(
+        &node_url,
+        &[json!({ "tool": "__schemas", "args": {}, "ctx": {} })],
+    );
+    assert_eq!(rust_schemas(), schemas[0]["result"], "the schemas differ");
+
+    if std::env::var_os("RECORD_TASKS_FIXTURE").is_some() {
+        let text = serde_json::to_string_pretty(&got).unwrap();
+        std::fs::write(fixture(), format!("{text}\n")).unwrap();
+    }
+    assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
+}
+
+/// The recorded Node result, replayed against Rust alone (no Node needed).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rust_matches_the_recorded_fixture() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let got = snapshot(rust(&db, &ops()).await, rows(&db).await);
+    let want = recorded();
+    for (i, answer) in want["answers"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(&got["answers"][i], answer, "op {i}: {}", ops()[i]);
+    }
+    assert_eq!(got["rows"], want["rows"]);
+}
+
+/// The fixture exercises the outcomes the test claims to cover.
+#[test]
+fn fixture_is_not_degenerate() {
+    let text = recorded().to_string();
+    for needle in [
+        "task.unblocked",
+        "task.children_completed",
+        "\"next\":",
+        "is not due until 2099-06-01T09:00:00.000Z",
+        "Task is checked out by pm@",
+        "Task is checked out by other@s",
+        "Task is blocked: blocked by \\\"Buy oat milk\\\"",
+        "Task is archived",
+        "pipeline:p1/n1",
+        "\"released\":true",
+        "Parent task not found",
+        "Blocking task not found: not-a-uuid",
+        "A personal task can be assigned only to its owner",
+        "Note not found",
+        "Invalid remindAt \\\"garbage\\\"",
+        "remindAt must be an ISO 8601 date-time",
+        "Invalid repeat \\\"hourly\\\"",
+        "A task cannot be its own parent",
+        "That parent would make the task its own ancestor",
+        "is blocked by \\\"missing\\\"",
+        "No items with a title were provided.",
+        "Comment body is required",
+        "\\\"protectionLevel\\\": 3",
+        "\"anchorDay\":31",
+        "\"linkedNotes\":[{",
+        "\"line\":true",
+        "\"archived\":true",
+        "\"earlierMyDay\":[{",
+        "\"doneToday\":[{",
+        "\"bucket\":\"overdue\"",
+        "\"bucket\":\"inbound\"",
+        "\"waiting\":\"1 sub-task open\"",
+        "2030-05-01T23:59:59.999Z",
+        "2030-04-30T00:00:00.000Z",
+        "<today>",
+        "<new 1>",
+    ] {
+        assert!(text.contains(needle), "fixture lacks {needle}");
+    }
+}
+
+/// Paths deliberately not ported answer so instead of acting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unported_paths_refuse_before_acting() {
+    let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+    db.close().await;
+    let group: Arc<dyn ToolGroup> = Arc::new(Tasks::new(db));
+    let from_note = op("todos_from_note", json!({ "noteId": N1 }));
+    let answer = run_one(Arc::clone(&group), &from_note, context(&from_note["ctx"])).await;
+    assert!(
+        answer["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("todos_from_note is not ported yet")),
+        "{answer}"
+    );
+    let list = op("list_tasks", json!({}));
+    let mut ctx = context(&list["ctx"]);
+    ctx.in_space = true;
+    let group2 = Arc::clone(&group);
+    let args = list["args"].as_object().cloned().unwrap();
+    let refused =
+        tokio::task::spawn_blocking(move || call(group2.as_ref(), "list_tasks", &args, &ctx))
+            .await
+            .unwrap();
+    assert!(
+        matches!(refused, Err(ToolError::NotExecuted(_))),
+        "{refused:?}"
+    );
+    let nobody = op_as(json!({ "userId": "" }), "list_tasks", json!({}));
+    assert_eq!(
+        run_one(group, &nobody, context(&nobody["ctx"])).await,
+        json!({ "error": "Agent context has no userId: a tool reading user data needs the user it works for" })
+    );
+}
+
+/// Known issue #10: a database error never shows the query.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn database_failures_never_expose_queries() {
+    let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+    db.close().await;
+    let calls = vec![
+        op("list_tasks", json!({})),
+        op("create_task", json!({ "title": "private-title" })),
+        op("update_task", json!({ "id": t(1), "title": "private" })),
+        op("complete_task", json!({ "id": t(1) })),
+        op("checkout_task", json!({ "id": t(1) })),
+        op("add_task_comment", json!({ "id": t(1), "body": "private" })),
+    ];
+    let answers = rust(&db, &calls).await;
+    assert_eq!(answers[0], json!({ "error": "Task query failed." }));
+    assert_eq!(
+        answers[1],
+        json!({ "result": { "error": "Task query failed." } })
+    );
+    for a in &answers[2..] {
+        assert_eq!(a, &json!({ "error": "Task query failed." }));
+    }
+}
+
+/// `dueToday` ends today in the user's zone (Node: the server's zone): a
+/// task due late in the user's day is listed whatever the server's date.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn due_today_is_the_users_day() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO users (id, username, preferences) VALUES ('{U1}', 'u1', '{{\"timezone\": \"Pacific/Kiritimati\"}}');
+         INSERT INTO tasks (id, user_id, title, due_at) VALUES
+           ('{}', '{U1}', 'Late in my day',
+            (date_trunc('day', now() AT TIME ZONE 'Pacific/Kiritimati') + interval '23 hours') AT TIME ZONE 'Pacific/Kiritimati'),
+           ('{}', '{U1}', 'My tomorrow',
+            (date_trunc('day', now() AT TIME ZONE 'Pacific/Kiritimati') + interval '25 hours') AT TIME ZONE 'Pacific/Kiritimati');",
+        t(1),
+        t(2)
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let answer = rust(&db, &[op("list_tasks", json!({ "dueToday": true }))]).await;
+    let titles: Vec<&str> = answer[0]["result"]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["title"].as_str())
+        .collect();
+    assert_eq!(titles, ["Late in my day"]);
+}
+
+/// Completing a to-do made from a note line owes the line its tick
+/// (`pending_checked`, Node's fallback) instead of writing the note; reopening
+/// owes the untick. Attachments are left alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_completed_line_todo_owes_its_tick() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO users (id, username, preferences) VALUES ('{U1}', 'u1', '{{}}');
+         INSERT INTO notes (id, user_id, slug, title, body_sha256) VALUES ('{N1}', '{U1}', 'n', 'N', 'x'),
+           ('{N3}', '{U1}', 'm', 'M', 'y');
+         INSERT INTO tasks (id, user_id, title) VALUES ('{}', '{U1}', 'From a line');
+         INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES
+           ('{}', '{N1}', 'abc123', '{U1}'), ('{}', '{N3}', NULL, '{U1}');",
+        t(1),
+        t(1),
+        t(1)
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let pending = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT coalesce(pending_checked::text, '-') FROM task_note_links ORDER BY note_id",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap()
+    };
+    let done = rust(&db, &[op("complete_task", json!({ "id": t(1) }))]).await;
+    assert_eq!(done[0]["result"]["completed"], json!(true), "{done:?}");
+    assert_eq!(pending().await, ["true", "-"]);
+    rust(
+        &db,
+        &[op("update_task", json!({ "id": t(1), "status": "open" }))],
+    )
+    .await;
+    assert_eq!(pending().await, ["false", "-"]);
+}
