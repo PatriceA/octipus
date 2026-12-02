@@ -232,6 +232,11 @@ impl<H: BrowserHost> Browser<H> {
         self
     }
 
+    /// The install's DNS, SSRF test and vault (shared with `websearch`).
+    pub(crate) fn host(&self) -> &Arc<H> {
+        &self.host
+    }
+
     /// `shutdown`: every page and context closed, the browser closed and reaped.
     pub async fn shutdown(&self) {
         let mut state = self.state.lock().await;
@@ -582,7 +587,15 @@ impl<H: BrowserHost> Browser<H> {
             .then(|| format!("{}:{}", owner(ctx), js_string(&args["contextId"])));
         let (page, cid) = self.page_in(state, key, ctx).await?;
         let judged = state.contexts.get(&cid).is_some_and(|c| c.judged.is_some());
-        let blocked = match judge_navigation(&page, &url, judged, self.host.private_ip()).await {
+        let blocked = match judge_navigation(
+            &page,
+            &url,
+            judged,
+            self.host.private_ip(),
+            DEFAULT_TIMEOUT_MS,
+        )
+        .await
+        {
             Ok(b) => b,
             Err(e) => {
                 self.discard(state, page, cid).await;
@@ -626,7 +639,15 @@ impl<H: BrowserHost> Browser<H> {
                 tracing::warn!(%err, "Leaving a refused page failed");
             }
         };
-        match judge_navigation(&page, &url, judged, self.host.private_ip()).await {
+        match judge_navigation(
+            &page,
+            &url,
+            judged,
+            self.host.private_ip(),
+            DEFAULT_TIMEOUT_MS,
+        )
+        .await
+        {
             Err(e) => {
                 leave(page).await;
                 Err(e)
@@ -796,8 +817,56 @@ impl<H: BrowserHost> Browser<H> {
             let page = self.new_page(state, cid).await?;
             return Ok((page, cid));
         }
+        let cid = self
+            .new_context(state, self.egress.as_ref(), ctx, key)
+            .await?;
+        match self.new_page(state, cid).await {
+            Ok(page) => Ok((page, cid)),
+            Err(e) => {
+                self.drop_context(state, cid).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// A page in a context of its own for another tool: `websearch` shares
+    /// this Chromium as Node's shares `sharedChromium`. Under `egress` the
+    /// context is routed through its own egress proxy (`true` = proxied).
+    /// Hand it back with [`Self::release`].
+    pub(crate) async fn scratch_page(
+        &self,
+        ctx: &ToolContext,
+        egress: Option<&Arc<dyn EgressJudge>>,
+    ) -> Result<(Page, u64, bool), ToolError> {
+        let mut state = self.state.lock().await;
+        self.ensure_browser(&mut state).await?;
+        let cid = self.new_context(&mut state, egress, ctx, None).await?;
+        match self.new_page(&state, cid).await {
+            Ok(page) => Ok((page, cid, egress.is_some())),
+            Err(e) => {
+                self.drop_context(&mut state, cid).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// `page.close()` + `context.close()` for a [`Self::scratch_page`].
+    pub(crate) async fn release(&self, page: Page, cid: u64) {
+        let mut state = self.state.lock().await;
+        state.last_used = Some(Instant::now());
+        self.discard(&mut state, page, cid).await;
+    }
+
+    /// A new context (`browser.newContext`), named by `key` or the page's own.
+    async fn new_context(
+        &self,
+        state: &mut State,
+        egress: Option<&Arc<dyn EgressJudge>>,
+        ctx: &ToolContext,
+        key: Option<String>,
+    ) -> Result<u64, ToolError> {
         // Under an active policy the context is routed through its own proxy.
-        let proxy = match &self.egress {
+        let proxy = match egress {
             Some(judge) => {
                 let (judge, cctx, host) = (judge.clone(), ctx.clone(), self.host.clone());
                 let options = ProxyOptions {
@@ -836,7 +905,7 @@ impl<H: BrowserHost> Browser<H> {
             cid,
             Context {
                 cdp,
-                judged: self.egress.as_ref().map(|j| subject_key(j.as_ref(), ctx)),
+                judged: egress.map(|j| subject_key(j.as_ref(), ctx)),
                 _proxy: proxy,
                 protected: None,
                 scripted: false,
@@ -846,13 +915,7 @@ impl<H: BrowserHost> Browser<H> {
         if let Some(k) = key {
             state.named.insert(k, cid);
         }
-        match self.new_page(state, cid).await {
-            Ok(page) => Ok((page, cid)),
-            Err(e) => {
-                self.drop_context(state, cid).await;
-                Err(e)
-            }
-        }
+        Ok(cid)
     }
 
     async fn new_page(&self, state: &State, cid: u64) -> Result<Page, ToolError> {
@@ -1175,7 +1238,7 @@ fn generate_page_id() -> String {
 }
 
 /// `egressTargetOf`: host, port (or the scheme's), scheme; `None` off http(s).
-fn egress_target_of(url: &str) -> Option<EgressTarget> {
+pub(crate) fn egress_target_of(url: &str) -> Option<EgressTarget> {
     let u = url::Url::parse(url).ok()?;
     let scheme = match u.scheme() {
         "http" => "http",
@@ -1234,33 +1297,34 @@ fn paper(format: &str) -> Option<(f64, f64)> {
     })
 }
 
-/// Navigate and judge where it went (`judgeNavigation`): `Some(reason)`
-/// when the SSRF check blocks the page; a policy refusal is an error.
-async fn judge_navigation(
+/// `page.goto(url, { timeout })`: the main frame's document response (none
+/// for `about:` or a same-document jump), or Playwright's error text.
+pub(crate) async fn goto(
     page: &Page,
     url: &str,
-    proxied: bool,
-    private_ip: fn(IpAddr) -> bool,
-) -> Result<Option<String>, ToolError> {
+    timeout_ms: u64,
+) -> Result<Option<chromiumoxide::cdp::browser_protocol::network::Response>, String> {
     let mut responses = page
         .event_listener::<EventResponseReceived>()
         .await
-        .map_err(|e| failed(e.to_string()))?;
+        .map_err(|e| e.to_string())?;
     let main = page.mainframe().await.ok().flatten();
-    if let Err(e) = page.goto(NavigateParams::new(url)).await {
-        let message = match e {
-            CdpError::Timeout => format!("page.goto: Timeout {DEFAULT_TIMEOUT_MS}ms exceeded."),
-            // Playwright names the URL as the parser wrote it.
-            other => format!(
+    let timeout = format!("page.goto: Timeout {timeout_ms}ms exceeded.");
+    match tokio::time::timeout(
+        Duration::from_millis(timeout_ms),
+        page.goto(NavigateParams::new(url)),
+    )
+    .await
+    {
+        Err(_) | Ok(Err(CdpError::Timeout)) => return Err(timeout),
+        // Playwright names the URL as the parser wrote it.
+        Ok(Err(other)) => {
+            return Err(format!(
                 "page.goto: {other} at {}",
                 url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from)
-            ),
-        };
-        return Err(failed(if proxied {
-            explain_proxy_failure(&message)
-        } else {
-            message
-        }));
+            ));
+        }
+        Ok(Ok(_)) => {}
     }
     let mut response = None;
     while let Some(Some(event)) = responses.next().now_or_never() {
@@ -1268,6 +1332,25 @@ async fn judge_navigation(
             response = Some(event.response.clone());
         }
     }
+    Ok(response)
+}
+
+/// Navigate and judge where it went (`judgeNavigation`): `Some(reason)`
+/// when the SSRF check blocks the page; a policy refusal is an error.
+pub(crate) async fn judge_navigation(
+    page: &Page,
+    url: &str,
+    proxied: bool,
+    private_ip: fn(IpAddr) -> bool,
+    timeout_ms: u64,
+) -> Result<Option<String>, ToolError> {
+    let response = goto(page, url, timeout_ms).await.map_err(|message| {
+        failed(if proxied {
+            explain_proxy_failure(&message)
+        } else {
+            message
+        })
+    })?;
     let Some(response) = response else {
         return Ok(None);
     };
@@ -1322,7 +1405,7 @@ fn explain_proxy_failure(message: &str) -> String {
 /// Call a page function with JSON arguments (`Runtime.callFunctionOn` on the
 /// global object; the arguments never enter the source). The page's answer
 /// by value, or the exception's text.
-async fn js(page: &Page, decl: &str, args: Vec<Value>) -> Result<Value, String> {
+pub(crate) async fn js(page: &Page, decl: &str, args: Vec<Value>) -> Result<Value, String> {
     let global = page
         .execute(EvaluateParams::new("globalThis"))
         .await
@@ -1353,14 +1436,14 @@ async fn js(page: &Page, decl: &str, args: Vec<Value>) -> Result<Value, String> 
     Ok(res.result.value.unwrap_or(Value::Null))
 }
 
-async fn url_of(page: &Page) -> Result<String, ToolError> {
+pub(crate) async fn url_of(page: &Page) -> Result<String, ToolError> {
     js(page, "() => location.href", vec![])
         .await
         .map(|v| v.as_str().unwrap_or_default().to_owned())
         .map_err(failed)
 }
 
-async fn title_of(page: &Page) -> Result<String, ToolError> {
+pub(crate) async fn title_of(page: &Page) -> Result<String, ToolError> {
     js(page, "() => document.title", vec![])
         .await
         .map(|v| v.as_str().unwrap_or_default().to_owned())
@@ -1412,7 +1495,7 @@ const STATE: &str = r"(el, state) => {
 }";
 
 /// Poll until the selector's element is in `state`, or Playwright's timeout error.
-async fn wait_state(
+pub(crate) async fn wait_state(
     page: &Page,
     sel: &str,
     state: &str,
@@ -1753,7 +1836,7 @@ async fn capture(page: &Page, clip: Option<Clip>, beyond: bool) -> Result<Vec<u8
 const FOCUS: &str = "(el) => { const was = document.activeElement === el; el.focus(); el.focus(); if (!was && el.nodeName.toLowerCase() === 'input') { try { el.setSelectionRange(0, 0); } catch {} } }";
 
 /// `page.content()`: the doctype plus the document element's markup.
-const CONTENT: &str = "() => { let s = ''; if (document.doctype) s = new XMLSerializer().serializeToString(document.doctype); if (document.documentElement) s += document.documentElement.outerHTML; return s; }";
+pub(crate) const CONTENT: &str = "() => { let s = ''; if (document.doctype) s = new XMLSerializer().serializeToString(document.doctype); if (document.documentElement) s += document.documentElement.outerHTML; return s; }";
 
 /// `page.evaluate(string)`: indirect `eval`, promises awaited, the value as
 /// `JSON.stringify({ result })` leaves it after Playwright's round trip.

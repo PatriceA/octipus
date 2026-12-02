@@ -125,4 +125,7 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: `remote.link` from a federation link to a second (Node) install that hosts a space, closed by
   // stopping that host (src/remote-link-scenario.ts). After gateway-native; last, so no earlier recording changes.
   { name: 'remote-link', load: async () => [(await import('./remote-link-scenario.ts')).testRemoteLink] },
+  // The shell group of the tools execute route served natively (src/shell-scenario.ts). After remote-link; last,
+  // so no earlier recording changes.
+  { name: 'shell-native', load: async () => [(await import('./shell-scenario.ts')).testShellNative] },
 ];

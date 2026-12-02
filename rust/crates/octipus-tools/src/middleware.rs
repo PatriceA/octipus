@@ -437,7 +437,7 @@ pub async fn dispatch(
             {
                 let result = run_handler(group, name, args, ctx).await;
                 let status = match &result {
-                    Ok(v) if recovery::uncertain_result(v) => Outcome::Uncertain,
+                    Ok(v) if recovery::uncertain_result(group.id(), v) => Outcome::Uncertain,
                     Ok(_) => Outcome::Completed,
                     Err(ToolError::NotExecuted(_)) => Outcome::NotExecuted,
                     Err(ToolError::Failed(_)) => Outcome::Uncertain,

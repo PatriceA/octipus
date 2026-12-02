@@ -35,7 +35,7 @@ oxc_ast = { version = "=0.152.0", features = ["serialize"] }
 oxc_parser = "=0.152.0"
 oxc_span = "=0.152.0"
 # SIGTERM for a docker run past its deadline (`unsafe` is forbidden).
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }
 # Microsoft Graph and Google API calls of the microsoft365 and google-workspace groups.
 reqwest.workspace = true
 # Codemode scripts run in QuickJS (decision D2); no Node or WebAssembly.
