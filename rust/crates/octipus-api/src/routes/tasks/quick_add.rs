@@ -797,4 +797,52 @@ mod tests {
         assert_eq!(due_chip_label(d("2027-01-04"), today), "Mon, Jan 4 2027");
         assert_eq!(due_chip_label(d("2026-11-20"), today), "Fri, Nov 20");
     }
+
+    #[test]
+    fn qa_quick_add_calendar_and_utf16_boundaries() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let parsed = parse("🦞 call tomorrow", today, 720, &[]).unwrap();
+        assert_eq!(parsed["title"], "🦞 call");
+        assert_eq!(parsed["due"]["date"], "2027-01-01");
+        assert_eq!(parsed["tokens"][0]["start"], 8);
+        assert_eq!(parsed["tokens"][0]["end"], 16);
+        let leap = NaiveDate::from_ymd_opt(2028, 2, 28).unwrap();
+        assert_eq!(
+            parse("call tomorrow", leap, 720, &[]).unwrap()["due"]["date"],
+            "2028-02-29"
+        );
+        for text in [
+            "call 2027-02-29",
+            "call 2028-02-30",
+            "call 2028-13-01",
+            "call 0099-01-01",
+        ] {
+            let parsed = parse(text, today, 720, &[]).unwrap();
+            assert!(parsed["due"].is_null(), "{text}: {parsed}");
+            assert_eq!(parsed["title"], text);
+        }
+    }
+
+    #[test]
+    fn qa_quick_add_protected_text_and_calls_are_isolated() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        for text in [
+            "Tomorrow",
+            "Buy Sunday paper",
+            "visit https://example.com/tomorrow",
+            "call \\\"tomorrow\\\"",
+        ] {
+            let parsed = parse(text, today, 720, &[]).unwrap();
+            assert!(parsed["due"].is_null(), "{text}: {parsed}");
+            assert_eq!(parsed["tokens"], json!([]));
+        }
+        let first = parse("call tomorrow !high #work", today, 720, &["Work".into()]).unwrap();
+        let plain = parse("call", today, 720, &[]).unwrap();
+        assert!(plain["due"].is_null());
+        assert_eq!(plain["tokens"], json!([]));
+        assert_eq!(
+            parse("call tomorrow !high #work", today, 720, &["Work".into()]).unwrap(),
+            first
+        );
+    }
 }

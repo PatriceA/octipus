@@ -483,4 +483,87 @@ mod tests {
             assert_eq!(Value::Array(got), case["ranked"], "{}", case["name"]);
         }
     }
+
+    #[test]
+    fn qa_rank_cutoffs_include_the_last_millisecond() {
+        let now = 1_798_545_600_000;
+        let days = DayBounds {
+            start_of_today: now - 12 * 3_600_000,
+            end_of_today: now + 12 * 3_600_000 - 1,
+            end_of_window: now + 12 * 3_600_000 - 1 + 7 * DAY_MS,
+        };
+        let at = |ms| {
+            chrono::DateTime::from_timestamp_millis(ms)
+                .unwrap()
+                .to_rfc3339()
+        };
+        for (due, expected) in [
+            (now - 1, "overdue"),
+            (now, "today"),
+            (days.end_of_today, "today"),
+            (days.end_of_today + 1, "upcoming"),
+            (days.end_of_window, "upcoming"),
+            (days.end_of_window + 1, "backlog"),
+        ] {
+            let tasks = [json!({"id":"t", "status":"open", "priority":0, "dueAt":at(due)})];
+            assert_eq!(rank(&tasks, now, days)[0].bucket, expected, "{due}");
+        }
+        for (age, expected) in [(48 * 3_600_000, "inbound"), (48 * 3_600_000 + 1, "backlog")] {
+            let tasks = [json!({"id":"t", "status":"open", "priority":0,
+                "source":"email", "createdAt":at(now - age)})];
+            assert_eq!(rank(&tasks, now, days)[0].bucket, expected, "{age}");
+        }
+    }
+
+    #[test]
+    fn qa_rank_ties_keep_input_order_and_ignore_inactive_blockers() {
+        let tasks = [
+            json!({"id":"b", "status":"open", "priority":1, "createdAt":"invalid",
+                "dueAt":"invalid", "blockedBy":["b", "done", "absent"]}),
+            json!({"id":"a", "status":"open", "priority":1}),
+            json!({"id":"done", "status":"done", "priority":3}),
+            json!({"id":"archived", "status":"archived", "parentId":"b"}),
+        ];
+        let days = DayBounds {
+            start_of_today: 0,
+            end_of_today: DAY_MS - 1,
+            end_of_window: 8 * DAY_MS - 1,
+        };
+        let before = tasks.clone();
+        let ranked = rank(&tasks, 1000, days);
+        assert_eq!(
+            ranked
+                .iter()
+                .map(|r| (r.index, r.bucket))
+                .collect::<Vec<_>>(),
+            [(0, "backlog"), (1, "backlog")]
+        );
+        assert_eq!(tasks, before, "ranking must not change caller data");
+        assert!(rank(&[], 1000, days).is_empty());
+    }
+
+    #[test]
+    fn qa_rank_benchmark_has_no_timing_threshold() {
+        let tasks: Vec<Value> = (0..1000)
+            .map(|i| {
+                json!({
+                    "id":i.to_string(), "status":"open", "priority":i%4,
+                    "createdAt":"2026-01-01T00:00:00Z"
+                })
+            })
+            .collect();
+        let days = DayBounds {
+            start_of_today: 0,
+            end_of_today: DAY_MS - 1,
+            end_of_window: 8 * DAY_MS - 1,
+        };
+        let started = std::time::Instant::now();
+        for _ in 0..10 {
+            assert_eq!(std::hint::black_box(rank(&tasks, 1000, days)).len(), 1000);
+        }
+        eprintln!(
+            "10 rankings of 1000 isolated tasks: {:?}",
+            started.elapsed()
+        );
+    }
 }
