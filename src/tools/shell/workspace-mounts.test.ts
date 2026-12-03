@@ -95,8 +95,10 @@ test.skipIf(detectRunner()?.runner !== 'bwrap')('unmounted parent directories re
   // synthetic parent of the user runtime mounts (~/.local/bin, ...), whatever
   // the home is. A fixed /home/... does not exist at all when HOME is /root.
   const target = join(dirname(homedir()), `octipus-unmounted-${process.pid}`);
-  const result = await new LocalShellOperations().exec(`mkdir ${quote(target)}`, fs.root, options);
+  // The C locale: the assertion reads mkdir's message, which is translated elsewhere.
+  const result = await new LocalShellOperations().exec(`mkdir ${quote(target)}`, fs.root, { ...options, env: { ...options.env, LC_ALL: 'C' } });
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr).toMatch(/read-only|permission denied/i);
   expect(existsSync(target)).toBe(false);
 });
+
