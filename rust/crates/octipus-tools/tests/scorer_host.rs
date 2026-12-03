@@ -193,3 +193,39 @@ async fn deletions_count_but_cache_and_spill_writes_do_not() {
     }
     assert_eq!(h.files_touched().await, Some(1));
 }
+
+#[tokio::test]
+async fn an_invalid_initial_tree_never_becomes_trusted_on_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path().join("not-a-directory");
+    std::fs::write(&tree, "file").unwrap();
+    let h = host(tree.to_str().unwrap());
+    h.baseline().await;
+    assert_eq!(h.files_touched().await, None);
+
+    // A later usable tree cannot supply the missing pre-attempt evidence.
+    std::fs::remove_file(&tree).unwrap();
+    std::fs::create_dir(&tree).unwrap();
+    h.baseline().await;
+    std::fs::write(tree.join("deliverable.txt"), "work").unwrap();
+    assert_eq!(h.files_touched().await, None);
+}
+
+#[tokio::test]
+async fn repeated_retry_writes_count_paths_instead_of_write_operations() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("result.txt");
+    std::fs::write(&path, "original").unwrap();
+    let h = host(dir.path().to_str().unwrap());
+    h.baseline().await;
+
+    for length in 1..=4 {
+        // Different sizes make this independent of filesystem clock resolution.
+        std::fs::write(&path, "x".repeat(length)).unwrap();
+        h.baseline().await;
+        assert_eq!(h.files_touched().await, Some(1));
+    }
+    std::fs::remove_file(&path).unwrap();
+    h.baseline().await;
+    assert_eq!(h.files_touched().await, Some(1));
+}
