@@ -245,8 +245,9 @@ function normalizeDocContent(value: unknown, ctx: NormalizeContext): unknown {
 
 /** A `YYYY-MM-DD` day as `<day+N>` / `<day-N>` against the current UTC day; an invalid date stays as it is. */
 export function relativeDay(day: string, nowMs = Date.now()): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
   const at = Date.parse(`${day}T00:00:00Z`);
-  if (Number.isNaN(at)) return day;
+  if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== day) return day;
   const n = Math.round((at - Math.floor(nowMs / 86_400_000) * 86_400_000) / 86_400_000);
   return `<day${n < 0 ? '' : '+'}${n}>`;
 }

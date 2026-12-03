@@ -765,8 +765,91 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
     )
 }
 
+/// `bundles` is a set of carried paths, not an ordered list. `bundles()`
+/// sorts the raw paths, but a carried version's random UUID sorts before or
+/// after a seeded one by chance, so the set is sorted again after masking.
 fn snapshot(answers: Vec<Value>, rows: Value, bundles: Value) -> Value {
-    mask(&json!({ "answers": answers, "rows": rows, "bundles": bundles }))
+    let mut snap = mask(&json!({ "answers": answers, "rows": rows, "bundles": bundles }));
+    if let Some(paths) = snap["bundles"].as_array_mut() {
+        paths.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    }
+    snap
+}
+
+#[test]
+fn snapshot_bundles_order_ignores_the_raw_uuid_order() {
+    let seeded = format!("{A1}/{V1}");
+    let (low, high) = (
+        format!("{A1}/00000000-0000-4000-8000-0000000000aa"),
+        format!("{A1}/ffffffff-0000-4000-8000-0000000000aa"),
+    );
+    let before = snapshot(vec![], json!({}), json!([low, seeded]));
+    let after = snapshot(vec![], json!({}), json!([seeded, high]));
+    assert_eq!(before["bundles"], after["bundles"]);
+    assert_eq!(before["bundles"], json!([format!("{A1}/<new 1>"), seeded]));
+    // Membership still counts: a missing carried bundle is a difference.
+    assert_ne!(
+        before["bundles"],
+        snapshot(vec![], json!({}), json!([seeded]))["bundles"]
+    );
+}
+
+#[test]
+fn snapshot_bundle_membership_and_other_array_order_still_count() {
+    let first = format!("{A1}/{V1}");
+    let second = format!("{A8}/{V8}");
+    let answers = vec![json!("first"), json!("second")];
+    let rows = json!({"ordered": ["first", "second"]});
+    let expected = snapshot(answers.clone(), rows.clone(), json!([first, second]));
+    assert_eq!(
+        expected,
+        snapshot(answers.clone(), rows.clone(), json!([second, first]))
+    );
+    // Sorting must preserve cardinality and stable path identity.
+    for changed in [
+        json!([]),
+        json!([first]),
+        json!([first, second, "extra/version"]),
+        json!([first, second, second]),
+        json!([first, "renamed/version"]),
+    ] {
+        assert_ne!(expected, snapshot(answers.clone(), rows.clone(), changed));
+    }
+    assert_ne!(
+        expected,
+        snapshot(
+            vec![json!("second"), json!("first")],
+            rows,
+            json!([first, second])
+        )
+    );
+    assert_ne!(
+        expected,
+        snapshot(
+            answers,
+            json!({"ordered": ["second", "first"]}),
+            json!([first, second])
+        )
+    );
+    assert_eq!(snapshot(vec![], json!({}), json!([]))["bundles"], json!([]));
+}
+
+#[test]
+fn snapshot_detects_changed_or_missing_bundle_content() {
+    let root = seed_bundles();
+    let expected = snapshot(vec![], json!({}), bundles(root.path()));
+    assert_eq!(expected["bundles"].as_array().unwrap().len(), 2);
+    let file = root.path().join(A1).join(V1).join("bundle.js");
+    // Each mutation is local to this temporary directory; even a trailing
+    // newline must fail the exact SEED check used by the parity comparison.
+    for content in ["", "CHANGED", "SEED\n"] {
+        std::fs::write(&file, content).unwrap();
+        assert_ne!(expected, snapshot(vec![], json!({}), bundles(root.path())));
+    }
+    std::fs::rename(&file, file.with_extension("missing")).unwrap();
+    assert_ne!(expected, snapshot(vec![], json!({}), bundles(root.path())));
+    std::fs::write(&file, "SEED").unwrap();
+    assert_eq!(expected, snapshot(vec![], json!({}), bundles(root.path())));
 }
 
 fn recorded() -> Value {
