@@ -212,7 +212,9 @@ line inside the fake provider's 160-character `lastUser` cut (`maskClocks`
 runs before the cut), and the worker `Brief` prompt section whose size includes
 that clock line (`clockSections`). Task fixtures take due dates relative to the
 run's UTC day (`dueIn` in `src/tasks-scenario.ts`) and wait past midnight when
-a run would start within five minutes of it (`midnightWait`).
+a run would start within five minutes of it (`midnightWait`). Date-only values
+under camelCase `…On` keys (`myDayOn`) are recorded relative to the run's UTC
+day as `<day+N>` (`relativeDayKeys`), so a wrong day offset still diffs.
 
 To prove a change keeps this property without waiting a day, record with the
 whole stack on a shifted clock and compare. The harness and the Node backend
