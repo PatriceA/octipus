@@ -40,13 +40,22 @@ fn docker(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-struct Pg(String);
+#[path = "../../octipus-db/tests/common/reaper.rs"]
+mod reaper;
+use reaper::Reaper;
+
+/// The container, removed on drop or by the [`Reaper`] if the test process
+/// dies without dropping.
+struct Pg(String, Option<Reaper>);
 
 impl Drop for Pg {
     fn drop(&mut self) {
         let _ = Command::new("docker")
             .args(["rm", "-f", "-v", &self.0])
             .output();
+        if let Some(reaper) = self.1.take() {
+            reaper.disarm();
+        }
     }
 }
 
@@ -57,6 +66,7 @@ async fn start() -> (Pg, PgPool) {
         std::process::id(),
         NEXT_CONTAINER.fetch_add(1, Ordering::Relaxed)
     );
+    let reaper = Reaper::arm(&name);
     docker(&[
         "run",
         "-d",
@@ -72,7 +82,7 @@ async fn start() -> (Pg, PgPool) {
         "127.0.0.1::5432",
         "pgvector/pgvector:pg16",
     ]);
-    let pg = Pg(name);
+    let pg = Pg(name, Some(reaper));
     let port = docker(&["port", &pg.0, "5432/tcp"]);
     let port = port
         .lines()
