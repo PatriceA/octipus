@@ -638,3 +638,21 @@ test passed in the workspace run. Four Rust gates and the conformance gates are
 green on this HEAD. Visual deviations, proxy table and native-route registry
 unchanged. Capacity-slot item `a4fef346` should be reconciled with `1ae1b4be`
 by the coordinator. No push or GitHub action.
+
+## Implementation re-check after rust-port merge — 2026-12-03
+
+HEAD `433aefb0` merges `rust-port` (`dee631a2`) into the lane. The merge
+changed `octipus-api` and `octipus-tools/tests/artifacts_tool_parity.rs`
+only; visual source, tests and fixture are unchanged. No source edits in this
+stage. Focused checks (cwd `rust/`), per D11 not the full workspace:
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `scripts/gate-run.sh start -- cargo nextest run -p octipus-tools --test visual_parity --test artifacts_tool_parity --lib --no-fail-fast` | 0 | 197 run: 197 passed, 2 skipped, 156.954 s; all 4 visual unit + 5 visual parity tests passed (live Node 73.650 s, fixture 35.983 s); cleanup=ok |
+
+No lane containers left (`docker ps -a --filter label=octipus.lane=…` empty),
+no process referencing the worktree. The full workspace gate belongs to the
+Testing stage on this HEAD. No push or GitHub action.
