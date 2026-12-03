@@ -85,6 +85,9 @@ export async function testPersonaNative(runner: TestRunner, client: APIClient): 
   for (const [what, body, want] of patches) {
     await step(`PATCH /persona: ${what}`, 'PATCH', '/persona', body, (s) => s === want);
   }
+  // A decoded NUL (`%00`, `\u0000`) is rejected by PostgreSQL; Node answers these (item 38).
+  await step('PATCH /persona: NUL name', 'PATCH', '/persona', { name: 'a\u0000b' });
+  await step('POST /persona/facts: NUL fact', 'POST', '/persona/facts', { fact: 'a\u0000b' });
   await step('GET /persona after the patches', 'GET', '/persona');
 
   // ── PUT /persona/appearance ──
