@@ -217,6 +217,12 @@ export interface LanePorts {
   /** Reset the run branch to `toSha`; refuses unless the checkout is on `branch` at `mergeHead`. */
   rollback(mergeHead: string, toSha: string, branch: string): Promise<void>;
   removeWorktree(worktree: LaneWorktree, merged: boolean): Promise<void>;
+  /**
+   * Stop what the lane left running: its processes, its labelled containers
+   * (`lane-teardown.ts`). Called every time a lane stops running here — merged,
+   * skipped, failed, requeued, blocked or halted. Must not throw.
+   */
+  teardown?(item: LaneItem, worktree: LaneWorktree | undefined): Promise<void>;
   saveLane(itemId: string, lane: LaneState | null, status?: 'pending' | 'running' | 'done' | 'failed'): Promise<void>;
   finishItem(item: LaneItem, output: string): Promise<void>;
   /** Run history: one entry per scheduling decision (R7). */
@@ -430,7 +436,15 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
         block: { kind: 'failed', reason, at: new Date().toISOString() } }, 'pending')
         .catch(saveErr => coreLogger.error({ err: saveErr, itemId: item.id }, 'Could not record the failed lane'));
       ports.record('lane_failed', { itemId: item.id, title: item.title, reason });
+    } finally {
+      // Nothing a lane started for testing outlives it, whatever ended it.
+      await stopLeftovers(item, worktree);
     }
+  }
+
+  /** Before a worktree goes, and whenever a lane stops running here. */
+  async function stopLeftovers(item: LaneItem, worktree: LaneWorktree | undefined): Promise<void> {
+    await ports.teardown?.(item, worktree).catch(err => coreLogger.error({ err, itemId: item.id }, 'Lane teardown failed; the orphan reaper retries'));
   }
 
   /** After the merge was confirmed green: mark the item done and release its worktree. */
@@ -439,11 +453,13 @@ export async function runLanes(ports: LanePorts): Promise<LanesResult> {
     await ports.finishItem(item, output);
     await save(item, { ...item.lane!, state: 'done', mergeState: 'merged', walk: undefined, passedOutput: undefined, preMerge: undefined, mergeHead: undefined }, 'done');
     ports.record('lane_merged', { itemId: item.id, title: item.title, head });
+    await stopLeftovers(item, worktree);
     if (worktree) await ports.removeWorktree(worktree, true);
   }
 
   /** A skipped item gives up its lane: its work is kept on its branch, its worktree and footprint are released. */
   async function dropSkipped(item: LaneItem, worktree: LaneWorktree | undefined): Promise<void> {
+    await stopLeftovers(item, worktree);
     if (worktree) {
       await ports.removeWorktree(worktree, false).catch(err =>
         coreLogger.error({ err, itemId: item.id }, 'Could not remove a skipped lane worktree; the orphan reaper takes it'));

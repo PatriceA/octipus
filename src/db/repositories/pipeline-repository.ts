@@ -290,6 +290,14 @@ export class PipelineRepository {
       .orderBy(asc(planItems.ordinal), asc(planItems.createdAt));
   }
 
+  /** Of these plan-item ids, the ones still pending or running (lane leftovers of the rest are reaped). */
+  async activePlanItemIds(ids: string[]): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const rows = await this.db.select({ id: planItems.id }).from(planItems)
+      .where(and(inArray(planItems.id, ids), inArray(planItems.status, ['pending', 'running'])));
+    return new Set(rows.map(row => row.id));
+  }
+
   async addPlanItems(rows: NewPlanItem[], beforeItemId?: string): Promise<PlanItemRow[]> {
     assertNoCredentialTemplates(rows);
     if (rows.length === 0) return [];

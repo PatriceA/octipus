@@ -27,6 +27,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isConcurrencyLimitError } from '@/core/errors/concurrency-limit';
 import { adoptWorktree, branchOf, commitWorktree, createWorktree, gitTopLevelOf, headOf, inheritedTreeMetadata, mergeBaseIntoWorktree, mergeWorktree, removeWorktree, rollbackProject } from '@/core/swarm/worktree';
 import type { LaneState, LaneWorktree } from '@/shared/pipeline-lanes';
+import { removedAnything, teardownLane } from './lane-teardown';
 import { type BodyOutcome, heavyGateFor, type LaneItem, type LanesResult, releaseHeavyGate, runLanes, runRepoPath, Semaphore } from './pipeline-lanes';
 import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { getNotificationService } from '@/core/notification-service';
@@ -418,8 +419,11 @@ export async function runStageVerifyCommand(
     if (scope.refused) {
       return `VERIFY COMMAND (run by the pipeline, not by you): \`${command}\`\nRESULT: FAILED.\n${scope.refused}\n\nThat is the ground truth for this stage. Do not re-run it to check; explain it.`;
     }
+    // Inside a lane, the command is one of the lane's processes (`lane-teardown.ts`).
+    const lane = laneScope.getStore();
+    const laneVars = lane ? { laneEnv: { OCTIPUS_LANE_ID: lane.itemId, OCTIPUS_LANE_WORKTREE: lane.worktree.path } } : {};
     const outcome = await runScorers([{ kind: 'command_exit_zero', command }], { output: '', notes: '' },
-      ctx.cwd ? { ...scope.scorer, cwd: ctx.cwd, workspaceRoot: ctx.cwd } : scope.scorer);
+      { ...(ctx.cwd ? { ...scope.scorer, cwd: ctx.cwd, workspaceRoot: ctx.cwd } : scope.scorer), ...laneVars });
     const failure = outcome.failures[0];
     if (failure && stageEnvironmentReason(failure.reason)) return `ENVIRONMENT BLOCKED: ${failure.reason}`;
     return failure
@@ -1364,7 +1368,7 @@ export class PipelineManager {
     const { pipeline, graph, built, template, paramVars, description, title, sessionId, lane } = args;
     // A lane's stages work in the item's worktree: CLI cwd and tool paths (`inheritedTreeMetadata`).
     const context: AgentContext = lane
-      ? { ...args.context, metadata: { ...(args.context.metadata ?? {}), ...inheritedTreeMetadata(lane.worktree.path), pipelineLane: lane.itemId } }
+      ? { ...args.context, metadata: { ...(args.context.metadata ?? {}), ...inheritedTreeMetadata(lane.worktree.path, lane.itemId), pipelineLane: lane.itemId } }
       : args.context;
     const rootAgent = getAgentService();
     const gates = pipelineGateCommands(
@@ -4110,6 +4114,11 @@ export class PipelineManager {
     const record = (event: string, payload: Record<string, unknown>) => recordRunEvent({ runId: pipeline.sessionId, subject: 'plan_item',
       subjectId: String(payload.itemId ?? pipeline.id), event: 'lane', payload: { pipelineId: pipeline.id, decision: event, ...payload } });
     const heavyGate = heavyGateFor(pipeline.id);
+    /** Kill the lane's processes and remove its labelled containers; what went is in the run log. */
+    const teardown = async (item: Pick<LaneItem, 'id' | 'title'>, worktree: LaneWorktree | undefined, at: string) => {
+      const removed = await teardownLane({ itemId: item.id, worktreePath: worktree?.path });
+      if (removedAnything(removed)) record('lane_teardown', { itemId: item.id, title: item.title, at, ...removed });
+    };
 
     let result: LanesResult;
     try {
@@ -4145,7 +4154,12 @@ export class PipelineManager {
           return { id: created.id, path: created.path, branch: created.branch, baseSha: created.baseSha, repoRoot: created.repoRoot };
         },
         adoptWorktree: async worktree => adoptWorktree(worktree.id, worktree.path),
-        runBody: async (item, laneState, progress) => {
+        runBody: async (item, laneState, saveProgress) => {
+          // Each stage boundary ends the previous stage: what it left running goes.
+          const progress: typeof saveProgress = async patch => {
+            if (patch.stage !== undefined) await teardown(item, laneState.worktree, `before stage ${patch.stage}`);
+            await saveProgress(patch);
+          };
           const scope: LaneScope = { pipelineId: pipeline.id, itemId: item.id, worktree: laneState.worktree!, holdsApproval: false, progress };
           const saved = laneState.walk ? hydrateWalk(laneState.walk) : null;
           const evidence = laneState.evidence && !saved
@@ -4205,6 +4219,7 @@ export class PipelineManager {
             payload: { pipelineId: pipeline.id, title: item.title, ordinal: item.ordinal, lane: true } });
         },
         record,
+        teardown: (item, worktree) => teardown(item, worktree, item.lane?.state ?? 'stopped'),
         wake: () => new Promise(resolve => setTimeout(resolve, LANE_POLL_MS)),
       });
     } catch (err) {

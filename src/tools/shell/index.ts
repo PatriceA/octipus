@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { browserRuntimeDiagnostic, browserRuntimeMounts, browserRuntimePaths } from '@/security/runtime-path';
 import { getExecutionSignal } from '@/core/execution-scope';
+import { laneEnv } from '@/core/agent/lane-teardown';
 import { isToolNotExecutedResult, ToolNotExecutedError, ToolPolicyRefusalError } from '@/core/tool-execution-error';
 import { WorkspaceFS } from '@/security/workspace-fs';
 import { personalBuildCaches } from '@/security/build-caches';
@@ -64,7 +65,7 @@ export function shellRunOptions(context: AgentContext, env: Record<string, strin
   return {
     ...options,
     ...runtime,
-    env: { ...caches?.env, ...options.env, ...runtime.env },
+    env: { ...caches?.env, ...options.env, ...runtime.env, ...laneEnv(context.metadata) },
     allowHostSshAgent: !fs.isSpace && (runtime.allowHostSshAgent ?? true),
     extraReadOnly: [...(options.extraReadOnly ?? []), ...(runtime.extraReadOnly ?? [])],
     extraReadWrite: [...roots, ...(runtime.extraReadWrite ?? []), ...(options.extraReadWrite ?? []), ...(caches?.paths ?? [])],

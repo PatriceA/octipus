@@ -102,3 +102,18 @@ test.skipIf(detectRunner()?.runner !== 'bwrap')('unmounted parent directories re
   expect(existsSync(target)).toBe(false);
 });
 
+test('a lane stage\'s shell commands carry its lane id and worktree', () => {
+  const prev = process.env.OCTIPUS_WORKTREES_DIR;
+  process.env.OCTIPUS_WORKTREES_DIR = join(dir, 'worktrees');
+  const worktree = join(dir, 'worktrees', 'lane-item1-abc');
+  mkdirSync(worktree, { recursive: true });
+  try {
+    context.metadata = { ...context.metadata, worktreePath: worktree, projectPath: worktree, laneId: 'item-1' };
+    expect(shellRunOptions(context, undefined, null).env).toMatchObject({ OCTIPUS_LANE_ID: 'item-1', OCTIPUS_LANE_WORKTREE: worktree });
+    context.metadata = {};
+    expect(shellRunOptions(context, undefined, null).env).not.toHaveProperty('OCTIPUS_LANE_ID');
+  } finally {
+    if (prev === undefined) delete process.env.OCTIPUS_WORKTREES_DIR;
+    else process.env.OCTIPUS_WORKTREES_DIR = prev;
+  }
+});

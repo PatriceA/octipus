@@ -9,6 +9,7 @@ import { getExecutionSignal } from '@/core/execution-scope';
 import { sessionRepository } from '@/db/repositories/session-repository';
 import { WorkspaceFS } from '@/security/workspace-fs';
 import { worktreeCwdOverride } from '@/core/swarm/worktree';
+import { LANE_LABEL, laneEnv } from '@/core/agent/lane-teardown';
 import { killProcessTree, whichSync } from '@/utils/proc';
 import { BaseTool } from './base-tool';
 import { canActInSession } from '@/core/rooms/access';
@@ -20,14 +21,14 @@ const parameters = { type: 'object', additionalProperties: false, properties: {
   timeout_seconds: { type: 'integer', minimum: 1, maximum: 600, description: 'Default 300 seconds; maximum 600.' },
 }, required: ['image', 'command'] };
 
-export function testContainerArgs(name: string, root: string, image: string, command: string[], seconds: number): string[] {
+export function testContainerArgs(name: string, root: string, image: string, command: string[], seconds: number, laneId?: string): string[] {
   if (!TEST_IMAGES.includes(image as typeof TEST_IMAGES[number])) throw new Error('Unsupported test runtime image.');
   if (!Array.isArray(command) || !command.length || command.length > 100
     || command.some(value => typeof value !== 'string' || value.includes('\0'))
     || command.join('').length > 32768 || !command[0] || command[0].startsWith('-')) throw new Error('Expected a bounded, nonempty command argv.');
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) throw new Error('Timeout must be 1–600 seconds.');
   if (/[\x00-\x1f,]/.test(root)) throw new Error('Workspace path contains unsupported mount characters.');
-  return ['run', '--rm', '--name', name, '--label', 'octipus.test-run=true',
+  return ['run', '--rm', '--name', name, '--label', 'octipus.test-run=true', ...(laneId ? ['--label', `${LANE_LABEL}=${laneId}`] : []),
     '--pull=missing', '--init', '--stop-timeout=2', '--cpus=2', '--memory=4g', '--memory-swap=4g', '--pids-limit=256',
     '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only', `--user=${process.getuid?.() || 65534}:${process.getgid?.() || 65534}`,
     '--network=bridge', '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=1g,mode=1777',
@@ -71,7 +72,7 @@ export async function runTestContainer(args: Record<string, unknown>, context: A
   const root = await realpath(worktreeCwdOverride(context.metadata) ?? WorkspaceFS.forSession(session, { space: context.space ?? null }).root);
   const seconds = args.timeout_seconds === undefined ? 300 : args.timeout_seconds as number;
   const name = `octipus-test-${randomUUID()}`;
-  const command = testContainerArgs(name, root, args.image as string, args.command as string[], seconds);
+  const command = testContainerArgs(name, root, args.image as string, args.command as string[], seconds, laneEnv(context.metadata).OCTIPUS_LANE_ID);
   const binary = whichSync('docker', { PATH: '/usr/local/bin:/usr/bin:/bin' });
   if (!binary) throw new Error('Docker is not installed.');
   const signal = getExecutionSignal(context);

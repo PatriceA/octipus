@@ -508,6 +508,8 @@ export interface ScorerContext {
    * would also change which execution environment the context selects.
    */
   cwd?: string;
+  /** `OCTIPUS_LANE_ID`/`OCTIPUS_LANE_WORKTREE` when the command runs for a pipeline lane (`laneEnv`). */
+  laneEnv?: Record<string, string>;
   /**
    * Handed the raw result of every `command_exit_zero` command that actually
    * ran, pass or fail. The gate itself only says pass or why it failed; a
@@ -1139,7 +1141,7 @@ async function evaluate(
         const { shellRunOptions, withHostServices } = await import('@/tools/shell');
         const home = environmentToolHome(context);
         const runtime = environment ? shellRunOptions(context, undefined, home, cwd) : {};
-        const credentials = await environmentCredentialOptions(context, withCliKubeconfig(context, withHostServices(environment ? undefined : context.metadata, {
+        const options = withHostServices(environment ? undefined : context.metadata, {
           timeout: remainingTimeout,
           env: { ...caches?.env, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? browserRuntimePaths()[0] },
           extraReadWrite: [...(caches?.paths ?? []), ...(ctx.hostServices ? ['/var/run/docker.sock'] : [])],
@@ -1150,7 +1152,9 @@ async function evaluate(
           ...(ctx.signal ? { signal: ctx.signal } : {}),
           // Only explicit account authority can run shell expressions in a gate.
           ...(accountAuthority ? { unsafe: true } : {}),
-        })));
+        });
+        if (ctx.laneEnv) options.env = { ...options.env, ...ctx.laneEnv };
+        const credentials = await environmentCredentialOptions(context, withCliKubeconfig(context, options));
         if (environment && (await authorizeScorerCommand(ctx, repaired)).route !== 'execute') return { scorer: label, reason: 'Permission or data-transfer consent changed before verification; command not run', retryable: false };
         let res;
         try { res = credentials.mask(await shellOperationsFor(context, new LocalShellOperations()).exec(repaired, cwd, credentials.options)); }

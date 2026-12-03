@@ -7,6 +7,21 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Fixed
+
+- **Pipeline lanes clean up after themselves.** Processes and containers that a
+  lane started for testing no longer outlive the lane. Every process a lane
+  stage spawns gets `OCTIPUS_LANE_ID` and `OCTIPUS_LANE_WORKTREE`. At each stage
+  boundary and when the lane stops running (merged, skipped, failed, requeued,
+  blocked or halted), Octipus stops the processes that run in or reference the
+  lane's worktree or carry its lane id. It then removes the Docker containers
+  and networks labelled `octipus.lane=<item id>` and records what it removed in
+  the run history (`lane_teardown`). The orphan reaper does the same for lanes
+  whose worktree is gone or whose item is no longer active. Tests that start
+  containers should label them `octipus.lane=$OCTIPUS_LANE_ID` when the
+  variable is set; test containers started with the `run_test_container` tool
+  are labelled automatically.
+
 ## v0.8.0 — The final Node.js release (2026-12-02)
 
 **0.8.0 closes the Node.js backend line.** The next backend is being ported to

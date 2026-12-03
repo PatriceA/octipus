@@ -606,3 +606,53 @@ describe('re-review fixes: confirmed merges survive a restart, rollback only fro
     expect(run.head).toBe('m9-A');
   });
 });
+
+describe('lane teardown: nothing a lane started outlives it', () => {
+  class TornRun extends FakeRun {
+    torn: string[] = [];
+    async teardown(i: LaneItem, w: LaneWorktree | undefined) {
+      // What the lane's worktree looked like when its leftovers were stopped.
+      this.torn.push(`${i.id}:${w?.id ?? '-'}:${this.removed.length}`);
+    }
+  }
+
+  test('a merged lane is torn down before its worktree goes', async () => {
+    const run = new TornRun([item('A', 0)]);
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.torn[0]).toBe('A:lane-A:0');
+    expect(run.removed).toEqual([['lane-A', true]]);
+  });
+
+  test('a skipped lane is torn down', async () => {
+    const run = new TornRun([item('A', 0)]);
+    run.bodies.A = async () => { run.get('A').status = 'skipped'; return { kind: 'passed', output: 'A' }; };
+    await runLanes(run);
+    expect(run.torn[0]).toBe('A:lane-A:0');
+  });
+
+  test('a failed lane is torn down and keeps its worktree', async () => {
+    const run = new TornRun([item('A', 0)]);
+    run.bodies.A = async () => { throw new Error('provider refused'); };
+    expect((await runLanes(run)).kind).toBe('stalled');
+    expect(run.torn).toEqual(['A:lane-A:0']);
+    expect(run.removed).toEqual([]);
+  });
+
+  test('a requeued lane is torn down before it runs again', async () => {
+    const run = new TornRun([item('A', 0)]);
+    run.mergeResult.A = [{ ok: false, conflict: true, detail: 'merge conflict in src/A.ts' }];
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(run.bodyCalls.A).toHaveLength(2);
+    expect(run.torn.length).toBeGreaterThanOrEqual(2);
+    expect(run.torn[0]).toBe('A:lane-A:0');
+  });
+
+  test('a throwing teardown never fails the lane', async () => {
+    const run = new TornRun([item('A', 0)]);
+    let attempts = 0;
+    run.teardown = async () => { attempts++; throw new Error('docker exploded'); };
+    expect(await runLanes(run)).toEqual({ kind: 'done' });
+    expect(attempts).toBeGreaterThan(0);
+    expect(run.get('A').status).toBe('done');
+  });
+});
