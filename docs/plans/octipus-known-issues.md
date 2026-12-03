@@ -476,3 +476,16 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 **Required Rust behaviour.** The same teardown is built into the Rust pipeline lanes: lane env vars, teardown at stage end and at lane end (merged, skipped, failed, requeued), the reaper sweep, and a record of what was removed in the lane log. Nothing outside the lane is touched.
 
 **Regression test.** A lane stage starts a background process in its worktree and a container labelled with its lane id, then exits. After the stage, both are gone, while an unrelated process and an unlabelled container are untouched.
+
+## 45. A lane requeued to run alone after a merge conflict ignores a later `parallel: auto`
+
+**Symptom.** Swarm scorer item `d7342288` hit a merge conflict and was requeued to run alone. On 3 Dec 2026 its conflict was resolved on the lane branch (`50de4232`), then `rust-port` was merged in again at 15:5x UTC (`git merge-tree` clean, `cargo check --workspace --tests` exit 0). `update_pipeline_items` set `parallel: "auto"` on it twice, both reported as applied at the next stage boundary. At 18:54 UTC, after several stage boundaries, the lane list still showed it as "runs alone; waiting for 1 lane to finish", with 18 items queued behind it.
+
+**Cause (suspected).** The requeue after a merge conflict sets a separate run-alone flag on the lane. The item's `parallel` field does not clear that flag, and nothing re-checks whether the conflict is still present.
+
+**Required Rust behaviour.**
+- An explicit `parallel: auto` from the owner or coordinator clears the conflict-requeue flag.
+- Before an item runs alone because of an earlier conflict, the scheduler re-tests the merge against the current base. If the merge is clean, the item runs as a normal parallel lane.
+- The lane list shows which flag holds an item, and how to clear it.
+
+**Regression test.** A lane is requeued to run alone after a conflict, its branch is updated so the merge becomes clean, and `parallel: auto` is set. At the next scheduling round, the lane starts alongside another lane, and the items behind it are no longer queued for it.
