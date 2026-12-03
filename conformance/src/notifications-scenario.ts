@@ -116,7 +116,7 @@ export async function testNotificationsNative(runner: TestRunner, client: APICli
 }
 
 export const BOB = '0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e';
-const BOB_WS = '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f';
+export const BOB_WS = '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f';
 export const SPACE = '1a1a1a1a-1a1a-4a1a-8a1a-1a1a1a1a1a1a';
 const BOB_ROW = '1b1b1b1b-1b1b-4b1b-8b1b-1b1b1b1b1b1b';
 const ADMIN_ROW = '1c1c1c1c-1c1c-4c1c-8c1c-1c1c1c1c1c1c';
