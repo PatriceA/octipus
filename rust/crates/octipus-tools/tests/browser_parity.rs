@@ -1104,6 +1104,39 @@ fn only_network_change_differences_are_retried() {
 }
 
 #[test]
+fn retry_accepts_either_peer_and_last_attempt_recovery() {
+    let ops = [json!({ "tool": "open" })];
+    let ok = json!([{ "result": { "url": "http://site.test/" } }]);
+    let aborted = json!([{ "error": "page.goto: net::ERR_NETWORK_CHANGED at x" }]);
+    for abort_on_node in [true, false] {
+        let mut runs = 0;
+        let (want, got) = same(&ops, || {
+            runs += 1;
+            if runs == ATTEMPTS {
+                (ok.clone(), ok.clone())
+            } else if abort_on_node {
+                (aborted.clone(), ok.clone())
+            } else {
+                (ok.clone(), aborted.clone())
+            }
+        });
+        assert_eq!(runs, ATTEMPTS, "last allowed attempt may recover");
+        assert_eq!(want, ok);
+        assert_eq!(got, ok);
+    }
+
+    // An agreeing error is already parity; it must not trigger more work.
+    let mut runs = 0;
+    let (want, got) = same(&ops, || {
+        runs += 1;
+        (aborted.clone(), aborted.clone())
+    });
+    assert_eq!(runs, 1);
+    assert_eq!(want, aborted);
+    assert_eq!(got, aborted);
+}
+
+#[test]
 fn rust_matches_node() {
     if !watchdog("rust_matches_node", Duration::from_mins(10)) {
         return;
