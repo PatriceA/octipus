@@ -441,7 +441,15 @@ fn mask(v: &Value) -> Value {
         }
     }
     let today = chrono::Utc::now().date_naive();
+    // Daily standup is seeded due 2020-03-01 09:00 UTC, so its "was due N days
+    // ago" grows by one each day. Only the exact count for today is masked; any
+    // other N stays raw and still differs.
+    let standup = chrono::NaiveDate::from_ymd_opt(2020, 3, 1).unwrap();
     let out = out
+        .replace(
+            &format!("was due {} days ago", (today - standup).num_days()),
+            "was due <since standup> days ago",
+        )
         .replace(&today.format("%Y-%m-%d").to_string(), "<today>")
         .replace(
             &today.pred_opt().unwrap().format("%Y-%m-%d").to_string(),

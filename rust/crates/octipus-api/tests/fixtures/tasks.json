@@ -1394,7 +1394,7 @@
             "myDayOn": null,
             "repeatNextId": null,
             "bucket": "overdue",
-            "reason": "was due 2467 days ago"
+            "reason": "was due <since standup> days ago"
           },
           {
             "id": "aaaaaaaa-aaaa-4aaa-8aaa-000000000013",
