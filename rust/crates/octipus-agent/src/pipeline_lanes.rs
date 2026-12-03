@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -290,7 +291,15 @@ fn short(item: &str) -> &str {
     item.get(..8).unwrap_or(item)
 }
 
+/// Serializes every lane git command. Concurrent `git worktree add` and
+/// `git worktree remove` on one repository race: `add` scans
+/// `.git/worktrees/*/commondir` while `remove` deletes it and fails with
+/// "error reading .git/worktrees/<id>/commondir".
+// ponytail: one process-wide lock; per-repository locks if lane git calls ever bottleneck.
+static GIT: Mutex<()> = Mutex::new(());
+
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let _serial = GIT.lock().unwrap_or_else(PoisonError::into_inner);
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
