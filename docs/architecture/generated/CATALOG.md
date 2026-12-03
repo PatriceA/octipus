@@ -874,7 +874,7 @@ Imports between top-level `src/` modules, with the number of import sites on eac
 | `core` | `capabilities` | 3 |
 | `core` | `channels` | 15 |
 | `core` | `config` | 80 |
-| `core` | `db` | 577 |
+| `core` | `db` | 578 |
 | `core` | `extensions` | 1 |
 | `core` | `hooks` | 7 |
 | `core` | `mcp` | 12 |
@@ -887,7 +887,7 @@ Imports between top-level `src/` modules, with the number of import sites on eac
 | `core` | `shared` | 97 |
 | `core` | `skills` | 20 |
 | `core` | `tools` | 39 |
-| `core` | `utils` | 284 |
+| `core` | `utils` | 285 |
 | `core` | `voice` | 3 |
 | `db` | `config` | 4 |
 | `db` | `core` | 28 |
@@ -977,7 +977,7 @@ Imports between top-level `src/` modules, with the number of import sites on eac
 | `tools` | `api` | 2 |
 | `tools` | `channels` | 2 |
 | `tools` | `config` | 6 |
-| `tools` | `core` | 169 |
+| `tools` | `core` | 171 |
 | `tools` | `db` | 44 |
 | `tools` | `hooks` | 1 |
 | `tools` | `mcp` | 2 |

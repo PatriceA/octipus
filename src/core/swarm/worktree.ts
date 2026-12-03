@@ -661,8 +661,9 @@ export function worktreeCwdOverride(
 }
 
 /** Keep CLI cwd and registered tool paths in the same inherited or owned tree. */
-export function inheritedTreeMetadata(worktreePath: string): Record<string, string> {
-  return { worktreePath, projectPath: worktreePath };
+export function inheritedTreeMetadata(worktreePath: string, laneId?: unknown): Record<string, string> {
+  // `laneId`: the pipeline lane (plan item) this tree belongs to, for `laneEnv`.
+  return { worktreePath, projectPath: worktreePath, ...(typeof laneId === 'string' && laneId ? { laneId } : {}) };
 }
 
 /** A pipeline lane's worktree (`pipeline-manager.ts` names them `lane-<item>-<n>`). */

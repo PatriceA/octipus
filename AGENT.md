@@ -174,6 +174,16 @@ think you need to break one, open an issue first.
     or too risky to do now, open an issue, link it in the PR, and say so; never
     drop it silently.
 
+## Tests inside pipeline lanes
+
+A pipeline lane removes everything it started when a stage ends and when the
+lane finishes (`src/core/agent/lane-teardown.ts`). It stops processes that run
+in or reference the lane worktree, and Docker containers and networks labelled
+with the lane id. When `OCTIPUS_LANE_ID` is set, label every container and
+network a test starts with `--label octipus.lane=$OCTIPUS_LANE_ID`. Unlabelled
+containers are not cleaned up. Do not start background services that a later
+stage expects to find still running; each stage starts what it needs.
+
 ## Workflow expectations
 
 - **Branches:** `fix/...`, `feat/...`, `docs/...`, `refactor/...`. A branch
