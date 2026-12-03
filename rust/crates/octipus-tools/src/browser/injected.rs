@@ -1040,3 +1040,80 @@ pub(super) async fn element_box(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    #[test]
+    fn selector_polling_includes_exact_one_fifth_timeout_boundaries() {
+        for (timeout, expected) in [
+            (99, vec![0, 0, 0, 0, 0, 0, 0, 0]),
+            (100, vec![0, 20, 20, 20, 20, 20, 20, 20]),
+            (249, vec![0, 20, 20, 20, 20, 20, 20, 20]),
+            (250, vec![0, 20, 50, 50, 50, 50, 50, 50]),
+            (499, vec![0, 20, 50, 50, 50, 50, 50, 50]),
+            (500, vec![0, 20, 50, 100, 100, 100, 100, 100]),
+            (2499, vec![0, 20, 50, 100, 100, 100, 100, 100]),
+            (2500, vec![0, 20, 50, 100, 100, 500, 500, 500]),
+            (0, vec![0, 20, 50, 100, 100, 500, 500, 500]),
+            (u64::MAX, vec![0, 20, 50, 100, 100, 500, 500, 500]),
+        ] {
+            assert_eq!(
+                backoff(timeout).take(8).collect::<Vec<_>>(),
+                expected,
+                "timeout={timeout}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn zero_timeout_keeps_immediate_work_unbounded() {
+        let progress = Progress::new("page.click", 0);
+        assert_eq!(progress.remaining(), None);
+        assert_eq!(progress.race(async { 42 }).await.unwrap(), 42);
+        progress.sleep(0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn expired_selector_deadline_preserves_api_error_and_cancels_work() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Dropped(Arc<AtomicBool>);
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        // Move the start into the past instead of sleeping or asserting on
+        // scheduler speed. Even a heavily loaded gate has the same result.
+        let mut progress = Progress::new("page.waitForSelector", 1);
+        progress.start = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        assert_eq!(progress.remaining(), Some(Duration::ZERO));
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard = Dropped(Arc::clone(&dropped));
+        let error = progress
+            .race(async move {
+                let _guard = guard;
+                std::future::pending::<()>().await;
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.message(),
+            "page.waitForSelector: Timeout 1ms exceeded."
+        );
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "timed-out work must be dropped"
+        );
+        assert_eq!(
+            progress.sleep(0).await.unwrap_err().message(),
+            error.message()
+        );
+    }
+}
