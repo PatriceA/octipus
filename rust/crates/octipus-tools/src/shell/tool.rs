@@ -26,7 +26,7 @@ use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
 
 const ID: &str = "shell";
 
-const PERMISSIONS: &[Permission] = &[
+pub(crate) const PERMISSIONS: &[Permission] = &[
     Permission {
         action: "read",
         description: "Inspect executable locations and non-secret runtime variables",

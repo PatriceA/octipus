@@ -43,6 +43,7 @@ pub mod product_docs;
 pub mod profiles;
 pub mod recovery;
 pub mod scheduling;
+pub mod scorers;
 pub mod shell;
 pub mod spill;
 pub mod task_state;
@@ -53,6 +54,7 @@ pub mod visual;
 pub mod voice;
 pub mod websearch;
 pub mod workspace_fs;
+pub mod workspace_snapshot;
 
 use serde_json::{Map, Value};
 

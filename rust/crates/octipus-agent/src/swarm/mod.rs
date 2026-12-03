@@ -74,7 +74,7 @@ pub use scorers::{
     MAX_REGEX_PATTERN_LEN, MAX_SCORER_GATE, NotEvaluated, Scorable, Scorer, ScorerContext,
     ScorerFailure, ScorerHost, ScorerOutcome, ScorerTarget, apply_scorer_verdict,
     derive_code_diff_scorer, derive_schema_scorer, derive_tool_outage_scorer, effective_scorers,
-    format_command_output, looks_catastrophic, render_contract_feedback, run_scorers,
+    format_command_output, looks_catastrophic, render_contract_feedback, run_scorers, truncate,
     wants_file_evidence,
 };
 pub use store::{
@@ -1292,6 +1292,13 @@ where
         } else {
             Arc::clone(&slot.child)
         };
+        // Before the first attempt that measures the tree; later attempts
+        // reuse that snapshot (the host keeps it).
+        if self.routing.wants_file_evidence
+            && let Some(host) = self.routing.scorer_host
+        {
+            host.baseline().await;
+        }
         let run = &mut self.run;
         let (kind, life) = (self.admitted.kind, self.admitted.life.as_ref());
         // The row (what the result cache reads) and the terminal events are
