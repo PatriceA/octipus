@@ -367,6 +367,9 @@ async fn dead_upstream_is_a_502_with_json_error_and_a_metric() {
     let dead = tokio::net::TcpSocket::new_v4().unwrap();
     dead.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let dead_addr = dead.local_addr().unwrap();
+    // Listeners elsewhere in the suite bind with SO_REUSEADDR; the port must
+    // still be refused to them while `dead` lives.
+    assert!(TcpListener::bind(dead_addr).await.is_err());
     let addr = front(dead_addr, None).await;
     let res = raw(
         addr,
