@@ -5819,3 +5819,76 @@ async fn mounted_reload_promotes_remaining_source_and_removes_old_alias() {
     assert_eq!(body["sources"].as_array().unwrap().len(), 1);
     server.abort();
 }
+
+#[tokio::test]
+async fn mounted_reload_accepts_empty_snapshot_and_rediscovers_returning_sources() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let app = Router::new().fallback(|| async { axum::Json(json!({"reloaded": 0})) });
+        axum::serve(listener, app).await.unwrap();
+    });
+    let (home, _pg, w) = mounted_skill_world().await;
+    let w = World::with_upstream(
+        w.pool,
+        &[("HOME", home.path().to_str().unwrap())],
+        &upstream,
+    );
+    let admin = [("authorization", "Bearer mounted-admin")];
+    let canonical = "/api/skills/external:agents-user:qa-mounted:SKILL";
+    let alias = "/api/skills/external:codex-user:.system:qa-mounted:SKILL";
+    let (code, body, _, _) = w.call("GET", alias, &admin).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["sources"].as_array().unwrap().len(), 2);
+
+    // Both bundles become invalid rather than disappearing from disk.
+    // A successful reload with no discovered skills must clear the old map.
+    for location in [
+        ".agents/skills/qa-mounted",
+        ".codex/skills/.system/qa-mounted",
+    ] {
+        std::fs::write(
+            home.path().join(location).join("SKILL.md"),
+            "---\nname: Invalid\ndescription: d\nx: !!bool yes\n---\nBody",
+        )
+        .unwrap();
+    }
+    let (code, body, _, _) = w.call("GET", alias, &admin).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(body["name"], "QA mounted");
+    let (code, body, kind, _) = w.call("POST", "/api/skills/reload-mounted/", &admin).await;
+    assert_eq!((code, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
+    assert_eq!(body, json!({"reloaded": 0}));
+    for path in [canonical, alias] {
+        let (code, body, kind, _) = w.call("GET", path, &admin).await;
+        assert_eq!((code, kind), (StatusCode::NOT_FOUND, None), "{body}");
+    }
+    let (code, body, _, _) = w.call("GET", "/api/skills", &admin).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(body["skills"].as_array().unwrap().iter().all(|s| {
+        s["id"] != "external:agents-user:qa-mounted:SKILL"
+            && s["id"] != "external:codex-user:.system:qa-mounted:SKILL"
+    }));
+
+    // Reappearance restores canonical/alias resolution on the next reload.
+    for location in [
+        ".agents/skills/qa-mounted",
+        ".codex/skills/.system/qa-mounted",
+    ] {
+        std::fs::write(
+            home.path().join(location).join("SKILL.md"),
+            "---\nname: Returned\ndescription: Restored fixture\n---\nBody",
+        )
+        .unwrap();
+    }
+    let (code, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!((code, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
+    for path in [canonical, alias] {
+        let (code, body, kind, _) = w.call("GET", path, &admin).await;
+        assert_eq!((code, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body["id"], "external:agents-user:qa-mounted:SKILL");
+        assert_eq!(body["name"], "Returned");
+        assert_eq!(body["sources"].as_array().unwrap().len(), 2);
+    }
+    server.abort();
+}

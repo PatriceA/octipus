@@ -1204,6 +1204,70 @@ mod tests {
     }
 
     #[test]
+    fn scalar_number_boundaries_match_js_yaml_stringification() {
+        // Captured from this checkout's js-yaml, followed by String(value).
+        // Cover JS's fixed/exponential cutovers, signed underflow, integer
+        // rounding, and explicit-tag rejection of a non-finite numeric token.
+        for (input, expected) in [
+            ("1e21", "1e+21"),
+            ("1e20", "100000000000000000000"),
+            ("1e-6", "0.000001"),
+            ("1e-7", "1e-7"),
+            ("-1e-400", "0"),
+            (
+                "0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+                "3.402823669209385e+38",
+            ),
+            (
+                "!!int 340282366920938463463374607431768211456",
+                "3.402823669209385e+38",
+            ),
+        ] {
+            let (meta, _) = parse_frontmatter(&format!(
+                "---\nname: Boundary\ndescription: d\ncategory: {input}\n---\nBody"
+            ));
+            assert_eq!(
+                meta.get("category").map(String::as_str),
+                Some(expected),
+                "{input}"
+            );
+        }
+        assert!(
+            parse_skill_md(
+                "---\nname: Rejected\ndescription: d\ncategory: !!float 1e309\n---\nBody"
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn duplicate_keys_are_rejected_after_scalar_resolution_at_every_depth() {
+        // js-yaml reports "duplicated mapping key" for each pair, even
+        // when spelling, type, tag or sign differs before String(key).
+        for keys in [
+            "0x1F: a\n31: b",
+            "!!str 31: a\n31: b",
+            "! null: a\n~: b",
+            "-0: a\n0.0: b",
+        ] {
+            for nested in [false, true] {
+                let keys = if nested {
+                    format!("nested:\n  {}", keys.replace('\n', "\n  "))
+                } else {
+                    keys.to_owned()
+                };
+                assert!(
+                    parse_skill_md(&format!(
+                        "---\nname: Rejected\ndescription: d\n{keys}\n---\nBody"
+                    ))
+                    .is_none(),
+                    "{keys}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn anchors_resolve_scalars_and_never_expand_collections() {
         let bomb = "a: &a [x, x, x, x, x, x, x, x, x]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a]\n\
                     c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b]\nd: [*c, *c, *c, *c, *c, *c, *c, *c, *c]\n\
