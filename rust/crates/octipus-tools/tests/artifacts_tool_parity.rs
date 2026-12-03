@@ -765,8 +765,14 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
     )
 }
 
+/// Bundles are sorted again after masking: sorted raw, a fresh random
+/// version id lands either side of a seeded one, so the order flaked.
 fn snapshot(answers: Vec<Value>, rows: Value, bundles: Value) -> Value {
-    mask(&json!({ "answers": answers, "rows": rows, "bundles": bundles }))
+    let mut v = mask(&json!({ "answers": answers, "rows": rows, "bundles": bundles }));
+    if let Some(b) = v["bundles"].as_array_mut() {
+        b.sort_by(|x, y| x.as_str().cmp(&y.as_str()));
+    }
+    v
 }
 
 fn recorded() -> Value {

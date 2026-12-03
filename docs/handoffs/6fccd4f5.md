@@ -459,3 +459,32 @@ green Rust gates and four green conformance gates. The capacity-slot test
 passed in this run; that does not close its earlier intermittent failure,
 which stays in item a4fef346. Visual deviations, proxy table and
 native-route registry are unchanged.
+
+## Final QA blocker: artifact bundle order (fixed)
+
+Final QA on `6641a995` saw `cargo nextest run -p octipus-tools --no-fail-fast`
+exit 100: `artifacts_tool_parity::boundaries_match_node_without_rerecording`
+failed once and passed on targeted retry. Root cause is the intermittent
+defect of item `7ce54713`: `bundles()` sorted the carried bundle paths before
+`mask()` replaced fresh version ids with `<new N>`. A fresh random UUID sorts
+before or after the seeded `f1000000-…` by chance, so the Rust and Node
+snapshots (each with its own random id) disagreed in roughly half the runs.
+It hit every test comparing `snapshot()` output (`rust_matches_node`,
+`rust_matches_the_recorded_fixture`, `boundaries_match_node_without_rerecording`).
+
+Fix (test code only): `snapshot()` in `tests/artifacts_tool_parity.rs` sorts
+the bundle list again after masking. The recorded fixture was already in the
+post-mask order (`<new 20>` before `f1000000-…`), so it is unchanged. No
+production code changed. This resolves item `7ce54713`.
+
+Evidence (logs under `conformance/runs/i6fcc/`, git-ignored):
+
+| Command (in `rust/`) | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | `fix-clippy.log` |
+| `cargo nextest run -p octipus-tools --test artifacts_tool_parity --no-fail-fast`, 6 runs | 0 ×6 | `fix-artifacts-{1..6}.log` |
+| `cargo nextest run -p octipus-tools --no-fail-fast` | 0 | 491 run: 491 passed, 25 skipped; 431.7 s (`fix-tools-nextest.log`) |
+
+The workspace suite was not rerun in this stage: only an `octipus-tools`
+test file changed, and the post-merge gate runs the full suite.
