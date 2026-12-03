@@ -77,7 +77,7 @@ services:
       - POSTGRES_USER=octipus
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-octipus}
     volumes:
-      - octipus-pgdata:/var/lib/postgresql
+      - octipus-pgdata18:/var/lib/postgresql
     ports:
       - "${POSTGRES_PORT:-5442}:5432"
     healthcheck:
@@ -112,7 +112,7 @@ services:
               capabilities: [gpu]
 
 volumes:
-  octipus-pgdata:
+  octipus-pgdata18:
   octipus-workspace:
   octipus-documents:
   octipus-extensions:

@@ -48,7 +48,7 @@ docker compose --env-file .env.compose exec octipus npm run setup -- --remote ht
 | `octipus-workspace` | `/data/workspace` | Agent workspace (files created by agents) |
 | `octipus-documents` | `/data/documents` | Uploaded documents |
 | `octipus-extensions` | `/data/extensions` | Plugins and extensions |
-| `octipus-pgdata` | `/var/lib/postgresql` | Database persistence (PostgreSQL 18 keeps its data in `18/docker` below it) |
+| `octipus-pgdata18` | `/var/lib/postgresql` | Database persistence (PostgreSQL 18 keeps its data in `18/docker` below it) |
 | `octipus-models` | `/data/models` | Optional local embedding engine and model ([RAG.md → Local embeddings](RAG.md#local-embeddings)). Empty unless chosen; `--build-arg OCTIPUS_BAKE_EMBEDDING=1` puts them in the image (offline installs). `scripts/install-docker.sh` asks. Docker copies baked files into the volume only when the volume is created: on an existing `octipus-models` volume, install from the Topics page or `octi capabilities install local-embedding` instead. |
 
 ## Installed CLI Tools
@@ -133,26 +133,51 @@ Mount into subdirectories of `/data/workspace` so agents can access them via the
 
 ## Upgrading PostgreSQL 16 to 18
 
-The database image is `pgvector/pgvector:pg18`. Earlier versions of this compose file ran `pgvector/pgvector:pg16` and mounted `octipus-pgdata` at `/var/lib/postgresql/data`. PostgreSQL does not upgrade a data directory in place, and the PostgreSQL 18 image keeps its data in `/var/lib/postgresql/18/docker`, so it does not read a PostgreSQL 16 volume. Move the data over with a dump and restore before you start the new stack:
+The database image is `pgvector/pgvector:pg18` with its data in the volume `octipus-pgdata18`. Earlier versions of this compose file ran `pgvector/pgvector:pg16` with the volume `octipus-pgdata` mounted at `/var/lib/postgresql/data`. PostgreSQL does not upgrade a data directory in place, so the data moves over with a dump and restore. The new stack never mounts the old volume: it stays untouched until you remove it yourself, and is your rollback.
+
+Run the steps in order from the compose directory and stop at the first error (the commands are written for `bash` with `set -euo pipefail`):
 
 ```bash
-# 1. With the old (pg16) stack still running, dump everything
-docker compose --env-file .env.compose exec -T octipus-db pg_dumpall -U octipus > octipus-pg16.sql
+set -euo pipefail
+dc() { docker compose --env-file .env.compose "$@"; }
+COUNTS="select table_schema||'.'||table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_type='BASE TABLE' and table_schema not in ('pg_catalog','information_schema') order by 1"
 
-# 2. Stop the stack and keep the old volume until the restore is checked
-docker compose --env-file .env.compose down
-docker volume ls   # note the <project>_octipus-pgdata name, then rename or back it up
+# 1. Old checkout (pg16): stop every writer, keep only the database running
+dc stop octipus
+dc ps --status running --services          # must list octipus-db only
 
-# 3. Remove the old volume, update the checkout, start only the database
-docker volume rm <project>_octipus-pgdata
-docker compose --env-file .env.compose up -d octipus-db
+# 2. Dump the octipus database (custom format) and record row counts
+dc exec -T octipus-db pg_dump -U octipus -d octipus -Fc > octipus-pg16.dump
+dc exec -T octipus-db pg_restore --list < octipus-pg16.dump > /dev/null   # dump is readable
+dc exec -T octipus-db psql -U octipus -d octipus -AtX -c "$COUNTS" > counts-pg16.txt
 
-# 4. Restore, then start the rest
-docker compose --env-file .env.compose exec -T octipus-db psql -U octipus -d octipus < octipus-pg16.sql
-docker compose --env-file .env.compose up -d
+# 3. Stop the old stack. No -v: the pg16 volume <project>_octipus-pgdata is kept
+dc down
+
+# 4. Update the checkout, then start only the new database (empty octipus-pgdata18)
+git pull
+dc up -d --wait octipus-db
+
+# 5. Restore in one transaction; any error rolls it back and stops here
+dc exec -T octipus-db pg_restore -U octipus -d octipus --exit-on-error --single-transaction --no-owner < octipus-pg16.dump
+
+# 6. Validate before the app starts: row counts must match exactly
+dc exec -T octipus-db psql -U octipus -d octipus -AtX -c "$COUNTS" > counts-pg18.txt
+diff counts-pg16.txt counts-pg18.txt
+
+# 7. Start the rest
+dc up -d
 ```
 
-`pg_upgrade` (for example the `tianon/postgres-upgrade` images) is the alternative for large databases. There is no automatic upgrade on start.
+If any step fails, do not start the app on the new database. Roll back with `dc down`, check out the previous version and `dc up -d`: it mounts the untouched pg16 volume. To retry, remove only the new volume (`docker volume rm <project>_octipus-pgdata18`) and start again at step 4.
+
+Once Octipus runs correctly on PostgreSQL 18, retire the old volume and keep `octipus-pg16.dump` as a backup:
+
+```bash
+docker volume rm <project>_octipus-pgdata   # see `docker volume ls` for <project>
+```
+
+Step 2 dumps only the `octipus` database. If you created other databases in the same server, dump and restore each the same way (`createdb` it first). `pg_upgrade` (for example the `tianon/postgres-upgrade` images) is the alternative for large databases. There is no automatic upgrade on start.
 
 ## Rebuilding
 
