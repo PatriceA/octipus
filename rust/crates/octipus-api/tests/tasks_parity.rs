@@ -799,6 +799,32 @@ fn standup_age_masks_only_the_exact_count() {
     }
 }
 
+/// Calendar boundaries must count UTC days, including leap day and year end.
+#[test]
+fn standup_age_counts_calendar_boundaries() {
+    let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    for (today, days) in [
+        (day(2020, 3, 2), 1),
+        (day(2020, 12, 31), 305),
+        (day(2021, 1, 1), 306),
+        (day(2024, 2, 28), 1459),
+        (day(2024, 2, 29), 1460),
+        (day(2024, 3, 1), 1461),
+    ] {
+        let exact = format!("was due {days} days ago");
+        let masked = "was due <days since 2020-03-01> days ago";
+        assert_eq!(mask_standup_age(&exact, today), masked);
+        assert_eq!(mask_standup_age(masked, today), masked);
+        for wrong in [days - 1, days + 1] {
+            let text = format!("was due {wrong} days ago");
+            assert_eq!(mask_standup_age(&text, today), text);
+        }
+        for text in ["", "was due garbage days ago", "is due tomorrow"] {
+            assert_eq!(mask_standup_age(text, today), text);
+        }
+    }
+}
+
 #[test]
 fn fixture_is_not_degenerate() {
     let text = recorded().to_string();
