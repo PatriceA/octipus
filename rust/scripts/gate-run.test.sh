@@ -42,6 +42,7 @@ id=$("$GATE" start -- bash -c "$(owner "$d/p1" 0)")
 "$GATE" wait "$id" 120 >/dev/null
 check "success exit 0" test $? -eq 0
 check "success state" test "$(field "$id" state)" = success
+check "success cleanup ok" test "$(field "$id" cleanup)" = ok
 check "success log has stdout+stderr" grep -q marker-err "$d/$id/log"
 check "success log has stdout" grep -qx marker-out "$d/$id/log"
 check "success container removed" test "$(containers "$id")" -eq 0
@@ -102,6 +103,34 @@ check "lost run volume removed" test -z "$(docker volume ls -q --filter "label=o
 check "lost run grandchild killed" bash -c "! kill -0 $(cat "$d/pb") 2>/dev/null"
 "$GATE" wait "$b" 0 >/dev/null
 check "lost run preserves exit 137" test $? -eq 137
+
+# Docker removal fails, then recovers: cleanup failure is reported apart
+# from the command's exit code, and stop retries it on the completed run.
+mkdir -p "$d/mockbin"
+cat >"$d/mockbin/docker" <<EOF
+#!/bin/sh
+[ "\$1" = rm ] && [ -e "$d/refuse-rm" ] && { echo "mock: rm refused" >&2; exit 1; }
+exec $(command -v docker) "\$@"
+EOF
+chmod +x "$d/mockbin/docker"
+touch "$d/refuse-rm"
+id=$(PATH="$d/mockbin:$PATH" "$GATE" start -- bash -c "$(owner "$d/p3" 5)")
+"$GATE" wait "$id" 120 >/dev/null 2>"$d/wait-err"
+check "failed cleanup keeps command exit 5" test $? -eq 5
+check "failed cleanup reported" test "$(field "$id" cleanup)" = failed
+check "failed cleanup warns on wait" grep -q "cleanup of $id failed" "$d/wait-err"
+check "failed cleanup logged" grep -q "mock: rm refused" "$d/$id/cleanup.log"
+check "container left by failed cleanup" test "$(containers "$id")" -eq 1
+"$GATE" stop "$id" >/dev/null
+check "stop exits 1 while cleanup fails" test $? -eq 1
+rm "$d/refuse-rm"
+"$GATE" stop "$id" >/dev/null
+check "stop retry succeeds" test $? -eq 0
+check "retried cleanup ok" test "$(field "$id" cleanup)" = ok
+check "retried cleanup removed container" test "$(containers "$id")" -eq 0
+check "retry keeps state failed" test "$(field "$id" state)" = failed
+"$GATE" wait "$id" 0 >/dev/null 2>&1
+check "retry keeps exit 5" test $? -eq 5
 
 # Argument boundaries survive the NUL-delimited command record.
 id=$("$GATE" start -- printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)')

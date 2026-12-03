@@ -19,8 +19,8 @@ A foreground shell runner that kills its command at a time limit (SIGKILL, exit 
 
 - `scripts/gate-run.sh start` prints a run id and runs `cargo nextest run --workspace --no-fail-fast` in its own session (another command: `start -- <cmd...>`).
 - `scripts/gate-run.sh wait <id> 1500` returns the run's real exit code, or 124 while it still runs; call it again. 125 means the supervisor died without a result.
-- `scripts/gate-run.sh stop <id>` interrupts the run, kills its processes and removes its containers, networks and volumes.
-- Output and result are in `rust/target/gate-runs/<id>/`: `log` (stdout and stderr), `state`, `exit`, `cleanup.log`.
+- `scripts/gate-run.sh stop <id>` interrupts the run, kills its processes and removes its containers, networks and volumes. On a completed run whose cleanup failed, `stop` retries the Docker removal and exits 1 while it still fails.
+- Output and result are in `rust/target/gate-runs/<id>/`: `log` (stdout and stderr), `state`, `exit` (the command's own code), `cleanup` (`ok` or `failed`, kept apart from `exit`; `status` shows it), `cleanup.log`.
 
 Cleanup touches only the run's own session and the containers its `docker` shim labelled `octipus-gate-run=<id>`, never another run's. `scripts/gate-run.test.sh` checks success, failure, interruption, a killed supervisor and two concurrent runs.
 

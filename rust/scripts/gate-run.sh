@@ -12,13 +12,16 @@
 #                                   125 if the supervisor died unrecorded
 #   gate-run.sh status ID           print state, exit code and log path
 #   gate-run.sh stop ID             interrupt: kill the run's processes and
-#                                   remove its containers, record the state
+#                                   remove its containers, record the state;
+#                                   on a completed run, retry failed cleanup
+#                                   (exit 1 while cleanup still fails)
 #   gate-run.sh run [-- CMD...]     start + wait, for a terminal without limits
 #
 # CMD defaults to `cargo nextest run --workspace --no-fail-fast` (D11) and
 # runs in the caller's working directory. Everything lands in
 # rust/target/gate-runs/<id>/ (ignored, per worktree): `log` (stdout+stderr),
-# `state` (success|failed|interrupted|lost), `exit`, `cleanup.log`.
+# `state` (success|failed|interrupted|lost), `exit` (the command's code),
+# `cleanup` (ok|failed, kept apart from `exit`), `cleanup.log`.
 #
 # Resource ownership: the run's PATH starts with a `docker` shim that adds
 # the label octipus-gate-run=<id> to every container, network and volume it
@@ -76,24 +79,32 @@ kill_session() {
 	return 0
 }
 
+# Removes this run's labelled resources. Every docker failure is logged and
+# recorded: `cleanup` holds ok|failed, separate from the command's `exit`,
+# and `stop` retries a failed cleanup on a completed run.
 cleanup_docker() {
-	local dir=$1 id docker filter ids
-	id=$(basename "$dir")
+	local dir=$1 docker filter ids rc=0
 	docker=$(cat "$dir/docker-path" 2>/dev/null)
-	[ -n "$docker" ] || return 0
-	filter="label=$LABEL_KEY=$id"
-	{
-		ids=$("$docker" ps -aq --filter "$filter")
-		# shellcheck disable=SC2086
-		[ -n "$ids" ] && echo "containers: $(echo $ids)" && "$docker" rm -f -v $ids >/dev/null
-		ids=$("$docker" network ls -q --filter "$filter")
-		# shellcheck disable=SC2086
-		[ -n "$ids" ] && echo "networks: $(echo $ids)" && "$docker" network rm $ids >/dev/null
-		ids=$("$docker" volume ls -q --filter "$filter")
-		# shellcheck disable=SC2086
-		[ -n "$ids" ] && echo "volumes: $(echo $ids)" && "$docker" volume rm -f $ids >/dev/null
-		true
-	} >>"$dir/cleanup.log" 2>&1
+	if [ -n "$docker" ]; then
+		filter="label=$LABEL_KEY=$(basename "$dir")"
+		{
+			# shellcheck disable=SC2086
+			if ids=$("$docker" ps -aq --filter "$filter"); then
+				[ -z "$ids" ] || { echo "containers: $(echo $ids)" && "$docker" rm -f -v $ids >/dev/null; } || rc=1
+			else rc=1; fi
+			# shellcheck disable=SC2086
+			if ids=$("$docker" network ls -q --filter "$filter"); then
+				[ -z "$ids" ] || { echo "networks: $(echo $ids)" && "$docker" network rm $ids >/dev/null; } || rc=1
+			else rc=1; fi
+			# shellcheck disable=SC2086
+			if ids=$("$docker" volume ls -q --filter "$filter"); then
+				[ -z "$ids" ] || { echo "volumes: $(echo $ids)" && "$docker" volume rm -f $ids >/dev/null; } || rc=1
+			else rc=1; fi
+			[ "$rc" -eq 0 ] || echo "cleanup failed; retry with: gate-run.sh stop $(basename "$dir")"
+		} >>"$dir/cleanup.log" 2>&1
+	fi
+	if [ "$rc" -eq 0 ]; then put "$dir/cleanup" ok; else put "$dir/cleanup" failed; fi
+	return "$rc"
 }
 
 finish() {
@@ -191,7 +202,7 @@ cmd_status() {
 	local dir
 	dir=$(run_dir "${1-}") || exit 2
 	if [ -f "$dir/exit" ]; then
-		echo "state=$(cat "$dir/state") exit=$(cat "$dir/exit") log=$dir/log"
+		echo "state=$(cat "$dir/state") exit=$(cat "$dir/exit") cleanup=$(cat "$dir/cleanup" 2>/dev/null || echo unknown) log=$dir/log"
 	elif supervisor_alive "$dir"; then
 		echo "state=running log=$dir/log"
 	else
@@ -219,8 +230,11 @@ cmd_wait() {
 		sleep 1
 	done
 	cmd_status "$1"
+	cleanup_ok "$dir" || echo "gate-run: cleanup of $1 failed, see $dir/cleanup.log; retry with stop" >&2
 	return "$(cat "$dir/exit")"
 }
+
+cleanup_ok() { [ "$(cat "$1/cleanup" 2>/dev/null)" = ok ]; }
 
 cmd_stop() {
 	local dir pid i
@@ -239,8 +253,14 @@ cmd_stop() {
 		cleanup_docker "$dir"
 		echo "gate-run: supervisor gone, cleaned up by stop" >>"$dir/log"
 		finish "$dir" lost 137
+	elif ! cleanup_ok "$dir"; then
+		# Completed run whose cleanup failed: retry docker removal only. Its
+		# processes were killed before `exit` was written, and the dead
+		# supervisor's pid may name someone else's session by now.
+		cleanup_docker "$dir" && echo "gate-run: cleanup retried by stop" >>"$dir/log"
 	fi
 	cmd_status "$1"
+	cleanup_ok "$dir"
 }
 
 case "${1-}" in
@@ -250,5 +270,5 @@ status) shift; cmd_status "$@" ;;
 stop) shift; cmd_stop "$@" ;;
 run) shift; id=$(cmd_start "$@") || exit 2; echo "$id"; cmd_wait "$id" ;;
 _supervise) shift; cmd_supervise "$1" ;;
-*) sed -n '2,25p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '2,28p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

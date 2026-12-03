@@ -54,3 +54,25 @@ Base HEAD: `b0218bdc`; tested working changes are committed with this note. Comm
 Acceptance: simulated success/failure/interruption and cross-run isolation pass, including cleanup of created containers, networks, volumes and checked child processes. A full workspace run exceeding foreground limits was not repeated here; the implementation-stage run above remains the only full-workspace evidence and exited 100, not 0. No Rust source or Node reference changed, so no Rust/conformance gates were rerun under this item's explicit runner-only testing instructions. This is not a green full-workspace gate record.
 
 Known-issue candidates already have pipeline items: tasks date normalization `a073ff11`, artifact bundle order `7ce54713`, lane dependency/build setup `3343bdc0`, websearch determinism `6ff2ef31`. No duplicate items or shared-plan-file edits made. The documented Docker global-option labeling limitation remains; added bounded follow-up `00893955-034d-4caa-92e3-895f96e3c52d` to cover labeling and cleanup on the selected Docker endpoint. No pushes or GitHub actions performed.
+
+## Address Review stage — item #55, 2026-12-03
+
+The code review of `7b5a61ec` found one blocking defect: `cleanup_docker` swallowed Docker listing and removal failures (the `{ ...; true; }` group always succeeded), so a failed removal left containers behind while the run still reported a clean end, and `stop` could not retry because it did nothing once the `exit` file existed. Fixed in `rust/scripts/gate-run.sh`:
+
+- `cleanup_docker` now tracks every `ps`/`ls`/`rm` failure, logs a retry hint to `cleanup.log`, writes `cleanup` = `ok` or `failed` and returns non-zero on failure. The command's exit code in `exit` is never changed by cleanup.
+- `status` prints `cleanup=<ok|failed|unknown>`; `wait` keeps returning the command's exit code and warns on stderr when cleanup failed.
+- `stop` on a completed run whose cleanup is not `ok` retries the Docker removal only (no session kill: the supervisor already killed the run's processes before writing `exit`, and its pid may be reused by another session). `stop` exits 1 while cleanup still fails.
+
+Regression in `rust/scripts/gate-run.test.sh` (12 new checks, plus `success cleanup ok`): a mock `docker` refuses `rm` while a flag file exists; the run exits 5, `cleanup=failed`, `wait` warns, the container remains, `stop` exits 1; after the flag is removed `stop` exits 0, `cleanup=ok`, the container is gone, and `state=failed`/exit 5 are preserved.
+
+### Gate record (runner-only scope)
+
+Base HEAD `7b5a61ec`; changes committed with this note. Commands from `rust/`:
+
+| Command | Exit | Evidence |
+| --- | --- | --- |
+| `bash -n scripts/gate-run.sh scripts/gate-run.test.sh` | 0 | no output |
+| `bash scripts/gate-run.test.sh` | 0 | `60 checks, 0 failure(s), 90s elapsed` |
+| `docker ps -aq --filter label=octipus-gate-run \| wc -l` | 0 | `0` leftover containers |
+
+`shellcheck` is not installed on this host, so no shellcheck run. No Rust source changed, so cargo fmt/clippy/nextest were not rerun; the full workspace gate is still not green (last full run exited 100, see above). No pushes or GitHub actions performed.
