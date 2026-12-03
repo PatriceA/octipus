@@ -656,3 +656,83 @@ stage. Focused checks (cwd `rust/`), per D11 not the full workspace:
 No lane containers left (`docker ps -a --filter label=octipus.lane=…` empty),
 no process referencing the worktree. The full workspace gate belongs to the
 Testing stage on this HEAD. No push or GitHub action.
+
+## Gate record — Testing after implementation re-check (2026-12-03)
+
+HEAD: `804e05a81bd518472be1cf2f675392dc7b4de11c` (test commit on the
+assigned lane, parent `dc0775d3027d896793498aad4ddf9b841f5a8686`). The
+verified working tree was committed without further code changes. The next
+commit changes only this handoff. No product, reference, fixture, native-route
+registry or proxy-table changes; no pushes or GitHub actions.
+
+Added `compare_refusal_precedence_matches_node_without_side_effects` in
+`rust/crates/octipus-tools/tests/visual_parity.rs`: five comparisons with a
+connected extension, missing Chromium and `requireEnforcement=true`. Checks
+denied first/second URLs, SSRF-versus-policy ordering and public/public
+enforcement refusal. Both peers must agree, and independent assertions require
+zero provider calls, extension commands and fixture page requests. Uses private
+temporary data and the existing fake page/vision environment. Includes an
+observational five-preflight benchmark without a wall-clock pass threshold.
+Existing four visual unit tests and five integration tests retain happy-path,
+invalid-input, malformed-provider, capture, network-idle and cleanup coverage.
+
+### Final verification
+
+Commands run from `rust/` unless stated. Detached commands use
+`scripts/gate-run.sh start -- <command>` and retained results under
+`rust/target/gate-runs/<id>/` (`log`, `exit`, `cleanup`). Start returning 0
+alone is not the test result; the exits below were read after completion.
+
+| Exact command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` (before and after test addition) | 0 / 0 | Both runs returned empty stdout/stderr |
+| `cargo clippy --all-targets --all-features -- -D warnings` (before and after test addition) | 0 / 0 | Initial run `20261203T125920Z-157023-14009`; final run `Finished dev profile ... in 0.89s` |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo nextest run --workspace --no-fail-fast` | 0 | Run `20261203T131134Z-420148-2236`: `1484 tests run: 1484 passed (8 slow), 41 skipped`, 618.934 s; cleanup `ok` |
+| `cargo nextest run -p octipus-tools --test visual_parity --no-fail-fast` | 0 | Run `20261203T130811Z-373362-26692`: 6 passed, 0 failed, 0 skipped; cleanup `ok` |
+| `npm --prefix ../conformance test` (from `rust/`, equivalent to conformance `npm test`) | 0 | Run `20261203T125928Z-159778-7616`: `tests 317`, `pass 317`, `fail 0`; cleanup `ok` |
+| `npm run lint` (from `conformance/`) | 0 | `Checked 71 files in 54ms. No fixes applied.` |
+| `npm run typecheck` (from `conformance/`) | 0 | `tsc -p tsconfig.json --noEmit` |
+| `npm run coverage` (from `conformance/`) | 0 | HTTP 220/797 (27.6%), client WS 26/26, server WS 24/24, MCP 88/88; native-group ratchet passed |
+
+Final full run launched with `env -u TMPDIR -u TEMP -u TMP scripts/gate-run.sh
+start`, so language runtimes choose temporary storage independent of the
+starter's short-lived directory. `scripts/gate-run.sh wait
+20261203T131134Z-420148-2236 1` returned exit 0 and
+`state=success exit=0 cleanup=ok`. All six visual integration tests passed
+within this full run as well as the focused run; live Node and recorded-fixture
+comparisons have zero differences. All three behavioral acceptance criteria and
+the Rust/conformance gate criterion are met.
+
+Coverage numbers measure contract operations, not Rust line/branch coverage.
+Rust line coverage was not measured. npm emitted its existing warning:
+`Unknown env config "store-dir".` No conformance gate failed.
+
+### Failed and interrupted attempts (retained, not treated as passing)
+
+| Command | Run id | Actual exit / counts | Cause and recovery |
+|---|---|---|---|
+| `cargo nextest run --workspace --no-fail-fast` | `20261203T125908Z-156267-20274` | 100; 1477 passed, 6 failed, 41 skipped | Six CLI process tests failed creating temporary directories: `kind: NotFound` / `No such file or directory` under the invoking tool's expired TMPDIR. Final full run passes all six. |
+| `cargo nextest run -p octipus-tools --test visual_parity compare_refusal_precedence_matches_node_without_side_effects --no-fail-fast` | `20261203T130333Z-297018-30431`, `20261203T130447Z-337191-2170` | 100 each; 0 passed, 1 failed, 5 filtered | Same expired TMPDIR; tool env argument did not override the tool-managed path. Explicit child `env TMPDIR=...` recovered it. |
+| Same single-regression command | `20261203T130503Z-348738-29792` | 0; 1 passed, 5 filtered | Explicit persistent child TMPDIR; cleanup `ok`. |
+| `cargo nextest run -p octipus-tools --test visual_parity --no-fail-fast` | `20261203T130641Z-362421-31723` | 100; 3 passed, 3 failed | Long persistent scratch path caused Chromium `Socket path too long`; capture tests consequently failed or reported `the late page was captured before its request finished`. Shorter scratch recovered all six. |
+| `cargo nextest run --workspace --no-fail-fast` | `20261203T131052Z-393357-17058` | 143, deliberately interrupted | Stopped repository-local scratch attempt after existing pipeline notes warned of Git fixture contamination. `scripts/gate-run.sh stop ...` returned 0, `cleanup=ok`; replaced by runtime-default-temp final run. |
+
+Every listed run's retained cleanup result is `ok`. Removed both scratch
+directories created by this stage (`.t47`, `rust/target/visual-qa-tmp`). Final
+`docker ps -a --filter label=octipus.lane=6fccd4f5-c740e225` returned no rows,
+exit 0; process inspection found no remaining test process referencing this
+worktree. No arena container touched.
+
+### Known-issue candidates / next-stage notes
+
+No new product defect found. Detached temporary-directory lifetime is already
+tracked (including item `35dd4387-e959-445a-a5d9-eaa6898d5c4e`); no duplicate
+item added. Existing browserType, checkAvailability, host-supplied completion,
+decoding/string-spread and executor-registration deviations remain open as
+recorded earlier. Capacity-slot reconciliation remains coordinator work.
+
+Review the new refusal regression and reuse this full gate record for this
+verified code state under D11; run focused checks as required. If source changes,
+rerun affected tests and follow D11 for full-gate invalidation. Do not push or
+perform GitHub actions.
