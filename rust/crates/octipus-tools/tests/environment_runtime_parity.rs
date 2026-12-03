@@ -317,6 +317,32 @@ fn portable(v: &Value, w: &Path) -> Value {
     v
 }
 
+/// A detached tool returns its pid before SSH has necessarily read stdin.
+/// Drain that process before collecting/removing its log or temporary world.
+fn drain_background(answers: &Value) {
+    for answer in answers.as_array().unwrap() {
+        let Some(pid) = answer["result"]["pid"].as_u64() else {
+            continue;
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            // Zombies have exited too; their parent owns reaping them.
+            let running = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|s| !s.rsplit_once(") ").unwrap().1.starts_with('Z'));
+            if !running {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = Command::new("kill")
+                    .args(["-TERM", &pid.to_string()])
+                    .status();
+                panic!("background test process {pid} did not finish in 10 seconds");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
 fn node(world: &World, ops: &[Value]) -> (Value, Value) {
     let root = repo_root();
     let ops_file = world.d.join("ops.json");
@@ -344,6 +370,7 @@ fn node(world: &World, ops: &[Value]) -> (Value, Value) {
     );
     let answers: Value =
         serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
+    drain_background(&answers);
     std::fs::remove_file(ops_file).unwrap();
     std::fs::remove_file(out_file).unwrap();
     (portable(&answers, &world.d), world.logs())
@@ -371,6 +398,7 @@ fn rust(world: &World, ops: &[Value]) -> (Value, Value) {
     );
     let answers: Value =
         serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
+    drain_background(&answers);
     std::fs::remove_file(ops_file).unwrap();
     std::fs::remove_file(out_file).unwrap();
     (portable(&answers, &world.d), world.logs())
@@ -549,6 +577,102 @@ fn sandbox_runs_match_node() {
             format!("<W>/home/.octipus/runtime-homes/{USER}/env-sandbox")
         );
         assert!(run["env"].get("GH_TOKEN").is_none(), "{run}");
+    }
+}
+
+/// Boundary and failure cases must agree as well as successful commands.
+/// Each backend gets a private world; rejected calls must never reach SSH.
+fn edge_cases_match_node(backend: &str) {
+    let world = World::new();
+    let template = ops(&world.d, backend)[6].clone();
+    let mut cases = Vec::new();
+    for args in [
+        json!({ "command": "printf '%s' \"$DEPLOY_TOKEN\"; printf '%s' \"$DEPLOY_TOKEN\" >&2; exit 7", "useShell": true }),
+        json!({ "command": "printf '%s' 'space and apostrophe'", "cwd": "repo/.." }),
+        json!({ "command": "pwd", "cwd": "../root-sibling" }),
+        json!({ "command": "pwd", "cwd": "../../" }),
+        json!({ "command": "pwd", "cwd": 42 }),
+    ] {
+        let mut op = template.clone();
+        op["args"] = args;
+        cases.push(op);
+    }
+    // Empty vault values have the same fail-closed semantics as missing ones,
+    // including the different shell and github/git error classifications.
+    for group in ["shell", "github", "git"] {
+        let index = match group {
+            "github" => 0,
+            "git" => 3,
+            _ => 6,
+        };
+        let mut op = ops(&world.d, backend)[index].clone();
+        op["secrets"]["deploy"] = json!("");
+        cases.push(op);
+    }
+    let (node_answers, node_logs) = node(&world, &cases);
+    let (answers, logs) = rust(&world, &cases);
+    assert_eq!(answers, node_answers, "{backend} edge answers differ");
+    assert_eq!(logs, node_logs, "{backend} edge transport differs");
+    assert_masked(&answers);
+    assert_eq!(answers[0]["result"]["exitCode"], 7);
+    for stream in ["stdout", "stderr"] {
+        assert_eq!(answers[0]["result"][stream], "[REDACTED_CREDENTIAL]");
+    }
+    assert_eq!(answers[1]["result"]["stdout"], "space and apostrophe");
+    for i in [2, 3, 4, 5] {
+        assert!(answers[i]["notExecuted"].is_string(), "{}", answers[i]);
+    }
+    for i in [6, 7] {
+        assert!(answers[i]["error"].is_string(), "{}", answers[i]);
+    }
+    if backend == "ssh" {
+        assert_eq!(logs["ssh"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn ssh_edge_cases_match_node() {
+    edge_cases_match_node("ssh");
+}
+
+#[test]
+fn sandbox_edge_cases_match_node() {
+    if let Some(reason) = bwrap_unavailable() {
+        eprintln!("skipped: {reason}");
+        return;
+    }
+    edge_cases_match_node("sandbox");
+}
+
+/// A batch benchmark, including each peer's startup. Timings are evidence,
+/// never pass/fail thresholds: shared CI load must not make this test flaky.
+#[test]
+fn shell_batch_benchmark() {
+    for backend in ["ssh", "sandbox"] {
+        if backend == "sandbox"
+            && let Some(reason) = bwrap_unavailable()
+        {
+            eprintln!("sandbox benchmark skipped: {reason}");
+            continue;
+        }
+        let world = World::new();
+        let mut op = ops(&world.d, backend)[6].clone();
+        op["args"] = json!({ "command": "printf benchmark" });
+        let batch = vec![op; 20];
+        let start = std::time::Instant::now();
+        let (expected, _) = node(&world, &batch);
+        let node_elapsed = start.elapsed();
+        let start = std::time::Instant::now();
+        let (answers, _) = rust(&world, &batch);
+        let rust_elapsed = start.elapsed();
+        assert_eq!(answers, expected);
+        for answer in answers.as_array().unwrap() {
+            assert_eq!(answer["result"]["exitCode"], 0);
+            assert_eq!(answer["result"]["stdout"], "benchmark");
+        }
+        eprintln!(
+            "{backend}: 20 shell runs including peer startup: Node {node_elapsed:?}, Rust {rust_elapsed:?}"
+        );
     }
 }
 
