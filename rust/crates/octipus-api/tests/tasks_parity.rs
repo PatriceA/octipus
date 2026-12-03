@@ -441,7 +441,7 @@ fn mask(v: &Value) -> Value {
         }
     }
     let today = chrono::Utc::now().date_naive();
-    let out = out
+    let out = mask_standup_age(&out, today)
         .replace(&today.format("%Y-%m-%d").to_string(), "<today>")
         .replace(
             &today.pred_opt().unwrap().format("%Y-%m-%d").to_string(),
@@ -456,6 +456,19 @@ fn mask(v: &Value) -> Value {
         }
     }
     doc
+}
+
+/// Daily standup is seeded due 2020-03-01 09:00 UTC, so its overdue reason
+/// counts days since then and grows each day. Only the exact count for
+/// `today` (UTC, the seeded users' timezone) becomes `<days since 2020-03-01>`;
+/// any other count, an off-by-one included, stays as it is and still differs.
+fn mask_standup_age(text: &str, today: chrono::NaiveDate) -> String {
+    let seeded = chrono::NaiveDate::from_ymd_opt(2020, 3, 1).unwrap();
+    let days = (today - seeded).num_days();
+    text.replace(
+        &format!("was due {days} days ago"),
+        "was due <days since 2020-03-01> days ago",
+    )
 }
 
 fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
@@ -766,6 +779,26 @@ fn mask_preserves_identity_links_and_detects_changed_references() {
     );
 }
 
+/// The standup age mask holds on any day and keeps a wrong count visible.
+#[test]
+fn standup_age_masks_only_the_exact_count() {
+    let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    for (today, days) in [(day(2026, 12, 2), 2467), (day(2026, 12, 3), 2468)] {
+        let masked = "\"was due <days since 2020-03-01> days ago\"";
+        let exact = format!("\"was due {days} days ago\"");
+        assert_eq!(mask_standup_age(&exact, today), masked);
+        for wrong in [days - 1, days + 1] {
+            let text = format!("\"was due {wrong} days ago\"");
+            assert_eq!(mask_standup_age(&text, today), text);
+        }
+        // The stable relative case (task 13, seeded relative to now) is untouched.
+        assert_eq!(
+            mask_standup_age("was due 3 days ago", today),
+            "was due 3 days ago"
+        );
+    }
+}
+
 #[test]
 fn fixture_is_not_degenerate() {
     let text = recorded().to_string();
@@ -810,6 +843,7 @@ fn fixture_is_not_degenerate() {
         "<day-3>T09:00:00.000Z",
         "<day+0>T23:59:59.999Z",
         "<day+0>T09:00:00.000Z", // Daily standup's next occurrence: today 09:00
+        "was due <days since 2020-03-01> days ago",
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
