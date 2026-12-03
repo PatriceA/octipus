@@ -794,6 +794,64 @@ fn snapshot_bundles_order_ignores_the_raw_uuid_order() {
     );
 }
 
+#[test]
+fn snapshot_bundle_membership_and_other_array_order_still_count() {
+    let first = format!("{A1}/{V1}");
+    let second = format!("{A8}/{V8}");
+    let answers = vec![json!("first"), json!("second")];
+    let rows = json!({"ordered": ["first", "second"]});
+    let expected = snapshot(answers.clone(), rows.clone(), json!([first, second]));
+    assert_eq!(
+        expected,
+        snapshot(answers.clone(), rows.clone(), json!([second, first]))
+    );
+    // Sorting must preserve cardinality and stable path identity.
+    for changed in [
+        json!([]),
+        json!([first]),
+        json!([first, second, "extra/version"]),
+        json!([first, second, second]),
+        json!([first, "renamed/version"]),
+    ] {
+        assert_ne!(expected, snapshot(answers.clone(), rows.clone(), changed));
+    }
+    assert_ne!(
+        expected,
+        snapshot(
+            vec![json!("second"), json!("first")],
+            rows,
+            json!([first, second])
+        )
+    );
+    assert_ne!(
+        expected,
+        snapshot(
+            answers,
+            json!({"ordered": ["second", "first"]}),
+            json!([first, second])
+        )
+    );
+    assert_eq!(snapshot(vec![], json!({}), json!([]))["bundles"], json!([]));
+}
+
+#[test]
+fn snapshot_detects_changed_or_missing_bundle_content() {
+    let root = seed_bundles();
+    let expected = snapshot(vec![], json!({}), bundles(root.path()));
+    assert_eq!(expected["bundles"].as_array().unwrap().len(), 2);
+    let file = root.path().join(A1).join(V1).join("bundle.js");
+    // Each mutation is local to this temporary directory; even a trailing
+    // newline must fail the exact SEED check used by the parity comparison.
+    for content in ["", "CHANGED", "SEED\n"] {
+        std::fs::write(&file, content).unwrap();
+        assert_ne!(expected, snapshot(vec![], json!({}), bundles(root.path())));
+    }
+    std::fs::rename(&file, file.with_extension("missing")).unwrap();
+    assert_ne!(expected, snapshot(vec![], json!({}), bundles(root.path())));
+    std::fs::write(&file, "SEED").unwrap();
+    assert_eq!(expected, snapshot(vec![], json!({}), bundles(root.path())));
+}
+
 fn recorded() -> Value {
     serde_json::from_str(
         &std::fs::read_to_string(fixture())
