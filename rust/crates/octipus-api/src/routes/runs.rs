@@ -605,3 +605,160 @@ mod tests {
         assert_eq!(js::stringify(&got), js::stringify(&js::normalize(want)));
     }
 }
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn event(subject: &str, id: &str, name: &str, at: f64, payload: Value) -> TraceEvent {
+        TraceEvent {
+            subject: subject.into(),
+            subject_id: id.into(),
+            event: name.into(),
+            payload,
+            at,
+        }
+    }
+
+    #[test]
+    fn qa_empty_trace_keeps_unattributed_cost_without_inventing_times() {
+        let got = build_trace(
+            "empty",
+            &[],
+            &[Cost {
+                at: 1.0,
+                tokens: 3.0,
+                total: 0.5,
+            }],
+        );
+        assert_eq!(got["spans"], json!([]));
+        for key in ["startMs", "endMs", "durationMs"] {
+            assert_eq!(got[key], Value::Null);
+        }
+        assert_eq!(
+            got["totals"],
+            json!({
+                "costUsd": 0.5, "tokens": 3, "modelCalls": 1,
+                "unattributedCostUsd": 0.5, "nodes": 0, "toolCalls": 0
+            })
+        );
+    }
+
+    #[test]
+    fn qa_cost_boundaries_ties_and_tool_exclusion() {
+        let events = [
+            event("pipeline_node", "outer", "node_entered", 10.0, json!({})),
+            event("swarm_node", "first", "spawn", 20.0, json!({})),
+            event("swarm_node", "tie", "spawn", 20.0, json!({})),
+            event(
+                "tool",
+                "tool",
+                "tool_call",
+                30.0,
+                json!({"durationMs": 20, "status": "success"}),
+            ),
+            event("swarm_node", "first", "result", 30.0, json!({})),
+            event("swarm_node", "tie", "result", 30.0, json!({})),
+            event("pipeline_node", "outer", "node_completed", 40.0, json!({})),
+        ];
+        let costs: Vec<Cost> = [9.0, 10.0, 20.0, 30.0, 40.0, 41.0]
+            .into_iter()
+            .map(|at| Cost {
+                at,
+                tokens: 1.0,
+                total: 0.5,
+            })
+            .collect();
+        let got = build_trace("boundary", &events, &costs);
+        let spans = got["spans"].as_array().unwrap();
+        assert_eq!(spans[0]["modelCalls"], 2);
+        assert_eq!(spans[1]["modelCalls"], 2);
+        assert_eq!(spans[2]["modelCalls"], 0);
+        assert_eq!(spans[3]["modelCalls"], 0);
+        assert_eq!(got["totals"]["unattributedCostUsd"], 1.0);
+        assert_eq!(got["totals"]["tokens"], 6.0);
+        assert_eq!(got["totals"]["costUsd"], 3.0);
+    }
+
+    #[test]
+    fn qa_invalid_tool_duration_and_unmatched_close_do_not_invent_spans() {
+        for duration in [Value::Null, json!("3"), json!(true), json!([]), json!({})] {
+            let got = build_trace(
+                "invalid",
+                &[
+                    event("pipeline_node", "missing", "node_failed", 1.0, json!({})),
+                    event(
+                        "tool",
+                        "read",
+                        "tool_call",
+                        20.0,
+                        json!({"durationMs": duration, "status": "success"}),
+                    ),
+                ],
+                &[],
+            );
+            assert_eq!(got["spans"].as_array().unwrap().len(), 1);
+            assert_eq!(got["spans"][0]["startMs"], 20.0);
+            assert_eq!(got["spans"][0]["durationMs"], 0.0);
+            assert_eq!(got["spans"][0]["status"], "completed");
+        }
+    }
+
+    #[test]
+    fn qa_subject_keys_separate_same_id_and_revisit_closes_only_its_subject() {
+        let got = build_trace(
+            "subjects",
+            &[
+                event("pipeline_node", "same", "node_entered", 1.0, json!({})),
+                event("swarm_node", "same", "spawn", 2.0, json!({})),
+                event("pipeline_node", "same", "node_entered", 3.0, json!({})),
+                event("swarm_node", "same", "cancel", 4.0, json!({})),
+            ],
+            &[Cost {
+                at: 100.0,
+                tokens: 2.0,
+                total: 0.25,
+            }],
+        );
+        let spans = got["spans"].as_array().unwrap();
+        assert_eq!(spans[0]["endMs"], 3.0);
+        assert_eq!(spans[0]["status"], "failed");
+        assert_eq!(spans[1]["endMs"], 4.0);
+        assert_eq!(spans[1]["status"], "failed");
+        assert_eq!(spans[2]["id"], "pipeline_node:same#2");
+        assert_eq!(spans[2]["open"], true);
+        assert_eq!(spans[2]["modelCalls"], 1);
+        assert_eq!(got["endMs"], 4.0);
+    }
+
+    #[test]
+    fn qa_trace_cap_benchmark_checks_results_without_timing_threshold() {
+        let events: Vec<TraceEvent> = (0..5000)
+            .map(|i| {
+                event(
+                    "pipeline_node",
+                    &i.to_string(),
+                    "node_entered",
+                    f64::from(i),
+                    json!({}),
+                )
+            })
+            .collect();
+        let costs: Vec<Cost> = (0..100)
+            .map(|i| Cost {
+                at: f64::from(i * 50),
+                tokens: 1.0,
+                total: 0.5,
+            })
+            .collect();
+        let start = Instant::now();
+        let got = build_trace("benchmark", &events, &costs);
+        eprintln!("5000 trace events, 100 costs: {:?}", start.elapsed());
+        assert_eq!(got["spans"].as_array().unwrap().len(), 5000);
+        assert_eq!(got["totals"]["modelCalls"], 100);
+        assert_eq!(got["totals"]["costUsd"], 50.0);
+        assert_eq!(got["totals"]["unattributedCostUsd"], 0.0);
+        assert_eq!(got["totals"]["nodes"], 5000);
+    }
+}
