@@ -1,0 +1,232 @@
+//! Cleanup when a test run is cancelled instead of finishing.
+//!
+//! `killed_run_leaves_no_container` runs a second copy of this binary that
+//! starts a test database container, kills that copy's whole process group
+//! with SIGKILL (what nextest's `terminate-after` or a cancelled Octipus run
+//! does; `Drop` never runs) and checks that the container and its volume are
+//! gone, while an active container of this run and every `octipus-arena-*`
+//! container are untouched. Needs Docker.
+//!
+//! `detached_gate_survives_caller` checks `rust/scripts/gate-run.sh`: a gate
+//! started through it keeps running after its caller is killed, and its
+//! output and real exit status can be collected afterwards.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use common::{Pg, Reaper, docker};
+
+const CHILD_ENV: &str = "OCTIPUS_CANCELLATION_CHILD";
+const MARK: &str = "CONTAINER=";
+
+/// Runs only as the child of `killed_run_leaves_no_container`: holds a
+/// container until it is killed.
+#[test]
+#[ignore = "helper process of killed_run_leaves_no_container"]
+fn child_holds_container() {
+    if std::env::var_os(CHILD_ENV).is_none() {
+        return;
+    }
+    let pg = Pg::start();
+    println!("{MARK}{}", pg.name);
+    std::thread::sleep(Duration::from_mins(10));
+}
+
+fn arena_containers() -> String {
+    docker(&[
+        "ps",
+        "-a",
+        "--no-trunc",
+        "--filter",
+        "name=octipus-arena-",
+        "--format",
+        "{{.ID}} {{.State}}",
+    ])
+}
+
+fn exists(kind: &str, name: &str) -> bool {
+    Command::new("docker")
+        .args([kind, "inspect", name])
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+fn kill_group(child: &mut Child) {
+    let group = format!("-{}", child.id());
+    Command::new("kill")
+        .args(["-KILL", "--", &group])
+        .status()
+        .unwrap();
+    child.wait().unwrap();
+}
+
+/// Normal teardown and panic unwinding must remove anonymous volumes too.
+/// Each iteration owns a fresh database; no shared Docker resources change.
+#[test]
+fn normal_and_panicking_runs_remove_container_and_volume() {
+    for panic_after_start in [false, true] {
+        let mut owned = None;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let pg = Pg::start();
+            let mounts = docker(&[
+                "inspect",
+                "-f",
+                "{{range .Mounts}}{{.Name}} {{end}}",
+                &pg.name,
+            ]);
+            let volumes: Vec<String> = mounts.split_whitespace().map(str::to_owned).collect();
+            assert!(!volumes.is_empty(), "database has no volume to check");
+            owned = Some((pg.name.clone(), volumes));
+            assert!(!panic_after_start, "intentional teardown probe");
+        }));
+        assert_eq!(outcome.is_err(), panic_after_start);
+        let (name, volumes) = owned.expect("database must have started");
+        assert!(!exists("container", &name), "container {name} left behind");
+        for volume in volumes {
+            assert!(!exists("volume", &volume), "volume {volume} left behind");
+        }
+    }
+}
+
+/// Disarming waits for the helper to exit without deleting a live resource.
+/// Repeated independent helpers must obey the same boundary.
+#[test]
+fn disarming_reapers_preserves_active_container() {
+    let active = Pg::start();
+    for _ in 0..3 {
+        Reaper::arm(&active.name).disarm();
+        assert_eq!(
+            docker(&["inspect", "-f", "{{.State.Running}}", &active.name]).trim(),
+            "true",
+            "disarmed reaper removed an active container"
+        );
+    }
+}
+
+/// A failed `docker rm` in teardown must not disarm the reaper: removal is
+/// injected to fail (`false`), and the reaper still deletes the container
+/// and its volume.
+#[test]
+fn failed_removal_falls_back_to_reaper() {
+    let name = format!("octipus-rust-db-test-rmfail-{}", std::process::id());
+    let reaper = Reaper::arm(&name);
+    docker(&[
+        "run",
+        "-d",
+        "--name",
+        &name,
+        "--label",
+        "octipus-rust-test=1",
+        common::IMAGE,
+        "sleep",
+        "600",
+    ]);
+    let volumes = docker(&["inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", &name]);
+    let volumes: Vec<&str> = volumes.split_whitespace().collect();
+    assert!(!volumes.is_empty(), "{name} has no volume to check");
+
+    assert!(!reaper.remove_with(&mut Command::new("false")));
+
+    assert!(!exists("container", &name), "{name} left behind");
+    for v in volumes {
+        assert!(!exists("volume", v), "volume {v} of {name} left behind");
+    }
+}
+
+#[test]
+fn killed_run_leaves_no_container() {
+    let arena_before = arena_containers();
+    let active = Pg::start();
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "child_holds_container",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(CHILD_ENV, "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let name = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|l| l.strip_prefix(MARK).map(str::to_owned));
+    let Some(name) = name else {
+        kill_group(&mut child);
+        panic!("child exited before starting its container");
+    };
+    let volumes = docker(&["inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", &name]);
+    let volumes: Vec<&str> = volumes.split_whitespace().collect();
+    assert!(!volumes.is_empty(), "{name} has no volume to check");
+
+    kill_group(&mut child);
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while exists("container", &name) {
+        assert!(
+            Instant::now() < deadline,
+            "{name} still exists 30 s after its run was killed"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    for v in volumes {
+        assert!(!exists("volume", v), "volume {v} of {name} left behind");
+    }
+    assert_eq!(
+        docker(&["inspect", "-f", "{{.State.Running}}", &active.name]).trim(),
+        "true",
+        "the other run's container was touched"
+    );
+    assert_eq!(arena_containers(), arena_before, "arena containers changed");
+}
+
+#[test]
+fn detached_gate_survives_caller() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-run.sh");
+    let runs = tempfile::tempdir().unwrap();
+    // The caller: starts the gate, then "waits" until the orchestration
+    // timeout kills its process group.
+    let mut caller = Command::new("sh")
+        .arg("-c")
+        .arg(r#""$0" start -- sh -c 'sleep 2; echo gate-out; exit 7' && sleep 600"#)
+        .arg(&script)
+        .env("OCTIPUS_GATE_RUNS_DIR", runs.path())
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let mut id = String::new();
+    BufReader::new(caller.stdout.take().unwrap())
+        .read_line(&mut id)
+        .unwrap();
+    let dir = runs.path().join(id.trim());
+    assert!(dir.is_dir(), "no run directory for id {id:?}");
+    kill_group(&mut caller);
+    assert!(!dir.join("exit").exists(), "gate finished before the kill");
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !dir.join("exit").exists() {
+        assert!(Instant::now() < deadline, "no exit status after 30 s");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("exit")).unwrap().trim(),
+        "7"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("log")).unwrap().trim(),
+        "gate-out"
+    );
+}

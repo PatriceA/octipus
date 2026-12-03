@@ -1,6 +1,7 @@
 //! Shared harness of the cron interop tests: a throwaway migrated Postgres
 //! (label `octipus-rust-test=1`) and the Node backend in its own process
-//! group, both removed on drop.
+//! group, both removed on drop (the container also by [`Reaper`] when the
+//! test process dies without dropping).
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{Read, Write};
@@ -12,6 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
+
+#[path = "../../../octipus-db/tests/common/reaper.rs"]
+mod reaper;
+use reaper::Reaper;
 
 pub const PASSWORD: &str = "test-only";
 
@@ -32,13 +37,13 @@ pub fn docker(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-pub struct Pg(pub String);
+pub struct Pg(pub String, Option<Reaper>);
 
 impl Drop for Pg {
     fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["rm", "-f", "-v", &self.0])
-            .output();
+        if let Some(reaper) = self.1.take() {
+            reaper.remove();
+        }
     }
 }
 
@@ -49,6 +54,7 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     );
+    let reaper = Reaper::arm(&name);
     docker(&[
         "run",
         "-d",
@@ -64,7 +70,7 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         "127.0.0.1::5432",
         "pgvector/pgvector:pg16",
     ]);
-    let pg = Pg(name);
+    let pg = Pg(name, Some(reaper));
     let port = docker(&["port", &pg.0, "5432/tcp"]);
     let port = port
         .lines()

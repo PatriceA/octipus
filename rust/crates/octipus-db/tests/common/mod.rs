@@ -1,13 +1,16 @@
 //! Throwaway `pgvector/pgvector:pg16` containers for the octipus-db
 //! integration tests (the image `contract/scripts/db.ts` dumps from),
-//! labelled `octipus-rust-test=1` and removed with their volume on drop,
-//! and the Node command line the tests run the reference implementation with.
+//! labelled `octipus-rust-test=1` and removed with their volume on drop
+//! or, when the test process dies without dropping, by [`Reaper`]; and the Node command line the tests run the reference implementation with.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+mod reaper;
+pub use reaper::Reaper;
 
 pub const IMAGE: &str = "pgvector/pgvector:pg16";
 pub const DB: &str = "octipus";
@@ -34,6 +37,7 @@ pub fn docker(args: &[&str]) -> String {
 pub struct Pg {
     pub name: String,
     pub url: String,
+    reaper: Option<Reaper>,
 }
 
 impl Pg {
@@ -44,6 +48,7 @@ impl Pg {
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
         );
+        let reaper = Reaper::arm(&name);
         docker(&[
             "run",
             "-d",
@@ -63,6 +68,7 @@ impl Pg {
         let mut pg = Self {
             name,
             url: String::new(),
+            reaper: Some(reaper),
         };
         let port = docker(&["port", &pg.name, "5432/tcp"]);
         let port = port.lines().next().unwrap().rsplit(':').next().unwrap();
@@ -93,9 +99,9 @@ impl Pg {
 
 impl Drop for Pg {
     fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["rm", "-f", "-v", &self.name])
-            .output();
+        if let Some(reaper) = self.reaper.take() {
+            reaper.remove();
+        }
     }
 }
 
