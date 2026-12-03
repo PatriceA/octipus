@@ -336,6 +336,14 @@ fn ops() -> Vec<Value> {
             json!({ "urlA": s("/page2"), "urlB": s("/page2") }),
         ),
         log(),
+        // A request still in flight after the load: captured once it is done.
+        env(json!([{ "content": "{\"late\": 1}" }, { "content": "{\"late\": 2}" }])),
+        analyze(s("/late")),
+        op(
+            "compare_pages",
+            json!({ "urlA": s("/late"), "urlB": s("/") }),
+        ),
+        log(),
         // Required arguments, then no model that can read images.
         op("analyze_page", json!({})),
         op("compare_pages", json!({ "urlA": s("/") })),
@@ -410,14 +418,25 @@ fn fill(v: &Value, port: u16) -> Value {
     serde_json::from_str(&v.to_string().replace("{P}", &port.to_string())).unwrap()
 }
 
-/// The pixel size of a PNG.
+/// The pixel size of a PNG and its most frequent colour: what was rendered,
+/// not the bytes (two launches encode differently).
+// ponytail: the dominant colour only; anti-aliased text may differ between
+// launches. Compare a coarse pixel grid if that proves too weak.
 fn png_size(bytes: &[u8]) -> String {
-    if bytes.len() >= 24 && bytes.starts_with(b"\x89PNG") {
-        let n = |i: usize| u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap());
-        format!("{}x{}", n(16), n(20))
-    } else {
-        format!("not a png ({} bytes)", bytes.len())
+    let Ok(img) = image::load_from_memory_with_format(bytes, image::ImageFormat::Png) else {
+        return format!("not a png ({} bytes)", bytes.len());
+    };
+    let img = img.to_rgb8();
+    let mut counts = std::collections::HashMap::<[u8; 3], u32>::new();
+    for p in img.pixels() {
+        *counts.entry(p.0).or_default() += 1;
     }
+    let [r, g, b] = counts
+        .into_iter()
+        .max_by_key(|&(c, n)| (n, c))
+        .map(|(c, _)| c)
+        .unwrap_or_default();
+    format!("{}x{} #{r:02x}{g:02x}{b:02x}", img.width(), img.height())
 }
 
 /// Each `data:<type>;base64,<b64>` as `<type WxH>`.
@@ -688,6 +707,16 @@ fn leftover() -> Vec<String> {
         .collect()
 }
 
+/// The late page was captured after its request: red, on both sides.
+fn assert_late_captured(want: &Value, got: &Value) {
+    for side in [want, got] {
+        assert!(
+            side.to_string().contains("<image/png 1920x1080 #ff0000>"),
+            "the late page was captured before its request finished"
+        );
+    }
+}
+
 fn assert_same(ops: &[Value], want: &Value, got: &Value) {
     let (want, got) = (want.as_array().unwrap(), got.as_array().unwrap());
     assert_eq!(want.len(), got.len(), "answer count");
@@ -722,6 +751,7 @@ fn rust_matches_node() {
         .unwrap();
     }
     let got = rust(&ops, dir.path());
+    assert_late_captured(&want, &got);
     assert_same(&ops, &want, &got);
     assert!(leftover().is_empty(), "{:?}", leftover());
 }
@@ -855,6 +885,7 @@ fn rust_matches_the_recorded_fixture() {
     let want: Value =
         serde_json::from_str(&std::fs::read_to_string(recorded_path()).unwrap()).unwrap();
     let got = rust(&ops, dir.path());
+    assert_late_captured(&want, &got);
     assert_same(&ops, &want, &got);
     assert!(leftover().is_empty(), "{:?}", leftover());
 }

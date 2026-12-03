@@ -14,6 +14,7 @@
 //! [`VisualHost`] supplies it. Analyses are the model's JSON answer, parsed
 //! as Node's analyzer does.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,7 +23,11 @@ use base64::Engine as _;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use chromiumoxide::Page;
 use chromiumoxide::cdp::browser_protocol::emulation::SetDeviceMetricsOverrideParams;
+use chromiumoxide::cdp::browser_protocol::network::{
+    EventLoadingFailed, EventLoadingFinished, EventRequestWillBeSent, RequestId,
+};
 use chromiumoxide::cdp::browser_protocol::page::Viewport as Clip;
+use futures_util::StreamExt as _;
 use octipus_models::ssrf::validate_external_url_with;
 use octipus_models::vision::{VisionHost, resolve_see};
 use serde_json::{Map, Value, json};
@@ -43,9 +48,7 @@ const NAV_TIMEOUT_MS: u64 = 30_000;
 const BRIDGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The extension's screenshot does not wait for the load.
 const EXT_SETTLE: Duration = Duration::from_millis(1200);
-/// Playwright's `networkidle`: no request for 500 ms after the load.
-// ponytail: a flat 500 ms after `load`, not a request counter; count
-// in-flight requests (Network events) if a page loads late content.
+/// Playwright's `networkidle`: no request in flight for 500 ms after the load.
 const NETWORK_IDLE: Duration = Duration::from_millis(500);
 
 const PERMISSIONS: &[Permission] = &[Permission {
@@ -371,6 +374,11 @@ async fn shoot(
     .map_err(|e| ToolError::Failed(e.to_string()))?;
     let mut shots = Vec::new();
     for (url, full_page) in urls {
+        let started = tokio::time::Instant::now();
+        // Subscribed before the navigation: requests the load starts count.
+        let mut sent = listen::<EventRequestWillBeSent>(page).await?;
+        let mut done = listen::<EventLoadingFinished>(page).await?;
+        let mut failed = listen::<EventLoadingFailed>(page).await?;
         if proxied {
             // The proxy's refusal is a refusal, not a page to capture.
             judge_navigation(page, url, true, private_ip, NAV_TIMEOUT_MS).await?;
@@ -380,7 +388,30 @@ async fn shoot(
                 .await
                 .map_err(ToolError::Failed)?;
         }
-        tokio::time::sleep(NETWORK_IDLE).await;
+        // Per request: started minus ended. The three streams drain in any
+        // order, so an end may be seen before its start; a redirect starts
+        // again under the same id and ends once.
+        let mut balance: HashMap<RequestId, i32> = HashMap::new();
+        let deadline = started + Duration::from_millis(NAV_TIMEOUT_MS);
+        loop {
+            let idle = balance.values().all(|&n| n <= 0);
+            let quiet = tokio::time::sleep(NETWORK_IDLE);
+            tokio::select! {
+                () = tokio::time::sleep_until(deadline) => {
+                    return Err(ToolError::Failed(format!(
+                        "page.goto: Timeout {NAV_TIMEOUT_MS}ms exceeded."
+                    )));
+                }
+                Some(e) = sent.next() => {
+                    if e.redirect_response.is_none() {
+                        *balance.entry(e.request_id.clone()).or_default() += 1;
+                    }
+                }
+                Some(e) = done.next() => *balance.entry(e.request_id.clone()).or_default() -= 1,
+                Some(e) = failed.next() => *balance.entry(e.request_id.clone()).or_default() -= 1,
+                () = quiet, if idle => break,
+            }
+        }
         let image = if *full_page {
             let r = js(page, "() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight })", vec![])
                 .await
@@ -404,6 +435,14 @@ async fn shoot(
         });
     }
     Ok(shots)
+}
+
+async fn listen<T: chromiumoxide::cdp::IntoEventKind + Unpin + std::fmt::Debug>(
+    page: &Page,
+) -> Result<chromiumoxide::listeners::EventStream<T>, ToolError> {
+    page.event_listener::<T>()
+        .await
+        .map_err(|e| ToolError::Failed(e.to_string()))
 }
 
 /// `args[name] as string`, as a template literal prints it.

@@ -38,7 +38,7 @@
 
 ## Parity
 
-`tests/visual_parity.rs` runs 68 ops through Node's `VisualTool`
+`tests/visual_parity.rs` runs 72 ops through Node's `VisualTool`
 (`tests/visual-peer.test.ts` under vitest: real `VisualAnalyzer`,
 `ScreenshotCapture` on Playwright, egress proxy, browser bridge and
 `resolveMedia`) and through `Visual`, each against a fresh
@@ -51,6 +51,9 @@ the extension's commands, and the fixture request log. Covered:
   `null`, an array, empty content, an empty fenced block, keys overriding
   `url`/`width`, a provider error;
 - compare with JSON, `null` and garbage;
+- a page whose `fetch('/slow')` answers 1.5 s after `load` and turns it red:
+  analyze and compare capture it red on both sides (network idle waits for
+  the request);
 - missing required arguments; no `see` model (none, CLI default), a
   protection refusal, the default model with vision;
 - SSRF refusals before navigation: localhost, `file:`, an invalid URL, a
@@ -65,7 +68,8 @@ the extension's commands, and the fixture request log. Covered:
   extension under a policy without it, disconnect.
 
 Normalized on both sides, and only these: the fixture port, image data URLs
-to type and pixel size (two launches render different bytes), errors to
+to type, pixel size and most frequent colour (two launches encode
+different bytes; the decoded pixels decide), errors to
 their first line (Playwright appends a call log), Chromium's favicon requests.
 Zero diff. `tests/fixtures/visual.json` (Node's side,
 `RECORD_VISUAL_FIXTURE=1`) replays without Node. Both tests assert that no
@@ -76,8 +80,6 @@ Zero diff. `tests/fixtures/visual.json` (Node's side,
 - `browserType` is ignored: Rust always captures with Chromium. Node launches
   Firefox or WebKit when asked and installed (and falls back to the
   extension when that browser is not installed). Not compared.
-- `networkidle` is approximated: a flat 500 ms after `load`, not Playwright's
-  in-flight request counter.
 - `checkAvailability` (the `see` resolution plus a backend probe) is not
   ported; the registry item decides availability.
 - `getLiteLLMClient().complete` is host-supplied (router, per-model
@@ -240,3 +242,51 @@ Next stage: review the visual tests and serialization fix. Resolve pipeline
 items `a073ff11` and `7ce54713` in their own scopes, then rerun the full gate;
 do not report this item as having four green Rust gates. Keep the existing
 visual deviations and executor-registration follow-up unchanged.
+
+## Address Review stage — 2026-12-03
+
+Both review findings fixed.
+
+- **Capture missed late content** (`src/visual.rs`, `shoot`): the flat
+  500 ms sleep after `load` is replaced by Playwright's `networkidle`: the
+  page's `requestWillBeSent`, `loadingFinished` and `loadingFailed` streams
+  are subscribed before navigating, and capture waits until no request has
+  been in flight for 500 ms, within the 30 s navigation timeout
+  (`page.goto: Timeout 30000ms exceeded.` after it). The count is a
+  per-request balance, not a set: the buffered streams drain in any order,
+  so an end can be seen before its start (a set left such requests in flight
+  forever in the first attempt); redirects reuse the request id and are not
+  counted again. The `networkidle` deviation is removed.
+- **Dimension-only image normalization** (`tests/visual_parity.rs`): images
+  normalize to type, size and the decoded PNG's most frequent colour
+  (`image` dev-dependency, already present). New fixture page `/late`
+  (white, `fetch('/slow')` answered after 1.5 s turns it red) with an
+  analyze and a compare op; `assert_same` also requires both sides to
+  contain the red 1920x1080 capture, so a re-recorded fixture cannot hide an
+  early capture.
+- Fixture `tests/fixtures/visual.json` re-recorded from Node
+  (`RECORD_VISUAL_FIXTURE=1`). The diff only adds the four new entries
+  and the colour to existing image annotations; no answer was removed or
+  loosened.
+- Mutation check: with the wait forced back to "500 ms without events"
+  (`if idle || true`), `rust_matches_the_recorded_fixture` fails with
+  "the late page was captured before its request finished"; restored after.
+- The first run of the content guard sat in `assert_same`, which the two
+  focused tests also use without a `/late` op; it now runs only in the two
+  full-op tests (`assert_late_captured`).
+
+### Focused checks (Address Review)
+
+Run in `rust/` on the final tree. Logs under `conformance/runs/i6fcc/`
+(git-ignored).
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `RECORD_VISUAL_FIXTURE=1 cargo test -p octipus-tools --test visual_parity` | 101 | fixture re-recorded from Node; failures were the first (set-based) wait |
+| `cargo test -p octipus-tools --test visual_parity rust_matches_the_recorded_fixture` | 0 | after the balance fix |
+| same, wait forced to `if idle \|\| true` (mutation, reverted) | 101 | "the late page was captured before its request finished" |
+| `cargo fmt --all --check` | 0 | final tree |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | final tree |
+| `cargo deny check` | 0 | |
+| `cargo nextest run -p octipus-tools --no-fail-fast` | 100 | 490 run: 488 passed, 2 failed (the guard placement above, fixed after), 25 skipped |
+| `cargo nextest run -p octipus-tools --test visual_parity --no-fail-fast` | 0 | 4 passed: live Node 72.7 s, fixture replay 35.8 s |

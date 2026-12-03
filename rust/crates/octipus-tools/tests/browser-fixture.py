@@ -10,10 +10,12 @@ Host header, path); GET /__log answers the log and empties it. Pages:
   /page2       a second page
   /form        a same-origin login form that echoes the username
   /redirect    302 to ?to=<url>
+  /late        white until /slow (answered after 1.5 s) turns the page red
 """
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -46,6 +48,11 @@ if (img) { const i = new Image(); i.src = img; document.body.appendChild(i); }
 </body></html>"""
 
 PAGE2 = """<!doctype html><html><head><title>Second</title></head><body><p id="p2">second page</p></body></html>"""
+
+LATE = """<!doctype html><html><head><title>Late</title></head><body><p id="late">waiting</p>
+<script>
+fetch('/slow').then(r => r.text()).then(t => { document.body.style.background = 'rgb(255, 0, 0)'; document.getElementById('late').textContent = t; });
+</script></body></html>"""
 
 FORM = """<!doctype html>
 <html><head><title>Login</title></head><body>
@@ -89,6 +96,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, HOME)
         if url.path == "/page2":
             return self.send(200, PAGE2)
+        if url.path == "/late":
+            return self.send(200, LATE)
+        if url.path == "/slow":
+            time.sleep(1.5)
+            return self.send(200, "loaded", "text/plain")
         if url.path == "/form":
             return self.send(200, FORM)
         if url.path == "/redirect":

@@ -100,7 +100,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -143,7 +143,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot. Context: check the button\n\n[Image: <image/png 1920x3321>]"
+            "content": "Analyze this screenshot. Context: check the button\n\n[Image: <image/png 1920x3321 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -177,7 +177,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -211,7 +211,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -239,7 +239,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -265,7 +265,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -299,7 +299,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -325,7 +325,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -346,7 +346,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -424,7 +424,7 @@
           },
           {
             "role": "user",
-            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080>]\n[Image 2: <image/png 1920x1080>]"
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080 #ffffff>]\n[Image 2: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -447,7 +447,7 @@
           },
           {
             "role": "user",
-            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080>]\n[Image 2: <image/png 1920x1080>]"
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080 #ffffff>]\n[Image 2: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -473,7 +473,7 @@
           },
           {
             "role": "user",
-            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080>]\n[Image 2: <image/png 1920x1080>]"
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080 #ffffff>]\n[Image 2: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -512,6 +512,89 @@
         "addr": "127.0.0.1",
         "host": "site.test:{P}",
         "path": "/page2"
+      }
+    ]
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/late",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "late": 1
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ff0000>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "backend": "playwright",
+      "late": 2
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a visual regression testing expert comparing two screenshots.\nIdentify differences between the images and assess their impact.\n\nRespond in JSON format:\n{\n  \"similarity\": 0-100,\n  \"differences\": [{\"region\": {\"x\": 0, \"y\": 0, \"width\": 100, \"height\": 100}, \"description\": \"what changed\", \"severity\": \"major|minor|cosmetic\"}],\n  \"summary\": \"brief summary of changes\"\n}"
+          },
+          {
+            "role": "user",
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080 #ff0000>]\n[Image 2: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/late"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/late"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/slow"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/slow"
       }
     ]
   },
@@ -580,7 +663,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -663,7 +746,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -723,7 +806,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -750,7 +833,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
           }
         ],
         "temperature": 0.3
@@ -840,7 +923,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 30x20>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 30x20 #00aa00>]"
           }
         ],
         "temperature": 0.3
@@ -875,7 +958,7 @@
           },
           {
             "role": "user",
-            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 30x20>]\n[Image 2: <image/png 30x20>]"
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 30x20 #00aa00>]\n[Image 2: <image/png 30x20 #00aa00>]"
           }
         ],
         "temperature": 0.3
@@ -949,7 +1032,7 @@
           },
           {
             "role": "user",
-            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 30x20>]"
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 30x20 #00aa00>]"
           }
         ],
         "temperature": 0.3
