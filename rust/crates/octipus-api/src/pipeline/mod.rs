@@ -39,7 +39,7 @@ pub(crate) use octipus_security::crypto::js_trim;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-pub use auth::{Principal, User, Workspace};
+pub use auth::{Credential, Principal, PrincipalKind, User, Workspace};
 use octipus_security::vault::VaultKeys;
 use settings::{Live, Settings};
 

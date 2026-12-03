@@ -4131,16 +4131,269 @@ async fn skills_exports_topic_writes_and_registry_routes_native() {
             "{method} {uri}"
         );
     }
-    for (method, uri) in [("PATCH", "/api/skills/s-alice"), ("POST", "/api/skills")] {
-        let (status, _, kind) = w
-            .call_json(method, uri, &admin, &json!({"isActive": true}))
-            .await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one container, one ordered scenario
+async fn skill_create_and_edit_stamp_owner_edits_only_in_person() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    // A web login, the MCP server's password login, an API token, an admin.
+    for (token, agent) in [
+        ("tok-web", "Mozilla/5.0"),
+        ("tok-mcp", "Mobile: Octipus MCP server"),
+    ] {
+        let now = chrono_ms();
+        let value = json!({
+            "userId": ALICE, "username": "alice", "isAdmin": false, "userAgent": agent,
+            "createdAt": sqlx_iso(now), "expiresAt": sqlx_iso(now + 3_600_000),
+            "lastActivityAt": sqlx_iso(now),
+        });
+        sqlx::query("INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')")
+            .bind(session_cache_key(token))
+            .bind(value.to_string())
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    let api = format!("octi_{}", "k".repeat(43));
+    w.exec(&format!(
+        "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes) VALUES
+           ('{ALICE}', 'k', '{}', 'octi_k', '{{}}');
+         INSERT INTO skills (id, name, description, user_id, description_embedding, description_hash) VALUES
+           ('e-keep', 'Keep', 'kept', '{ALICE}', array_fill(0.5::real, ARRAY[768])::vector, 'h'),
+           ('e-drop', 'Drop', 'dropped', '{ALICE}', array_fill(0.5::real, ARRAY[768])::vector, 'h');
+         INSERT INTO skills (id, name, description, is_system) VALUES ('e-sys', 'Sys', 'system', true);",
+        hash_api_token(&api)
+    ))
+    .await;
+    let bearer = |t: &str| format!("Bearer {t}");
+    let (web, mcp, token, admin) = (
+        bearer("tok-web"),
+        bearer("tok-mcp"),
+        bearer(&api),
+        bearer("tok-admin"),
+    );
+    let call = |method: &'static str, uri: String, auth: String, body: Value| {
+        let w = &w;
+        async move {
+            let hdr = [("authorization", auth.as_str())];
+            w.call_json(method, &uri, &hdr, &body).await
+        }
+    };
+
+    // Create: only the web login stamps the lock; the full row comes back.
+    for (id, auth, stamped) in [
+        ("c-web", &web, true),
+        ("c-mcp", &mcp, false),
+        ("c-api", &token, false),
+    ] {
+        let (status, body, kind) = call(
+            "POST",
+            "/api/skills".into(),
+            auth.clone(),
+            json!({"id": id, "name": "N", "description": "D", "principles": ["p"]}),
+        )
+        .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{id}");
+        assert_eq!(body["ownerEditedAt"].is_string(), stamped, "{id}: {body}");
+        assert_eq!(body["userId"], ALICE);
+        assert_eq!(body["category"], "general");
+        assert_eq!(body["content"], "");
+        assert_eq!(body["principles"], json!(["p"]));
+        assert_eq!(body["triggers"], json!([]));
+        assert_eq!(body["isSystem"], false);
+        assert!(
+            body.as_object()
+                .unwrap()
+                .contains_key("descriptionEmbedding")
+        );
+        assert_eq!(body["descriptionEmbedding"], Value::Null);
+    }
+    let (_, generated, _) = call(
+        "POST",
+        "/api/skills".into(),
+        web.clone(),
+        json!({"name": "G", "description": ""}),
+    )
+    .await;
+    assert_eq!(generated["id"].as_str().unwrap().len(), 36);
+    let (status, body, _) = call(
+        "POST",
+        "/api/skills".into(),
+        String::new(),
+        json!({"name": "A", "description": "B"}),
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "Authentication required"})
+        )
+    );
+    for bad in [
+        json!({"description": "no name"}),
+        json!({"name": "X", "description": "Y", "principles": [1]}),
+        json!({"name": null, "description": "Y"}),
+        json!([]),
+    ] {
+        let (status, body, _) = call("POST", "/api/skills".into(), web.clone(), bad).await;
         assert_eq!(
-            (status, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{method} {uri}"
+            (status, body),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"error": "Invalid request data"})
+            )
         );
     }
+
+    // Edit: the lock follows the same rule, on the owner's own skill only.
+    let stamp =
+        |id: &str| format!("SELECT owner_edited_at IS NOT NULL FROM skills WHERE id = '{id}'");
+    let stamped = |id: &'static str| {
+        let w = &w;
+        let sql = stamp(id);
+        async move {
+            sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&w.pool)
+                .await
+                .unwrap()
+        }
+    };
+    for (auth, id) in [(&mcp, "c-mcp"), (&token, "c-api")] {
+        let (status, body, kind) = call(
+            "PATCH",
+            format!("/api/skills/{id}"),
+            auth.clone(),
+            json!({"content": "x"}),
+        )
+        .await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["content"], "x");
+        assert!(body["ownerEditedAt"].is_null(), "{id}");
+    }
+    // An admin editing Alice's skill is not Alice's edit.
+    let (status, body, _) = call(
+        "PATCH",
+        "/api/skills/c-api".into(),
+        admin.clone(),
+        json!({"category": "ops"}),
+    )
+    .await;
+    assert_eq!(
+        (status, body["ownerEditedAt"].clone()),
+        (StatusCode::OK, Value::Null)
+    );
+    assert!(!stamped("c-api").await);
+    let (_, body, _) = call(
+        "PATCH",
+        "/api/skills/c-api".into(),
+        web.clone(),
+        json!({"frameworks": ["f"]}),
+    )
+    .await;
+    assert!(body["ownerEditedAt"].is_string());
+    assert_eq!(body["frameworks"], json!(["f"]));
+    assert!(stamped("c-api").await);
+
+    // A name or description change drops the embedding; other fields keep it.
+    let (_, body, _) = call(
+        "PATCH",
+        "/api/skills/e-keep".into(),
+        token.clone(),
+        json!({"name": "Keep", "content": "c"}),
+    )
+    .await;
+    assert_eq!(
+        body["descriptionEmbedding"].as_array().map(Vec::len),
+        Some(768)
+    );
+    assert_eq!(body["descriptionEmbedding"][0], json!(0.5));
+    assert_eq!(body["descriptionHash"], "h");
+    let (_, body, _) = call(
+        "PATCH",
+        "/api/skills/e-drop".into(),
+        token.clone(),
+        json!({"description": "new"}),
+    )
+    .await;
+    assert_eq!(
+        (
+            body["descriptionEmbedding"].clone(),
+            body["descriptionHash"].clone()
+        ),
+        (Value::Null, Value::Null)
+    );
+
+    for (auth, uri, body, want, error) in [
+        (
+            &web,
+            "/api/skills/e-sys",
+            json!({"name": "Mine"}),
+            StatusCode::FORBIDDEN,
+            "Not authorized to update this skill",
+        ),
+        (
+            &web,
+            "/api/skills/missing",
+            json!({"name": "X"}),
+            StatusCode::NOT_FOUND,
+            "Skill not found",
+        ),
+        (
+            &web,
+            "/api/skills/external:x:y",
+            json!({"name": "X"}),
+            StatusCode::BAD_REQUEST,
+            "Mounted skills are read-only in Octipus. Update the source SKILL.md and use Reload mounted skills.",
+        ),
+        (
+            &web,
+            "/api/skills/c-web",
+            json!({}),
+            StatusCode::BAD_REQUEST,
+            "Provide at least one skill field to update",
+        ),
+        (
+            &web,
+            "/api/skills/c-web",
+            json!({"name": " \u{feff}"}),
+            StatusCode::BAD_REQUEST,
+            "name must not be empty",
+        ),
+        (
+            &web,
+            "/api/skills/c-web",
+            json!({"category": "", "name": ""}),
+            StatusCode::BAD_REQUEST,
+            "name must not be empty",
+        ),
+        (
+            &String::new(),
+            "/api/skills/c-web",
+            json!({"name": "X"}),
+            StatusCode::UNAUTHORIZED,
+            "Authentication required",
+        ),
+    ] {
+        let (status, got, kind) = call("PATCH", uri.into(), auth.clone(), body).await;
+        assert_eq!(
+            (status, got, kind),
+            (want, json!({"error": error}), None),
+            "{uri}"
+        );
+    }
+    let (status, _, _) = call(
+        "PATCH",
+        "/api/skills/c-web".into(),
+        web.clone(),
+        json!({"name": 3}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]
@@ -5891,4 +6144,240 @@ async fn mounted_reload_accepts_empty_snapshot_and_rediscovers_returning_sources
         assert_eq!(body["sources"].as_array().unwrap().len(), 2);
     }
     server.abort();
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one isolated database and ordered write/read assertions
+async fn skill_patch_preserves_locks_and_rejected_writes_are_atomic() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("skills-write-web", ALICE, 3_600_000, 0).await;
+    w.session("skills-write-bob", BOB, 3_600_000, 0).await;
+    let api = format!("octi_{}", "z".repeat(43));
+    w.exec(&format!(
+        "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes) VALUES
+         ('{ALICE}', 'qa-write', '{}', 'octi_z', '{{}}');
+         INSERT INTO skills (id, name, description, user_id, owner_edited_at,
+                             description_embedding, description_hash, principles) VALUES
+         ('qa-lock', 'Original', 'Description', '{ALICE}', '2020-01-02T03:04:05Z',
+          array_fill(0.5::real, ARRAY[768])::vector, 'before-hash', '[\"keep\"]');",
+        hash_api_token(&api)
+    ))
+    .await;
+    let token = format!("Bearer {api}");
+    let auth = [("authorization", token.as_str())];
+    let web = [("authorization", "Bearer skills-write-web")];
+    let bob = [("authorization", "Bearer skills-write-bob")];
+    let uri = "/api/skills/qa-lock";
+    let before = w
+        .scalar("SELECT row_to_json(s)::text FROM skills s WHERE id = 'qa-lock'")
+        .await;
+
+    // Every typed field rejects invalid JSON without touching any column,
+    // including the embedding, timestamp and owner lock.
+    let mut invalid = Vec::new();
+    for field in [
+        "name",
+        "description",
+        "category",
+        "content",
+        "principles",
+        "bestPractices",
+        "antiPatterns",
+        "frameworks",
+    ] {
+        invalid.push(json!({(field): null}));
+    }
+    for field in ["principles", "bestPractices", "antiPatterns", "frameworks"] {
+        invalid.push(json!({(field): ["ok", 1]}));
+    }
+    for body in invalid {
+        let (status, got, kind) = w.call_json("PATCH", uri, &web, &body).await;
+        assert_eq!(
+            (status, got, kind),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"error": "Invalid request data"}),
+                None
+            ),
+            "{body}"
+        );
+    }
+    for (body, error) in [
+        (
+            json!({"description": " \u{feff}"}),
+            "description must not be empty",
+        ),
+        (json!({"category": "\t\n"}), "category must not be empty"),
+        (
+            json!({"ownerEditedAt": null, "isSystem": true}),
+            "Provide at least one skill field to update",
+        ),
+    ] {
+        let (status, got, kind) = w.call_json("PATCH", uri, &web, &body).await;
+        assert_eq!(
+            (status, got, kind),
+            (StatusCode::BAD_REQUEST, json!({"error": error}), None)
+        );
+    }
+    let (status, got, kind) = w
+        .call_json("PATCH", uri, &bob, &json!({"content": "stolen"}))
+        .await;
+    assert_eq!(
+        (status, got, kind),
+        (
+            StatusCode::FORBIDDEN,
+            json!({"error": "Not authorized to update this skill"}),
+            None
+        )
+    );
+    assert_eq!(
+        w.scalar("SELECT row_to_json(s)::text FROM skills s WHERE id = 'qa-lock'")
+            .await,
+        before
+    );
+
+    // Empty content and arrays clear those fields; omitted columns survive.
+    // Attempts to forge ownership, timestamps and system status are ignored.
+    let (status, got, kind) = w
+        .call_json(
+            "PATCH",
+            uri,
+            &auth,
+            &json!({
+                "name": "Original", "description": "Description", "content": "",
+                "principles": [], "bestPractices": ["", " duplicate ", " duplicate "],
+                "antiPatterns": [], "frameworks": ["框架"],
+                "id": "stolen", "userId": BOB, "isSystem": true, "ownerEditedAt": null
+            }),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(got["id"], "qa-lock");
+    assert_eq!(got["userId"], ALICE);
+    assert_eq!(got["isSystem"], false);
+    assert_eq!(got["ownerEditedAt"], "2020-01-02T03:04:05.000Z");
+    assert_eq!(got["principles"], json!([]));
+    assert_eq!(
+        got["bestPractices"],
+        json!(["", " duplicate ", " duplicate "])
+    );
+    assert_eq!(got["antiPatterns"], json!([]));
+    assert_eq!(got["frameworks"], json!(["框架"]));
+    assert_eq!(got["content"], "");
+    assert_eq!(got["descriptionHash"], "before-hash");
+    assert_eq!(got["descriptionEmbedding"].as_array().unwrap().len(), 768);
+
+    // A changed name resets both embedding columns while preserving the lock.
+    let (status, got, kind) = w
+        .call_json("PATCH", uri, &auth, &json!({"name": " Renamed "}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(got["name"], " Renamed ");
+    assert_eq!(got["description"], "Description");
+    assert_eq!(got["ownerEditedAt"], "2020-01-02T03:04:05.000Z");
+    assert_eq!(got["descriptionEmbedding"], Value::Null);
+    assert_eq!(got["descriptionHash"], Value::Null);
+    let (status, got, kind) = w
+        .call_json("PATCH", uri, &web, &json!({"content": "owner edit"}))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let stamp = got["ownerEditedAt"].as_str().unwrap().to_owned();
+    assert_ne!(stamp, "2020-01-02T03:04:05.000Z");
+
+    // Fixed workload, isolated DB, no latency threshold that could flake.
+    let started = Instant::now();
+    for index in 0..16 {
+        let (status, got, kind) = w
+            .call_json(
+                "PATCH",
+                uri,
+                &auth,
+                &json!({"content": format!("agent edit {index}")}),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(got["content"], format!("agent edit {index}"));
+        assert_eq!(got["ownerEditedAt"], stamp);
+    }
+    eprintln!(
+        "skills PATCH benchmark: 16 authenticated DB-backed requests in {:?}",
+        started.elapsed()
+    );
+
+    // Create strips server-owned properties as well.
+    let (status, got, kind) = w
+        .call_json(
+            "POST",
+            "/api/skills",
+            &auth,
+            &json!({
+                "id": "qa-forged-create", "name": "", "description": "",
+                "userId": BOB, "isSystem": true, "ownerEditedAt": "2000-01-01T00:00:00Z",
+                "descriptionEmbedding": [1], "descriptionHash": "forged"
+            }),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(got["name"], "");
+    assert_eq!(got["description"], "");
+    assert_eq!(got["userId"], ALICE);
+    assert_eq!(got["isSystem"], false);
+    assert_eq!(got["ownerEditedAt"], Value::Null);
+    assert_eq!(got["descriptionEmbedding"], Value::Null);
+    assert_eq!(got["descriptionHash"], Value::Null);
+}
+
+#[tokio::test]
+async fn skill_patch_embedding_exponents_match_node_driver_json() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("skills-exponents", ALICE, 3_600_000, 0).await;
+    // Include float32 extremes, exponent notation, signed zero, and ordinary
+    // values. Read pgvector's own text, then run Node's real Drizzle converter.
+    w.exec(&format!(
+        "INSERT INTO skills (id, name, description, user_id, description_embedding, description_hash)
+         VALUES ('qa-exponents', 'N', 'D', '{ALICE}',
+         (SELECT array_agg(v)::vector FROM generate_series(1, 96) AS n
+          CROSS JOIN unnest(ARRAY[1e-7::real, -2.5e-8::real, 1e20::real,
+          1.40129846e-45::real, 3.4028235e38::real, -0.0::real, 0.5::real, -1.0::real]) AS v),
+         'exponent-hash');"
+    )).await;
+    let raw = w
+        .scalar("SELECT description_embedding::text FROM skills WHERE id = 'qa-exponents'")
+        .await
+        .unwrap();
+    assert!(
+        raw.contains('e'),
+        "fixture must exercise exponent notation: {raw}"
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let out = Command::new("node")
+        .current_dir(root)
+        .args(["--import", "tsx", "--input-type=module", "-e",
+            "import {vector} from './src/db/schema/embeddings.ts'; const column = vector('qa').build({}); process.stdout.write(JSON.stringify(column.mapFromDriverValue(process.argv[1])));"])
+        .arg(&raw)
+        .output()
+        .expect("Node reference needs node and root tsx dependencies");
+    assert!(
+        out.status.success(),
+        "Node vector reference exited {:?}: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let expected: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let (status, got, kind) = w
+        .call_json(
+            "PATCH",
+            "/api/skills/qa-exponents",
+            &[("authorization", "Bearer skills-exponents")],
+            &json!({"content": "keep embedding"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(expected.as_array().unwrap().len(), 768);
+    assert_eq!(got["descriptionEmbedding"], expected);
+    assert_eq!(got["descriptionHash"], "exponent-hash");
 }

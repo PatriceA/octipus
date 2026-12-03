@@ -31,7 +31,35 @@ pub struct User {
     pub is_admin: bool,
     /// Scopes of the API token; empty for a session or an unscoped token.
     pub scopes: Vec<String>,
+    /// How the request authenticated.
+    pub credential: Credential,
+    /// `actorUserId`: the admin acting as this user. Always `None` here: the
+    /// derive hands an impersonating request to Node ([`Derived::Impersonating`]).
+    pub actor_user_id: Option<String>,
 }
+
+/// What authenticated a user request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Credential {
+    /// A login session (web or mobile app, or the MCP server's password
+    /// login), with the `userAgent` its login recorded.
+    Session { user_agent: Option<String> },
+    /// An API token: no session (scripts, CLI agents' MCP bridge).
+    ApiToken,
+}
+
+/// `PrincipalKind` as the HTTP derive produces it: `user` (session or API
+/// token, `principalFromUser`) or `anonymous`. `service` and `system` never
+/// come from a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrincipalKind {
+    User,
+    Anonymous,
+}
+
+/// The MCP server's session when it signs in with a password
+/// (`MCP_SERVER_SESSION_AGENT` in src/skills/update.ts).
+const MCP_SERVER_SESSION_AGENT: &str = "Mobile: Octipus MCP server";
 
 /// `workspaceKind` plus what a space adds (`withWorkspace` in server.ts).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +90,28 @@ impl Principal {
     #[must_use]
     pub fn is_admin(&self) -> bool {
         self.user.as_ref().is_some_and(|u| u.is_admin)
+    }
+
+    /// `kind`.
+    #[must_use]
+    pub fn kind(&self) -> PrincipalKind {
+        if self.user.is_some() {
+            PrincipalKind::User
+        } else {
+            PrincipalKind::Anonymous
+        }
+    }
+
+    /// `isInPersonWrite` (src/skills/update.ts): a `user` principal on a login
+    /// session that is not the MCP server's own login, not impersonated.
+    #[must_use]
+    pub fn is_in_person_write(&self) -> bool {
+        self.kind() == PrincipalKind::User
+            && self.user.as_ref().is_some_and(|u| {
+                u.actor_user_id.is_none()
+                    && matches!(&u.credential, Credential::Session { user_agent }
+                        if user_agent.as_deref() != Some(MCP_SERVER_SESSION_AGENT))
+            })
     }
 }
 
@@ -190,6 +240,10 @@ async fn validate_session(
         revoke(db, token, cfg).await?;
         return Ok(None);
     };
+    let user_agent = session
+        .get("userAgent")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     session.insert("username".into(), Value::from(username.clone()));
     session.insert("isAdmin".into(), Value::Bool(is_admin));
     let stale = js_time(session.get("lastActivityAt")).is_none_or(|last| now - last >= 60_000);
@@ -206,6 +260,8 @@ async fn validate_session(
         username,
         is_admin,
         scopes: vec![],
+        credential: Credential::Session { user_agent },
+        actor_user_id: None,
     }))
 }
 
@@ -290,6 +346,8 @@ async fn validate_api_token(db: &PgPool, token: &str) -> Result<Option<User>, Fa
         username,
         is_admin,
         scopes,
+        credential: Credential::ApiToken,
+        actor_user_id: None,
     }))
 }
 
@@ -375,5 +433,40 @@ mod tests {
     fn anonymous_principal_is_neither_authenticated_nor_admin() {
         assert!(!Principal::ANONYMOUS.is_authenticated());
         assert!(!Principal::ANONYMOUS.is_admin());
+        assert_eq!(Principal::ANONYMOUS.kind(), PrincipalKind::Anonymous);
+        assert!(!Principal::ANONYMOUS.is_in_person_write());
+    }
+
+    fn with(credential: Credential, actor: Option<&str>) -> Principal {
+        Principal {
+            user: Some(User {
+                id: "u".into(),
+                username: "u".into(),
+                is_admin: false,
+                scopes: vec![],
+                credential,
+                actor_user_id: actor.map(str::to_owned),
+            }),
+            workspace: None,
+        }
+    }
+
+    #[test]
+    fn in_person_write_needs_an_own_login_session_that_is_not_the_mcp_server() {
+        let session = |ua: Option<&str>| Credential::Session {
+            user_agent: ua.map(str::to_owned),
+        };
+        let web = with(session(Some("Mozilla/5.0")), None);
+        assert_eq!(web.kind(), PrincipalKind::User);
+        assert!(web.is_in_person_write());
+        // A session without a recorded user agent is still a person's login.
+        assert!(with(session(None), None).is_in_person_write());
+        let token = with(Credential::ApiToken, None);
+        assert_eq!(token.kind(), PrincipalKind::User);
+        assert!(!token.is_in_person_write());
+        assert!(!with(session(Some(MCP_SERVER_SESSION_AGENT)), None).is_in_person_write());
+        // Exact match only, like Node's `!==`.
+        assert!(with(session(Some("Mobile: Octipus MCP server ")), None).is_in_person_write());
+        assert!(!with(session(Some("Mozilla/5.0")), Some("admin")).is_in_person_write());
     }
 }
