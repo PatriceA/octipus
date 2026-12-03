@@ -523,3 +523,25 @@ bundle-order item `7ce54713` remains resolved by 32be35d2; its parity tests
 passed in this crate run. Capacity-slot intermittent issue `a4fef346` remains
 open and outside scope. Visual deviations, proxy table and native-route
 registry unchanged. No push or GitHub action.
+
+## Gate record — Code Review 5 (not green)
+
+HEAD: `e83e63f9209ac841d14412e7340ceec20b7a1faf`, run by the read-only review
+stage (`conformance/runs/i6fcc/review5-nextest.{log,exit}`, exit file `100`).
+The review found no actionable visual or artifact findings; this address
+stage changed no code and only records that run.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | review stage |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | review stage |
+| `cargo deny check` | 0 | review stage |
+| `cargo nextest run --workspace --no-fail-fast` | 100 | 1443 run: 1442 passed, 1 failed, 41 skipped; 1265.4 s |
+| `npm test` / `lint` / `typecheck` / `coverage` | 0 | review stage |
+
+Only failure: `octipus-agent::pipeline_lanes
+capacity_waits_spend_nothing_and_keep_a_slot_free` (observed peak 1,
+expected 2, `tests/pipeline_lanes.rs:1392`). It is outside this item and
+stays in item a4fef346. All nine visual tests and the artifact parity tests
+passed. The four-green-Rust-gates criterion is therefore not met on this
+HEAD; do not reuse the Address Review 3 green record for it.
