@@ -433,3 +433,29 @@ or main-checkout edit. All 22 test containers observed with live owning
 processes in this lane were absent at cleanup check; unrelated containers
 were left alone. Fix the capacity regression in its existing item, then
 require a fresh successful workspace gate before accepting this item.
+
+## Gate record — Address Review 3 (green)
+
+HEAD: `fe8229e2bcde965b1917821a2a7e1720628d2570`. The third code review found
+no actionable findings, so this stage changed no code; it records the fresh
+gate on this HEAD. The workspace nextest run is the review stage's run on the
+same HEAD (retained `conformance/runs/i6fcc/review3-nextest.{log,exit}`, exit
+file `0`). The other seven commands were rerun in this stage (conformance
+logs `conformance/runs/i6fcc/addr3-*.log`, git-ignored).
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo nextest run --workspace --no-fail-fast` | 0 | 1443 run: 1443 passed (16 slow), 41 skipped; 732.2 s (review stage) |
+| `npm test` | 0 | 14 + 309 passed, 0 failed |
+| `npm run lint` | 0 | |
+| `npm run typecheck` | 0 | |
+| `npm run coverage` | 0 | WS 26/26 + 24/24; MCP 88/88; native groups unchanged |
+
+Acceptance (visual item): all four criteria met on this HEAD, including four
+green Rust gates and four green conformance gates. The capacity-slot test
+passed in this run; that does not close its earlier intermittent failure,
+which stays in item a4fef346. Visual deviations, proxy table and
+native-route registry are unchanged.
