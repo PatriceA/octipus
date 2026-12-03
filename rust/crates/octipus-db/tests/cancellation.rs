@@ -7,7 +7,7 @@
 //! gone, while an active container of this run and every `octipus-arena-*`
 //! container are untouched. Needs Docker.
 //!
-//! `detached_gate_survives_caller` checks `rust/scripts/detach.sh`: a gate
+//! `detached_gate_survives_caller` checks `rust/scripts/gate-run.sh`: a gate
 //! started through it keeps running after its caller is killed, and its
 //! output and real exit status can be collected afterwards.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -121,25 +121,25 @@ fn killed_run_leaves_no_container() {
 
 #[test]
 fn detached_gate_survives_caller() {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/detach.sh");
-    let out = tempfile::tempdir().unwrap();
-    let dir = out.path().join("gate");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-run.sh");
+    let runs = tempfile::tempdir().unwrap();
     // The caller: starts the gate, then "waits" until the orchestration
     // timeout kills its process group.
     let mut caller = Command::new("sh")
         .arg("-c")
-        .arg(r#""$0" "$1" sh -c 'sleep 2; echo gate-out; exit 7' && sleep 600"#)
+        .arg(r#""$0" start -- sh -c 'sleep 2; echo gate-out; exit 7' && sleep 600"#)
         .arg(&script)
-        .arg(&dir)
+        .env("OCTIPUS_GATE_RUNS_DIR", runs.path())
         .stdout(Stdio::piped())
         .process_group(0)
         .spawn()
         .unwrap();
-    let mut printed = String::new();
+    let mut id = String::new();
     BufReader::new(caller.stdout.take().unwrap())
-        .read_line(&mut printed)
+        .read_line(&mut id)
         .unwrap();
-    assert_eq!(printed.trim(), dir.to_str().unwrap());
+    let dir = runs.path().join(id.trim());
+    assert!(dir.is_dir(), "no run directory for id {id:?}");
     kill_group(&mut caller);
     assert!(!dir.join("exit").exists(), "gate finished before the kill");
 
