@@ -11,6 +11,7 @@ Host header, path); GET /__log answers the log and empties it. Pages:
   /form        a same-origin login form that echoes the username
   /redirect    302 to ?to=<url>
   /late        white until /slow (answered after 1.5 s) turns the page red
+               ?fetch=<url> selects a redirect or a failing CORS request
 """
 import json
 import sys
@@ -51,7 +52,7 @@ PAGE2 = """<!doctype html><html><head><title>Second</title></head><body><p id="p
 
 LATE = """<!doctype html><html><head><title>Late</title></head><body><p id="late">waiting</p>
 <script>
-fetch('/slow').then(r => r.text()).then(t => { document.body.style.background = 'rgb(255, 0, 0)'; document.getElementById('late').textContent = t; });
+fetch(new URLSearchParams(location.search).get('fetch') || '/slow').then(r => r.text()).catch(() => 'failed').then(t => { document.body.style.background = 'rgb(255, 0, 0)'; document.getElementById('late').textContent = t; });
 </script></body></html>"""
 
 FORM = """<!doctype html>

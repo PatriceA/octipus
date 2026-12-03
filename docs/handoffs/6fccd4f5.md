@@ -348,3 +348,88 @@ After the runs, no containers created by this stage remained (`docker ps -a`
 showed none younger than an hour). Older `octipus-rust-db-test-*` containers
 from other runs and the arena containers were left alone. No push and no
 GitHub action.
+
+## Visual QA regression extension — 2026-12-03
+
+QA started from clean lane HEAD `e463cdd0`. The existing live/recorded visual
+suite passed before edits: `cargo nextest run -p octipus-tools --test
+visual_parity --no-fail-fast`, exit 0, 4 passed, 0 skipped (136.282 s).
+An earlier background invocation of that same command discarded output to
+`/dev/null`; no result or pass claim is inferred from that invocation.
+
+Added `network_idle_redirects_and_failed_fetches_match_node` in
+`rust/crates/octipus-tools/tests/visual_parity.rs`. It compares Node and Rust
+for a navigation redirect to the delayed page, a delayed fetch through a
+redirect, and `compare_pages` after a delayed cross-origin fetch fails CORS.
+Each operation independently requires a red captured image, one completion
+call, matching results/prompts/request logs, and no remaining Chromium child.
+This prevents an earlier red capture from hiding a later premature white one.
+`browser-fixture.py` accepts a fetch URL on `/late` and turns red on either
+resolution or rejection. Original `/late` success behaviour stays unchanged.
+Servers, browser contexts, provider replies and temporary directories remain
+isolated per run; there is no wall-clock performance threshold.
+
+Focused command from `rust/`:
+`cargo nextest run -p octipus-tools --test visual_parity
+network_idle_redirects_and_failed_fetches_match_node --no-fail-fast
+--success-output immediate`, exit 0: 1 passed, 4 filtered/skipped, 22.636 s.
+Diagnostic benchmark (3 calls, 4 captures): Node 13.24097965 s, Rust
+9.355370944 s. These are one-run measurements, not latency guarantees.
+`cargo fmt --all` and `git diff --check` each exited 0.
+
+### Known-issue candidates
+
+Full workspace verification reproduced the existing capacity-wait failure:
+`octipus-agent::pipeline_lanes::capacity_waits_spend_nothing_and_keep_a_slot_free`
+panicked at `crates/octipus-agent/tests/pipeline_lanes.rs:1392:5`:
+`assertion left == right failed: one slot stays free`, left 1, right 2
+(38.371 s). Added exact evidence to existing follow-up
+`a4fef346-33d2-4d30-b59f-a0e4c2013c8c`; no duplicate item or agent-crate edit.
+Cause of this particular assertion failure is not established by this QA run.
+This prevents claiming all four Rust gates are green.
+
+## Gate record — Visual QA extension (not green)
+
+Invocation HEAD: `e463cdd02141c25292d86f954cba182ec8a8b94d`, plus the two
+visual test/fixture changes described above (committed with this record).
+No production files changed. The earlier parent-commit green record is
+historical; this failing record must not be reused as a green gate.
+Rust commands ran in `rust/`; npm commands in `conformance/`.
+Retained logs/exit files: `conformance/runs/i6fcc/qa2-*.{log,exit}`
+(git-ignored). All codes below were read from actual command results or
+the corresponding exit files.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | also passed before edits |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | finished dev profile |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo nextest run --workspace --no-fail-fast` | 100 | 1443 run: 1442 passed, 1 failed, 41 skipped; 722.908 s |
+| `npm test` | 0 | 14 + 309 passed, both summaries report 0 failures |
+| `npm run lint` | 0 | |
+| `npm run typecheck` | 0 | |
+| `npm run coverage` | 0 | HTTP 220/797 (27.6%); WS client 26/26, server 24/24; MCP 88/88 |
+
+Full-run visual results: 4 unit tests passed (answer parsing, boundary/fence
+precedence, extension decoding, object spread); 5 integration tests passed
+(extension/provider boundaries, new network-idle regression, preflight
+refusals, live Node parity, recorded-fixture parity). Live parity took
+73.623 s; fixture replay 33.989 s; the new regression 19.926 s.
+Rust line/branch coverage was not measured. Contract coverage above is
+scenario coverage, not source instrumentation.
+
+Acceptance:
+
+- **Met:** analyze/compare zero differences against live Node and recorded
+  fixture, including delayed navigation/redirect/failure captures.
+- **Met:** egress/SSRF refusals precede capture/provider calls.
+- **Met:** extension `requireEnforcement` refusal matches Node.
+- **Not met:** four Rust gates green; full workspace exits 100 on the
+  capacity-slot assertion. Four conformance gates exit 0.
+
+Proxy table, native-route registry, production implementation and existing
+deviations remain unchanged. No baseline re-recording, push, GitHub action,
+or main-checkout edit. All 22 test containers observed with live owning
+processes in this lane were absent at cleanup check; unrelated containers
+were left alone. Fix the capacity regression in its existing item, then
+require a fresh successful workspace gate before accepting this item.

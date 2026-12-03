@@ -11,7 +11,7 @@
 //! Compared: results and errors, the completion requests (model, messages,
 //! temperature), the extension's commands, and the requests that reached the
 //! fixture (`#log`). Normalized on both sides: the fixture port (`{P}`),
-//! each image data URL to its type and pixel size (two launches render to
+//! each image data URL to its type, pixel size and dominant RGB colour (two launches render to
 //! different bytes), and errors to their first line (Playwright appends a
 //! call log). `fixtures/visual.json` is Node's side, recorded with
 //! `RECORD_VISUAL_FIXTURE=1`; it keeps the check alive once src/ is gone.
@@ -887,5 +887,82 @@ fn rust_matches_the_recorded_fixture() {
     let got = rust(&ops, dir.path());
     assert_late_captured(&want, &got);
     assert_same(&ops, &want, &got);
+    assert!(leftover().is_empty(), "{:?}", leftover());
+}
+
+/// Navigation redirects, redirected fetches, and a delayed CORS failure all
+/// settle before capture. Check each image, so an earlier red screenshot
+/// cannot conceal a later premature capture of an equally sized white page.
+#[test]
+fn network_idle_redirects_and_failed_fetches_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    let ops = vec![
+        json!({ "tool": "#session" }),
+        json!({ "tool": "#env", "env": { "topics": { "vision": {
+            "name": "eyes", "provider": "openai", "modelId": "gpt-4o",
+            "supportsVision": true, "topics": ["vision"]
+        } }, "replies": [
+            { "content": "{\"settled\":true}" },
+            { "content": "{\"settled\":true}" },
+            { "content": "{\"similarity\":0}" }
+        ] } }),
+        op(
+            "analyze_page",
+            json!({
+                "url": "http://site.test:{P}/redirect?to=/late"
+            }),
+        ),
+        op(
+            "analyze_page",
+            json!({
+                "url": "http://site.test:{P}/late?fetch=/redirect%3Fto%3D/slow"
+            }),
+        ),
+        op(
+            "compare_pages",
+            json!({
+                "urlA": "http://site.test:{P}/late?fetch=http%3A%2F%2Fother.test:{P}%2Fslow",
+                "urlB": "http://site.test:{P}/page2"
+            }),
+        ),
+        json!({ "tool": "#log" }),
+    ];
+    let start = std::time::Instant::now();
+    let want = node(&ops, dir.path());
+    let node_time = start.elapsed();
+    let start = std::time::Instant::now();
+    let got = rust(&ops, dir.path());
+    eprintln!(
+        "visual network-idle benchmark (3 calls, 4 captures): node={node_time:?}, rust={:?}",
+        start.elapsed()
+    );
+    assert_same(&ops, &want, &got);
+    for side in [&want, &got] {
+        for i in 2..5 {
+            assert!(
+                side[i].get("error").is_none(),
+                "capture failed: {}",
+                side[i]
+            );
+            assert_eq!(side[i]["calls"].as_array().unwrap().len(), 1);
+            assert!(
+                side[i]["calls"][0]["messages"][1]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("<image/png 1920x1080 #ff0000>"),
+                "op {i} captured before the delayed fetch settled: {}",
+                side[i]
+            );
+        }
+        let log = side[5]["log"].as_array().unwrap();
+        assert!(log.iter().any(|r| r["path"] == "/redirect?to=/slow"));
+        assert!(
+            log.iter()
+                .any(|r| { r["path"] == "/slow" && r["host"] == "other.test:{P}" })
+        );
+    }
     assert!(leftover().is_empty(), "{:?}", leftover());
 }
