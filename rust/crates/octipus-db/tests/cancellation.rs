@@ -20,7 +20,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use common::{Pg, docker};
+use common::{Pg, Reaper, docker};
 
 const CHILD_ENV: &str = "OCTIPUS_CANCELLATION_CHILD";
 const MARK: &str = "CONTAINER=";
@@ -66,6 +66,49 @@ fn kill_group(child: &mut Child) {
         .status()
         .unwrap();
     child.wait().unwrap();
+}
+
+/// Normal teardown and panic unwinding must remove anonymous volumes too.
+/// Each iteration owns a fresh database; no shared Docker resources change.
+#[test]
+fn normal_and_panicking_runs_remove_container_and_volume() {
+    for panic_after_start in [false, true] {
+        let mut owned = None;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let pg = Pg::start();
+            let mounts = docker(&[
+                "inspect",
+                "-f",
+                "{{range .Mounts}}{{.Name}} {{end}}",
+                &pg.name,
+            ]);
+            let volumes: Vec<String> = mounts.split_whitespace().map(str::to_owned).collect();
+            assert!(!volumes.is_empty(), "database has no volume to check");
+            owned = Some((pg.name.clone(), volumes));
+            assert!(!panic_after_start, "intentional teardown probe");
+        }));
+        assert_eq!(outcome.is_err(), panic_after_start);
+        let (name, volumes) = owned.expect("database must have started");
+        assert!(!exists("container", &name), "container {name} left behind");
+        for volume in volumes {
+            assert!(!exists("volume", &volume), "volume {volume} left behind");
+        }
+    }
+}
+
+/// Disarming waits for the helper to exit without deleting a live resource.
+/// Repeated independent helpers must obey the same boundary.
+#[test]
+fn disarming_reapers_preserves_active_container() {
+    let active = Pg::start();
+    for _ in 0..3 {
+        Reaper::arm(&active.name).disarm();
+        assert_eq!(
+            docker(&["inspect", "-f", "{{.State.Running}}", &active.name]).trim(),
+            "true",
+            "disarmed reaper removed an active container"
+        );
+    }
 }
 
 #[test]
