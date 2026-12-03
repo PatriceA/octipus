@@ -1278,4 +1278,72 @@ mod tests {
             assert_eq!(is_active(&body, true).unwrap(), Some(active));
         }
     }
+    #[test]
+    fn skill_schema_rejects_each_invalid_text_and_array_field() {
+        for create in [false, true] {
+            for field in TEXT_FIELDS
+                .into_iter()
+                .chain(if create { Some("id") } else { None })
+            {
+                for invalid in [Value::Null, json!(false), json!(1), json!([]), json!({})] {
+                    let mut body = json!({"name": "N", "description": "D"});
+                    body[field] = invalid;
+                    assert!(
+                        skill_fields(body.as_object().unwrap(), create).is_err(),
+                        "create={create}, field={field}: {body}"
+                    );
+                }
+            }
+            for field in ARRAY_FIELDS {
+                for invalid in [
+                    Value::Null,
+                    json!(false),
+                    json!(1),
+                    json!("x"),
+                    json!({}),
+                    json!(["ok", null]),
+                    json!(["ok", 1]),
+                ] {
+                    let mut body = json!({"name": "N", "description": "D"});
+                    body[field] = invalid;
+                    assert!(
+                        skill_fields(body.as_object().unwrap(), create).is_err(),
+                        "create={create}, field={field}: {body}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skill_schema_keeps_create_and_update_boundaries_distinct() {
+        let obj = |v: Value| v.as_object().cloned().unwrap();
+        for body in [json!({}), json!({"name": "N"}), json!({"description": "D"})] {
+            assert!(skill_fields(&obj(body.clone()), true).is_err(), "{body}");
+            assert!(skill_fields(&obj(body), false).is_ok());
+        }
+        // Zod's string schema accepts empty strings on create. Update's
+        // non-blank requirement belongs to updateSkill, after authorization.
+        for create in [false, true] {
+            assert!(
+                skill_fields(
+                    &obj(json!({
+                        "id": "", "name": "", "description": "", "category": "", "content": "",
+                        "principles": [], "bestPractices": [""], "antiPatterns": ["x", "x"],
+                        "frameworks": ["\\", "\n"], "ownerEditedAt": null, "isSystem": true
+                    })),
+                    create
+                )
+                .is_ok()
+            );
+        }
+        assert!(skill_fields(&obj(json!({"id": null, "unknown": null})), false).is_ok());
+        assert!(
+            skill_fields(
+                &obj(json!({"name": "N", "description": "D", "id": null})),
+                true
+            )
+            .is_err()
+        );
+    }
 }
