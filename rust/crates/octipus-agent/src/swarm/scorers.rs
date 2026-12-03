@@ -8,7 +8,7 @@
 //! policy, which live above this crate: they go through a [`ScorerHost`].
 //! Without one they refuse exactly as Node does for a child with no
 //! workspace or no shell tool. `parseScorers` (the `spawn_child` argument
-//! validator) belongs with the tool that parses the call.
+//! validator) and the host live in `octipus_tools::scorers`.
 
 use std::time::{Duration, Instant};
 
@@ -184,8 +184,17 @@ pub trait ScorerHost: Send + Sync {
         deadline: Instant,
     ) -> BoxFuture<'a, Result<Option<ScorerFailure>, NotEvaluated>>;
 
+    /// Snapshot the child's tree before an attempt, once per child: every
+    /// attempt calls it and only the first one measures (Node's
+    /// `fsBaselines`), so a retry's diff still sees the earlier attempts'
+    /// work. Called only when a scorer needs file evidence.
+    fn baseline(&self) -> BoxFuture<'_, ()> {
+        async {}.boxed()
+    }
+
     /// Files that differ in the child's tree across its run (`null` = not
-    /// measured). Asked only when a scorer needs file evidence.
+    /// measured), against [`Self::baseline`]. Asked only when a scorer needs
+    /// file evidence.
     fn files_touched(&self) -> BoxFuture<'_, Option<u64>> {
         async { None }.boxed()
     }
@@ -455,8 +464,9 @@ pub async fn run_scorers(
     }
 }
 
-/// `truncate(s, max)`.
-fn truncate(s: &str, max: usize) -> String {
+/// `truncate(s, max)`: at most `max` UTF-16 units, the last one `…`.
+#[must_use]
+pub fn truncate(s: &str, max: usize) -> String {
     if js_len(s) > max {
         format!("{}…", js_slice(s, 0, max - 1))
     } else {

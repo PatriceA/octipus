@@ -1,0 +1,137 @@
+//! `files_touched` through the real gate: the child's tree is snapshotted
+//! once, before its first attempt, and every retry is measured against that
+//! baseline (Node's `fsBaselines`), so a retry that only fixes its answer
+//! still gets credit for the files an earlier attempt wrote.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use futures_util::FutureExt;
+use octipus_agent::swarm::{
+    AttemptOutcome, ChildStatus, LevelDefaults, ModelChoice, Route, Routing, Scorer, ScorerHost,
+    SideEffectCounters, SpawnBrief, SpawnPolicy, SpawnReason, SpawnRequest, SwarmNode,
+    effective_scorers, spawn_child_routed,
+};
+use octipus_tools::WorkspaceConfig;
+use octipus_tools::permissions::Rules;
+use octipus_tools::scorers::{ScorerScope, ScorerSettings, ToolScorerHost};
+use octipus_tools::shell::ShellConfig;
+use octipus_tools::shell::sandbox::SandboxMode;
+use sqlx::PgPool;
+
+fn host(tree: &str) -> ToolScorerHost {
+    // Never connected: `files_touched` reads only the tree.
+    let db = PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+    let settings = ScorerSettings {
+        shell: ShellConfig {
+            workspace: WorkspaceConfig {
+                root_path: String::new(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+            sandbox_mode: SandboxMode::Off,
+            ssh_agent: false,
+            cli_runtimes: Vec::new(),
+        },
+        flow_guard: true,
+    };
+    let scope = ScorerScope {
+        tree_root: Some(tree.to_owned()),
+        ..ScorerScope::default()
+    };
+    ToolScorerHost::new(
+        db,
+        Rules::defaults(),
+        settings,
+        scope,
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+#[tokio::test]
+async fn the_baseline_is_taken_once_and_measures_every_later_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(dir.path().to_str().unwrap());
+    // Asked before any baseline: nothing measured, never "no change".
+    assert_eq!(h.files_touched().await, None);
+    h.baseline().await;
+    std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+    h.baseline().await;
+    std::fs::write(dir.path().join("b.txt"), "b").unwrap();
+    assert_eq!(h.files_touched().await, Some(2));
+}
+
+#[tokio::test]
+async fn a_retry_is_judged_against_the_first_attempts_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path().to_path_buf();
+    let h = host(tree.to_str().unwrap());
+    let root = SwarmNode::root("root", "general", &LevelDefaults::default());
+    // The parent's own checks: the answer must say PASS and a file must
+    // change. The counters see no file tool (the work went through a shell).
+    let explicit = [
+        Scorer::Contains {
+            value: "PASS".into(),
+            on: None,
+        },
+        Scorer::SideEffect {
+            min_files_changed: Some(1),
+            min_commands_run: None,
+            max_tool_errors: None,
+            require_working_tools: false,
+        },
+    ];
+    let routing = Routing {
+        model: ModelChoice {
+            model_id: "primary".into(),
+            name: "primary-row".into(),
+        },
+        route: Route::Primary,
+        reason: SpawnReason::Normal,
+        requested_model: "primary".into(),
+        lane: "build".into(),
+        allow_backup: false,
+        backup: None,
+        message: "Write out.txt".into(),
+        contract_retries: 1,
+        scorers: effective_scorers(None, None, &explicit),
+        wants_file_evidence: true,
+        scorer_host: Some(&h),
+    };
+    let runs = Arc::new(AtomicUsize::new(0));
+    let r = spawn_child_routed(
+        &root,
+        SpawnRequest {
+            id: "child".into(),
+            role: "coding".into(),
+            task_brief: "Write out.txt".into(),
+        },
+        &SpawnBrief::default(),
+        &LevelDefaults::default(),
+        SpawnPolicy::default(),
+        routing,
+        |_node, _attempt| {
+            let n = runs.fetch_add(1, Ordering::SeqCst);
+            let tree = tree.clone();
+            // The first attempt writes the file but answers wrongly; the
+            // retry only fixes its answer.
+            if n == 0 {
+                std::fs::write(tree.join("out.txt"), "work").unwrap();
+            }
+            async move {
+                AttemptOutcome {
+                    result: Ok(if n == 0 { "nope" } else { "PASS" }.to_owned()),
+                    counters: Some(SideEffectCounters::default()),
+                }
+            }
+            .boxed()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    // Re-snapshotted per attempt, the retry would measure 0 changed files
+    // and fail `minFilesChanged`.
+    assert_eq!(r.status, ChildStatus::Ok, "notes: {:?}", r.notes);
+}

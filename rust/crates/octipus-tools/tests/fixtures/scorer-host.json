@@ -1,0 +1,717 @@
+[
+  {
+    "scorers": []
+  },
+  {
+    "scorers": []
+  },
+  {
+    "error": "scorers must be an array"
+  },
+  {
+    "error": "scorers must be an array"
+  },
+  {
+    "error": "scorers[0] must be an object"
+  },
+  {
+    "error": "scorers[0] must be an object"
+  },
+  {
+    "error": "scorers[0].kind must be one of non_empty|contains|regex|json|file_exists|side_effect|command_exit_zero (got \"undefined\")"
+  },
+  {
+    "error": "scorers[0].kind must be one of non_empty|contains|regex|json|file_exists|side_effect|command_exit_zero (got \"undefined\")"
+  },
+  {
+    "error": "scorers[0].kind must be one of non_empty|contains|regex|json|file_exists|side_effect|command_exit_zero (got \"3\")"
+  },
+  {
+    "error": "scorers[0].kind must be one of non_empty|contains|regex|json|file_exists|side_effect|command_exit_zero (got \"a,\")"
+  },
+  {
+    "error": "scorers[0].kind must be one of non_empty|contains|regex|json|file_exists|side_effect|command_exit_zero (got \"[object Object]\")"
+  },
+  {
+    "error": "scorers[0].kind must be one of non_empty|contains|regex|json|file_exists|side_effect|command_exit_zero (got \"nope\")"
+  },
+  {
+    "error": "too many scorers (max 20)"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      },
+      {
+        "kind": "non_empty"
+      }
+    ]
+  },
+  {
+    "error": "scorers[0].value (contains) must be a non-empty string"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "contains",
+        "value": "ok",
+        "on": "notes"
+      }
+    ]
+  },
+  {
+    "scorers": [
+      {
+        "kind": "contains",
+        "value": "ok"
+      }
+    ]
+  },
+  {
+    "scorers": [
+      {
+        "kind": "regex",
+        "pattern": "a+",
+        "flags": "i"
+      }
+    ]
+  },
+  {
+    "error": "scorers[0].flags (regex) must be a string"
+  },
+  {
+    "error": "scorers[0].pattern (regex) has nested quantifiers prone to catastrophic backtracking — simplify it"
+  },
+  {
+    "error": "scorers[0].pattern (regex) exceeds 200 chars"
+  },
+  {
+    "error": "scorers[0].pattern (regex) exceeds 200 chars"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "regex",
+        "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  },
+  {
+    "error": "scorers[0].pattern (regex) must be a non-empty string"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "json"
+      }
+    ]
+  },
+  {
+    "scorers": [
+      {
+        "kind": "json",
+        "requiredKeys": []
+      }
+    ]
+  },
+  {
+    "scorers": [
+      {
+        "kind": "json",
+        "requiredKeys": [
+          "a",
+          "b"
+        ],
+        "object": true
+      }
+    ]
+  },
+  {
+    "error": "scorers[0].requiredKeys (json) must be an array of strings"
+  },
+  {
+    "error": "scorers[0].object (json) must be a boolean"
+  },
+  {
+    "error": "scorers[0].path (file_exists) must be a non-empty string"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "file_exists",
+        "path": "a.md"
+      }
+    ]
+  },
+  {
+    "error": "scorers[0] (side_effect) needs at least one of minFilesChanged, minCommandsRun, maxToolErrors, requireWorkingTools"
+  },
+  {
+    "error": "scorers[0] (side_effect) needs at least one of minFilesChanged, minCommandsRun, maxToolErrors, requireWorkingTools"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "side_effect",
+        "minFilesChanged": 1,
+        "maxToolErrors": 0
+      }
+    ]
+  },
+  {
+    "error": "scorers[0].minCommandsRun (side_effect) must be a non-negative integer"
+  },
+  {
+    "error": "scorers[0].minCommandsRun (side_effect) must be a non-negative integer"
+  },
+  {
+    "error": "scorers[0].minCommandsRun (side_effect) must be a non-negative integer"
+  },
+  {
+    "error": "scorers[0].requireWorkingTools (side_effect) must be a boolean"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "side_effect",
+        "requireWorkingTools": true
+      }
+    ]
+  },
+  {
+    "error": "scorers[0].command (command_exit_zero) must be a non-empty string"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "command_exit_zero",
+        "command": "npm test"
+      }
+    ]
+  },
+  {
+    "error": "scorers[0].command (command_exit_zero) must be at most 500 characters"
+  },
+  {
+    "error": "scorers[0].timeoutMs (command_exit_zero) must be a positive integer"
+  },
+  {
+    "error": "scorers[0].timeoutMs (command_exit_zero) must be at least 1000ms — anything shorter cannot complete"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "command_exit_zero",
+        "command": "npm test",
+        "timeoutMs": 1000
+      }
+    ]
+  },
+  {
+    "error": "scorers[0].timeoutMs (command_exit_zero) must be at most 600000"
+  },
+  {
+    "error": "scorers[0].timeoutMs (command_exit_zero) must be a positive integer"
+  },
+  {
+    "error": "scorers[0].command (command_exit_zero) contains shell syntax (&&, ||, |, ;, <, >, $(), backticks, braces or a newline) and is run as argv with no shell, so it cannot be parsed. Give ONE command — \"npm test\", \"python3 -m unittest discover\" — and let the child's own working directory apply instead of prefixing a `cd`."
+  },
+  {
+    "error": "scorers[0].command (command_exit_zero) starts with the shell builtin \"cd\", which is not an executable and cannot be spawned. Drop it and give the command itself — the child already runs in its own workspace."
+  },
+  {
+    "error": "scorers[0].scorers (any_of) must be an array of at least 2 scorers"
+  },
+  {
+    "error": "scorers[0].scorers (any_of) must be an array of at least 2 scorers"
+  },
+  {
+    "scorers": [
+      {
+        "kind": "any_of",
+        "scorers": [
+          {
+            "kind": "non_empty"
+          },
+          {
+            "kind": "file_exists",
+            "path": "r.md"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "error": "scorers[0].scorers[1] (any_of) cannot be nested inside another any_of"
+  },
+  {
+    "error": "scorers[0].scorers[1].kind must be one of non_empty|contains|regex|json|file_exists|side_effect|command_exit_zero (got \"bad\")"
+  },
+  {
+    "error": "scorers[1].value (contains) must be a non-empty string"
+  },
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  "starts with the shell builtin \"cd\", which is not an executable and cannot be spawned. Drop it and give the command itself — the child already runs in its own workspace.",
+  "starts with the shell builtin \"export\", which is not an executable and cannot be spawned. Drop it and give the command itself — the child already runs in its own workspace.",
+  "starts with the shell builtin \".\", which is not an executable and cannot be spawned. Drop it and give the command itself — the child already runs in its own workspace.",
+  "contains shell syntax (&&, ||, |, ;, <, >, $(), backticks, braces or a newline) and is run as argv with no shell, so it cannot be parsed. Give ONE command — \"npm test\", \"python3 -m unittest discover\" — and let the child's own working directory apply instead of prefixing a `cd`.",
+  "contains shell syntax (&&, ||, |, ;, <, >, $(), backticks, braces or a newline) and is run as argv with no shell, so it cannot be parsed. Give ONE command — \"npm test\", \"python3 -m unittest discover\" — and let the child's own working directory apply instead of prefixing a `cd`.",
+  "contains shell syntax (&&, ||, |, ;, <, >, $(), backticks, braces or a newline) and is run as argv with no shell, so it cannot be parsed. Give ONE command — \"npm test\", \"python3 -m unittest discover\" — and let the child's own working directory apply instead of prefixing a `cd`.",
+  "contains shell syntax (&&, ||, |, ;, <, >, $(), backticks, braces or a newline) and is run as argv with no shell, so it cannot be parsed. Give ONE command — \"npm test\", \"python3 -m unittest discover\" — and let the child's own working directory apply instead of prefixing a `cd`.",
+  "contains shell syntax (&&, ||, |, ;, <, >, $(), backticks, braces or a newline) and is run as argv with no shell, so it cannot be parsed. Give ONE command — \"npm test\", \"python3 -m unittest discover\" — and let the child's own working directory apply instead of prefixing a `cd`.",
+  "contains shell syntax (&&, ||, |, ;, <, >, $(), backticks, braces or a newline) and is run as argv with no shell, so it cannot be parsed. Give ONE command — \"npm test\", \"python3 -m unittest discover\" — and let the child's own working directory apply instead of prefixing a `cd`.",
+  "runs a shell with a command string (sh), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (bash), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (sh), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (sh), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (sh), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (bash), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (sh), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (sh), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (sh), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (sh), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  "runs a shell with a command string (bash), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  null,
+  "runs a shell with a command string (fish), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  null,
+  null,
+  null,
+  "runs a shell with a command string (dash), which defeats the argv-only guarantee. Give the command directly, e.g. \"npm test\" or \"python3 -m unittest discover\".",
+  null,
+  "contains shell syntax (&&, ||, |, ;, <, >, $(), backticks, braces or a newline) and is run as argv with no shell, so it cannot be parsed. Give ONE command — \"npm test\", \"python3 -m unittest discover\" — and let the child's own working directory apply instead of prefixing a `cd`.",
+  "contains shell syntax (&&, ||, |, ;, <, >, $(), backticks, braces or a newline) and is run as argv with no shell, so it cannot be parsed. Give ONE command — \"npm test\", \"python3 -m unittest discover\" — and let the child's own working directory apply instead of prefixing a `cd`.",
+  "python3 '{W}/Github Rep/proj/t.txt'",
+  "cat Github Rep/proj/t.txt",
+  "cat 'ws/sub dir/t.txt' -n",
+  "cat 'Github Rep/proj/t.txt'",
+  "cat {W}/nowhere at all",
+  "cat ws",
+  null,
+  null,
+  "Scorer environment: could not check directory \"{P}/missing\" from \"{W}\": ENOENT: no such file or directory, stat '{P}/missing'",
+  "Scorer environment: could not check directory \"{W}/ws/nested\" from \"{W}\": ENOENT: no such file or directory, stat '{W}/ws/nested'",
+  null,
+  "Scorer environment: could not check directory \"{P}/gone\" from \"{W}\": ENOENT: no such file or directory, stat '{P}/gone'",
+  "Scorer environment: could not check directory \"{W}/gone\" from \"{W}\": ENOENT: no such file or directory, stat '{W}/gone'",
+  null,
+  null,
+  "Scorer environment: could not check directory \"{W}/gone1\" from \"{W}\": ENOENT: no such file or directory, stat '{W}/gone1'; Scorer environment: could not check directory \"{W}/gone2\" from \"{W}\": ENOENT: no such file or directory, stat '{W}/gone2'",
+  null,
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "file_exists",
+        "reason": "file \"missing.md\" does not exist"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "file_exists",
+        "reason": "path \"../outside.txt\" is outside the workspace"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "file_exists",
+        "reason": "path \"/etc/passwd\" is outside the workspace"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "file_exists",
+        "reason": "file \"/tmp/assistant-x/none\" does not exist"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "file_exists",
+        "reason": "file \"report.md\" does not exist"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "file_exists",
+        "reason": "the child has no workspace to look in",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(false)",
+        "reason": "exited 1 with no output"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(grep -c zzz report.md)",
+        "reason": "exited 1:\n0"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(no-such-binary-xyz)",
+        "reason": "did not run: spawn no-such-binary-xyz ENOENT"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(./missing.sh)",
+        "reason": "did not run: spawn ./missing.sh ENOENT"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(true)",
+        "reason": "this child does not hold the shell tool, so the command was not run — attach this scorer only to a role that runs commands",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(sh -c true)",
+        "reason": "refused: \"sh\" runs a command string, which defeats the no-shell-features guarantee this check relies on — give the command itself instead",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(env bash -c true)",
+        "reason": "refused: \"bash\" runs a command string, which defeats the no-shell-features guarantee this check relies on — give the command itself instead",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(rm -rf /)",
+        "reason": "refused: Blocked command detected: rm -rf /",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(sudo true)",
+        "reason": "refused: \"sudo\" needs elevated permission, which a verification gate never does",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(true)",
+        "reason": "refused: shell.execute is ASK for this user (Approval required, but this run has no approval channel. Configure a scoped permission before restarting the action.)",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(true)",
+        "reason": "refused: shell.execute is DENY for this user (Action is denied by policy)",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(true)",
+        "reason": "refused: no user scope, so the shell permission could not be checked",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(true)",
+        "reason": "the workspace could not be resolved, so the command was not run",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(true)",
+        "reason": "the workspace directory does not exist ({W}/gone), so the command was not run",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(curl -s http://127.0.0.1:9)",
+        "reason": "refused: shell.execute is ASK for this user (flow guard: this session read credential material (filesystem:read); sending anything out needs approval)",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(git -C /nonexistent-scorer-dir status)",
+        "reason": "Scorer environment: could not check directory \"/nonexistent-scorer-dir\" from \"{W}/ws\": ENOENT: no such file or directory, stat '/nonexistent-scorer-dir'",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(npm test && true)",
+        "reason": "did not run: Shell command rejected — contains metacharacters (;, &, |, <, >, $(), `, newline, brace expansion). Run the steps as separate calls (use the cwd parameter instead of cd), or set useShell:true if the command genuinely needs shell features. Refused command (truncated): npm test && true",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(sleep 5)",
+        "reason": "timed out after 1000ms with no output"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 0,
+    "failures": [],
+    "notEvaluated": "the run was cancelled before the check finished"
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "file_exists",
+        "reason": "file \"missing.md\" does not exist"
+      }
+    ],
+    "notEvaluated": "the run was cancelled before the check started"
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(true)",
+        "reason": "the verification gate had Nms of its budget left, too little to run this check"
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 0,
+    "failures": [
+      {
+        "scorer": "command_exit_zero",
+        "reason": "the verification gate exceeded its overall 900000ms budget before this check ran"
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "any_of(command_exit_zero, command_exit_zero)",
+        "reason": "none of the 2 alternatives passed — command_exit_zero(sh -c true): refused: \"sh\" runs a command string, which defeats the no-shell-features guarantee this check relies on — give the command itself instead; command_exit_zero(false): exited 1 with no output",
+        "retryable": true
+      }
+    ]
+  }
+]
