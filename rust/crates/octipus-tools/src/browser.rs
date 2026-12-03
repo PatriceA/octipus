@@ -850,6 +850,11 @@ impl<H: BrowserHost> Browser<H> {
         }
     }
 
+    /// Playwright's `Executable doesn't exist`: no Chromium to launch.
+    pub(crate) fn chromium_missing(&self) -> bool {
+        !self.config.chromium.is_file()
+    }
+
     /// `page.close()` + `context.close()` for a [`Self::scratch_page`].
     pub(crate) async fn release(&self, page: Page, cid: u64) {
         let mut state = self.state.lock().await;
@@ -1816,7 +1821,11 @@ async fn press(page: &Page, combo: &str, api: &str) -> Result<(), ToolError> {
     Ok(())
 }
 
-async fn capture(page: &Page, clip: Option<Clip>, beyond: bool) -> Result<Vec<u8>, ToolError> {
+pub(crate) async fn capture(
+    page: &Page,
+    clip: Option<Clip>,
+    beyond: bool,
+) -> Result<Vec<u8>, ToolError> {
     let params = CaptureScreenshotParams {
         format: Some(CaptureScreenshotFormat::Png),
         clip,

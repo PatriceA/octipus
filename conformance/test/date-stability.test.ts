@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
 import { rankTasks } from '../../src/core/tasks/rank.ts';
-import { maskClocks, normalize, normalizeTables } from '../src/normalize.ts';
+import { maskClocks, normalize, normalizeTables, relativeDay } from '../src/normalize.ts';
 import { dueIn, midnightWait } from '../src/tasks-scenario.ts';
 
 const DAY = 86_400_000;
@@ -39,6 +39,30 @@ describe('task countdown fixtures across UTC dates', () => {
       assert.equal(midnightWait(now + wait), 0);
     }
     for (const iso of ['2026-11-26T00:00:00.000Z', '2026-11-25T12:00:00.000Z', '2026-11-25T23:54:59.999Z']) assert.equal(midnightWait(Date.parse(iso)), 0);
+  });
+});
+
+describe('My Day dates (relativeDayKeys)', () => {
+  const day = (now: number, offset: number) => new Date(Math.floor(now / DAY) * DAY + offset * DAY).toISOString().slice(0, 10);
+
+  it('the same offset normalises equal on every simulated date', () => {
+    for (const now of CLOCKS) {
+      assert.equal(relativeDay(day(now, 0), now), '<day+0>', new Date(now).toISOString());
+      assert.equal(relativeDay(day(now, -1), now), '<day-1>', new Date(now).toISOString());
+    }
+  });
+
+  it('a wrong day offset still diffs', () => {
+    const now = Date.now();
+    const seen = (offset: number) => normalize({ tasks: [{ myDayOn: day(now, offset) }] }, { replace: [] });
+    assert.deepEqual(seen(0), { tasks: [{ myDayOn: '<day+0>' }] });
+    assert.notDeepEqual(seen(0), seen(-1));
+    assert.notDeepEqual(seen(0), seen(1));
+  });
+
+  it('leaves null, non-dates and snake_case columns to their own rules', () => {
+    const ctx = { replace: [] as Array<[string, string]> };
+    assert.deepEqual(normalize({ myDayOn: null, dependsOn: 'other', my_day_on: '2026-12-02' }, ctx), { dependsOn: 'other', my_day_on: '<time>', myDayOn: null });
   });
 });
 

@@ -111,6 +111,10 @@ export async function testSettingsNative(runner: TestRunner, client: APIClient):
     ['missing value', 'logging.level', {}],
   ];
   for (const [what, key, body] of puts) await step(`PUT /settings/${key}: ${what}`, 'PUT', `/settings/${key}`, body);
+  // A decoded NUL (`%00`, `\u0000`) is rejected by PostgreSQL; Node answers these (item 38).
+  await step('PUT /settings/logging.level: NUL value', 'PUT', '/settings/logging.level', { value: 'a\u0000b' });
+  await step('GET /settings/%00', 'GET', '/settings/%00');
+  await step('PUT /settings/batch: NUL key', 'PUT', '/settings/batch', { settings: { 'no\u0000key': 1 } });
   for (const key of ['logging.level', 'sessions.retentionDays', 'artifacts.tokenSecret', 'voice.profiles']) {
     await step(`GET /settings/${key} after the writes`, 'GET', `/settings/${key}`);
   }
