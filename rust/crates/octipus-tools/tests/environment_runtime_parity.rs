@@ -1,0 +1,606 @@
+//! github, git and shell in SSH and sandbox execution environments: the
+//! same calls run through Node's handlers
+//! (tests/environment-runtime-peer.test.ts, under vitest) and through this
+//! crate. Answers (masked output, refusals) and what reached the fakes must
+//! be equal.
+//!
+//! - SSH: a fake `ssh` first on PATH logs its argv and the JSON it got on
+//!   stdin, then runs the remote payload (Node's `REMOTE_COMMAND_PROGRAM`
+//!   under `node -e`) on this machine as the "remote host".
+//! - Sandbox: the host's bubblewrap (skipped with a reason when there is
+//!   none, or it cannot create namespaces here).
+//! - `gh` is a fake in the environment's PATH directory that logs argv, cwd
+//!   and identity; git is the real git on a fixed repository.
+//!
+//! The world lives under the target directory, not /tmp: the sandbox gives
+//! the command a private /tmp.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::needless_pass_by_value
+)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+use octipus_tools::environment::{
+    Backend, EnvironmentCredential, ExecutionEnvironment, Secret, SshTarget,
+};
+use octipus_tools::workspace_fs::WorkspaceConfig;
+use octipus_tools::{Git, Github, Shell, ShellConfig, ToolContext, ToolError, ToolGroup, call};
+use serde_json::{Map, Value, json};
+
+const CHILD: &str = "OCTIPUS_ENV_RUNTIME_PARITY_CHILD";
+const USER: &str = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
+static SERIAL: Mutex<()> = Mutex::new(());
+
+const FAKE_SSH: &str = r#"#!/usr/bin/env python3
+import json, os, subprocess, sys
+world = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+def norm(v):
+    return json.loads(json.dumps(v).replace(world, "<W>"))
+data = sys.stdin.read()
+with open(os.path.join(world, "ssh-log.jsonl"), "a") as f:
+    f.write(json.dumps({"argv": norm(sys.argv[1:]), "input": norm(json.loads(data))}) + "\n")
+sys.exit(subprocess.run(["sh", "-c", sys.argv[-1]], input=data, text=True).returncode)
+"#;
+
+const FAKE_GH: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+world = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+def norm(v):
+    return v.replace(world, "<W>")
+keys = ["HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT",
+        "GIT_PAGER", "SSH_AUTH_SOCK", "GH_TOKEN", "OCTI_HOST_SECRET", "DEPLOY_TOKEN"]
+env = {k: norm(os.environ[k]) for k in keys if k in os.environ}
+env["PATH"] = ":".join(norm(p) for p in os.environ.get("PATH", "").split(":") if p.startswith(world))
+with open(os.path.join(world, "root", "gh-log.jsonl"), "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "cwd": norm(os.getcwd()), "env": env}) + "\n")
+token = os.environ.get("DEPLOY_TOKEN", "-")
+if "o/fail" in sys.argv:
+    sys.stderr.write("denied " + token + "\n")
+    sys.exit(1)
+sys.stdout.write(json.dumps({"argv": sys.argv[1:], "token": token}))
+"#;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// Both sides' process environment: the fakes first on PATH, a host login
+/// and secret an environment run must not see.
+fn isolated(cmd: &mut Command, d: &Path) {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = vec![d.join("bin")];
+    paths.extend(std::env::split_paths(&path));
+    cmd.env_clear()
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .env("HOME", d.join("home"))
+        .env("TMPDIR", "/tmp")
+        .env("LANG", "C")
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .env("GH_TOKEN", "gho_host_login")
+        .env("OCTI_HOST_SECRET", "host-secret-value-1")
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env(
+            "SESSION_SECRET",
+            "test-only-session-secret-0123456789abcdef",
+        )
+        .env("NODE_ENV", "test")
+        .env("LOG_LEVEL", "fatal");
+}
+
+struct World {
+    _dir: tempfile::TempDir,
+    d: PathBuf,
+}
+
+impl World {
+    fn new() -> Self {
+        let dir = tempfile::Builder::new()
+            .prefix("env-runtime-")
+            .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+            .unwrap();
+        let d = std::fs::canonicalize(dir.path()).unwrap();
+        for sub in ["bin", "extra-bin", "home", "root/repo", "ws"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        for (file, body) in [("bin/ssh", FAKE_SSH), ("extra-bin/gh", FAKE_GH)] {
+            std::fs::write(d.join(file), body).unwrap();
+            std::fs::set_permissions(d.join(file), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let repo = d.join("root/repo");
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+                .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@x",
+            "commit",
+            "-qm",
+            "first",
+        ]);
+        std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+        Self { _dir: dir, d }
+    }
+
+    fn take(&self, name: &str) -> Vec<Value> {
+        let path = self.d.join(name);
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let _ = std::fs::remove_file(path);
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn logs(&self) -> Value {
+        json!({ "ssh": self.take("ssh-log.jsonl"), "gh": self.take("root/gh-log.jsonl") })
+    }
+}
+
+fn environment(w: &Path, backend: &str) -> Value {
+    let mut e = json!({
+        "id": format!("env-{backend}"), "userId": USER, "name": "e", "enabled": true, "isDefault": true,
+        "workspaceId": null, "backend": backend, "hostIdentity": false, "roots": [w.join("root")],
+        "pathDirectories": [w.join("extra-bin")], "network": false, "hostServices": false,
+        "installedPrograms": "approved", "authority": "tools",
+        "credentials": [{ "variable": "DEPLOY_TOKEN", "secret": "deploy" }],
+    });
+    // The sandbox mounts every PATH program (`installedPrograms: all`), so
+    // the fake gh in the environment's PATH directory is found there.
+    if backend == "sandbox" {
+        e["installedPrograms"] = json!("all");
+    }
+    if backend == "ssh" {
+        e["ssh"] = json!({ "host": "remote.test", "user": "me", "port": 2222 });
+    }
+    e
+}
+
+fn ops(w: &Path, backend: &str) -> Vec<Value> {
+    let env = environment(w, backend);
+    let secrets = json!({ "deploy": "deploy-secret-value" });
+    let repo = w.join("root/repo");
+    let op = |group: &str, tool: &str, args: Value, secrets: &Value| json!({ "group": group, "tool": tool, "args": args, "environment": env, "secrets": secrets, "userId": USER });
+    vec![
+        op("github", "repo_view", json!({ "repo": "o/r" }), &secrets),
+        op("github", "repo_view", json!({ "repo": "o/fail" }), &secrets),
+        op("github", "repo_view", json!({ "repo": "o/r" }), &json!({})),
+        op("git", "status", json!({ "path": repo }), &secrets),
+        op(
+            "git",
+            "log",
+            json!({ "path": repo, "oneline": true }),
+            &secrets,
+        ),
+        op("git", "status", json!({ "path": "/etc" }), &secrets),
+        op(
+            "shell",
+            "run",
+            json!({ "command": "echo \"$DEPLOY_TOKEN\" && pwd && echo \"$HOME\" && echo \"$OCTI_X\" && echo \"${OCTI_HOST_SECRET:-none}\"",
+                    "useShell": true, "cwd": "repo", "env": { "OCTI_X": "x1" } }),
+            &secrets,
+        ),
+        op(
+            "shell",
+            "run",
+            json!({ "command": "git status --short" , "cwd": "repo" }),
+            &secrets,
+        ),
+        op(
+            "shell",
+            "run",
+            json!({ "command": "ls", "cwd": "/etc" }),
+            &secrets,
+        ),
+        op("shell", "run", json!({ "command": "ls" }), &json!({})),
+        op(
+            "shell",
+            "run_background",
+            json!({ "command": "true" }),
+            &secrets,
+        ),
+        op("shell", "which", json!({ "name": "sh" }), &secrets),
+        op("shell", "env", json!({ "name": "bad-name" }), &secrets),
+        op("shell", "env", json!({ "name": "DEPLOY_TOKEN" }), &secrets),
+    ]
+}
+
+/// The context Rust's caller resolves from the op.
+fn context(op: &Value) -> ToolContext {
+    let e = &op["environment"];
+    let strings = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().to_owned())
+            .collect()
+    };
+    ToolContext {
+        agent_id: "agent-1".into(),
+        user_id: USER.into(),
+        session_id: "s1".into(),
+        role: "coding".into(),
+        environment: Some(ExecutionEnvironment {
+            id: e["id"].as_str().unwrap().into(),
+            user_id: e["userId"].as_str().unwrap().into(),
+            backend: match e["backend"].as_str().unwrap() {
+                "ssh" => Backend::Ssh,
+                "sandbox" => Backend::Sandbox,
+                _ => Backend::Host,
+            },
+            host_identity: e["hostIdentity"] == true,
+            roots: strings(&e["roots"]),
+            path_directories: strings(&e["pathDirectories"]),
+            credentials: e["credentials"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| {
+                    let secret = c["secret"].as_str().unwrap().to_owned();
+                    EnvironmentCredential {
+                        variable: c["variable"].as_str().unwrap().into(),
+                        value: op["secrets"][&secret].as_str().map(|v| Secret(v.into())),
+                        secret,
+                    }
+                })
+                .collect(),
+            network: e["network"] == true,
+            host_services: e["hostServices"] == true,
+            all_installed_programs: e["installedPrograms"] == "all",
+            ssh: e.get("ssh").map(|s| SshTarget {
+                host: s["host"].as_str().unwrap().into(),
+                user: s["user"].as_str().unwrap().into(),
+                port: u16::try_from(s["port"].as_u64().unwrap()).unwrap(),
+            }),
+        }),
+        ..ToolContext::default()
+    }
+}
+
+fn answer(op: &Value, ws: &str) -> Value {
+    let args: Map<String, Value> = op["args"].as_object().cloned().unwrap();
+    let shell = Shell::new(ShellConfig {
+        workspace: WorkspaceConfig {
+            root_path: ws.to_owned(),
+            additional_paths: Vec::new(),
+            session_folders: true,
+        },
+        sandbox_mode: octipus_tools::shell::sandbox::SandboxMode::Off,
+        ssh_agent: false,
+        cli_runtimes: Vec::new(),
+    });
+    let (github, git) = (Github::new(), Git::new());
+    let group: &dyn ToolGroup = match op["group"].as_str().unwrap() {
+        "github" => &github,
+        "git" => &git,
+        _ => &shell,
+    };
+    match call(group, op["tool"].as_str().unwrap(), &args, &context(op)) {
+        Ok(result) => json!({ "result": result }),
+        Err(ToolError::NotExecuted(m)) => json!({ "notExecuted": m }),
+        Err(ToolError::Failed(m)) => json!({ "error": m }),
+    }
+}
+
+/// World paths as `<W>` and a background pid as `<pid>`.
+fn portable(v: &Value, w: &Path) -> Value {
+    let mut v: Value =
+        serde_json::from_str(&v.to_string().replace(&*w.to_string_lossy(), "<W>")).unwrap();
+    if let Some(answers) = v.as_array_mut() {
+        for a in answers {
+            if a["result"]["pid"].is_number() {
+                a["result"]["pid"] = json!("<pid>");
+            }
+        }
+    }
+    v
+}
+
+fn node(world: &World, ops: &[Value]) -> (Value, Value) {
+    let root = repo_root();
+    let ops_file = world.d.join("ops.json");
+    let out_file = world.d.join("node-answers.json");
+    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
+    let mut cmd = Command::new(root.join("node_modules/.bin/vitest"));
+    isolated(&mut cmd, &world.d);
+    let out = cmd
+        .args([
+            "run",
+            "-c",
+            "rust/crates/octipus-tools/tests/environment-runtime.vitest.config.ts",
+            "--reporter=dot",
+        ])
+        .current_dir(&root)
+        .env("ENV_RUNTIME_OPS", &ops_file)
+        .env("ENV_RUNTIME_OUT", &out_file)
+        .output()
+        .expect("the repository's node_modules (vitest) is required");
+    assert!(
+        out.status.success(),
+        "environment runtime peer failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let answers: Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
+    std::fs::remove_file(ops_file).unwrap();
+    std::fs::remove_file(out_file).unwrap();
+    (portable(&answers, &world.d), world.logs())
+}
+
+fn rust(world: &World, ops: &[Value]) -> (Value, Value) {
+    let ops_file = world.d.join("ops.json");
+    let out_file = world.d.join("answers.json");
+    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    isolated(&mut cmd, &world.d);
+    let out = cmd
+        .args(["--exact", "rust_side", "--nocapture", "--include-ignored"])
+        .current_dir(repo_root())
+        .env(CHILD, &ops_file)
+        .env("OCTIPUS_ENV_RUNTIME_OUT", &out_file)
+        .env("OCTIPUS_ENV_RUNTIME_WS", world.d.join("ws"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "rust side failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let answers: Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
+    std::fs::remove_file(ops_file).unwrap();
+    std::fs::remove_file(out_file).unwrap();
+    (portable(&answers, &world.d), world.logs())
+}
+
+/// Runs only as the child of `rust` (ignored otherwise).
+#[test]
+#[ignore = "child process of the parity tests"]
+fn rust_side() {
+    let Some(ops_file) = std::env::var_os(CHILD) else {
+        return;
+    };
+    let ws = std::env::var("OCTIPUS_ENV_RUNTIME_WS").unwrap();
+    let ops: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(ops_file).unwrap()).unwrap();
+    let answers: Vec<Value> = ops.iter().map(|op| answer(op, &ws)).collect();
+    std::fs::write(
+        std::env::var_os("OCTIPUS_ENV_RUNTIME_OUT").unwrap(),
+        Value::Array(answers).to_string(),
+    )
+    .unwrap();
+}
+
+/// Why the sandbox half cannot run here, if it cannot.
+fn bwrap_unavailable() -> Option<String> {
+    match Command::new("bwrap")
+        .args([
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--unshare-all",
+            "true",
+        ])
+        .output()
+    {
+        Ok(o) if o.status.success() => None,
+        Ok(o) => Some(format!(
+            "bwrap cannot create a sandbox here: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        )),
+        Err(e) => Some(format!("no bwrap on this host: {e}")),
+    }
+}
+
+/// `shell__env` probes, compared apart: Node reads the variable with
+/// `node -e` (its own binary on this host), Rust with `printenv`.
+fn env_probes(w: &Path, backend: &str) -> Vec<Value> {
+    ["LANG", "OCTI_UNSET"]
+        .iter()
+        .map(|name| {
+            json!({ "group": "shell", "tool": "env", "args": { "name": name },
+                    "environment": environment(w, backend), "secrets": { "deploy": "deploy-secret-value" }, "userId": USER })
+        })
+        .collect()
+}
+
+fn compare(backend: &str) -> (Value, Value) {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let ops = ops(&world.d, backend);
+    let (node_answers, node_logs) = node(&world, &ops);
+    let (rust_answers, rust_logs) = rust(&world, &ops);
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(
+            rust_answers[i], node_answers[i],
+            "{backend} op {i} differs from Node: {op}"
+        );
+    }
+    assert_eq!(
+        rust_logs, node_logs,
+        "{backend}: what reached ssh/gh differs"
+    );
+    (rust_answers, rust_logs)
+}
+
+/// The runs really ran in the environment (equal failures would pass the
+/// comparison too).
+fn assert_ran(answers: &Value, home: &str) {
+    let a = |i: usize| &answers[i];
+    assert_eq!(a(0)["result"]["token"], "[REDACTED_CREDENTIAL]", "{}", a(0));
+    assert_eq!(a(1)["error"], "denied [REDACTED_CREDENTIAL]\n", "{}", a(1));
+    assert!(
+        a(2)["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Credential deploy is unavailable")
+    );
+    assert_eq!(a(3)["result"]["untracked"], json!(["b.txt"]), "{}", a(3));
+    assert_eq!(a(4)["result"].as_array().map(Vec::len), Some(1), "{}", a(4));
+    assert!(
+        a(5)["notExecuted"].as_str().unwrap().contains("outside"),
+        "{}",
+        a(5)
+    );
+    assert_eq!(
+        a(6)["result"]["stdout"],
+        format!("[REDACTED_CREDENTIAL]\n<W>/root/repo\n{home}\nx1\nnone\n"),
+        "{}",
+        a(6)
+    );
+    assert_eq!(a(7)["result"]["stdout"], "?? b.txt\n", "{}", a(7));
+    assert!(a(8)["notExecuted"].is_string(), "{}", a(8));
+    assert!(
+        a(9)["notExecuted"]
+            .as_str()
+            .unwrap()
+            .starts_with("Credential deploy")
+    );
+    assert_eq!(a(10)["result"]["pid"], "<pid>", "{}", a(10));
+    assert_eq!(a(11)["result"]["path"], "/usr/bin/sh", "{}", a(11));
+}
+
+/// Every answer and log line is free of the binding and the host's secrets,
+/// and the binding is masked where the command printed it.
+fn assert_masked(answers: &Value) {
+    let text = answers.to_string();
+    for secret in [
+        "deploy-secret-value",
+        "host-secret-value-1",
+        "gho_host_login",
+    ] {
+        assert!(!text.contains(secret), "{secret} leaked: {text}");
+    }
+    assert!(text.contains("[REDACTED_CREDENTIAL]"), "{text}");
+}
+
+#[test]
+fn ssh_runs_match_node() {
+    let (answers, logs) = compare("ssh");
+    assert_masked(&answers);
+    assert_ran(&answers, "<W>/home");
+    let ssh = logs["ssh"].as_array().unwrap();
+    // gh ×2, git ×4 (config + command per call), shell run ×2, background,
+    // which, env ×2; refusals never reach ssh.
+    assert!(ssh.len() >= 10, "{ssh:?}");
+    for run in ssh {
+        let argv = run["argv"].as_array().unwrap();
+        assert_eq!(
+            Value::Array(argv[..10].to_vec()),
+            json!([
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "ConnectTimeout=10",
+                "-p",
+                "2222",
+                "--",
+                "me@remote.test"
+            ])
+        );
+    }
+}
+
+#[test]
+fn sandbox_runs_match_node() {
+    if let Some(reason) = bwrap_unavailable() {
+        eprintln!("skipped: {reason}");
+        return;
+    }
+    let (answers, logs) = compare("sandbox");
+    assert_masked(&answers);
+    assert_ran(
+        &answers,
+        &format!("<W>/home/.octipus/runtime-homes/{USER}/env-sandbox"),
+    );
+    assert!(logs["ssh"].as_array().unwrap().is_empty());
+    for run in logs["gh"].as_array().unwrap() {
+        assert_eq!(
+            run["env"]["HOME"],
+            format!("<W>/home/.octipus/runtime-homes/{USER}/env-sandbox")
+        );
+        assert!(run["env"].get("GH_TOKEN").is_none(), "{run}");
+    }
+}
+
+/// The `shell__env` probe answers as Node over SSH and in a sandbox that
+/// mounts every program (only the probe command differs). Node's probe runs
+/// its own Node binary, which an `installedPrograms: approved` sandbox does
+/// not mount, so there Node fails where Rust answers: a recorded deviation,
+/// Node's defect.
+#[test]
+fn env_probe_answers_and_the_sandbox_deviation() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let expected = json!([{ "result": { "LANG": "C" } }, { "result": { "OCTI_UNSET": null } }]);
+    let ops = env_probes(&world.d, "ssh");
+    let (node_answers, _) = node(&world, &ops);
+    let (rust_answers, rust_logs) = rust(&world, &ops);
+    assert_eq!(rust_answers, node_answers);
+    assert_eq!(rust_answers, expected);
+    let probes: Vec<&Value> = rust_logs["ssh"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["input"]["command"])
+        .collect();
+    assert_eq!(
+        probes,
+        [
+            &json!("'printenv' 'LANG'"),
+            &json!("'printenv' 'OCTI_UNSET'")
+        ]
+    );
+    if let Some(reason) = bwrap_unavailable() {
+        eprintln!("sandbox half skipped: {reason}");
+        return;
+    }
+    let mut ops = env_probes(&world.d, "sandbox");
+    let (node_answers, _) = node(&world, &ops);
+    let (rust_answers, _) = rust(&world, &ops);
+    assert_eq!(rust_answers, node_answers);
+    assert_eq!(rust_answers, expected);
+    for op in &mut ops {
+        op["environment"]["installedPrograms"] = json!("approved");
+    }
+    let (node_answers, _) = node(&world, &ops);
+    let (rust_answers, _) = rust(&world, &ops);
+    assert_eq!(rust_answers, expected);
+    for a in node_answers.as_array().unwrap() {
+        assert_eq!(
+            a["error"], "Could not inspect the selected runtime variable",
+            "{a}"
+        );
+    }
+}

@@ -19,7 +19,7 @@
 //! refused when the space has no GitHub connection. In a host execution
 //! environment it runs in the environment's first root with its vault
 //! bindings, every credential masked in the answer ([`crate::environment`]).
-//! SSH and sandbox environments are refused (runtimes not ported).
+//! SSH and sandbox environments run through [`crate::environment`]'s runtime.
 
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -30,8 +30,8 @@ use octipus_models::js::{buffer_from_base64 as decode_base64, encode_uri_compone
 use serde_json::{Map, Value, json};
 
 use crate::environment::{
-    Env, HOST_IDENTITY_ENV, Secret, create_space_tool_home, environment_tool_home,
-    exec_in_environment, os_env, set_all, with_tool_home,
+    Env, HOST_IDENTITY_ENV, Secret, create_space_tool_home, environment_shell_options,
+    environment_tool_home, exec_in_environment, os_env, runtime_command, set_all, with_tool_home,
 };
 use crate::git::{
     EgressJudge, EgressTarget, RemoteTarget, child_env, child_env_keeping, egress_denied,
@@ -481,16 +481,30 @@ fn run_gh(ctx: &ToolContext, args: &[String], accept: &[i32]) -> Result<String, 
     }
     if let Some(environment) = &ctx.environment {
         let home = environment_tool_home(environment)?;
-        let env = hardened(home.as_ref().map(|h| h.env.clone()).unwrap_or_default());
-        let unset: &[&str] = if home.is_some() {
-            &HOST_IDENTITY_ENV
-        } else {
-            &[]
-        };
+        let mut options = environment_shell_options(environment);
+        options.timeout = Some(Duration::from_mins(2));
+        options.env = hardened(home.as_ref().map(|h| h.env.clone()).unwrap_or_default());
+        if home.is_some() {
+            options.unset_env = HOST_IDENTITY_ENV.iter().map(|s| (*s).to_owned()).collect();
+        }
+        options.extra_read_write = environment
+            .roots
+            .iter()
+            .cloned()
+            .chain(home.as_ref().map(|h| h.dir.to_string_lossy().into_owned()))
+            .collect();
         let command: Vec<String> = std::iter::once("gh".to_owned())
             .chain(args.iter().cloned())
             .collect();
-        let run = exec_in_environment(environment, &command, env, unset, Duration::from_mins(2))?;
+        let root = environment.roots.first().map_or("", String::as_str);
+        let run = exec_in_environment(
+            environment,
+            "github",
+            &runtime_command(&command),
+            root,
+            options,
+            ctx.account_authority,
+        )?;
         let code = run.exit_code.unwrap_or(-1);
         if run.killed || (run.exit_code != Some(0) && !accept.contains(&code)) {
             return Err(failed(if run.stderr.is_empty() {

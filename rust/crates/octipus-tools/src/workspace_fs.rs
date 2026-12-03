@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use crate::ToolContext;
+use crate::environment::{Backend, ExecutionEnvironment, path_in_environment};
 use crate::paths::{basename, dirname, is_inside, resolve};
 
 /// The `workspace` section of Node's config the file tools read.
@@ -91,6 +92,17 @@ impl WorkspaceFs {
                 Some(Vec::new()),
             );
         }
+        if let Some(environment) = ctx
+            .environment
+            .as_ref()
+            .filter(|e| e.backend != Backend::Ssh)
+        {
+            return Self::for_environment(
+                environment,
+                ctx.project_path.as_deref(),
+                ctx.account_authority,
+            );
+        }
         let data_root = resolve(&[if config.root_path.is_empty() {
             "./workspace"
         } else {
@@ -115,6 +127,38 @@ impl WorkspaceFs {
         if let Some(project) = ctx.project_path.as_deref().filter(|p| !p.is_empty()) {
             extra.push(resolve(&[project]));
         }
+        Ok(Self::with_root(&root, &extra))
+    }
+
+    /// `forAgent` in a host or sandbox execution environment: the project
+    /// (else the first root), which must lie in the environment's roots,
+    /// with the roots as extras (with account authority: the whole
+    /// filesystem, `accountFileRoots`).
+    ///
+    /// # Errors
+    /// A project outside the environment's folders.
+    pub fn for_environment(
+        environment: &ExecutionEnvironment,
+        project_path: Option<&str>,
+        account: bool,
+    ) -> Result<Self, String> {
+        let root = project_path.map_or_else(
+            || environment.roots.first().cloned().unwrap_or_default(),
+            |p| resolve(&[p]),
+        );
+        if !account
+            && !environment
+                .roots
+                .iter()
+                .any(|r| path_in_environment(r, &root))
+        {
+            return Err("Project is outside the selected environment folders".into());
+        }
+        let extra = if account {
+            vec!["/".to_owned()]
+        } else {
+            environment.roots.clone()
+        };
         Ok(Self::with_root(&root, &extra))
     }
 

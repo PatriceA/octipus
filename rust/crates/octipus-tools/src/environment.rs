@@ -12,27 +12,28 @@
 //! the space's token and member, `executionEnvironmentFor` and the vault
 //! bindings); this module only applies them.
 //!
-//! Not here: SSH and sandbox backends (their runtimes are not ported — a call
-//! is refused before anything runs), the managed SSH agent
-//! (`security.shellSshAgent`), the command's managed temporary directory,
-//! `npm_config_store_dir` and the shell egress proxy of `LocalShellOperations`.
+//! A run goes through the shell's `LocalShellOperations` ([`exec`]): on this
+//! host, under bubblewrap for a sandbox environment, or through the `ssh`
+//! transport for an SSH one (`SshShellOperations`, [`REMOTE_COMMAND_PROGRAM`]
+//! on the remote host).
+//!
+//! Not here: the shell egress proxy (item 3e-3d).
 
-use std::collections::HashMap;
 use std::fmt;
-use std::io::{Read, Write as _};
+use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::OnceLock;
 
 use octipus_models::js;
 use serde_json::Value;
 
 use crate::ToolError;
 use crate::credential_redaction::redact_credential_data;
-use crate::git::{child_env, is_sensitive_env_name};
+use crate::git::is_sensitive_env_name;
+use crate::shell::exec::{self, ExecOptions, ShellExecResult};
+use crate::shell::policy::tokenize_safe;
+use crate::shell::sandbox::SandboxMode;
 
 /// A credential value; `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
@@ -85,8 +86,17 @@ pub struct EnvironmentCredential {
     pub value: Option<Secret>,
 }
 
+/// The remote account of an SSH environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshTarget {
+    pub host: String,
+    pub user: String,
+    pub port: u16,
+}
+
 /// `executionEnvironmentFor(context)`, as far as a tool's run reads it.
 #[derive(Debug, Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // the profile's own flags
 pub struct ExecutionEnvironment {
     pub id: String,
     pub user_id: String,
@@ -95,6 +105,12 @@ pub struct ExecutionEnvironment {
     pub roots: Vec<String>,
     pub path_directories: Vec<String>,
     pub credentials: Vec<EnvironmentCredential>,
+    pub network: bool,
+    pub host_services: bool,
+    /// `installedPrograms: 'all'`: a sandbox mounts every PATH program.
+    pub all_installed_programs: bool,
+    /// Required for the SSH backend.
+    pub ssh: Option<SshTarget>,
 }
 
 /// Host variables that carry a git, SSH or GitHub identity (`HOST_IDENTITY_ENV`).
@@ -139,6 +155,8 @@ pub type Env = Vec<(String, String)>;
 pub struct ToolHome {
     pub dir: PathBuf,
     pub env: Env,
+    /// Leading git options (`gitArgs`): an environment home's own SSH config.
+    pub git_args: Vec<String>,
     _temp: Option<tempfile::TempDir>,
 }
 
@@ -282,6 +300,7 @@ pub fn create_space_tool_home(
     Ok(ToolHome {
         dir,
         env,
+        git_args: Vec::new(),
         _temp: Some(temp),
     })
 }
@@ -326,7 +345,14 @@ pub fn environment_tool_home(env: &ExecutionEnvironment) -> Result<Option<ToolHo
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
     .collect();
+    let ssh_config = serde_json::to_string(&path_str(&dir.join(".ssh/config"))).unwrap_or_default();
     Ok(Some(ToolHome {
+        git_args: vec![
+            "-c".into(),
+            format!(
+                "core.sshCommand=ssh -F {ssh_config} -o BatchMode=yes -o IdentityAgent=none -o IdentitiesOnly=yes"
+            ),
+        ],
         dir,
         env: vars,
         _temp: None,
@@ -475,297 +501,493 @@ pub fn quote_runtime_arg(value: &str) -> String {
 
 /// `MIN_INHERITED_SECRET_LENGTH`.
 const MIN_INHERITED_SECRET_LENGTH: usize = 8;
-/// `MAX_OUTPUT_SIZE` of `LocalShellOperations`.
-const MAX_OUTPUT_SIZE: usize = 1024 * 1024;
 
-/// What a run in an environment answered, already masked.
-#[derive(Debug)]
-pub struct EnvironmentRun {
-    pub stdout: String,
-    pub stderr: String,
-    pub exit_code: Option<i32>,
-    pub killed: bool,
+/// `REMOTE_COMMAND_PROGRAM`: what the SSH transport runs on the remote host
+/// (`node -e`). The command, its cwd and its environment travel as JSON over
+/// stdin, never in argv or a persisted command.
+///
+/// Kept byte for byte from Node (item 3e-3c): a remote host that served the
+/// Node backend serves this one unchanged, and Node is the remote account's
+/// runtime, not this server's.
+// ponytail: remote hosts still need `node`; a POSIX-sh program would need its own stdin framing.
+pub const REMOTE_COMMAND_PROGRAM: &str = r"const f=require('node:fs'),c=require('node:child_process');
+const q=JSON.parse(f.readFileSync(0,'utf8'));const child=c.spawn('sh',['-c',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??''].join(require('node:path').delimiter)}:{})},stdio:['pipe','inherit','inherit']});
+child.on('error',e=>{process.stderr.write(e.message);process.exitCode=127});
+child.stdin.on('error',()=>{});child.stdin.end(q.input??'');
+child.on('exit',(code,signal)=>{process.exitCode=code??1});
+for(const signal of ['SIGTERM','SIGINT','SIGHUP'])process.on(signal,()=>child.kill(signal));";
+
+/// `pathInEnvironment(root, target)`.
+#[must_use]
+pub fn path_in_environment(root: &str, target: &str) -> bool {
+    let rel = crate::paths::relative(
+        &crate::paths::resolve(&[root]),
+        &crate::paths::resolve(&[target]),
+    );
+    rel.is_empty() || (rel != ".." && !rel.starts_with("../") && !rel.starts_with('/'))
 }
 
-/// `environmentCredentialOptions` + `shellOperationsFor(…).exec` of `argv`
-/// in the environment's first root, for a host environment: `extra` laid
-/// over the inherited environment minus `unset`, the vault bindings added,
-/// and every credential value masked in the answer and in any error.
+/// `installedProgramPaths(searchPath)`: the PATH directories (never the
+/// filesystem root, the home or one of its ancestors, or a private config
+/// directory) and the targets of the executables symlinked from them, for a
+/// sandbox that may run every installed program.
+#[must_use]
+pub fn installed_program_paths(search_path: &str) -> Vec<String> {
+    let home = home_dir();
+    let mut private: Vec<String> = [".ssh", ".kube", ".aws", ".config", ".octipus", ".gnupg"]
+        .iter()
+        .map(|n| crate::paths::resolve(&[&home, n]))
+        .collect();
+    if let Ok(x) = std::env::var("XDG_CONFIG_HOME")
+        && x.starts_with('/')
+    {
+        private.push(x);
+    }
+    let private: Vec<String> = private
+        .into_iter()
+        .flat_map(|r| {
+            let real = std::fs::canonicalize(&r).ok().map(|p| path_str(&p));
+            std::iter::once(r).chain(real)
+        })
+        .collect();
+    let is_private = |file: &str| {
+        private.iter().any(|root| {
+            let rel = crate::paths::relative(root, file);
+            rel.is_empty() || !rel.starts_with("..")
+        })
+    };
+    let mut directories: Vec<String> = Vec::new();
+    let mut targets: Vec<String> = Vec::new();
+    for entry in search_path.split(':').filter(|e| e.starts_with('/')) {
+        let Ok(directory) = std::fs::canonicalize(entry).map(|p| path_str(&p)) else {
+            continue;
+        };
+        let to_home = crate::paths::relative(&directory, &home);
+        if directory == "/"
+            || to_home.is_empty()
+            || !to_home.starts_with("..")
+            || is_private(&directory)
+            || !Path::new(&directory).is_dir()
+        {
+            continue;
+        }
+        if !directories.contains(&directory) {
+            directories.push(directory.clone());
+        }
+        let Ok(read) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        // libuv's scandir sorts by name.
+        let mut names: Vec<String> = read
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        for name in names.into_iter().take(8192) {
+            let file = crate::paths::resolve(&[&directory, &name]);
+            if rustix::fs::access(file.as_str(), rustix::fs::Access::EXEC_OK).is_err() {
+                continue;
+            }
+            let Ok(target) = std::fs::canonicalize(&file).map(|p| path_str(&p)) else {
+                continue;
+            };
+            if target != file
+                && !is_private(&target)
+                && Path::new(&target).is_file()
+                && !targets.contains(&target)
+            {
+                targets.push(target);
+            }
+        }
+    }
+    directories.extend(targets);
+    directories
+}
+
+/// `environmentShellOptions(caller)`: how a run in `environment` is
+/// spawned (sandbox, identity, network, host services, PATH, writable
+/// roots).
+#[must_use]
+pub fn environment_shell_options(environment: &ExecutionEnvironment) -> ExecOptions {
+    let host = environment.backend == Backend::Host;
+    let mut options = ExecOptions {
+        sandbox_mode: if environment.backend == Backend::Sandbox {
+            SandboxMode::Required
+        } else {
+            SandboxMode::Off
+        },
+        inherit_host_identity: host && environment.host_identity,
+        allow_host_ssh_agent: Some(host && environment.host_identity),
+        allow_network: environment.network,
+        allow_host_usb: environment.host_services,
+        extra_read_write: environment
+            .roots
+            .iter()
+            .cloned()
+            .chain(
+                environment
+                    .host_services
+                    .then(|| "/var/run/docker.sock".to_owned()),
+            )
+            .collect(),
+        ..ExecOptions::default()
+    };
+    let path = || {
+        runtime_path(
+            &[
+                environment.path_directories.clone(),
+                vec![std::env::var("PATH").unwrap_or_default()],
+            ]
+            .concat()
+            .join(":"),
+        )
+    };
+    if environment.backend != Backend::Ssh && !environment.path_directories.is_empty() {
+        options.env = vec![("PATH".to_owned(), path())];
+    }
+    if environment.backend == Backend::Sandbox && environment.all_installed_programs {
+        options.extra_read_only = installed_program_paths(&path());
+    }
+    options
+}
+
+/// `environmentCwd(profile, requested, account)`: `requested` from the first
+/// root, inside the environment's roots unless the caller has account
+/// authority.
 ///
 /// # Errors
-/// An SSH or sandbox backend, an unavailable binding, the metacharacter
-/// refusal, a missing working directory (all before anything ran), or a
-/// failed spawn.
-pub fn exec_in_environment(
+/// A directory outside the roots (`NotExecuted`).
+pub fn environment_cwd(
     environment: &ExecutionEnvironment,
-    argv: &[String],
-    extra: Env,
-    unset: &[&str],
-    timeout: Duration,
-) -> Result<EnvironmentRun, ToolError> {
-    if environment.backend != Backend::Host {
-        // ponytail: SSH and sandbox runtimes are not ported; refuse rather than run on the host.
-        return Err(ToolError::NotExecuted(format!(
-            "{} execution environments are not supported by this server yet. Select a host environment in Settings → Environments & Access.",
-            if environment.backend == Backend::Ssh {
-                "SSH"
-            } else {
-                "Sandbox"
-            }
-        )));
+    requested: Option<&str>,
+    account: bool,
+) -> Result<String, ToolError> {
+    let root = environment.roots.first().map_or("/", String::as_str);
+    let cwd = crate::paths::resolve(&[root, requested.filter(|r| !r.is_empty()).unwrap_or(".")]);
+    if !account
+        && !environment
+            .roots
+            .iter()
+            .any(|r| path_in_environment(r, &cwd))
+    {
+        return Err(ToolError::NotExecuted(
+            "Working directory is outside this environment’s approved folders. Open Settings → Environments & Access.".into(),
+        ));
     }
-    let host_identity = environment.host_identity;
-    let mut values: Vec<String> = if host_identity {
-        host_child_env()
-            .into_iter()
-            .filter(|(k, v)| {
-                is_sensitive_env_name(k) && js::utf16_len(v) >= MIN_INHERITED_SECRET_LENGTH
-            })
-            .map(|(_, v)| v)
-            .collect()
-    } else {
-        Vec::new()
+    Ok(cwd)
+}
+
+/// `resolveEnvironmentCwd(requested, context)`: the cwd of a run in the
+/// selected environment (`None` without one) — from the project, else the
+/// first root; symlinks resolved as the file tools do, except over SSH.
+///
+/// # Errors
+/// A non-string `cwd` or one outside the environment.
+pub fn resolve_environment_cwd(
+    requested: Option<&Value>,
+    ctx: &crate::ToolContext,
+) -> Result<Option<String>, ToolError> {
+    let Some(environment) = &ctx.environment else {
+        return Ok(None);
     };
-    let mut env = extra;
-    if !environment.path_directories.is_empty() {
-        let base = get(&env, "PATH")
+    let requested = match requested {
+        None => None,
+        Some(Value::String(s)) => Some(s.as_str()),
+        Some(_) => return Err(ToolError::NotExecuted("cwd must be a string".into())),
+    };
+    let project = ctx
+        .project_path
+        .clone()
+        .or_else(|| environment.roots.first().cloned())
+        .unwrap_or_default();
+    let target = match requested.filter(|r| !r.is_empty()) {
+        Some(r) => crate::paths::resolve(&[&project, r]),
+        None => project.clone(),
+    };
+    let cwd = environment_cwd(environment, Some(&target), ctx.account_authority)?;
+    if environment.backend == Backend::Ssh {
+        return Ok(Some(cwd));
+    }
+    let fs = crate::workspace_fs::WorkspaceFs::for_environment(
+        environment,
+        ctx.project_path.as_deref(),
+        ctx.account_authority,
+    )
+    .map_err(ToolError::Failed)?;
+    fs.resolve(&cwd)
+        .map(Some)
+        .map_err(|_| ToolError::Failed(fs.refusal_message(&cwd)))
+}
+
+/// The SSH command line that carries a run to the selected host.
+fn ssh_transport(environment: &ExecutionEnvironment) -> Result<String, ToolError> {
+    let Some(remote) = &environment.ssh else {
+        return Err(ToolError::NotExecuted(
+            "Remote execution needs an SSH host and account".into(),
+        ));
+    };
+    let path = if environment.path_directories.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "PATH={}:\"$PATH\" ",
+            environment
+                .path_directories
+                .iter()
+                .map(|d| quote_runtime_arg(d))
+                .collect::<Vec<_>>()
+                .join(":")
+        )
+    };
+    let payload = format!(
+        "{path}node -e {}",
+        quote_runtime_arg(REMOTE_COMMAND_PROGRAM)
+    );
+    let port = remote.port.to_string();
+    let target = format!("{}@{}", remote.user, remote.host);
+    Ok([
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-p",
+        &port,
+        "--",
+        &target,
+        &payload,
+    ]
+    .map(quote_runtime_arg)
+    .join(" "))
+}
+
+/// `SshShellOperations`: the command (tokenised and quoted unless
+/// `useShell`), its cwd and environment as JSON on the transport's stdin.
+fn ssh_payload(
+    environment: &ExecutionEnvironment,
+    command: &str,
+    cwd: &str,
+    options: &ExecOptions,
+    account: bool,
+) -> Result<(String, ExecOptions), ToolError> {
+    let command = if options.unsafe_shell {
+        command.to_owned()
+    } else {
+        tokenize_safe(command)
+            .ok_or_else(|| {
+                ToolError::NotExecuted(
+                    "This command needs useShell:true for shell operators".into(),
+                )
+            })?
+            .iter()
+            .map(|a| quote_runtime_arg(a))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut input = serde_json::Map::new();
+    input.insert("command".into(), Value::String(command));
+    input.insert(
+        "pathDirectories".into(),
+        serde_json::json!(environment.path_directories),
+    );
+    input.insert(
+        "cwd".into(),
+        Value::String(environment_cwd(environment, Some(cwd), account)?),
+    );
+    // Node sends `env` only when the caller passed one; an empty one changes nothing remotely.
+    if !options.env.is_empty() {
+        input.insert(
+            "env".into(),
+            Value::Object(
+                options
+                    .env
+                    .iter()
+                    .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                    .collect(),
+            ),
+        );
+    }
+    if let Some(i) = &options.input {
+        input.insert("input".into(), Value::String(i.clone()));
+    }
+    let transport = ExecOptions {
+        timeout: options.timeout,
+        input: Some(Value::Object(input).to_string()),
+        abort: options.abort.clone(),
+        on_data: options.on_data.clone(),
+        allow_network: true,
+        allow_host_ssh_agent: Some(true),
+        ..ExecOptions::default()
+    };
+    Ok((ssh_transport(environment)?, transport))
+}
+
+/// `shellOperationsFor(context).exec`: over SSH for an SSH environment,
+/// else this host's `LocalShellOperations` (bubblewrap for a sandbox one).
+///
+/// # Errors
+/// As [`exec::exec`], and the SSH payload's refusals.
+pub fn environment_exec(
+    environment: &ExecutionEnvironment,
+    command: &str,
+    cwd: &str,
+    options: &ExecOptions,
+    account: bool,
+) -> Result<ShellExecResult, ToolError> {
+    if environment.backend != Backend::Ssh {
+        return exec::exec(command, cwd, options);
+    }
+    let (transport, options) = ssh_payload(environment, command, cwd, options, account)?;
+    exec::exec(&transport, &home_dir(), &options)
+}
+
+/// `shellOperationsFor(context).spawnBackground`.
+///
+/// # Errors
+/// As [`exec::spawn_background`], and the SSH payload's refusals.
+pub fn environment_spawn_background(
+    environment: &ExecutionEnvironment,
+    command: &str,
+    cwd: &str,
+    options: &ExecOptions,
+    account: bool,
+) -> Result<Option<u32>, ToolError> {
+    if environment.backend != Backend::Ssh {
+        return exec::spawn_background(command, cwd, options, None);
+    }
+    let (transport, mut options) = ssh_payload(environment, command, cwd, options, account)?;
+    options.timeout = None;
+    exec::spawn_background(&transport, &home_dir(), &options, None)
+}
+
+/// The credential values a run's answer is masked with.
+struct Mask(Vec<String>);
+
+impl Mask {
+    fn text(&self, s: &str) -> String {
+        if self.0.is_empty() {
+            return s.to_owned();
+        }
+        match redact_credential_data(&Value::String(s.to_owned()), &self.0) {
+            Value::String(m) => m,
+            _ => String::new(),
+        }
+    }
+
+    fn error(&self, e: ToolError) -> ToolError {
+        match e {
+            ToolError::NotExecuted(m) => ToolError::NotExecuted(self.text(&m)),
+            ToolError::Failed(m) => ToolError::Failed(self.text(&m)),
+        }
+    }
+}
+
+/// `environmentCredentialOptions`: PATH with the environment's directories
+/// (not over SSH), the vault bindings laid over `options.env`, and the
+/// values to mask (with an owner-identity host run, also the host's own
+/// credential-looking variables).
+fn credential_options(
+    environment: &ExecutionEnvironment,
+    tool_id: &str,
+    options: &mut ExecOptions,
+) -> Result<Mask, ToolError> {
+    let mut values: Vec<String> =
+        if environment.backend == Backend::Host && environment.host_identity {
+            host_child_env()
+                .into_iter()
+                .filter(|(k, v)| {
+                    is_sensitive_env_name(k) && js::utf16_len(v) >= MIN_INHERITED_SECRET_LENGTH
+                })
+                .map(|(_, v)| v)
+                .collect()
+        } else {
+            Vec::new()
+        };
+    if environment.backend != Backend::Ssh && !environment.path_directories.is_empty() {
+        let base = get(&options.env, "PATH")
             .map(str::to_owned)
             .or_else(|| std::env::var("PATH").ok())
             .unwrap_or_default();
         let joined = [environment.path_directories.clone(), vec![base]]
             .concat()
             .join(":");
-        set_all(&mut env, [("PATH".to_owned(), runtime_path(&joined))]);
+        set_all(
+            &mut options.env,
+            [("PATH".to_owned(), runtime_path(&joined))],
+        );
     }
     for binding in &environment.credentials {
         // Node: `if (!value)` — an empty secret is refused like a missing one.
         let Some(Secret(value)) = binding.value.as_ref().filter(|s| !s.0.is_empty()) else {
-            // Node marks this refusal for tool id `shell` (`context.toolId ?? 'shell'`),
-            // so any other tool's executor sees an ordinary error.
-            return Err(ToolError::Failed(format!(
+            let msg = format!(
                 "Credential {} is unavailable, expired or not permitted for execution environments. Connect it in Secrets and test readiness again.",
                 binding.secret
-            )));
+            );
+            // Node marks the refusal for `context.toolId ?? 'shell'`: only the
+            // shell's executor sees it as not executed.
+            return Err(if tool_id == "shell" {
+                ToolError::NotExecuted(msg)
+            } else {
+                ToolError::Failed(msg)
+            });
         };
-        set_all(&mut env, [(binding.variable.clone(), value.clone())]);
+        set_all(
+            &mut options.env,
+            [(binding.variable.clone(), value.clone())],
+        );
         values.push(value.clone());
     }
-    let mask = |s: &str| -> String {
-        if values.is_empty() {
-            return s.to_owned();
-        }
-        match redact_credential_data(&Value::String(s.to_owned()), &values) {
-            Value::String(m) => m,
-            _ => String::new(),
-        }
-    };
-    let mask_error = |e: ToolError| match e {
-        ToolError::NotExecuted(m) => ToolError::NotExecuted(mask(&m)),
-        ToolError::Failed(m) => ToolError::Failed(mask(&m)),
-    };
-    let run = local_exec(environment, argv, env, unset, timeout).map_err(mask_error)?;
-    Ok(EnvironmentRun {
-        stdout: mask(&run.0),
-        stderr: mask(&run.1),
-        exit_code: run.2,
-        killed: run.3,
-    })
+    Ok(Mask(values))
 }
 
-type RawRun = (String, String, Option<i32>, bool);
-
-/// `LocalShellOperations.exec` with `sandboxMode: 'off'`.
-fn local_exec(
+/// `environmentCredentialOptions` + `shellOperationsFor(…).exec`: `command`
+/// in `cwd` of the selected environment with its vault bindings, every
+/// credential value masked in the answer and in any error.
+///
+/// # Errors
+/// An unavailable binding (before anything ran; `NotExecuted` for the
+/// shell, else `Failed`), or [`environment_exec`]'s refusals.
+pub fn exec_in_environment(
     environment: &ExecutionEnvironment,
-    argv: &[String],
-    env: Env,
-    unset: &[&str],
-    timeout: Duration,
-) -> Result<RawRun, ToolError> {
-    let mut env = env;
-    let path = runtime_path(
-        &get(&env, "PATH")
-            .map(str::to_owned)
-            .or_else(|| std::env::var("PATH").ok())
-            .unwrap_or_default(),
-    );
-    set_all(&mut env, [("PATH".to_owned(), path)]);
-    let command = argv
-        .iter()
+    tool_id: &str,
+    command: &str,
+    cwd: &str,
+    mut options: ExecOptions,
+    account: bool,
+) -> Result<ShellExecResult, ToolError> {
+    let mask = credential_options(environment, tool_id, &mut options)?;
+    let mut run = environment_exec(environment, command, cwd, &options, account)
+        .map_err(|e| mask.error(e))?;
+    run.stdout = mask.text(&run.stdout);
+    run.stderr = mask.text(&run.stderr);
+    Ok(run)
+}
+
+/// [`exec_in_environment`] for a background command.
+///
+/// # Errors
+/// As [`exec_in_environment`].
+pub fn spawn_in_environment(
+    environment: &ExecutionEnvironment,
+    tool_id: &str,
+    command: &str,
+    cwd: &str,
+    mut options: ExecOptions,
+    account: bool,
+) -> Result<Option<u32>, ToolError> {
+    let mask = credential_options(environment, tool_id, &mut options)?;
+    environment_spawn_background(environment, command, cwd, &options, account)
+        .map_err(|e| mask.error(e))
+}
+
+/// `argv` quoted for the runtime (`['gh', …].map(quoteRuntimeArg).join(' ')`).
+#[must_use]
+pub fn runtime_command(argv: &[String]) -> String {
+    argv.iter()
         .map(|a| quote_runtime_arg(a))
         .collect::<Vec<_>>()
-        .join(" ");
-    let root = environment.roots.first().map_or("", String::as_str);
-    let prepared = crate::shell::prepare_command(&command, root, false)?;
-    let tokens = prepared.argv.unwrap_or_default();
-    let Some((program, rest)) = tokens.split_first() else {
-        return Err(ToolError::NotExecuted("empty command".into()));
-    };
-    let cwd = prepared.cwd;
-    match std::fs::metadata(&cwd) {
-        Ok(m) if m.is_dir() => {}
-        Ok(_) => {
-            return Err(ToolError::NotExecuted(format!(
-                "cwd is not a directory: {cwd}"
-            )));
-        }
-        Err(e)
-            if e.kind() == std::io::ErrorKind::NotFound
-                || e.raw_os_error() == Some(libc::ENOTDIR) =>
-        {
-            return Err(ToolError::NotExecuted(format!("cwd not found: {cwd}")));
-        }
-        Err(e) => {
-            return Err(ToolError::NotExecuted(format!(
-                "cwd unavailable: {cwd}: {e}"
-            )));
-        }
-    }
-    let mut base = if environment.host_identity {
-        host_child_env()
-    } else {
-        os_env(child_env())
-    };
-    base.retain(|(k, _)| !unset.contains(&k.as_str()));
-    set_all(&mut base, env);
-    if !environment.host_identity || unset.contains(&"SSH_AUTH_SOCK") {
-        base.retain(|(k, _)| k != "SSH_AUTH_SOCK" && k != "SSH_AGENT_PID");
-    }
-    let vars: HashMap<String, String> = base.into_iter().collect();
-    let mut child = Command::new(program)
-        .args(rest)
-        .current_dir(&cwd)
-        .env_clear()
-        .envs(vars)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // Its own process group, so the deadline kills the whole tree.
-        .process_group(0)
-        .spawn()
-        .map_err(|e| {
-            ToolError::NotExecuted(if e.kind() == std::io::ErrorKind::NotFound {
-                format!("spawn {program} ENOENT")
-            } else {
-                format!("spawn {program}: {e}")
-            })
-        })?;
-    let stdout = Drain::spawn(child.stdout.take());
-    let stderr = Drain::spawn(child.stderr.take());
-    let (status, killed) = wait_closed(&mut child, &stdout, &stderr, timeout);
-    Ok((
-        stdout.text(),
-        stderr.text(),
-        status.and_then(|s| s.code()),
-        killed,
-    ))
-}
-
-/// Waits for Node's `close`: the child exited and both pipes closed. The
-/// deadline kills the group even when only descendants hold the pipes
-/// (`sleep 2 & exit 0`), reporting `killed` only if the child itself ran.
-fn wait_closed(
-    child: &mut std::process::Child,
-    stdout: &Drain,
-    stderr: &Drain,
-    timeout: Duration,
-) -> (Option<std::process::ExitStatus>, bool) {
-    let deadline = Instant::now() + timeout;
-    let mut status = None;
-    let mut exited = false;
-    let mut killed = false;
-    let mut group_killed_at: Option<Instant> = None;
-    loop {
-        if !exited {
-            match child.try_wait() {
-                Ok(Some(s)) => {
-                    status = Some(s);
-                    exited = true;
-                }
-                Ok(None) => {}
-                Err(_) => exited = true,
-            }
-        }
-        if exited && stdout.is_finished() && stderr.is_finished() {
-            break;
-        }
-        let now = Instant::now();
-        match group_killed_at {
-            None if now >= deadline => {
-                killed = !exited;
-                if let Some(pid) = i32::try_from(child.id())
-                    .ok()
-                    .and_then(rustix::process::Pid::from_raw)
-                {
-                    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-                }
-                if !exited {
-                    let _ = child.kill();
-                }
-                group_killed_at = Some(now);
-            }
-            // ponytail: a descendant that left the group (setsid) keeps the pipe open
-            // forever; Node hangs there, this returns what was read after a grace.
-            Some(at) if now >= at + PIPE_GRACE => break,
-            _ => {}
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    if !exited {
-        status = child.try_wait().ok().flatten();
-    }
-    (status, killed)
-}
-
-/// How long a killed group's pipes may stay open before the run returns.
-const PIPE_GRACE: Duration = Duration::from_millis(500);
-
-/// Bytes kept per stream: a UTF-16 unit takes at most three UTF-8 bytes, so
-/// this always holds the first [`MAX_OUTPUT_SIZE`] units.
-const MAX_OUTPUT_BYTES: usize = MAX_OUTPUT_SIZE * 3;
-
-/// A pipe read to its end on a thread, keeping at most [`MAX_OUTPUT_BYTES`]
-/// (the rest is read and discarded so the writer never blocks).
-struct Drain {
-    buf: Arc<Mutex<Vec<u8>>>,
-    handle: std::thread::JoinHandle<()>,
-}
-
-impl Drain {
-    fn spawn<R: Read + Send + 'static>(pipe: Option<R>) -> Self {
-        let buf = Arc::new(Mutex::new(Vec::new()));
-        let shared = Arc::clone(&buf);
-        let handle = std::thread::spawn(move || {
-            let Some(mut p) = pipe else { return };
-            let mut chunk = [0u8; 16 * 1024];
-            loop {
-                match p.read(&mut chunk) {
-                    Ok(0) => return,
-                    Ok(n) => {
-                        let mut b = shared.lock().unwrap_or_else(PoisonError::into_inner);
-                        let room = MAX_OUTPUT_BYTES.saturating_sub(b.len());
-                        b.extend_from_slice(&chunk[..n.min(room)]);
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(_) => return,
-                }
-            }
-        });
-        Self { buf, handle }
-    }
-
-    fn is_finished(&self) -> bool {
-        self.handle.is_finished()
-    }
-
-    /// The text read so far, capped at [`MAX_OUTPUT_SIZE`] UTF-16 units.
-    // ponytail: Node drops whole chunks past the cap (chunking-dependent); this cuts at the cap.
-    fn text(&self) -> String {
-        let b = self.buf.lock().unwrap_or_else(PoisonError::into_inner);
-        let text = String::from_utf8_lossy(&b);
-        let end = js::utf16_to_byte(&text, MAX_OUTPUT_SIZE);
-        text[..end].to_owned()
-    }
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -870,17 +1092,6 @@ mod tests {
         assert!(!second_path.exists());
     }
 
-    #[test]
-    fn drain_keeps_a_bounded_prefix_of_a_large_stream() {
-        let len = u64::try_from(MAX_OUTPUT_BYTES * 2).unwrap();
-        let d = Drain::spawn(Some(std::io::repeat(b'a').take(len)));
-        while !d.is_finished() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(d.buf.lock().unwrap().len(), MAX_OUTPUT_BYTES);
-        assert_eq!(d.text().len(), MAX_OUTPUT_SIZE);
-    }
-
     fn host_env_in(dir: &Path) -> ExecutionEnvironment {
         ExecutionEnvironment {
             roots: vec![path_str(dir)],
@@ -888,54 +1099,33 @@ mod tests {
         }
     }
 
-    fn script(dir: &Path, body: &str) -> String {
-        let path = dir.join("run.sh");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path_str(&path)
+    fn opts(secs: u64) -> ExecOptions {
+        ExecOptions {
+            timeout: Some(std::time::Duration::from_secs(secs)),
+            ..ExecOptions::default()
+        }
     }
 
     #[test]
-    fn deadline_releases_pipes_held_by_descendants() {
+    fn host_run_masks_bindings_in_output() {
         let dir = tempfile::tempdir().unwrap();
-        // One descendant in the group, one that left it: neither may hold the run.
-        let cmd = script(
-            dir.path(),
-            "echo out\nsleep 30 &\nsetsid sleep 30 &\nexit 0",
-        );
-        let start = Instant::now();
+        let mut env = host_env_in(dir.path());
+        env.credentials = vec![EnvironmentCredential {
+            variable: "DEPLOY_TOKEN".into(),
+            secret: "deploy".into(),
+            value: Some(Secret("s3cret-binding".into())),
+        }];
         let run = exec_in_environment(
-            &host_env_in(dir.path()),
-            &[cmd],
-            Vec::new(),
-            &[],
-            Duration::from_millis(300),
+            &env,
+            "shell",
+            "sh -c 'echo $DEPLOY_TOKEN'",
+            &path_str(dir.path()),
+            opts(5),
+            false,
         )
         .unwrap();
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "{:?}",
-            start.elapsed()
-        );
-        assert_eq!(run.stdout, "out\n");
+        assert_eq!(run.stdout, "[REDACTED_CREDENTIAL]\n");
         assert_eq!(run.exit_code, Some(0));
-        assert!(!run.killed, "the command itself finished in time");
-    }
-
-    #[test]
-    fn deadline_kills_a_running_command() {
-        let dir = tempfile::tempdir().unwrap();
-        let cmd = script(dir.path(), "sleep 30");
-        let run = exec_in_environment(
-            &host_env_in(dir.path()),
-            &[cmd],
-            Vec::new(),
-            &[],
-            Duration::from_millis(200),
-        )
-        .unwrap();
-        assert!(run.killed);
-        assert_eq!(run.exit_code, None);
     }
 
     #[test]
@@ -948,25 +1138,103 @@ mod tests {
             value: Some(Secret(String::new())),
         }];
         let marker = dir.path().join("ran");
-        let cmd = script(dir.path(), &format!("touch '{}'", path_str(&marker)));
-        let err =
-            exec_in_environment(&env, &[cmd], Vec::new(), &[], Duration::from_secs(5)).unwrap_err();
+        let cmd = format!("touch {}", quote_runtime_arg(&path_str(&marker)));
+        let cwd = path_str(dir.path());
+        let err = exec_in_environment(&env, "github", &cmd, &cwd, opts(5), false).unwrap_err();
         assert_eq!(
-            err.message(),
-            "Credential deploy is unavailable, expired or not permitted for execution environments. Connect it in Secrets and test readiness again."
+            err,
+            ToolError::Failed("Credential deploy is unavailable, expired or not permitted for execution environments. Connect it in Secrets and test readiness again.".into())
         );
+        let err = exec_in_environment(&env, "shell", &cmd, &cwd, opts(5), false).unwrap_err();
+        assert!(matches!(err, ToolError::NotExecuted(_)), "{err:?}");
         assert!(!marker.exists());
     }
 
     #[test]
-    fn non_host_backends_are_refused_before_running() {
-        let env = ExecutionEnvironment {
+    fn ssh_without_a_target_or_outside_its_roots_is_refused() {
+        let mut env = ExecutionEnvironment {
             backend: Backend::Ssh,
-            roots: vec!["/".into()],
+            roots: vec!["/srv/app".into()],
             ..ExecutionEnvironment::default()
         };
-        let err = exec_in_environment(&env, &["true".into()], Vec::new(), &[], Duration::ZERO)
-            .unwrap_err();
-        assert!(matches!(err, ToolError::NotExecuted(_)), "{err:?}");
+        let err = environment_exec(&env, "true", "/srv/app", &opts(1), false).unwrap_err();
+        assert_eq!(
+            err.message(),
+            "Remote execution needs an SSH host and account"
+        );
+        env.ssh = Some(SshTarget {
+            host: "h".into(),
+            user: "u".into(),
+            port: 22,
+        });
+        let err = environment_exec(&env, "true", "/etc", &opts(1), false).unwrap_err();
+        assert!(
+            err.message().starts_with("Working directory is outside"),
+            "{err:?}"
+        );
+        let err = environment_exec(&env, "a | b", "/srv/app", &opts(1), false).unwrap_err();
+        assert_eq!(
+            err.message(),
+            "This command needs useShell:true for shell operators"
+        );
+    }
+
+    #[test]
+    fn ssh_transport_quotes_path_and_program() {
+        let env = ExecutionEnvironment {
+            backend: Backend::Ssh,
+            path_directories: vec!["/opt/it's".into()],
+            ssh: Some(SshTarget {
+                host: "box".into(),
+                user: "me".into(),
+                port: 2222,
+            }),
+            ..ExecutionEnvironment::default()
+        };
+        let t = ssh_transport(&env).unwrap();
+        let argv = tokenize_safe(&t).unwrap();
+        assert_eq!(
+            argv[..11],
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "ConnectTimeout=10",
+                "-p",
+                "2222",
+                "--",
+                "me@box"
+            ]
+        );
+        assert_eq!(
+            argv[11],
+            format!(
+                "PATH='/opt/it'\\''s':\"$PATH\" node -e {}",
+                quote_runtime_arg(REMOTE_COMMAND_PROGRAM)
+            )
+        );
+    }
+
+    #[test]
+    fn environment_options_follow_the_backend() {
+        let mut env = ExecutionEnvironment {
+            backend: Backend::Sandbox,
+            roots: vec!["/r".into()],
+            path_directories: vec!["/x/bin".into()],
+            host_services: true,
+            ..ExecutionEnvironment::default()
+        };
+        let o = environment_shell_options(&env);
+        assert_eq!(o.sandbox_mode, SandboxMode::Required);
+        assert_eq!(o.allow_host_ssh_agent, Some(false));
+        assert_eq!(o.extra_read_write, ["/r", "/var/run/docker.sock"]);
+        assert!(get(&o.env, "PATH").unwrap().starts_with("/x/bin:"));
+        env.backend = Backend::Ssh;
+        assert!(environment_shell_options(&env).env.is_empty());
+        assert!(path_in_environment("/r", "/r/a"));
+        assert!(!path_in_environment("/r", "/ra"));
     }
 }

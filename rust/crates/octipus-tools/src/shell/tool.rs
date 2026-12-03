@@ -3,10 +3,13 @@
 //! workspace, with the run options `shellRunOptions`/`spaceRunOptions`/
 //! `withHostServices` shape and the result `interpretExit` classifies.
 //!
+//! In a selected execution environment a command runs through its runtime
+//! ([`crate::environment`]: host, bubblewrap sandbox or SSH, with its vault
+//! bindings and credential masking).
+//!
 //! Refused before anything runs (not ported; the API route hands these
-//! installs to Node): a selected execution environment, a space turn, and a
-//! pipeline stage (its permission profile may rewrite or refuse the
-//! command). The egress proxy and approved kubeconfigs are likewise left to
+//! installs to Node): a space turn and a pipeline stage (its permission
+//! profile may rewrite or refuse the command). The egress proxy and approved kubeconfigs are likewise left to
 //! Node by the route.
 
 use std::path::Path;
@@ -19,7 +22,10 @@ use super::{
     SandboxOptions, effective_shell_timeout, match_elevated_command, permission_action,
     validate_command, with_host_services,
 };
-use crate::environment::{Env, ToolHome, set_all, with_tool_home};
+use crate::environment::{
+    Backend, Env, ToolHome, environment_exec, environment_shell_options, environment_tool_home,
+    exec_in_environment, resolve_environment_cwd, set_all, spawn_in_environment, with_tool_home,
+};
 use crate::permissions::{Level, Permission};
 use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
@@ -203,8 +209,8 @@ impl ToolGroup for Shell {
         match name {
             "run" => self.run_command(args, ctx),
             "run_background" => self.run_background(args, ctx),
-            "which" => which(args, ctx),
-            "env" => env(args, ctx),
+            "which" => self.which(args, ctx),
+            "env" => self.env(args, ctx),
             _ => Ok(json!({ "error": format!("Tool 'shell__{name}' not found") })),
         }
     }
@@ -212,9 +218,7 @@ impl ToolGroup for Shell {
 
 /// The parts of a context this server does not run natively yet.
 fn refuse_unported(ctx: &ToolContext) -> Result<(), ToolError> {
-    let what = if ctx.environment.is_some() {
-        "Execution environments"
-    } else if ctx.in_space || ctx.space.is_some() {
+    let what = if ctx.in_space || ctx.space.is_some() {
         "Shell commands in a shared space"
     } else if ctx.pipeline_id.is_some() {
         "Pipeline-stage shell commands (run permission profiles)"
@@ -239,6 +243,9 @@ pub fn resolve_shell_cwd(
     ctx: &ToolContext,
     config: &WorkspaceConfig,
 ) -> Result<String, ToolError> {
+    if let Some(cwd) = resolve_environment_cwd(requested, ctx)? {
+        return Ok(cwd);
+    }
     let fs = WorkspaceFs::for_agent(config, ctx).map_err(ToolError::Failed)?;
     let project = ctx
         .project_path
@@ -429,12 +436,64 @@ pub fn shell_run_options(
     tool_home: Option<&ToolHome>,
     cwd: Option<&str>,
 ) -> Result<ExecOptions, ToolError> {
+    run_options(config, ctx, env, tool_home, cwd, true)
+}
+
+/// `withHostServices(undefined, …)`'s browser mounts and
+/// `PLAYWRIGHT_BROWSERS_PATH`, when `apply`.
+fn browser_runtime(
+    env: Env,
+    extra_read_only: Vec<String>,
+    apply: bool,
+) -> Result<(Env, Vec<String>), ToolError> {
+    if !apply {
+        return Ok((env, extra_read_only));
+    }
+    let shaped = with_host_services(
+        None,
+        SandboxOptions {
+            env: Some(env.into_iter().collect()),
+            extra_read_only: Some(extra_read_only),
+            ..SandboxOptions::default()
+        },
+    )
+    .map_err(|e| ToolError::Failed(e.to_string()))?;
+    Ok((
+        shaped.env.unwrap_or_default().into_iter().collect(),
+        shaped.extra_read_only.unwrap_or_default(),
+    ))
+}
+
+/// `shellRunOptions`, with `withHostServices` applied for a run and not for
+/// an environment probe (`which`, `env`).
+fn run_options(
+    config: &ShellConfig,
+    ctx: &ToolContext,
+    env: Option<Env>,
+    tool_home: Option<&ToolHome>,
+    cwd: Option<&str>,
+    host_services: bool,
+) -> Result<ExecOptions, ToolError> {
+    let runtime = ctx.environment.as_ref().map(environment_shell_options);
+    if let (Some(environment), Some(runtime)) = (&ctx.environment, &runtime)
+        && environment.backend == Backend::Ssh
+    {
+        let (env, extra_read_only) =
+            browser_runtime(env.unwrap_or_default(), Vec::new(), host_services)?;
+        return Ok(ExecOptions {
+            env,
+            extra_read_only,
+            allowed_cwd_roots: Some(environment.roots.clone()),
+            ..runtime.clone()
+        });
+    }
     let fs = WorkspaceFs::for_agent(&config.workspace, ctx).map_err(ToolError::Failed)?;
     fs.ensure_root()
         .map_err(|e| ToolError::Failed(e.to_string()))?;
     let space = space_run_options(env, tool_home);
     let roots = fs.persistent_roots();
-    let (cache_paths, cache_env) = if fs.is_space {
+    let isolated = ctx.environment.as_ref().is_some_and(|e| !e.host_identity);
+    let (cache_paths, cache_env) = if fs.is_space || isolated {
         (Vec::new(), Env::new())
     } else {
         personal_build_caches().map_err(ToolError::Failed)?
@@ -442,6 +501,12 @@ pub fn shell_run_options(
     let mut merged = cache_env;
     set_all(&mut merged, space.env.unwrap_or_default());
     let mut extra_read_write = roots.clone();
+    let mut extra_read_only = space.extra_read_only.unwrap_or_default();
+    if let Some(runtime) = &runtime {
+        set_all(&mut merged, runtime.env.iter().cloned());
+        extra_read_write.extend(runtime.extra_read_write.iter().cloned());
+        extra_read_only.extend(runtime.extra_read_only.iter().cloned());
+    }
     extra_read_write.extend(space.extra_read_write);
     extra_read_write.extend(cache_paths);
     let mut allowed = roots;
@@ -451,26 +516,22 @@ pub fn shell_run_options(
                 .map_err(|_| ToolError::Failed(fs.refusal_message(cwd)))?,
         );
     }
-    let shaped = with_host_services(
-        None,
-        SandboxOptions {
-            env: Some(merged.into_iter().collect()),
-            extra_read_only: space.extra_read_only,
-            ..SandboxOptions::default()
-        },
-    )
-    .map_err(|e| ToolError::Failed(e.to_string()))?;
-    Ok(ExecOptions {
-        env: shaped.env.unwrap_or_default().into_iter().collect(),
-        allow_host_ssh_agent: Some(!fs.is_space),
-        ssh_agent_enabled: config.ssh_agent,
+    let (env, extra_read_only) = browser_runtime(merged, extra_read_only, host_services)?;
+    let base = runtime.unwrap_or(ExecOptions {
         sandbox_mode: config.sandbox_mode,
+        allow_host_ssh_agent: Some(true),
+        ..ExecOptions::default()
+    });
+    Ok(ExecOptions {
+        env,
+        allow_host_ssh_agent: Some(!fs.is_space && base.allow_host_ssh_agent == Some(true)),
+        ssh_agent_enabled: config.ssh_agent,
         unset_env: space.unset_env,
         extra_read_write,
-        extra_read_only: shaped.extra_read_only.unwrap_or_default(),
+        extra_read_only,
         allowed_cwd_roots: Some(allowed),
         cli_runtimes: approved_cli_runtimes(&config.cli_runtimes),
-        ..ExecOptions::default()
+        ..base
     })
 }
 
@@ -514,11 +575,25 @@ impl Shell {
             role = ctx.role,
             "Shell command executing"
         );
-        let mut options = shell_run_options(&self.config, ctx, args_env(args), None, Some(&cwd))?;
+        let home = tool_home(ctx)?;
+        let mut options =
+            shell_run_options(&self.config, ctx, args_env(args), home.as_ref(), Some(&cwd))?;
         options.timeout = Some(timer_duration(timeout));
         options.unsafe_shell = unsafe_shell;
-        options.allow_network = args.get("network") == Some(&Value::Bool(true));
-        let result = exec::exec(command, &cwd, &options)?;
+        // The environment's `network` wins over the call's (`...shellRunOptions`).
+        let result = if let Some(environment) = &ctx.environment {
+            exec_in_environment(
+                environment,
+                ID,
+                command,
+                &cwd,
+                options,
+                ctx.account_authority,
+            )?
+        } else {
+            options.allow_network = args.get("network") == Some(&Value::Bool(true));
+            exec::exec(command, &cwd, &options)?
+        };
         shape(command, timeout, &result, ctx)
     }
 
@@ -537,10 +612,23 @@ impl Shell {
             agent_id = ctx.agent_id,
             "Shell background command spawning"
         );
-        let mut options = shell_run_options(&self.config, ctx, args_env(args), None, Some(&cwd))?;
+        let home = tool_home(ctx)?;
+        let mut options =
+            shell_run_options(&self.config, ctx, args_env(args), home.as_ref(), Some(&cwd))?;
         options.unsafe_shell = args.get("useShell") == Some(&Value::Bool(true));
-        options.allow_network = args.get("network") == Some(&Value::Bool(true));
-        let pid = exec::spawn_background(command, &cwd, &options, None)?;
+        let pid = if let Some(environment) = &ctx.environment {
+            spawn_in_environment(
+                environment,
+                ID,
+                command,
+                &cwd,
+                options,
+                ctx.account_authority,
+            )?
+        } else {
+            options.allow_network = args.get("network") == Some(&Value::Bool(true));
+            exec::spawn_background(command, &cwd, &options, None)?
+        };
         Ok(json!({ "pid": pid, "command": command, "status": "running" }))
     }
 }
@@ -604,54 +692,112 @@ fn shape(
     Ok(out)
 }
 
-fn which(args: &Map<String, Value>, ctx: &ToolContext) -> Result<Value, ToolError> {
-    let name = match args.get("name") {
-        Some(v) => env_value(v),
-        None => "undefined".into(),
-    };
-    let valid = !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    if !valid {
-        return Err(ToolError::Failed(format!(
-            "Invalid executable name: {name}"
-        )));
+/// `toolHomeFor(context)` outside a space: the environment's private home.
+fn tool_home(ctx: &ToolContext) -> Result<Option<ToolHome>, ToolError> {
+    match &ctx.environment {
+        Some(environment) => environment_tool_home(environment),
+        None => Ok(None),
     }
-    if ctx.environment.is_some() {
-        refuse_unported(ctx)?;
-    }
-    Ok(json!({ "executable": name, "path": exec::which(&name) }))
 }
 
-fn env(args: &Map<String, Value>, ctx: &ToolContext) -> Result<Value, ToolError> {
-    let Some(name) = args
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|n| !n.is_empty())
-    else {
-        return Err(ToolError::Failed(
-            "env requires a \"name\" parameter — bulk env dump is not exposed.".into(),
-        ));
-    };
-    // A withheld credential must not look like an unset variable.
-    if crate::git::is_sensitive_env_name(name) {
+impl Shell {
+    /// A probe in the selected environment's first root, with its run
+    /// options but without its vault bindings (`shellOperationsFor().exec`).
+    fn probe(
+        &self,
+        ctx: &ToolContext,
+        environment: &crate::environment::ExecutionEnvironment,
+        command: &str,
+        unsafe_shell: bool,
+    ) -> Result<ShellExecResult, ToolError> {
+        let home = tool_home(ctx)?;
+        let mut options = run_options(&self.config, ctx, None, home.as_ref(), None, false)?;
+        options.unsafe_shell = unsafe_shell;
+        options.timeout = Some(std::time::Duration::from_secs(15));
+        let root = environment.roots.first().map_or("", String::as_str);
+        environment_exec(environment, command, root, &options, ctx.account_authority)
+    }
+
+    fn which(&self, args: &Map<String, Value>, ctx: &ToolContext) -> Result<Value, ToolError> {
+        let name = match args.get("name") {
+            Some(v) => env_value(v),
+            None => "undefined".into(),
+        };
+        let valid = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        if !valid {
+            return Err(ToolError::Failed(format!(
+                "Invalid executable name: {name}"
+            )));
+        }
+        if let Some(environment) = &ctx.environment {
+            let r = self.probe(ctx, environment, &format!("command -v '{name}'"), true)?;
+            let path = (r.exit_code == Some(0)).then(|| js::trim(&r.stdout).to_owned());
+            return Ok(
+                json!({ "executable": name, "path": path, "environmentId": environment.id }),
+            );
+        }
+        Ok(json!({ "executable": name, "path": exec::which(&name) }))
+    }
+
+    fn env(&self, args: &Map<String, Value>, ctx: &ToolContext) -> Result<Value, ToolError> {
+        let Some(name) = args
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+        else {
+            return Err(ToolError::Failed(
+                "env requires a \"name\" parameter — bulk env dump is not exposed.".into(),
+            ));
+        };
+        // A withheld credential must not look like an unset variable.
+        if crate::git::is_sensitive_env_name(name) {
+            let mut out = Map::new();
+            out.insert(name.to_owned(), Value::Null);
+            out.insert("redacted".into(), json!(true));
+            out.insert("reason".into(), json!("looks like a credential — withheld"));
+            return Ok(Value::Object(out));
+        }
+        if let Some(environment) = &ctx.environment {
+            let valid = name.bytes().enumerate().all(|(i, b)| {
+                b == b'_' || b.is_ascii_alphabetic() || (i > 0 && b.is_ascii_digit())
+            });
+            if !valid {
+                return Err(ToolError::NotExecuted("Choose one variable name".into()));
+            }
+            let mut out = Map::new();
+            if environment.credentials.iter().any(|c| c.variable == name) {
+                out.insert(name.to_owned(), Value::Null);
+                out.insert("redacted".into(), json!(true));
+                out.insert("reason".into(), json!("bound credential — withheld"));
+                return Ok(Value::Object(out));
+            }
+            // Node runs `node -e` there; printenv answers the same without a JS runtime.
+            let r = self.probe(ctx, environment, &format!("printenv {name}"), false)?;
+            let value = match r.exit_code {
+                Some(0) => {
+                    Value::String(r.stdout.strip_suffix('\n').unwrap_or(&r.stdout).to_owned())
+                }
+                Some(1) => Value::Null,
+                _ => {
+                    return Err(ToolError::Failed(
+                        "Could not inspect the selected runtime variable".into(),
+                    ));
+                }
+            };
+            out.insert(name.to_owned(), value);
+            return Ok(Value::Object(out));
+        }
+        let value = exec::get_env(Some(name))
+            .into_iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v);
         let mut out = Map::new();
-        out.insert(name.to_owned(), Value::Null);
-        out.insert("redacted".into(), json!(true));
-        out.insert("reason".into(), json!("looks like a credential — withheld"));
-        return Ok(Value::Object(out));
+        out.insert(name.to_owned(), value.map_or(Value::Null, Value::String));
+        Ok(Value::Object(out))
     }
-    if ctx.environment.is_some() {
-        refuse_unported(ctx)?;
-    }
-    let value = exec::get_env(Some(name))
-        .into_iter()
-        .find(|(k, _)| k == name)
-        .map(|(_, v)| v);
-    let mut out = Map::new();
-    out.insert(name.to_owned(), value.map_or(Value::Null, Value::String));
-    Ok(Value::Object(out))
 }
 
 #[cfg(test)]
