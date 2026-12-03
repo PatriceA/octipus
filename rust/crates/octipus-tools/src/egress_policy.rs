@@ -731,6 +731,10 @@ impl EgressJudge for PolicyJudge {
         Some(ctx.role.clone()).filter(|r| !r.is_empty())
     }
 
+    fn require_enforcement(&self) -> bool {
+        self.policy.require_enforcement
+    }
+
     fn report(
         &self,
         ctx: &ToolContext,

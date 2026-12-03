@@ -486,6 +486,11 @@ pub trait EgressJudge: Send + Sync {
     fn role(&self, _ctx: &ToolContext) -> Option<String> {
         None
     }
+    /// `activeEgressPolicy().requireEnforcement`: a path the policy cannot
+    /// judge (the browser extension) must be refused.
+    fn require_enforcement(&self) -> bool {
+        false
+    }
     /// Log and audit one refusal (`reportEgressDenial`); nothing by default.
     fn report(
         &self,

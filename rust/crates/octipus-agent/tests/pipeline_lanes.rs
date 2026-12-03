@@ -1369,6 +1369,9 @@ async fn unapproved_plan_starts_no_lane_until_signed_off_on_resume() {
 /// then the cap of 3 leaves room for two lane workers (one slot stays
 /// free). Refusals wait in their lanes: the run never pauses, no step or
 /// node visit is spent on them, and no more than two workers run at once.
+/// Each refused lane retries on its own 500 ms `CAPACITY_BACKOFF` phase, so
+/// the work runs well past one backoff: a second lane always retries while the
+/// first still holds its slot, whatever the phase skew under host load.
 #[tokio::test]
 async fn capacity_waits_spend_nothing_and_keep_a_slot_free() {
     let (_pg, pool) = migrated().await;
@@ -1376,7 +1379,7 @@ async fn capacity_waits_spend_nothing_and_keep_a_slot_free() {
     let items = ["one", "two", "three"]
         .iter()
         .map(|t| Item {
-            implement_ms: 150,
+            implement_ms: 1500,
             ..item(t, lane(&[&format!("src/{t}.rs")]))
         })
         .collect();
