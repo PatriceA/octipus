@@ -42,7 +42,9 @@ use std::time::{Duration, Instant};
 use octipus_models::ssrf::{is_private_ip, system_resolve};
 use octipus_tools::browser::{BrowserHost, SavedLogin};
 use octipus_tools::git::{Denial, EgressJudge, EgressTarget};
-use octipus_tools::{Browser, BrowserConfig, ToolContext, ToolGroup, WorkspaceConfig};
+use octipus_tools::{
+    Browser, BrowserConfig, ToolContext, ToolGroup, WebSearch, WebSearchConfig, WorkspaceConfig,
+};
 use serde_json::{Map, Value, json};
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -408,6 +410,8 @@ fn ops() -> Vec<Value> {
         |page: &str, script: &str| call("evaluate", json!({ "pageId": page, "script": script }));
     let log = || ev(p0, "document.getElementById('log').textContent");
     let value = || ev(p0, "document.querySelector('#name').value");
+    let p9 = "{page:9}";
+    let sem_log = || ev(p9, "document.getElementById('log').textContent");
     vec![
         json!({ "tool": "#manifest" }),
         json!({ "tool": "#session" }),
@@ -657,6 +661,70 @@ fn ops() -> Vec<Value> {
         ),
         json!({ "tool": "#log" }),
         json!({ "tool": "#session" }),
+        // Playwright's selector engines and actionability (item 3g-1d-2).
+        call("open", json!({ "url": s("/semantics") })),
+        call("click", json!({ "pageId": p9, "selector": "text=Open" })),
+        call(
+            "click",
+            json!({ "pageId": p9, "selector": "div:has-text(\"Beta\") >> role=button" }),
+        ),
+        call(
+            "click",
+            json!({ "pageId": p9, "selector": "role=button[name=\"Save draft\"]" }),
+        ),
+        call(
+            "click",
+            json!({ "pageId": p9, "selector": "#card2 >> text=Open" }),
+        ),
+        call(
+            "click",
+            json!({ "pageId": p9, "selector": "#card >> xpath=.//button" }),
+        ),
+        call(
+            "click",
+            json!({ "pageId": p9, "selector": "button:has-text(\"Open\") >> nth=1" }),
+        ),
+        call(
+            "get_text",
+            json!({ "pageId": p9, "selector": "text=\"Beta\"" }),
+        ),
+        call(
+            "get_html",
+            json!({ "pageId": p9, "selector": "#card2:has(button)" }),
+        ),
+        call(
+            "wait_for",
+            json!({ "pageId": p9, "selector": "role=button[name=/save/i]", "state": "visible" }),
+        ),
+        call(
+            "wait_for",
+            json!({ "pageId": p9, "selector": "role=link >> nth=3", "state": "detached" }),
+        ),
+        call("click", json!({ "pageId": p9, "selector": "foo=bar" })),
+        call(
+            "click",
+            json!({ "pageId": p9, "selector": "role=button[foo]" }),
+        ),
+        call("hover", json!({ "pageId": p9, "selector": "text=Alpha" })),
+        sem_log(),
+        // Hidden behind #cover until 1 s after #arm: the click waits for the
+        // hit target instead of landing on the cover.
+        call("click", json!({ "pageId": p9, "selector": "#arm" })),
+        call("click", json!({ "pageId": p9, "selector": "#covered" })),
+        sem_log(),
+        // HTML5 drag and drop (Input.setInterceptDrags).
+        call(
+            "drag",
+            json!({ "pageId": p9, "sourceSelector": "#drag", "targetSelector": "#drop" }),
+        ),
+        sem_log(),
+        // A link click waits for the navigation it started.
+        call(
+            "click",
+            json!({ "pageId": p9, "selector": "text=go to page 2" }),
+        ),
+        call("get_text", json!({ "pageId": p9, "selector": "#p2" })),
+        call("close", json!({ "pageId": p9 })),
     ]
 }
 
@@ -1118,6 +1186,97 @@ fn early_browser_exit_fails_bounded_and_reaps_the_child() {
         !Path::new(&format!("/proc/{pid}")).exists(),
         "the killed Chromium {pid} was not reaped"
     );
+    assert!(
+        leftover("octipus-chromium-").is_empty(),
+        "{:?}",
+        leftover("octipus-chromium-")
+    );
+}
+
+/// Node's `sharedChromium`: `browser` and `websearch` drive one headless
+/// Chromium, which closes once neither used it for the idle time (5 min in
+/// production, 2 s here) and relaunches on the next call.
+#[test]
+fn browser_and_websearch_share_one_chromium_closed_when_idle() {
+    if !watchdog(
+        "browser_and_websearch_share_one_chromium_closed_when_idle",
+        Duration::from_mins(2),
+    ) {
+        return;
+    }
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let config = BrowserConfig {
+        chromium: chromium(),
+        args: vec![HOST_RULES.into()],
+        idle: Duration::from_secs(2),
+        workspace: WorkspaceConfig {
+            root_path: dir.path().join("ws").to_string_lossy().into_owned(),
+            additional_paths: Vec::new(),
+            session_folders: true,
+        },
+    };
+    let browser = Arc::new(Browser::new(config, Host::default()));
+    let search = Arc::new(WebSearch::new(
+        WebSearchConfig {
+            searxng_url: "http://localhost:8888".into(),
+            searxng_engines: None,
+        },
+        Arc::clone(&browser),
+    ));
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let run = |group: Arc<dyn ToolGroup>, name: &'static str, args: Value| {
+        let args = args.as_object().cloned().unwrap();
+        let ctx = ctx.clone();
+        rt.block_on(async move {
+            tokio::task::spawn_blocking(move || group.run(name, &args, &ctx))
+                .await
+                .unwrap()
+        })
+        .unwrap()
+    };
+    // Main Chromium processes this binary launched (not their renderers).
+    let chromiums = || {
+        let out = Command::new("pgrep")
+            .args([
+                "-P",
+                &std::process::id().to_string(),
+                "-af",
+                "octipus-chromium-",
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| !l.contains("--type="))
+            .count()
+    };
+    let url = format!("http://site.test:{}/", fixture.port);
+    let opened = run(browser.clone(), "open", json!({ "url": url }));
+    assert_eq!(opened["title"], "Fixture Home");
+    let fetched = run(search.clone(), "fetch_page", json!({ "url": url }));
+    assert!(fetched.to_string().contains("Hello fixture"), "{fetched}");
+    assert_eq!(chromiums(), 1, "browser and websearch share one Chromium");
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(chromiums(), 0, "the idle Chromium is closed");
+    let again = run(search.clone(), "fetch_page", json!({ "url": url }));
+    assert!(again.to_string().contains("Hello fixture"), "{again}");
+    assert_eq!(chromiums(), 1, "the next call relaunches it");
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(20), search.shutdown())
+            .await
+            .expect("shutdown is bounded");
+    });
     assert!(
         leftover("octipus-chromium-").is_empty(),
         "{:?}",
