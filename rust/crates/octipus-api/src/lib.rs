@@ -501,6 +501,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::skills::list),
         ),
         (
+            route("POST", "/api/skills", skills),
+            post(routes::skills::create_skill),
+        ),
+        (
             route("GET", "/api/skills/usage", skills),
             get(routes::skills::usage),
         ),
@@ -523,6 +527,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("DELETE", "/api/skills/{id}", skills),
             delete(routes::skills::delete_skill),
+        ),
+        (
+            route("PATCH", "/api/skills/{id}", skills),
+            patch(routes::skills::update_skill),
         ),
         (
             route("GET", "/api/skills/export", skills),

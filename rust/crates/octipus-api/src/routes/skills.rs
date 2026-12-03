@@ -8,10 +8,9 @@
 //!
 //! Node keeps `POST /skills/reload-mounted` (it reloads Node's snapshot; the
 //! front reloads its own after Node's 200), the markdown exports, the
-//! exchange routes (bundle hashing, imports, registry downloads), the skill
-//! create and edit (`isInPersonWrite` reads the login session's user agent
-//! and the principal's kind, which the Rust principal does not carry yet)
-//! and the proposal routes (learning service, model calls).
+//! exchange routes (bundle hashing, imports, registry downloads) and the
+//! proposal routes (learning service, model calls). Create and edit are
+//! native: [`Principal::is_in_person_write`] decides the owner-edit lock.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -48,11 +47,12 @@ const SKILL_JSON: &str = "json_build_object('name', s.name, 'category', s.catego
 const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
     OR s.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = $1::uuid))";
 
-/// Bodies the native handlers parse (topic toggles, usage modes, topic
-/// assignments).
+/// Bodies the native handlers parse (skill create and edit, topic toggles,
+/// usage modes, topic assignments). A PATCH path no native route serves
+/// reaches Node with the buffered body.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
-    (method == Method::PATCH && (rest.starts_with("/topics/") || rest == "/usage"))
-        || (method == Method::POST && rest == "/topics")
+    (method == Method::PATCH && rest.starts_with('/'))
+        || (method == Method::POST && (rest == "/topics" || rest.is_empty()))
 }
 
 /// Whether Node answers this request (see the module comment); decided
@@ -768,6 +768,190 @@ pub(crate) async fn set_usage(
     }
     tx.commit().await?;
     Ok(Reply::ok(json!({ "saved": true })))
+}
+
+/// The whole `skills` row as Drizzle's `.returning()` gives it: the view
+/// columns plus `descriptionEmbedding` (pgvector text is a JSON array).
+fn row_json() -> String {
+    VIEW_JSON.replacen(
+        "'descriptionHash'",
+        "'descriptionEmbedding', s.description_embedding::text::json, 'descriptionHash'",
+        1,
+    )
+}
+
+const TEXT_FIELDS: [&str; 4] = ["name", "description", "category", "content"];
+const ARRAY_FIELDS: [&str; 4] = ["principles", "bestPractices", "antiPatterns", "frameworks"];
+
+/// The create (`required`: name and description, plus `id`) and edit body
+/// schemas: optional strings and string arrays, other members ignored.
+fn skill_fields(b: &Map<String, Value>, create: bool) -> Result<(), Failure> {
+    let invalid = || Failure::Validation("body".into());
+    let strings: &[&str] = if create {
+        &["id", "name", "description", "category", "content"]
+    } else {
+        &TEXT_FIELDS
+    };
+    for key in strings {
+        match b.get(*key) {
+            None if create && (*key == "name" || *key == "description") => return Err(invalid()),
+            None | Some(Value::String(_)) => {}
+            Some(_) => return Err(invalid()),
+        }
+    }
+    for key in ARRAY_FIELDS {
+        match b.get(key) {
+            None => {}
+            Some(Value::Array(a)) if a.iter().all(Value::is_string) => {}
+            Some(_) => return Err(invalid()),
+        }
+    }
+    Ok(())
+}
+
+/// A string member checked by [`skill_fields`].
+fn text<'a>(b: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    b.get(key).and_then(Value::as_str)
+}
+
+/// An array member checked by [`skill_fields`], as jsonb text.
+fn array(b: &Map<String, Value>, key: &str) -> Option<String> {
+    b.get(key).map(Value::to_string)
+}
+
+/// `POST /api/skills`: a custom skill of the user; created in person it is
+/// locked against learning patches (`ownerEditedAt`).
+pub(crate) async fn create_skill(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    skill_fields(&b, true)?;
+    let Some(user) = principal.user.as_ref() else {
+        // Node answers 200 here.
+        return Ok(Reply::ok(json!({ "error": "Not authenticated" })));
+    };
+    let empty = || "[]".to_owned();
+    let row: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO skills AS s (id, name, category, description, content, principles,
+            best_practices, anti_patterns, frameworks, is_system, user_id, owner_edited_at)
+         VALUES (COALESCE($1, gen_random_uuid()::text), $2, $3, $4, $5, $6::jsonb, $7::jsonb,
+            $8::jsonb, $9::jsonb, false, $10::uuid, CASE WHEN $11 THEN now() END)
+         RETURNING {}",
+        row_json()
+    )))
+    .bind(text(&b, "id"))
+    .bind(text(&b, "name"))
+    .bind(text(&b, "category").unwrap_or("general"))
+    .bind(text(&b, "description"))
+    .bind(text(&b, "content").unwrap_or_default())
+    .bind(array(&b, "principles").unwrap_or_else(empty))
+    .bind(array(&b, "bestPractices").unwrap_or_else(empty))
+    .bind(array(&b, "antiPatterns").unwrap_or_else(empty))
+    .bind(array(&b, "frameworks").unwrap_or_else(empty))
+    .bind(&user.id)
+    .bind(principal.is_in_person_write())
+    .fetch_one(state.db()?)
+    .await?;
+    Ok(Reply::ok(rows(&[row])?.remove(0)))
+}
+
+/// `PATCH /api/skills/{id}`: `updateSkill` (src/skills/update.ts). A name or
+/// description change drops the embedding for the backfill; the owner editing
+/// in person stamps `ownerEditedAt`.
+pub(crate) async fn update_skill(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    skill_fields(&b, false)?;
+    let Some(user) = principal.user.as_ref() else {
+        return Ok(not_authenticated());
+    };
+    if js_trim(&id).is_empty() {
+        return Ok(status(
+            StatusCode::BAD_REQUEST,
+            "skill_id must be a non-empty string",
+        ));
+    }
+    // ponytail: Node re-reads the user row here; the derive read it (active,
+    // admin flag) for this request already.
+    if is_external(&id) {
+        return Ok(status(
+            StatusCode::BAD_REQUEST,
+            "Mounted skills are read-only in Octipus. Update the source SKILL.md and use Reload mounted skills.",
+        ));
+    }
+    let existing: Option<(Option<String>, bool, String, String)> = sqlx::query_as(
+        "SELECT user_id::text, is_system, name, description FROM skills WHERE id = $1 LIMIT 1",
+    )
+    .bind(&id)
+    .fetch_optional(state.db()?)
+    .await?;
+    let Some((row_owner, is_system, name, description)) = existing else {
+        return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
+    };
+    let own = row_owner.as_deref() == Some(user.id.as_str());
+    if !user.is_admin && (is_system || !own) {
+        return Ok(status(
+            StatusCode::FORBIDDEN,
+            "Not authorized to update this skill",
+        ));
+    }
+    for key in TEXT_FIELDS {
+        if key != "content" && text(&b, key).is_some_and(|v| js_trim(v).is_empty()) {
+            return Ok(status(
+                StatusCode::BAD_REQUEST,
+                &format!("{key} must not be empty"),
+            ));
+        }
+    }
+    if !TEXT_FIELDS
+        .iter()
+        .chain(&ARRAY_FIELDS)
+        .any(|k| b.contains_key(*k))
+    {
+        return Ok(status(
+            StatusCode::BAD_REQUEST,
+            "Provide at least one skill field to update",
+        ));
+    }
+    let reembed = text(&b, "name").is_some_and(|v| v != name)
+        || text(&b, "description").is_some_and(|v| v != description);
+    let row: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "UPDATE skills s SET name = COALESCE($2, name), description = COALESCE($3, description),
+            category = COALESCE($4, category), content = COALESCE($5, content),
+            principles = COALESCE($6::jsonb, principles),
+            best_practices = COALESCE($7::jsonb, best_practices),
+            anti_patterns = COALESCE($8::jsonb, anti_patterns),
+            frameworks = COALESCE($9::jsonb, frameworks),
+            owner_edited_at = CASE WHEN $10 THEN now() ELSE owner_edited_at END,
+            description_embedding = CASE WHEN $11 THEN NULL ELSE description_embedding END,
+            description_hash = CASE WHEN $11 THEN NULL ELSE description_hash END,
+            updated_at = now()
+         WHERE id = $1 RETURNING {}",
+        row_json()
+    )))
+    .bind(&id)
+    .bind(text(&b, "name"))
+    .bind(text(&b, "description"))
+    .bind(text(&b, "category"))
+    .bind(text(&b, "content"))
+    .bind(array(&b, "principles"))
+    .bind(array(&b, "bestPractices"))
+    .bind(array(&b, "antiPatterns"))
+    .bind(array(&b, "frameworks"))
+    .bind(principal.is_in_person_write() && own)
+    .bind(reembed)
+    .fetch_optional(state.db()?)
+    .await?;
+    let Some(row) = row else {
+        return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
+    };
+    Ok(Reply::ok(rows(&[row])?.remove(0)))
 }
 
 /// `DELETE /api/skills/{id}`: a shared, system or mounted skill is removed
