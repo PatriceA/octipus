@@ -13,6 +13,17 @@ Run from `rust/`, each must exit 0:
 
 nextest runs each test in its own process, so an in-file `static SERIAL` lock no longer serializes. Test binaries that rely on one are listed in `rust/.config/nextest.toml` (test group `serial-parity`); add a new such binary there. Do not run the full workspace with `--test-threads=1`.
 
+### Long gate runs: `rust/scripts/gate-run.sh`
+
+A foreground shell runner that kills its command at a time limit (SIGKILL, exit 137) loses the exit status and leaves test-owned containers and Node processes behind. Run long gates detached instead, from `rust/`:
+
+- `scripts/gate-run.sh start` prints a run id and runs `cargo nextest run --workspace --no-fail-fast` in its own session (another command: `start -- <cmd...>`).
+- `scripts/gate-run.sh wait <id> 1500` returns the run's real exit code, or 124 while it still runs; call it again. 125 means the supervisor died without a result.
+- `scripts/gate-run.sh stop <id>` interrupts the run, kills its processes and removes its containers, networks and volumes. On a completed run whose cleanup failed, `stop` retries the Docker removal and exits 1 while it still fails.
+- Output and result are in `rust/target/gate-runs/<id>/`: `log` (stdout and stderr), `state`, `exit` (the command's own code), `cleanup` (`ok` or `failed`, kept apart from `exit`; `status` shows it), `cleanup.log`.
+
+Cleanup touches only the run's own session and the containers its `docker` shim labelled `octipus-gate-run=<id>`, never another run's. `scripts/gate-run.test.sh` checks success, failure, interruption, a killed supervisor and two concurrent runs.
+
 ### Run the full suite once per item state, not once per stage (D11)
 
 - **Implementation:** run `cargo fmt`, `clippy` and the tests of the crates you changed (`cargo nextest run -p <crate>`). Do not run the full workspace.
