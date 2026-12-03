@@ -369,7 +369,20 @@ async fn dead_upstream_is_a_502_with_json_error_and_a_metric() {
     let dead_addr = dead.local_addr().unwrap();
     // Listeners elsewhere in the suite bind with SO_REUSEADDR; the port must
     // still be refused to them while `dead` lives.
-    assert!(TcpListener::bind(dead_addr).await.is_err());
+    for ip in ["127.0.0.1", "0.0.0.0"] {
+        let contender = tokio::net::TcpSocket::new_v4().unwrap();
+        contender.set_reuseaddr(true).unwrap();
+        let competing_addr = SocketAddr::new(ip.parse().unwrap(), dead_addr.port());
+        let error = contender.bind(competing_addr).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    }
+    let error = within(
+        "reserved upstream refuses connections",
+        TcpStream::connect(dead_addr),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
     let addr = front(dead_addr, None).await;
     let res = raw(
         addr,
