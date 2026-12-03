@@ -188,7 +188,7 @@ Both defects were added to the pipeline after checking existing items. They
 are outside this visual item's scope; the four-green-Rust-gates acceptance
 criterion cannot be claimed while the workspace gate fails.
 
-## Gate record
+## Gate record (superseded: failing, 797f8c02 working tree)
 
 HEAD before the testing commit: `797f8c02b7c2c0f195b3797b03b80e514df95086`.
 Commands tested the working tree including this stage's test additions. The
@@ -290,3 +290,61 @@ Run in `rust/` on the final tree. Logs under `conformance/runs/i6fcc/`
 | `cargo deny check` | 0 | |
 | `cargo nextest run -p octipus-tools --no-fail-fast` | 100 | 490 run: 488 passed, 2 failed (the guard placement above, fixed after), 25 skipped |
 | `cargo nextest run -p octipus-tools --test visual_parity --no-fail-fast` | 0 | 4 passed: live Node 72.7 s, fixture replay 35.8 s |
+
+## Retry stage — task parity date fix — 2026-12-03
+
+The retry asked to clear the `tasks_parity` failures that blocked the
+four-gates criterion. Root cause: the seeded Daily standup is due
+`2020-03-01 09:00 UTC`, so `list_tasks` (`view: next`) reports `was due N
+days ago` with N growing by one each UTC day. The fixture recorded 2467;
+live Node and live Rust both gave 2468 a day later. Rust and Node agreed;
+only the recording was stale.
+
+Fix (commit `b9aeaaea`, test code only): `mask` in `tests/tasks_parity.rs`
+replaces exactly `was due <today − 2020-03-01> days ago` with
+`was due <since standup> days ago`; any other count stays raw and still
+fails. The single fixture line was changed to the masked form;
+`rust_matches_node` asserts the recorded fixture equals Node's live masked
+answers, so the change is Node-verified. This resolves pipeline item
+`a073ff11`. No production code changed.
+
+`artifacts_tool_parity::rust_matches_node` (item `7ce54713`) passed in this
+run; its order flip was not reproduced, so that item stays open as an
+intermittent defect.
+
+## Gate record
+
+HEAD: `b9aeaaeaff26dffe827b3a5ef343c2dc9f9beeb6`. Rust commands in `rust/`,
+conformance commands in `conformance/`; logs git-ignored under
+`conformance/runs/i6fcc/gate-*.log`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | |
+| `cargo nextest run --workspace --no-fail-fast` | 0 | 1442 run: 1442 passed, 41 skipped; 567.0 s |
+| `npm test` | 0 | 14 + 309 passed, 0 failed |
+| `npm run lint` | 0 | |
+| `npm run typecheck` | 0 | |
+| `npm run coverage` | 0 | MCP 88/88; native groups unchanged |
+
+A first workspace run on the same HEAD was stopped by the stage's 10-minute
+background limit at 590.9 s (1441 passed; the last test got SIGTERM). It
+does not count as a result. The rerun above completed.
+
+In the passing run: `tasks_parity` 17/17, and `visual_parity` 4/4 (live
+Node 72.7 s, fixture replay 36.0 s).
+
+Acceptance (visual item):
+
+- **Met:** analyze_page/compare_pages zero diff against Node (fake page
+  server, fake vision provider), live and recorded.
+- **Met:** egress/SSRF refusals before navigation match Node.
+- **Met:** extension `requireEnforcement` refusal matches Node.
+- **Met:** four Rust gates and four conformance gates exit 0 on this HEAD.
+
+After the runs, no containers created by this stage remained (`docker ps -a`
+showed none younger than an hour). Older `octipus-rust-db-test-*` containers
+from other runs and the arena containers were left alone. No push and no
+GitHub action.
