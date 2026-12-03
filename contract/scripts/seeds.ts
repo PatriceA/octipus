@@ -29,7 +29,7 @@ import { applyContractEnv, REPO_ROOT, report, writeStable } from './lib';
 
 applyContractEnv();
 
-const IMAGE = 'pgvector/pgvector:pg16';
+const IMAGE = 'pgvector/pgvector:pg18';
 const NAME = `octipus-contract-seeds-${process.pid}`;
 const PASSWORD = 'contract';
 const DB = 'octipus';
@@ -139,6 +139,6 @@ try {
   });
   report('seeds', { presets: presets.length, skills: inserted.length, assignments: defaults.length, roles: roles.length });
 } finally {
-  if (started) spawnSync('docker', ['rm', '-f', NAME], { stdio: 'ignore' });
+  if (started) spawnSync('docker', ['rm', '-f', '-v', NAME], { stdio: 'ignore' });
 }
 process.exit(0);

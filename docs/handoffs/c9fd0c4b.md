@@ -53,7 +53,7 @@ unchanged. src/, mcp-server/ and web/ are unchanged.
 ## Tests
 
 - `tests/registry_pg.rs` + `tests/registry-peer.ts` + fixture
-  `tests/fixtures/registry-parity.json`, on a throwaway `pgvector/pgvector:pg16`
+  `tests/fixtures/registry-parity.json`, on a throwaway pgvector PostgreSQL 16
   migrated with the repository's migrations; Node and Rust write and read the
   same database:
   - 15 scripted turns logged by Node (`logUsageWithCost`) and by Rust; the
@@ -220,7 +220,7 @@ Behaviour: a malformed id now fails with Postgres `invalid input syntax for
 type uuid` instead of matching no rows. Node does the same, because postgres.js
 sends the parameter untyped and Postgres infers `uuid` from the column.
 
-Query plans, disposable `pgvector/pgvector:pg16` container with all
+Query plans, disposable pgvector PostgreSQL 16 container with all
 `src/db/migrations` applied and 50,000 seeded `cost_log` rows (container
 removed afterwards):
 

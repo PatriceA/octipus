@@ -77,7 +77,7 @@ async fn start() -> (Pg, PgPool) {
         "POSTGRES_DB=octipus",
         "-p",
         "127.0.0.1::5432",
-        "pgvector/pgvector:pg16",
+        "pgvector/pgvector:pg18",
     ]);
     let pg = Pg(name, Some(reaper));
     let port = docker(&["port", &pg.0, "5432/tcp"]);

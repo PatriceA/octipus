@@ -7,7 +7,9 @@
  * match. The container is removed whatever happens.
  *
  * pg_dump 16.10+ wraps the dump in `\restrict <random key>` / `\unrestrict`;
- * those two lines are dropped so the file is stable between runs.
+ * those two lines are dropped so the file is stable between runs. So are the
+ * `-- Dumped from/by ... version` header lines: the image tag floats across
+ * minor releases (D12), and the version is still reported in counts.json.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -16,7 +18,7 @@ import { applyContractEnv, REPO_ROOT, report, writeText } from './lib';
 
 applyContractEnv();
 
-const IMAGE = 'pgvector/pgvector:pg16';
+const IMAGE = 'pgvector/pgvector:pg18';
 const NAME = `octipus-contract-pg-${process.pid}`;
 const PASSWORD = 'contract';
 const DB = 'octipus';
@@ -51,7 +53,7 @@ try {
   if (migrate.status !== 0) throw new Error(`scripts/migrate.ts failed (exit ${migrate.status}):\n${migrate.stdout}\n${migrate.stderr}`);
 
   const dump = docker('exec', NAME, 'pg_dump', '-U', 'postgres', '-d', DB, '--schema-only', '--no-owner', '--no-privileges');
-  const stable = dump.split('\n').filter((l) => !/^\\(un)?restrict /.test(l)).join('\n');
+  const stable = dump.split('\n').filter((l) => !/^\\(un)?restrict /.test(l) && !/^-- Dumped (from database|by pg_dump) version /.test(l)).join('\n');
   writeText('db-schema.sql', `${stable.trimEnd()}\n`);
 
   const journal = JSON.parse(readFileSync(join(REPO_ROOT, 'src/db/migrations/meta/_journal.json'), 'utf-8')) as { entries: unknown[] };
@@ -65,6 +67,6 @@ try {
     postgres: psql('show server_version'),
   });
 } finally {
-  if (started) spawnSync('docker', ['rm', '-f', NAME], { stdio: 'ignore' });
+  if (started) spawnSync('docker', ['rm', '-f', '-v', NAME], { stdio: 'ignore' });
 }
 process.exit(0);

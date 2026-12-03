@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { type NormalizeContext, normalizeTables, RULES } from './normalize.ts';
 
-const IMAGE = process.env.CONFORMANCE_PG_IMAGE ?? 'pgvector/pgvector:pg16';
+const IMAGE = process.env.CONFORMANCE_PG_IMAGE ?? 'pgvector/pgvector:pg18';
 const INIT_SQL = resolve(import.meta.dirname, '../../tests/integration/postgres-init.sql');
 
 export interface Database { container: string; url: string; stop(): void }
@@ -20,7 +20,7 @@ const docker = (args: string[], maxBuffer = 1 << 30) => execFileSync('docker', a
 
 export async function startDatabase(name: string): Promise<Database> {
   try { docker(['rm', '-f', name]); } catch { /* none left over from an aborted run */ }
-  docker(['run', '-d', '--name', name, '--label', 'octipus-conformance=owned', '--tmpfs', '/var/lib/postgresql/data',
+  docker(['run', '-d', '--name', name, '--label', 'octipus-conformance=owned', '--tmpfs', '/var/lib/postgresql',
     '-e', 'POSTGRES_DB=octipus_test', '-e', 'POSTGRES_USER=postgres', '-e', 'POSTGRES_PASSWORD=test',
     '-v', `${INIT_SQL}:/docker-entrypoint-initdb.d/01-init.sql:ro`, '-p', '127.0.0.1::5432', IMAGE]);
   const stop = () => { try { docker(['rm', '-f', '-v', name]); } catch (err) { process.stderr.write(`[db] could not remove ${name}: ${(err as Error).message}\n`); } };

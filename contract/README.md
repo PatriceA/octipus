@@ -11,7 +11,7 @@ npm run contract:capture
 npm run contract:check   # tsc + biome lint over contract/scripts
 ```
 
-Prerequisites: `npm install` at the root and in `mcp-server/`, and Docker (the `db` step starts and removes a `pgvector/pgvector:pg16` container). No running backend, model or network is needed beyond the Docker image.
+Prerequisites: `npm install` at the root and in `mcp-server/`, and Docker (the `db` step starts and removes a `pgvector/pgvector:pg18` container). No running backend, model or network is needed beyond the Docker image.
 
 The capture is deterministic. Keys are sorted, no timestamps are written, the fixtures run on a seeded RNG and names sort by code unit, not locale. Two consecutive full runs on 2026-11-24 produced byte-identical output: all 16 generated files and this README had the same sha256.
 
@@ -37,7 +37,7 @@ The block below is written by `scripts/capture.ts` from `counts.json` after ever
 - **HTTP:** 797 operations on 640 paths. 569 operations have a validator and 228 are marked `x-unvalidated: true`. By auth: 715 need a session, 73 are public and 9 are outside the `/api`/`/v1` guard (`x-auth: unguarded`). 198 operations carry the `x-admin-check` heuristic. 4 fields are file uploads.
 - **WebSocket (`/gateway`):** 26 client→server message types, 24 server→client message types, 51 gateway event types and 29 shared definitions, with 0 types that could not be represented. **Federation (`/federation`):** 15 exported schemas or schema maps.
 - **MCP:** 88 tools in 24 groups (one group per `mcp-server/src/tools/*.ts` file). 27 tools are gated by a module or capability. The compact toolset exposes 3 tools.
-- **Database:** 214 migrations in the journal. In `public`: tables 145, views 1, indexes 482, functions 138 (the functions include pgvector's). Extensions: `plpgsql`, `uuid-ossp`, `vector`. Postgres 16.13 (Debian 16.13-1.pgdg12+1).
+- **Database:** 214 migrations in the journal. In `public`: tables 145, views 1, indexes 482, functions 138 (the functions include pgvector's). Extensions: `plpgsql`, `uuid-ossp`, `vector`. Postgres 18.7 (Debian 18.7-1.pgdg12+2).
 - **Fixtures:** 13 files.
 <!-- counts:end -->
 

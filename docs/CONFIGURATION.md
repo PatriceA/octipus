@@ -340,7 +340,7 @@ docker compose up -d ollama litellm searxng
 
 | Service | Port | Image | Required |
 |---------|------|-------|----------|
-| PostgreSQL | 5432 | `pgvector/pgvector:pg16` | External storage mode only |
+| PostgreSQL | 5432 | `pgvector/pgvector:pg18` | External storage mode only |
 | Ollama | 11434 | `ollama/ollama:rocm` | No |
 | LiteLLM | 4000 | `ghcr.io/berriai/litellm:main-latest` | No |
 | SearXNG | 8888 | `searxng/searxng:latest` | No |

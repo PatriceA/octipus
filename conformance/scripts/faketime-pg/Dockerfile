@@ -1,5 +1,5 @@
 # The conformance Postgres image on a shifted clock (README "Recording on another date").
-FROM pgvector/pgvector:pg16
+FROM pgvector/pgvector:pg18
 ARG SHIFT_SECONDS=-7200
 RUN apt-get update && apt-get install -y --no-install-recommends libfaketime && rm -rf /var/lib/apt/lists/*
 COPY ft-entry.sh /usr/local/bin/ft-entry.sh

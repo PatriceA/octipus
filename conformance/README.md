@@ -45,7 +45,7 @@ comparison gate.
 | `CONFORMANCE_START_CMD` | Shell command that starts the backend under test, run with the repository root as cwd. Required for targets other than `node` and `rust`. It receives the backend environment (`API_PORT`, `API_HOST`, `DATABASE_URL`, `ENV_FILE`, `MASTER_KEY`, …) and must answer `GET /api/health/ready` on `API_PORT` within 180 s. `rust` defaults to `scripts/start-rust-front.sh` after `cargo build --release --bin octipus`: Node on a free loopback port, the front (`octipus serve`) on `API_PORT` with `OCTIPUS_UPSTREAM_URL` pointing at it; if either exits, the script stops the other. |
 | `CONFORMANCE_ONLY` | Comma-separated scenario names to run. Scenarios share state (the auth token, sessions), so a subset must include the scenarios it depends on (at least `auth`, `model-setup`). |
 | `CONFORMANCE_KEEP` | `1` keeps the temporary work dir (home, workspace, data) after the run. |
-| `CONFORMANCE_PG_IMAGE` | Postgres image, default `pgvector/pgvector:pg16`. |
+| `CONFORMANCE_PG_IMAGE` | Postgres image, default `pgvector/pgvector:pg18`. |
 
 The backend runs with a fixed environment: `TZ=UTC`, `NODE_ENV=production`,
 fixed `MASTER_KEY`/`JWT_SECRET`/`SESSION_SECRET`, rate limits lifted, an empty
@@ -56,7 +56,7 @@ result; otherwise web search falls back to a browser search of the live web).
 
 ### Database
 
-Each run starts a `pgvector/pgvector:pg16` container named
+Each run starts a `pgvector/pgvector:pg18` container named
 `octipus-conformance-<target>-<pid>` with the label `octipus-conformance=owned`, on
 tmpfs, initialised with `tests/integration/postgres-init.sql` (the backend
 connects as the non-superuser `octipus` role so RLS applies). It is removed in

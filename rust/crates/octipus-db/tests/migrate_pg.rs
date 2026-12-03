@@ -1,7 +1,7 @@
 //! Migration runner against throwaway Postgres containers and the real Node
 //! migrator. Needs Docker and the repository's `node_modules` (`npm ci`).
 //!
-//! Each test starts its own `pgvector/pgvector:pg16` container (the image
+//! Each test starts its own `pgvector/pgvector:pg18` container (the image
 //! `contract/scripts/db.ts` dumps from), labelled `octipus-rust-test=1`, and
 //! removes it with its volume when the test ends, failed or not.
 // Helpers outside #[test] functions: a panic is how they fail the test
@@ -42,13 +42,7 @@ impl Pg {
             "--no-owner",
             "--no-privileges",
         ]);
-        let stable = dump
-            .trim()
-            .lines() // pg_dump output has no CR
-            .filter(|l| !(l.starts_with("\\restrict ") || l.starts_with("\\unrestrict ")))
-            .collect::<Vec<_>>()
-            .join("\n");
-        format!("{}\n", stable.trim_end())
+        stable_dump(&dump)
     }
 
     /// The repository's Node migrator (`npm run db:migrate`), run from `cwd`,
@@ -68,6 +62,117 @@ impl Pg {
         cmd.current_dir(cwd);
         cmd
     }
+}
+
+fn stable_dump(dump: &str) -> String {
+    let stable = dump
+        .trim()
+        .lines() // pg_dump output has no CR
+        .filter(|l| {
+            !(l.starts_with("\\restrict ")
+                || l.starts_with("\\unrestrict ")
+                || l.starts_with("-- Dumped from database version ")
+                || l.starts_with("-- Dumped by pg_dump version "))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("{}\n", stable.trim_end())
+}
+
+#[test]
+fn dump_metadata_changes_do_not_hide_schema_changes() {
+    let sql = "SET transaction_timeout = 0;\nCREATE TABLE sample (id integer NOT NULL);";
+    for version in ["16.13", "18.7 (Debian 18.7-1.pgdg12+2)", "18.99"] {
+        let dump = format!(
+            "\\restrict random-{version}\n-- Dumped from database version {version}\n-- Dumped by pg_dump version {version}\n{sql}\n\\unrestrict random-{version}\n"
+        );
+        assert_eq!(stable_dump(&dump), format!("{sql}\n"));
+        assert_ne!(
+            stable_dump(&dump.replace("integer NOT NULL", "bigint NOT NULL")),
+            stable_dump(&dump)
+        );
+    }
+}
+
+#[test]
+fn dump_filter_preserves_lookalikes_and_handles_empty_boundaries() {
+    for empty in ["", "\n", "  \n\t", "\\restrict key\n\\unrestrict key\n"] {
+        assert_eq!(stable_dump(empty), "\n");
+    }
+    let schema = concat!(
+        "-- Dumped from database versioned_table\n",
+        "-- Dumped by pg_dump versions are not schema metadata\n",
+        "CREATE TABLE sample (id integer CONSTRAINT sample_id_not_null NOT NULL);\n",
+        "COMMENT ON TABLE sample IS '-- Dumped from database version 18.7';\n",
+        "COMMENT ON COLUMN sample.id IS '\\restrict literal';\n"
+    );
+    assert_eq!(stable_dump(schema), schema);
+    assert_eq!(stable_dump(&stable_dump(schema)), schema);
+}
+
+#[tokio::test]
+async fn postgres18_layout_and_not_null_contract() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    let version: String = sqlx::query_scalar("SHOW server_version_num")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(version.parse::<u32>().unwrap() / 10_000, 18);
+    let data: String = sqlx::query_scalar("SHOW data_directory")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(data, "/var/lib/postgresql/18/docker");
+    let mounts = docker(&["inspect", "--format", "{{json .Mounts}}", &pg.name]);
+    let mounts: serde_json::Value = serde_json::from_str(&mounts).unwrap();
+    assert!(
+        mounts
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| { m["Destination"] == "/var/lib/postgresql" })
+    );
+
+    sqlx::query("CREATE TABLE pg18_original (id integer NOT NULL)")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    // pg18 retains the original NOT NULL constraint name after a rename;
+    // this accounts for the named constraints in the re-recorded contract.
+    sqlx::query("ALTER TABLE pg18_original RENAME TO pg18_boundary")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let error = sqlx::query("INSERT INTO pg18_boundary VALUES (NULL)")
+        .execute(&mut conn)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().code().as_deref(),
+        Some("23502")
+    );
+    sqlx::query("INSERT INTO pg18_boundary VALUES (-2147483648), (2147483647)")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let values: Vec<i32> = sqlx::query_scalar("SELECT id FROM pg18_boundary ORDER BY id")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(values, [i32::MIN, i32::MAX]);
+    let dump = pg.dump();
+    assert!(dump.contains("SET transaction_timeout = 0;"));
+    assert!(dump.contains("CONSTRAINT pg18_original_id_not_null NOT NULL"));
+    assert!(!dump.contains("-- Dumped from database version "));
+    assert!(!dump.contains("-- Dumped by pg_dump version "));
+    assert!(
+        !dump
+            .lines()
+            .any(|line| line.starts_with("\\restrict ") || line.starts_with("\\unrestrict "))
+    );
+    conn.close().await.unwrap();
+    drop(pg);
 }
 
 /// A copy of `src/db/migrations` (under `<tmp>/src/db/migrations`, the path
