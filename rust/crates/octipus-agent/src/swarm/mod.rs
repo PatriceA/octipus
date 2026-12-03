@@ -23,6 +23,7 @@ mod ledger;
 mod policy;
 mod reaper;
 mod receipt;
+mod routing;
 mod scorers;
 mod store;
 
@@ -35,8 +36,8 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 pub use attempts::{
-    AppliedRoutePolicy, Attempt, AttemptPlan, AttemptRunner, BackupResolver, ModelChoice, Route,
-    SpawnReason, prefer_earlier_attempt, run_attempts,
+    AppliedRoutePolicy, Attempt, AttemptPlan, AttemptRunner, BackupResolver, Fork, ModelChoice,
+    Route, SpawnReason, prefer_earlier_attempt, run_attempts,
 };
 pub use budget::{
     AGENT_TOKENS, BUDGET_RESERVE_FRACTION, BUDGET_WARN_FRACTION, InsufficientBudget, LevelDefault,
@@ -70,6 +71,12 @@ pub use reaper::{
     start_periodic,
 };
 pub use receipt::{RECEIPT_NOT_CERTIFIED, SideEffectCounters, SwarmReceipt};
+pub use routing::{
+    ChildRoute, MAX_REASON_CHARS, PreSpawn, PreSpawnRoute, RegistryBackup, Requester, RouteHost,
+    Target, as_lane, canonical_topic, check_model_availability, describe_model,
+    is_personal_bindable_topic, personal_row_allowed, resolve_by_name, resolve_by_topic,
+    resolve_child_model, route_around_unavailable, route_mismatch_message, route_refusal,
+};
 pub use scorers::{
     MAX_REGEX_PATTERN_LEN, MAX_SCORER_GATE, NotEvaluated, Scorable, Scorer, ScorerContext,
     ScorerFailure, ScorerHost, ScorerOutcome, ScorerTarget, apply_scorer_verdict,
@@ -1203,6 +1210,8 @@ pub struct Routing<'a> {
     pub backup: Option<&'a dyn BackupResolver>,
     pub message: String,
     pub contract_retries: u32,
+    /// Set for a fork spawn: see [`Fork`].
+    pub fork: Option<Fork>,
     /// The gate, usually [`effective_scorers`].
     pub scorers: Vec<Scorer>,
     /// Measure the workspace diff for the gate ([`wants_file_evidence`]).
@@ -1256,6 +1265,7 @@ where
         wall_cap: budget.wall_cap,
         started: budget.started_at,
         contract_retries: routing.contract_retries,
+        fork: routing.fork.clone(),
     };
     let mut runner = Routed {
         parent,

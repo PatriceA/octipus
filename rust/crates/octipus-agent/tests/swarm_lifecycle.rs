@@ -972,6 +972,7 @@ async fn a_gate_rejected_attempt_persists_as_contract_failed() {
         backup: None,
         message: "Implement one change".into(),
         contract_retries: 1,
+        fork: None,
         scorers: effective_scorers(
             None,
             None,

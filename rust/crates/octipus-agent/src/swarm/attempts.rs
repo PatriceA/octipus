@@ -79,6 +79,17 @@ pub trait BackupResolver: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<ModelChoice>, String>>;
 }
 
+/// A fork spawn (`fork` + `ordinary` on the spawn options): the seed runs
+/// on the parent's model; an attempt on any other model runs the ordinary
+/// child the fork replaced (`forkOrOrdinary`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fork {
+    /// The seed's model (`fork.model`).
+    pub model_id: String,
+    /// The ordinary child's message (`ordinary.childMessage`).
+    pub ordinary_message: String,
+}
+
 /// One attempt the ladder asks for (`singleSpawnAndRun`'s options).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attempt {
@@ -87,6 +98,10 @@ pub struct Attempt {
     pub reason: SpawnReason,
     /// A new node rather than the first (`isCrashRetry`).
     pub new_node: bool,
+    /// Runs as the fork: the plan has one and this attempt is on its model.
+    pub fork: bool,
+    /// What the attempt runs: the ordinary child's message when a fork
+    /// attempt left the seed's model.
     pub message: String,
     pub tokens_cap: u64,
     pub wall_cap: Duration,
@@ -127,6 +142,22 @@ pub struct AttemptPlan<'a> {
     pub started: Instant,
     /// `swarm.contractRetries` (default 1).
     pub contract_retries: u32,
+    pub fork: Option<Fork>,
+}
+
+impl AttemptPlan<'_> {
+    /// `forkOrOrdinary`: whether an attempt on `model` runs as the fork, and
+    /// its message with `prefix` (contract feedback) leading it.
+    fn message_for(&self, model: &ModelChoice, prefix: Option<&str>) -> (bool, String) {
+        let (fork, body) = match &self.fork {
+            Some(f) if f.model_id != model.model_id => (false, f.ordinary_message.as_str()),
+            f => (f.is_some(), self.message.as_str()),
+        };
+        (
+            fork,
+            prefix.map_or_else(|| body.to_owned(), |p| format!("{p}\n\n{body}")),
+        )
+    }
 }
 
 /// `noteFailure`: one line of the attempt trail.
@@ -180,14 +211,18 @@ pub async fn run_attempts<R: AttemptRunner>(
     plan: &AttemptPlan<'_>,
     runner: &mut R,
 ) -> ChildResult {
-    let first = |model: &ModelChoice, route, reason, new_node| Attempt {
-        model: model.clone(),
-        route,
-        reason,
-        new_node,
-        message: plan.message.clone(),
-        tokens_cap: plan.tokens_cap,
-        wall_cap: plan.wall_cap,
+    let first = |model: &ModelChoice, route, reason, new_node| {
+        let (fork, message) = plan.message_for(model, None);
+        Attempt {
+            model: model.clone(),
+            route,
+            reason,
+            new_node,
+            fork,
+            message,
+            tokens_cap: plan.tokens_cap,
+            wall_cap: plan.wall_cap,
+        }
     };
     let mut prior: Vec<String> = Vec::new();
     let mut discarded = 0u64;
@@ -331,6 +366,9 @@ async fn contract_retry<R: AttemptRunner>(
             break;
         }
         tracing::info!(parent_node_id = %parent.id, attempt, max_retries = max, "Swarm child failed its contract — re-dispatching with the failures quoted back");
+        // A fork's attempt on another model runs the ordinary child's
+        // message: it needs the feedback too.
+        let (fork, message) = plan.message_for(&model, Some(&feedback));
         #[allow(clippy::cast_sign_loss)] // remaining >= MIN_CHILD_TOKENS > 0
         let retried = runner
             .attempt(Attempt {
@@ -338,7 +376,8 @@ async fn contract_retry<R: AttemptRunner>(
                 route,
                 reason: SpawnReason::Retry,
                 new_node: true,
-                message: format!("{feedback}\n\n{}", plan.message),
+                fork,
+                message,
                 // What is LEFT of the pool and of the deadline, not a new grant.
                 tokens_cap: remaining.max(MIN_CHILD_TOKENS) as u64,
                 wall_cap: wall_left.max(Duration::from_millis(1)),

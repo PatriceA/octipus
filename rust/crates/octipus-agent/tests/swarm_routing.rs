@@ -51,6 +51,7 @@ fn routing<'a>(backup: &'a Backup, scorers: &[Scorer], retries: u32) -> Routing<
         backup: Some(backup),
         message: "Implement one change".to_owned(),
         contract_retries: retries,
+        fork: None,
         scorers: effective_scorers(None, None, scorers),
         wants_file_evidence: false,
         scorer_host: None,
