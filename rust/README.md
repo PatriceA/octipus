@@ -151,7 +151,7 @@ cargo deny check   # cargo install cargo-deny --locked
 
 `cargo test` needs Docker and the repository's `node_modules` (`npm ci`):
 `crates/octipus-db/tests/migrate_pg.rs` starts throwaway
-`pgvector/pgvector:pg16` containers (label `octipus-rust-test=1`, removed after
+`pgvector/pgvector:pg18` containers (label `octipus-rust-test=1`, removed after
 each test) and compares Rust-, Node- and mixed-migrated databases with
 `contract/db-schema.sql`.
 

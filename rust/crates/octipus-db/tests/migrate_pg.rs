@@ -1,7 +1,7 @@
 //! Migration runner against throwaway Postgres containers and the real Node
 //! migrator. Needs Docker and the repository's `node_modules` (`npm ci`).
 //!
-//! Each test starts its own `pgvector/pgvector:pg16` container (the image
+//! Each test starts its own `pgvector/pgvector:pg18` container (the image
 //! `contract/scripts/db.ts` dumps from), labelled `octipus-rust-test=1`, and
 //! removes it with its volume when the test ends, failed or not.
 // Helpers outside #[test] functions: a panic is how they fail the test
@@ -45,7 +45,12 @@ impl Pg {
         let stable = dump
             .trim()
             .lines() // pg_dump output has no CR
-            .filter(|l| !(l.starts_with("\\restrict ") || l.starts_with("\\unrestrict ")))
+            .filter(|l| {
+                !(l.starts_with("\\restrict ")
+                    || l.starts_with("\\unrestrict ")
+                    || l.starts_with("-- Dumped from database version ")
+                    || l.starts_with("-- Dumped by pg_dump version "))
+            })
             .collect::<Vec<_>>()
             .join("\n");
         format!("{}\n", stable.trim_end())

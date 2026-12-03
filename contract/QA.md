@@ -11,7 +11,7 @@ npm run contract:test
 ```
 
 The test command uses a dedicated Vitest config. It requires the existing Node
-dependencies and host Docker with `pgvector/pgvector:pg16` available. Its integration
+dependencies and host Docker with `pgvector/pgvector:pg18` available. Its integration
 test runs `npm run contract:capture` twice against separate disposable databases,
 rewrites the generated contracts, and compares all 17 SHA-256 hashes with the
 pre-run snapshot. Run only one full capture at a time in a checkout.

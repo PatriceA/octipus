@@ -69,7 +69,7 @@ services:
         condition: service_healthy
 
   octipus-db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg18
     container_name: octipus-db
     restart: unless-stopped
     environment:
@@ -77,7 +77,7 @@ services:
       - POSTGRES_USER=octipus
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-octipus}
     volumes:
-      - octipus-pgdata:/var/lib/postgresql/data
+      - octipus-pgdata:/var/lib/postgresql
     ports:
       - "${POSTGRES_PORT:-5442}:5432"
     healthcheck:

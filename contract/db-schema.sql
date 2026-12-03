@@ -3,12 +3,11 @@
 --
 
 
--- Dumped from database version 16.13 (Debian 16.13-1.pgdg12+1)
--- Dumped by pg_dump version 16.13 (Debian 16.13-1.pgdg12+1)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -2645,23 +2644,23 @@ ALTER TABLE ONLY public.pipeline_edges FORCE ROW LEVEL SECURITY;
 --
 
 CREATE TABLE public.pipeline_nodes (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    pipeline_id uuid NOT NULL,
-    name text NOT NULL,
-    role text NOT NULL,
+    id uuid DEFAULT public.uuid_generate_v4() CONSTRAINT pipeline_stages_id_not_null NOT NULL,
+    pipeline_id uuid CONSTRAINT pipeline_stages_pipeline_id_not_null NOT NULL,
+    name text CONSTRAINT pipeline_stages_name_not_null NOT NULL,
+    role text CONSTRAINT pipeline_stages_role_not_null NOT NULL,
     model text,
     skill_ids jsonb DEFAULT '[]'::jsonb,
-    system_prompt text NOT NULL,
-    input text DEFAULT ''::text NOT NULL,
+    system_prompt text CONSTRAINT pipeline_stages_system_prompt_not_null NOT NULL,
+    input text DEFAULT ''::text CONSTRAINT pipeline_stages_input_not_null NOT NULL,
     output text,
     worker_agent_id text,
-    status public.stage_status DEFAULT 'pending'::public.stage_status NOT NULL,
-    requires_approval boolean DEFAULT false NOT NULL,
+    status public.stage_status DEFAULT 'pending'::public.stage_status CONSTRAINT pipeline_stages_status_not_null NOT NULL,
+    requires_approval boolean DEFAULT false CONSTRAINT pipeline_stages_requires_approval_not_null NOT NULL,
     approved_at timestamp with time zone,
     approved_by uuid,
-    ordinal integer NOT NULL,
+    ordinal integer CONSTRAINT pipeline_stages_stage_index_not_null NOT NULL,
     error text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() CONSTRAINT pipeline_stages_created_at_not_null NOT NULL,
     completed_at timestamp with time zone,
     node_key text NOT NULL,
     kind public.pipeline_node_kind DEFAULT 'step'::public.pipeline_node_kind NOT NULL,
@@ -2698,7 +2697,7 @@ CREATE TABLE public.pipeline_templates (
 
 CREATE TABLE public.pipelines (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    root_agent_id text NOT NULL,
+    root_agent_id text CONSTRAINT pipelines_orchestrator_agent_id_not_null NOT NULL,
     session_id uuid NOT NULL,
     user_id uuid NOT NULL,
     title text NOT NULL,
@@ -3048,7 +3047,7 @@ CREATE TABLE public.roles (
     is_system boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    customized boolean DEFAULT false NOT NULL,
+    customized boolean DEFAULT false CONSTRAINT roles_tool_ids_customized_not_null NOT NULL,
     core_tool_ids jsonb DEFAULT '[]'::jsonb,
     read_only boolean DEFAULT false NOT NULL,
     critical_rules jsonb DEFAULT '[]'::jsonb,
@@ -3130,13 +3129,13 @@ CREATE TABLE public.room_reads (
 --
 
 CREATE TABLE public.run_events (
-    seq bigint NOT NULL,
-    run_id uuid NOT NULL,
-    subject_id text NOT NULL,
+    seq bigint CONSTRAINT swarm_ledger_seq_not_null NOT NULL,
+    run_id uuid CONSTRAINT swarm_ledger_root_session_id_not_null NOT NULL,
+    subject_id text CONSTRAINT swarm_ledger_node_id_not_null NOT NULL,
     parent_subject_id text,
-    event public.run_event_type NOT NULL,
+    event public.run_event_type CONSTRAINT swarm_ledger_event_not_null NOT NULL,
     payload jsonb,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() CONSTRAINT swarm_ledger_created_at_not_null NOT NULL,
     subject public.run_event_subject DEFAULT 'swarm_node'::public.run_event_subject NOT NULL
 );
 

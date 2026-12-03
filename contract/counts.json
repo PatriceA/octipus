@@ -4,7 +4,7 @@
     "functions": 138,
     "indexes": 482,
     "migrationsInJournal": 214,
-    "postgres": "16.13 (Debian 16.13-1.pgdg12+1)",
+    "postgres": "18.7 (Debian 18.7-1.pgdg12+2)",
     "tables": 145,
     "views": 1
   },

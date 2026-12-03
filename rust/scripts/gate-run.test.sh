@@ -6,7 +6,7 @@
 set -uo pipefail
 
 GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-run.sh"
-IMAGE=${IMAGE:-pgvector/pgvector:pg16}
+IMAGE=${IMAGE:-pgvector/pgvector:pg18}
 export OCTIPUS_GATE_RUNS_DIR
 OCTIPUS_GATE_RUNS_DIR=$(mktemp -d)
 fails=0
