@@ -575,3 +575,46 @@ on the working tree, which this commit records).
 
 All nine visual tests passed in the workspace run. Visual deviations, proxy
 table and native-route registry unchanged. No push or GitHub action.
+
+## QA 6 — scoped revalidation of 1ae1b4be
+
+Tested HEAD: `1ae1b4be738957c2b5301be82b9dfe7624bc4eda`; working tree clean before verification.
+Per D11 and the explicit next-stage instructions, retained the full green
+QA 5 gate for this exact implementation state. No production or test source
+changed, and no new test gap was identified within this item's acceptance
+criteria. Existing committed tests cover happy paths, invalid/missing/empty
+inputs, provider failures and malformed answers, both compare URL orders,
+SSRF/egress denial before side effects, extension enforcement, delayed
+fetches, redirects, failed fetches, image content and browser cleanup.
+Existing informational benchmarks remain observational, without timing
+thresholds that could make correctness tests flaky.
+
+Fresh commands (cwd `rust/`):
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | Tool returned empty stdout/stderr and exit 0 |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | `conformance/runs/i6fcc/qa6-clippy.{log,exit}` |
+| `cargo nextest run -p octipus-agent -p octipus-tools --no-fail-fast` | 0 | `conformance/runs/i6fcc/qa6-crates.{log,exit}`: 663 passed, 32 skipped, 474.173 s |
+
+All nine visual tests passed: four unit tests and five integration/parity
+tests, including live Node and recorded-fixture comparison (zero diff).
+The capacity-slot regression also passed. This single passing run is
+revalidation, not proof that arbitrary scheduler delays cannot recur.
+
+Reused QA 5 commands (not rerun here): `cargo deny check` exit 0;
+`cargo nextest run --workspace --no-fail-fast` exit 0 (1443 passed,
+41 skipped; verified retained log and exit file); conformance `npm test`
+exit 0 (309 passed, 0 failed), `npm run lint` exit 0,
+`npm run typecheck` exit 0 and `npm run coverage` exit 0.
+The retained coverage log reports HTTP 220/797 (27.6%), client WS 26/26,
+server WS 24/24 and MCP 88/88. These are contract-operation counts,
+not Rust line/branch coverage. Retained npm warning: unknown env config
+`store-dir`; no gate failed because of it.
+
+No new blocking visual findings. Existing browserType, availability,
+host-supplied completion, decoding/string-spread and executor-registration
+deviations remain as recorded above; proxy table and native-route registry
+unchanged. No pushes or GitHub actions. Coordinator should reconcile
+capacity-slot item `a4fef346` with `1ae1b4be`. This stage commits evidence
+only; no new tests required.
