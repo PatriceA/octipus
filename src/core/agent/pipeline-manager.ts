@@ -1682,7 +1682,8 @@ export class PipelineManager {
       }
 
       await this.updatePipeline(pipeline.id, { currentNodeKey: cursor, status: 'running', summary: `Running "${node.name}"${currentItem ? ` for "${currentItem.title}"` : ''}.` });
-      await this.updateNode(node.id, { visits: node.visits + 1 });
+      // Atomic: parallel lanes walk the same node rows; a read-modify-write here loses visits.
+      await this.db.update(pipelineNodes).set({ visits: sql`${pipelineNodes.visits} + 1` }).where(eq(pipelineNodes.id, node.id));
       node.visits += 1;
 
       // The run log records the WALK, which the node rows cannot: a row's
