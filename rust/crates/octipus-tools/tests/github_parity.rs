@@ -839,6 +839,70 @@ fn pr_checks_non_array_json_matches_node() {
     assert!(error(3).contains("reading 'bucket'"), "{}", answers[3]);
 }
 
+/// Exercise every JSON type at the gh boundary, including accepted nonzero
+/// statuses. Each side must recover after an error and preserve successful data.
+#[test]
+fn pr_checks_json_type_boundaries_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let cases = [
+        (json!({}), Some("checks is not iterable"), json!({})),
+        (json!(0), Some("checks is not iterable"), json!({})),
+        (json!(-1.5), Some("checks is not iterable"), json!({})),
+        (json!(true), Some("checks is not iterable"), json!({})),
+        (json!(false), Some("checks is not iterable"), json!({})),
+        (json!(""), None, json!({})),
+        (json!([]), None, json!({})),
+        (json!("🦞é"), None, json!({ "unknown": 2 })),
+        (
+            json!([{}, false, 0, "", [], { "bucket": null }]),
+            None,
+            json!({ "unknown": 6 }),
+        ),
+        (
+            json!([{ "bucket": "pass" }, { "bucket": "pass" }]),
+            None,
+            json!({ "pass": 2 }),
+        ),
+    ];
+    let mut ops = Vec::new();
+    let mut rules = Vec::new();
+    for code in [0, 1, 8] {
+        for (value, _, _) in &cases {
+            let number = (ops.len() + 100).to_string();
+            ops.push(op("pr_checks", json!({ "repo": "o/r", "number": number })));
+            rules.push(json!({
+                "has": ["pr", "checks", number],
+                "stdout": value.to_string(),
+                "code": code,
+            }));
+        }
+    }
+    std::fs::write(world.d.join("gh-rules.json"), json!(rules).to_string()).unwrap();
+    let (node_answers, node_log) = node(&world, &ops);
+    let (answers, log) = rust(&world, &ops);
+    assert_eq!(answers.len(), ops.len());
+    assert_eq!(answers, node_answers, "JSON type boundary answers differ");
+    assert_eq!(
+        log, node_log,
+        "JSON type boundary gh argv/environment differ"
+    );
+    assert_eq!(log.len(), ops.len());
+    for (i, answer) in answers.iter().enumerate() {
+        let (value, error, counts) = &cases[i % cases.len()];
+        if let Some(message) = error {
+            assert_eq!(answer["error"], *message, "{answer}");
+        } else {
+            assert_eq!(
+                answer["result"],
+                json!({ "counts": counts, "checks": value })
+            );
+        }
+    }
+}
+
 /// Opt-in timing of the read flow against the isolated fake, never a live API.
 #[test]
 #[ignore = "manual fake-gh read-flow benchmark; no machine-dependent pass threshold"]
