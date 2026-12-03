@@ -313,7 +313,7 @@ pub fn security_headers(path: &str, headers: &mut HeaderMap) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::auth::User;
+    use crate::pipeline::auth::{Credential, User};
 
     fn user(admin: bool) -> Principal {
         Principal {
@@ -322,6 +322,8 @@ mod tests {
                 username: "u".into(),
                 is_admin: admin,
                 scopes: vec![],
+                credential: Credential::ApiToken,
+                actor_user_id: None,
             }),
             workspace: None,
         }

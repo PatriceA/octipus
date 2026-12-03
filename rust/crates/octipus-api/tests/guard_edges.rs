@@ -1,6 +1,6 @@
 //! Boundary matrix for the native pipeline's pure guards. No DB or process state.
 use axum::http::{Method, StatusCode};
-use octipus_api::pipeline::{Principal, User, guards};
+use octipus_api::pipeline::{Credential, Principal, User, guards};
 use serde_json::json;
 
 fn member(admin: bool) -> Principal {
@@ -10,6 +10,8 @@ fn member(admin: bool) -> Principal {
             username: "member".into(),
             is_admin: admin,
             scopes: vec![],
+            credential: Credential::ApiToken,
+            actor_user_id: None,
         }),
         workspace: None,
     }

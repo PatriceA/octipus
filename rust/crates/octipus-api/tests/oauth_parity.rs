@@ -87,6 +87,7 @@ async fn token(
             "refresh_token": "", "scope": "  " })),
         "qa-negative" => ok(json!({ "access_token": "negative-new", "expires_in": -60 })),
         "qa-false" => ok(json!({ "access_token": false })),
+        "qa-zero-token" => ok(json!({ "access_token": 0 })),
         "qa-array" => ok(json!({ "access_token": [] })),
         "qa-bom" => (
             StatusCode::OK,
@@ -732,6 +733,7 @@ async fn refresh_edge_cases_match_node() {
         "qa-zero",
         "qa-negative",
         "qa-false",
+        "qa-zero-token",
         "qa-array",
         "qa-bom",
     ];
@@ -771,6 +773,8 @@ async fn refresh_edge_cases_match_node() {
             json!({"token": "negative-new"}),
             json!({"token": false}),
             json!({"token": "original"}),
+            json!({"token": 0}),
+            json!({"token": "original"}),
             json!({"token": null}),
             json!({"token": null}),
             json!({"token": "bom-new"}),
@@ -781,12 +785,16 @@ async fn refresh_edge_cases_match_node() {
     let db = PgPool::connect(&node_url).await.unwrap();
     let mut expected = json!({ "answers": answers, "requests": seen.lock().unwrap().clone(),
         "rows": rows(&db, &keys, &near, t0).await });
-    assert_eq!(expected["requests"].as_array().unwrap().len(), 9);
-    // Malformed grant deviation: Node leaks boolean false through its declared
-    // string return type; OAuthTokens can only return a string or no token.
-    // Assert this exact mismatch, without relaxing any row or request comparison.
-    assert_eq!(expected["answers"][6], json!({"token": false}));
-    expected["answers"][6] = json!({"token": null});
+    assert_eq!(expected["requests"].as_array().unwrap().len(), 10);
+    // Accepted malformed-grant deviation (user decision, item 2727575d): Node
+    // leaks a falsy non-string access_token (`false`, `0`) through its declared
+    // string return type; OAuthTokens returns no token. Both keep the stored
+    // token, so the next lookup matches. Assert exactly these two answers and
+    // relax no row or request comparison.
+    for (i, raw) in [(6, json!(false)), (8, json!(0))] {
+        assert_eq!(expected["answers"][i], json!({ "token": raw }));
+        expected["answers"][i] = json!({"token": null});
+    }
     assert_side(
         &cases,
         &expected,

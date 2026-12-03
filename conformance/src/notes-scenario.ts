@@ -167,6 +167,11 @@ export async function testNotesNative(runner: TestRunner, client: APIClient): Pr
   ];
   for (const q of lists) await step(`GET /notes${q}`, 'GET', `/notes${q}`, undefined, (s) => s === 200 || s === 500);
   await step('GET /notes?archived=bad', 'GET', '/notes?archived=bad', undefined, (s) => s === 422);
+  // A decoded NUL (`%00`, `\u0000`) is rejected by PostgreSQL; Node answers these (item 38).
+  await step('GET /notes: NUL q', 'GET', '/notes?q=a%00b');
+  await step('GET /notes: NUL tag', 'GET', '/notes?tag=%00');
+  await step('POST /notes/query: NUL kind', 'POST', '/notes/query', { kind: '\u0000' });
+  await step('POST /notes: NUL title', 'POST', '/notes', { title: 'a\u0000b' });
   await step('GET /notes with q over 200', 'GET', `/notes?q=${'q'.repeat(201)}`, undefined, (s) => s === 422);
   await step('GET /notes with q of 200', 'GET', `/notes?q=${'q'.repeat(200)}`, undefined, (s) => s === 200);
   await step('GET /notes in the default workspace by header', 'GET', '/notes', undefined, (s) => s === 200, { 'X-Octipus-Workspace': 'default' });

@@ -45,3 +45,20 @@ Pipeline `1b1a42d5` runs up to 3 plan items at once, each in its own git worktre
 - **Handoffs go to `docs/handoffs/<first 8 chars of item id>.md`, one file per item.** Do not append to `docs/plans/rust-port-plan.md` or any other file under `docs/plans/`: that directory runs alone, and writing there from a lane breaks the parallel run. New Octipus defects go into your handoff under a "Known-issue candidates" heading; the coordinator moves them into `docs/plans/octipus-known-issues.md`.
 - **Do not re-record conformance baselines** (`conformance/baseline/`, `*baseline*.json`) in a lane item unless the item's `touches` declares `conformance-baseline`.
 - **Build output stays in your worktree** (`rust/target` there). Do not point `CARGO_TARGET_DIR` at the main checkout's `rust/target`.
+
+## Leave nothing behind (user standard, 3 Dec 2026)
+
+Every test and every stage cleans up what it starts, also when it is cancelled or times out.
+
+- Docker containers and networks created by tests carry the label `octipus-rust-test=1` and, when `OCTIPUS_LANE_ID` is set, also `octipus.lane=$OCTIPUS_LANE_ID`. Remove them in the test's teardown; do not rely on `Drop` alone.
+- Processes a test starts (Node backends, Chromium, fake providers, `tail -F` log followers) are killed when the test ends, including on panic and timeout.
+- Before a stage reports, check that it left nothing running: `docker ps -a --filter label=octipus.lane=$OCTIPUS_LANE_ID` must be empty and no process may still reference this worktree.
+
+## Follow-up items: only when they block (user decision, 3 Dec 2026)
+
+The plan grew faster than it closed (60 items added vs 43 settled between 1 and 3 Dec). From now on:
+
+- **Add a plan item only if this item's own acceptance criteria cannot be met without it** (a real prerequisite or a defect that breaks a required gate). Name the criterion it blocks in the item's detail.
+- **Everything else is parked, not queued:** flakes that do not fail a required gate, parity nits, hardening ideas, refactors, "nice to have" coverage. Write them in your handoff (`docs/handoffs/<id8>.md`) under a `## Parked follow-ups` heading, one line each with the file or test it concerns. The coordinator collects them after the cutover.
+- **Before adding an item, check the plan for one that already covers it** and reference that id instead of creating a duplicate.
+- A scope cut on your own item (partial close) goes to an already existing owner item, never to a new one, unless no owner exists and the cut blocks a later gate.

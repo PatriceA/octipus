@@ -252,6 +252,12 @@ export async function testTasksNative(runner: TestRunner, _client: APIClient): P
   await step('GET /tasks?view=next&limit=1', 'GET', '/tasks?view=next&limit=1', undefined, ok200);
   await step('GET /tasks?due=today', 'GET', '/tasks?due=today', undefined, (s) => s === 200);
   await step('GET /tasks?tz=UTC', 'GET', '/tasks?tz=UTC', undefined, ok200);
+  // A decoded NUL (`%00`, `\u0000`) is rejected by PostgreSQL; Node answers these (item 38).
+  await step('GET /tasks: NUL status', 'GET', '/tasks?status=%00');
+  await step('GET /tasks: NUL tz', 'GET', '/tasks?tz=%00');
+  await step('POST /tasks: NUL title', 'POST', '/tasks', { title: 'a\u0000b' });
+  await step('POST /recurring-tasks: NUL name', 'POST', '/recurring-tasks', { name: 'a\u0000b', cronExpression: '0 9 * * *', actionType: 'spawn_agent', actionConfig: {} });
+  await step('GET /recurring-tasks: NUL id', 'GET', '/recurring-tasks/%00');
   await step('GET /tasks in the default workspace by header', 'GET', '/tasks', undefined, ok200, { 'X-Octipus-Workspace': 'default' });
   await step('GET /tasks in another personal workspace', 'GET', '/tasks', undefined, ok200, { 'X-Octipus-Workspace': OTHER_WS });
   await step('GET /tasks/lists in another personal workspace', 'GET', '/tasks/lists', undefined, ok200, { 'X-Octipus-Workspace': OTHER_WS });
