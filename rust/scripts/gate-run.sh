@@ -36,6 +36,7 @@ die() { echo "gate-run: $*" >&2; exit 2; }
 
 run_dir() {
 	[[ ${1-} =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid run id '${1-}'"
+	[[ $1 != . && $1 != .. ]] || die "invalid run id '$1'"
 	[ -d "$RUNS_DIR/$1" ] || die "unknown run id '$1' (in $RUNS_DIR)"
 	echo "$RUNS_DIR/$1"
 }

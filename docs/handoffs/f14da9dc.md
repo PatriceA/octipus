@@ -30,3 +30,27 @@ These are pre-existing and unrelated to this item. They are recorded here, not f
 2. `octipus-tools::cli_agent_parity` and `cli_agent_worker_parity` (`*_matches_node`) fail in a lane worktree because `mcp-server` is not built there (`CLI tool bridge is not built. Run npm run build --prefix mcp-server.`). This is an environment precondition of the worktree.
 3. `octipus-tools::artifacts_tool_parity` `rust_matches_node` is flaky under full-suite load: the `bundles` arrays have the same two entries in a different order. The comparison should sort them.
 4. `octipus-tools::websearch_parity` `rust_matches_node` is flaky under full-suite load, with a `#15 {"tool":"#log"}` difference. It passes when run alone.
+
+## Testing stage — item #55, 2026-12-03
+
+Tested implementation commit `b0218bdc` in the assigned lane worktree. The existing self-check contains 24 checks (the implementation report's 25 was a counting error). Added 24 checks in `rust/scripts/gate-run.test.sh`: network/volume cleanup after success, interruption and supervisor loss; preservation of concurrent resources; repeated wait/stop; zero and invalid timeouts; exact stdout and argument preservation including empty arguments/newlines/literal shell text; exit 255; invalid and unknown IDs. The existing success/failure/child-process/container checks remain.
+
+Found and fixed a medium-severity input validation defect: `gate-run.sh status .` and `status ..` accepted the run-root and parent directory as run IDs. `run_dir` now rejects both before filesystem lookup. Regression tests failed before the fix and pass afterwards.
+
+### Gate record (runner-only scope)
+
+Base HEAD: `b0218bdc`; tested working changes are committed with this note. Commands run from `rust/`:
+
+| Command | Exit | Evidence |
+| --- | --- | --- |
+| `bash scripts/gate-run.test.sh` (baseline) | 0 | 24 `ok` lines, `0 failure(s)` |
+| `bash scripts/gate-run.test.sh` (new regressions before fix) | 1 | `48 checks, 2 failure(s)`; only `.` and `..` failed |
+| `bash -n scripts/gate-run.sh scripts/gate-run.test.sh` | 0 | No output; run twice during this stage |
+| `bash scripts/gate-run.test.sh` (intermediate) | 2 | Test-file edit during execution caused `Syntaxfehler beim unerwarteten Symbol »(«`; test-stage mistake, rerun below |
+| `bash scripts/gate-run.test.sh` (final) | 0 | `48 checks, 0 failure(s), 66s elapsed` |
+
+`git diff --check` from the repository root exited 0. No line/branch coverage instrumentation was run; 48 is a check count, not a coverage percentage. The 66 s observation is a runner self-check timing, not a Rust/backend performance benchmark.
+
+Acceptance: simulated success/failure/interruption and cross-run isolation pass, including cleanup of created containers, networks, volumes and checked child processes. A full workspace run exceeding foreground limits was not repeated here; the implementation-stage run above remains the only full-workspace evidence and exited 100, not 0. No Rust source or Node reference changed, so no Rust/conformance gates were rerun under this item's explicit runner-only testing instructions. This is not a green full-workspace gate record.
+
+Known-issue candidates already have pipeline items: tasks date normalization `a073ff11`, artifact bundle order `7ce54713`, lane dependency/build setup `3343bdc0`, websearch determinism `6ff2ef31`. No duplicate items or shared-plan-file edits made. The documented Docker global-option labeling limitation remains; added bounded follow-up `00893955-034d-4caa-92e3-895f96e3c52d` to cover labeling and cleanup on the selected Docker endpoint. No pushes or GitHub actions performed.
