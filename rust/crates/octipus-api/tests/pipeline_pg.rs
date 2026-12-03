@@ -50,11 +50,8 @@ struct Pg(String, Option<Reaper>);
 
 impl Drop for Pg {
     fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["rm", "-f", "-v", &self.0])
-            .output();
         if let Some(reaper) = self.1.take() {
-            reaper.disarm();
+            reaper.remove();
         }
     }
 }

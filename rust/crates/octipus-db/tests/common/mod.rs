@@ -99,11 +99,8 @@ impl Pg {
 
 impl Drop for Pg {
     fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["rm", "-f", "-v", &self.name])
-            .output();
         if let Some(reaper) = self.reaper.take() {
-            reaper.disarm();
+            reaper.remove();
         }
     }
 }

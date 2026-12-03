@@ -111,6 +111,36 @@ fn disarming_reapers_preserves_active_container() {
     }
 }
 
+/// A failed `docker rm` in teardown must not disarm the reaper: removal is
+/// injected to fail (`false`), and the reaper still deletes the container
+/// and its volume.
+#[test]
+fn failed_removal_falls_back_to_reaper() {
+    let name = format!("octipus-rust-db-test-rmfail-{}", std::process::id());
+    let reaper = Reaper::arm(&name);
+    docker(&[
+        "run",
+        "-d",
+        "--name",
+        &name,
+        "--label",
+        "octipus-rust-test=1",
+        common::IMAGE,
+        "sleep",
+        "600",
+    ]);
+    let volumes = docker(&["inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", &name]);
+    let volumes: Vec<&str> = volumes.split_whitespace().collect();
+    assert!(!volumes.is_empty(), "{name} has no volume to check");
+
+    assert!(!reaper.remove_with(&mut Command::new("false")));
+
+    assert!(!exists("container", &name), "{name} left behind");
+    for v in volumes {
+        assert!(!exists("volume", v), "volume {v} of {name} left behind");
+    }
+}
+
 #[test]
 fn killed_run_leaves_no_container() {
     let arena_before = arena_containers();
