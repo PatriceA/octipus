@@ -94,6 +94,10 @@ fn rules() -> Value {
         ]).to_string() }),
         json!({ "has": ["pr", "checks", "6"], "code": 2, "stderr": "boom\n" }),
         json!({ "has": ["pr", "checks", "7"], "code": 1, "stdout": "  \n" }),
+        r(&["pr", "checks", "10"], &json!({ "name": "a", "bucket": "pass" }).to_string()),
+        r(&["pr", "checks", "11"], "null"),
+        r(&["pr", "checks", "12"], "\"p🦞\""),
+        r(&["pr", "checks", "13"], &json!([{ "bucket": "pass" }, null]).to_string()),
         r(&["run", "view", "42", "--log-failed"], "l1\r\nl2\r\nl3\rl4\nl5\n"),
         r(&["run", "view", "--job"], "only\n"),
         r(&["api", "repos/o/r/milestones?state=open&per_page=100"], &json!([
@@ -801,6 +805,102 @@ fn valid_boundaries_and_unicode_match_node_as_literal_argv() {
     };
     assert_eq!(flag_value("--title"), title);
     assert_eq!(flag_value("--body"), body);
+}
+
+/// `pr_checks` on gh JSON that is not an array: Node's `for…of` throws for
+/// objects and null, walks a string's code points, and fails on a null entry.
+#[test]
+fn pr_checks_non_array_json_matches_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ops: Vec<Value> = (10..=13)
+        .map(|n| json!({ "tool": "pr_checks", "args": { "repo": "o/r", "number": n } }))
+        .collect();
+    let (answers, log) = compare_boundary_ops(&ops);
+    assert_eq!(log.len(), ops.len());
+    let error = |i: usize| answers[i]["error"].as_str().unwrap_or_default().to_owned();
+    assert!(
+        error(0).contains("checks is not iterable"),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        error(1).contains("checks is not iterable"),
+        "{}",
+        answers[1]
+    );
+    assert_eq!(
+        answers[2]["result"]["counts"],
+        json!({ "unknown": 2 }),
+        "{}",
+        answers[2]
+    );
+    assert!(error(3).contains("reading 'bucket'"), "{}", answers[3]);
+}
+
+/// Exercise every JSON type at the gh boundary, including accepted nonzero
+/// statuses. Each side must recover after an error and preserve successful data.
+#[test]
+fn pr_checks_json_type_boundaries_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    let cases = [
+        (json!({}), Some("checks is not iterable"), json!({})),
+        (json!(0), Some("checks is not iterable"), json!({})),
+        (json!(-1.5), Some("checks is not iterable"), json!({})),
+        (json!(true), Some("checks is not iterable"), json!({})),
+        (json!(false), Some("checks is not iterable"), json!({})),
+        (json!(""), None, json!({})),
+        (json!([]), None, json!({})),
+        (json!("🦞é"), None, json!({ "unknown": 2 })),
+        (
+            json!([{}, false, 0, "", [], { "bucket": null }]),
+            None,
+            json!({ "unknown": 6 }),
+        ),
+        (
+            json!([{ "bucket": "pass" }, { "bucket": "pass" }]),
+            None,
+            json!({ "pass": 2 }),
+        ),
+    ];
+    let mut ops = Vec::new();
+    let mut rules = Vec::new();
+    for code in [0, 1, 8] {
+        for (value, _, _) in &cases {
+            let number = (ops.len() + 100).to_string();
+            ops.push(op("pr_checks", json!({ "repo": "o/r", "number": number })));
+            rules.push(json!({
+                "has": ["pr", "checks", number],
+                "stdout": value.to_string(),
+                "code": code,
+            }));
+        }
+    }
+    std::fs::write(world.d.join("gh-rules.json"), json!(rules).to_string()).unwrap();
+    let (node_answers, node_log) = node(&world, &ops);
+    let (answers, log) = rust(&world, &ops);
+    assert_eq!(answers.len(), ops.len());
+    assert_eq!(answers, node_answers, "JSON type boundary answers differ");
+    assert_eq!(
+        log, node_log,
+        "JSON type boundary gh argv/environment differ"
+    );
+    assert_eq!(log.len(), ops.len());
+    for (i, answer) in answers.iter().enumerate() {
+        let (value, error, counts) = &cases[i % cases.len()];
+        if let Some(message) = error {
+            assert_eq!(answer["error"], *message, "{answer}");
+        } else {
+            assert_eq!(
+                answer["result"],
+                json!({ "counts": counts, "checks": value })
+            );
+        }
+    }
 }
 
 /// Opt-in timing of the read flow against the isolated fake, never a live API.
