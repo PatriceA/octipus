@@ -32,6 +32,7 @@
 //! ported; add them with a scenario that needs them.
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use chromiumoxide::Page;
@@ -48,8 +49,8 @@ use chromiumoxide::cdp::browser_protocol::page::{
     EventNavigatedWithinDocument,
 };
 use chromiumoxide::cdp::js_protocol::runtime::{
-    CallArgument, CallFunctionOnParams, EvaluateParams, ReleaseObjectParams, RemoteObject,
-    RemoteObjectId,
+    CallArgument, CallFunctionOnParams, EvaluateParams, ReleaseObjectGroupParams,
+    ReleaseObjectParams, RemoteObject, RemoteObjectId,
 };
 use chromiumoxide::error::CdpError;
 use futures_util::{FutureExt as _, StreamExt as _};
@@ -86,19 +87,33 @@ fn gone(e: CdpError) -> Fail {
 }
 
 /// An operation's deadline (Playwright's `Progress`); 0 waits forever.
+/// Its remote handles share an object group: those of a lookup the deadline
+/// abandoned are released with it ([`Progress::release`]).
 pub(super) struct Progress<'a> {
     api: &'a str,
     timeout_ms: u64,
     start: Instant,
+    group: String,
 }
 
 impl<'a> Progress<'a> {
     pub(super) fn new(api: &'a str, timeout_ms: u64) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
             api,
             timeout_ms,
             start: Instant::now(),
+            group: format!("octipus-op-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
         }
+    }
+
+    /// Every handle the operation made, also one an abandoned lookup got
+    /// after its deadline: the protocol runs the lookup before this.
+    async fn release(&self, page: &Page) {
+        // Nothing to release is fine.
+        let _ = page
+            .execute(ReleaseObjectGroupParams::new(self.group.clone()))
+            .await;
     }
 
     fn timed_out(&self) -> ToolError {
@@ -159,8 +174,9 @@ fn backoff(timeout_ms: u64) -> impl Iterator<Item = u64> {
 }
 
 /// The page's utility-world context and its `InjectedScript`, created on
-/// first use in each document.
-async fn injected(page: &Page) -> Result<RemoteObjectId, Fail> {
+/// first use in each document; a handle in `group`, as is every handle
+/// `call_on` gets through it (`objectGroup` is inherited).
+async fn injected(page: &Page, group: &str) -> Result<RemoteObjectId, Fail> {
     static CREATE: OnceLock<String> = OnceLock::new();
     let ctx = page
         .secondary_execution_context()
@@ -179,6 +195,7 @@ async fn injected(page: &Page) -> Result<RemoteObjectId, Fail> {
     ] {
         let mut eval = EvaluateParams::new(expr);
         eval.context_id = Some(ctx);
+        eval.object_group = Some(group.to_owned());
         let res = page.execute(eval).await.map_err(gone)?.result;
         if let Some(ex) = res.exception_details {
             return Err(Fail::Threw(thrown(ex)));
@@ -250,7 +267,7 @@ async fn release(page: &Page, id: RemoteObjectId) {
 async fn parse(page: &Page, sel: &str, p: &Progress<'_>) -> Result<(), ToolError> {
     for wait in backoff(p.timeout_ms) {
         p.sleep(wait).await?;
-        let inj = match injected(page).await {
+        let inj = match injected(page, &p.group).await {
             Ok(inj) => inj,
             Err(Fail::Gone) => continue,
             Err(Fail::Threw(e)) => return Err(p.threw(&e)),
@@ -262,6 +279,7 @@ async fn parse(page: &Page, sel: &str, p: &Progress<'_>) -> Result<(), ToolError
             vec![val(json!(sel))],
         )
         .await;
+        release(page, inj).await;
         return match out {
             Ok(Value::String(e)) | Err(Fail::Threw(e)) => Err(p.threw(&e)),
             Ok(_) => Ok(()),
@@ -271,12 +289,14 @@ async fn parse(page: &Page, sel: &str, p: &Progress<'_>) -> Result<(), ToolError
     Err(p.timed_out())
 }
 
-/// The first element the selector matches now, with the `InjectedScript`.
+/// The first element the selector matches now, with the `InjectedScript`;
+/// the caller releases both.
 async fn first_match(
     page: &Page,
     sel: &str,
+    group: &str,
 ) -> Result<Option<(RemoteObjectId, RemoteObjectId)>, Fail> {
-    let inj = injected(page).await?;
+    let inj = injected(page, group).await?;
     let found = call_on(
         page,
         &inj,
@@ -284,20 +304,31 @@ async fn first_match(
         vec![val(json!(sel))],
         false,
     )
-    .await?;
-    Ok(found.object_id.map(|el| (inj, el)))
+    .await;
+    match found {
+        Ok(RemoteObject {
+            object_id: Some(el),
+            ..
+        }) => Ok(Some((inj, el))),
+        other => {
+            release(page, inj).await;
+            other.map(|_| None)
+        }
+    }
 }
 
 /// Element state as `frame.waitForSelector` sees it: (attached, visible).
-async fn presence(page: &Page, sel: &str) -> Result<(bool, bool), Fail> {
-    let inj = injected(page).await?;
+async fn presence(page: &Page, sel: &str, group: &str) -> Result<(bool, bool), Fail> {
+    let inj = injected(page, group).await?;
     let v = with_injected(
         page,
         &inj,
         "(injected, sel) => { const el = injected.querySelectorAll(injected.parseSelector(sel), document)[0]; return [!!el, el ? injected.elementState(el, 'visible', true).matches : false]; }",
         vec![val(json!(sel))],
     )
-    .await?;
+    .await;
+    release(page, inj).await;
+    let v = v?;
     Ok((v[0] == Value::Bool(true), v[1] == Value::Bool(true)))
 }
 
@@ -310,25 +341,30 @@ pub(crate) async fn wait_state(
     api: &str,
 ) -> Result<(), ToolError> {
     let p = Progress::new(api, timeout_ms);
-    parse(page, sel, &p).await?;
-    for wait in backoff(timeout_ms) {
-        p.sleep(wait).await?;
-        let (attached, visible) = match p.race(presence(page, sel)).await? {
-            Ok(found) => found,
-            Err(Fail::Gone) => continue,
-            Err(Fail::Threw(e)) => return Err(p.threw(&e)),
-        };
-        let ok = match state {
-            "attached" => attached,
-            "detached" => !attached,
-            "hidden" => !visible,
-            _ => visible,
-        };
-        if ok {
-            return Ok(());
+    let out = async {
+        parse(page, sel, &p).await?;
+        for wait in backoff(timeout_ms) {
+            p.sleep(wait).await?;
+            let (attached, visible) = match p.race(presence(page, sel, &p.group)).await? {
+                Ok(found) => found,
+                Err(Fail::Gone) => continue,
+                Err(Fail::Threw(e)) => return Err(p.threw(&e)),
+            };
+            let ok = match state {
+                "attached" => attached,
+                "detached" => !attached,
+                "hidden" => !visible,
+                _ => visible,
+            };
+            if ok {
+                return Ok(());
+            }
         }
+        Err(p.timed_out())
     }
-    Err(p.timed_out())
+    .await;
+    p.release(page).await;
+    out
 }
 
 /// `frame._waitForFunctionOnSelector`: `getter(el)` of the first match, once
@@ -377,23 +413,29 @@ async fn with_element<T>(
     p: &Progress<'_>,
     mut action: impl AsyncFnMut(&RemoteObjectId, &RemoteObjectId) -> Result<Found<T>, ToolError>,
 ) -> Result<T, ToolError> {
-    parse(page, sel, p).await?;
-    for wait in backoff(p.timeout_ms) {
-        p.sleep(wait).await?;
-        let (inj, el) = match p.race(first_match(page, sel)).await? {
-            Ok(Some(found)) => found,
-            Ok(None) | Err(Fail::Gone) => continue,
-            Err(Fail::Threw(e)) => return Err(p.threw(&e)),
-        };
-        let out = action(&inj, &el).await;
-        release(page, el).await;
-        match out? {
-            Found::Done(v) => return Ok(v),
-            Found::Again => {}
-            Found::Threw(e) => return Err(p.threw(&e)),
+    let out = async {
+        parse(page, sel, p).await?;
+        for wait in backoff(p.timeout_ms) {
+            p.sleep(wait).await?;
+            let (inj, el) = match p.race(first_match(page, sel, &p.group)).await? {
+                Ok(Some(found)) => found,
+                Ok(None) | Err(Fail::Gone) => continue,
+                Err(Fail::Threw(e)) => return Err(p.threw(&e)),
+            };
+            let out = action(&inj, &el).await;
+            release(page, el).await;
+            release(page, inj).await;
+            match out? {
+                Found::Done(v) => return Ok(v),
+                Found::Again => {}
+                Found::Threw(e) => return Err(p.threw(&e)),
+            }
         }
+        Err(p.timed_out())
     }
-    Err(p.timed_out())
+    .await;
+    p.release(page).await;
+    out
 }
 
 /// An element step's answer: go on (`undefined`/`done`), resolve again
@@ -1115,5 +1157,98 @@ mod tests {
             progress.sleep(0).await.unwrap_err().message(),
             error.message()
         );
+    }
+
+    /// Review of #50: every poll resolved the `InjectedScript` into a new
+    /// remote handle and never released it, so a page's handle table grew
+    /// for as long as it lived. V8 numbers a context's handles
+    /// `<isolate>.<context>.<n>` with `n` counting up, so every handle made
+    /// between two probes is one of the ids in between: all must be gone.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn polling_releases_every_remote_handle() {
+        use chromiumoxide::cdp::js_protocol::runtime::GetPropertiesParams;
+
+        let chromium = std::env::var_os("OCTIPUS_TEST_CHROMIUM").map_or_else(
+            || {
+                std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
+                    .join(".cache/ms-playwright/chromium-1254/chrome-linux64/chrome")
+            },
+            std::path::PathBuf::from,
+        );
+        let profile = tempfile::Builder::new()
+            .prefix("octipus-handles-test-")
+            .tempdir()
+            .unwrap();
+        let config = chromiumoxide::BrowserConfig::builder()
+            .chrome_executable(chromium)
+            .new_headless_mode()
+            .user_data_dir(profile.path())
+            .build()
+            .unwrap();
+        let (mut browser, mut handler) = chromiumoxide::Browser::launch(config).await.unwrap();
+        let handler = tokio::spawn(async move { while handler.next().await.is_some() {} });
+
+        let leaked = async {
+            let page = browser.new_page("about:blank").await.unwrap();
+            page.set_content(r#"<div id="a">x</div>"#).await.unwrap();
+            let probe = async || loop {
+                if let Ok(Some(ctx)) = page.secondary_execution_context().await {
+                    let mut eval = EvaluateParams::new("({})");
+                    eval.context_id = Some(ctx);
+                    let id = page.execute(eval).await.unwrap().result.result.object_id;
+                    break id.unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            let first = probe().await;
+            for _ in 0..5 {
+                // parse + presence, polled to its deadline.
+                wait_state(&page, "#a", "visible", 1000, "t").await.unwrap();
+                wait_state(&page, "#missing", "attached", 300, "t")
+                    .await
+                    .unwrap_err();
+                // parse's error path.
+                wait_state(&page, "nope=x", "attached", 300, "t")
+                    .await
+                    .unwrap_err();
+                // first_match with and without a match, and the action.
+                with_element(&page, "#a", &Progress::new("t", 1000), async |_, _| {
+                    Ok(Found::Done(()))
+                })
+                .await
+                .unwrap();
+                with_element(&page, "#missing", &Progress::new("t", 300), async |_, _| {
+                    Ok(Found::Done(()))
+                })
+                .await
+                .unwrap_err();
+            }
+            let last = probe().await;
+            let n = |id: &RemoteObjectId| {
+                let (head, n) = id.inner().rsplit_once('.').unwrap();
+                (head.to_owned(), n.parse::<u64>().unwrap())
+            };
+            let ((head, from), (head2, to)) = (n(&first), n(&last));
+            assert_eq!(head, head2, "both probes come from one context");
+            assert!(to > from + 1, "the polls made handles: {from}..{to}");
+            let alive =
+                async |id: RemoteObjectId| page.execute(GetPropertiesParams::new(id)).await.is_ok();
+            assert!(alive(first.clone()).await, "the id format is V8's");
+            let mut leaked = Vec::new();
+            for i in from + 1..to {
+                let id = RemoteObjectId::new(format!("{head}.{i}"));
+                if alive(id.clone()).await {
+                    leaked.push(id.inner().clone());
+                }
+            }
+            leaked
+        }
+        .await;
+        let _ = browser.close().await;
+        let _ = browser.wait().await;
+        handler.abort();
+        let _ = handler.await;
+        assert!(leaked.is_empty(), "handles left behind: {leaked:?}");
     }
 }
