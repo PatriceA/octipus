@@ -45,3 +45,11 @@ Pipeline `1b1a42d5` runs up to 3 plan items at once, each in its own git worktre
 - **Handoffs go to `docs/handoffs/<first 8 chars of item id>.md`, one file per item.** Do not append to `docs/plans/rust-port-plan.md` or any other file under `docs/plans/`: that directory runs alone, and writing there from a lane breaks the parallel run. New Octipus defects go into your handoff under a "Known-issue candidates" heading; the coordinator moves them into `docs/plans/octipus-known-issues.md`.
 - **Do not re-record conformance baselines** (`conformance/baseline/`, `*baseline*.json`) in a lane item unless the item's `touches` declares `conformance-baseline`.
 - **Build output stays in your worktree** (`rust/target` there). Do not point `CARGO_TARGET_DIR` at the main checkout's `rust/target`.
+
+## Leave nothing behind (user standard, 3 Dec 2026)
+
+Every test and every stage cleans up what it starts, also when it is cancelled or times out.
+
+- Docker containers and networks created by tests carry the label `octipus-rust-test=1` and, when `OCTIPUS_LANE_ID` is set, also `octipus.lane=$OCTIPUS_LANE_ID`. Remove them in the test's teardown; do not rely on `Drop` alone.
+- Processes a test starts (Node backends, Chromium, fake providers, `tail -F` log followers) are killed when the test ends, including on panic and timeout.
+- Before a stage reports, check that it left nothing running: `docker ps -a --filter label=octipus.lane=$OCTIPUS_LANE_ID` must be empty and no process may still reference this worktree.

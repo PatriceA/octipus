@@ -462,3 +462,17 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - The scheduler detects a cycle where the head-of-line item waits on a lane that waits on an item behind the head, and starts the awaited item.
 
 **Regression test.** Items X (exclusive), L (blocked, waiting on Y) and Y (behind X). The scheduler must start Y, then resume L, then run X, without any manual step.
+
+## 44. Lanes leave test containers and processes behind
+
+**Symptom.** On 3 Dec 2026 about 90 `octipus-rust-*` test containers (73 running, the oldest 132 hours old), 18 test networks and 4 test processes from finished lanes were still on the machine. Among the processes were a Node backend and esbuild from the vision lane after 17 hours, and a `tail -F` after 105 hours. They were removed by hand with the user's OK.
+
+**Cause.** Test teardown relied on `Drop`, which does not run when a stage's test runner is cancelled or killed by a timeout. Octipus does nothing to clean up a lane when it finishes, and its orphan reaper only removes worktrees.
+
+**User standard.** "After use the lanes clean up, nothing for testing is left behind. That should be an Octipus standard."
+
+**Upstream.** Coding tentacle opened on 3 Dec 2026 to add lane teardown (lane env `OCTIPUS_LANE_ID`/`OCTIPUS_LANE_WORKTREE`; kill the worktree's processes and remove containers labelled `octipus.lane=<id>` at stage end and lane end; extend the orphan reaper). The PR is recorded here when opened.
+
+**Required Rust behaviour.** The same teardown is built into the Rust pipeline lanes: lane env vars, teardown at stage end and at lane end (merged, skipped, failed, requeued), the reaper sweep, and a record of what was removed in the lane log. Nothing outside the lane is touched.
+
+**Regression test.** A lane stage starts a background process in its worktree and a container labelled with its lane id, then exits. After the stage, both are gone, while an unrelated process and an unlabelled container are untouched.
