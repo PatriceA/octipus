@@ -3,16 +3,17 @@
 //! Chromium the agent drives page by page.
 //!
 //! Node drives it with Playwright; here it is the `DevTools` protocol
-//! (chromiumoxide) with Playwright's page semantics where the tool's answers
-//! depend on them: actions wait for their element (visible, enabled) up to
-//! 30 s, `page.type` presses each character, `page.fill('')` deletes the
-//! selection, `selectOption` matches value or label, `evaluate` runs the
-//! string through indirect `eval` and answers what Playwright's
-//! serialisation and `JSON.stringify` leave of the value, `content()` is the
-//! doctype plus `outerHTML`, `pdf` uses Playwright's paper formats.
+//! (chromiumoxide) with Playwright's page semantics: selectors, actionability,
+//! click navigation waits and HTML5 drag come from Playwright's own
+//! `InjectedScript` and its ported server half (`browser/injected.rs`);
+//! `page.type` presses each character, `evaluate` runs the string through
+//! indirect `eval` and answers what Playwright's serialisation and
+//! `JSON.stringify` leave of the value, `content()` is the doctype plus
+//! `outerHTML`, `pdf` uses Playwright's paper formats.
 //!
-//! One shared Chromium (Node's `sharedChromium`): launched on first use,
-//! closed `idle` after the last use; its pages and contexts go with it.
+//! One shared Chromium (Node's `sharedChromium`, also `websearch`'s):
+//! launched on first use, closed `idle` after the last use; its pages and
+//! contexts go with it.
 //! Calls are serialised (Node's `commandTail`). Each page without a
 //! `contextId` has a context of its own that closes with it.
 //!
@@ -42,19 +43,18 @@ use base64::Engine as _;
 use chromiumoxide::Page;
 use chromiumoxide::cdp::browser_protocol::browser::BrowserContextId;
 use chromiumoxide::cdp::browser_protocol::input::{
-    DispatchKeyEventParams, DispatchKeyEventType, DispatchMouseEventParams, DispatchMouseEventType,
-    InsertTextParams, MouseButton,
+    DispatchKeyEventParams, DispatchKeyEventType, InsertTextParams,
 };
 use chromiumoxide::cdp::browser_protocol::network::{EventResponseReceived, ResourceType};
 use chromiumoxide::cdp::browser_protocol::page::{
-    CaptureScreenshotFormat, CaptureScreenshotParams, EventFrameNavigated,
-    EventFrameRequestedNavigation, NavigateParams, PrintToPdfParams, Viewport as Clip,
+    CaptureScreenshotFormat, CaptureScreenshotParams, NavigateParams, PrintToPdfParams,
+    Viewport as Clip,
 };
 use chromiumoxide::cdp::browser_protocol::target::{
     CreateBrowserContextParams, CreateTargetParams,
 };
 use chromiumoxide::cdp::js_protocol::runtime::{
-    CallArgument, CallFunctionOnParams, EvaluateParams,
+    CallArgument, CallFunctionOnParams, EvaluateParams, ExceptionDetails,
 };
 use chromiumoxide::error::CdpError;
 use chromiumoxide::handler::viewport::Viewport;
@@ -73,6 +73,11 @@ use crate::tool_media::{TOOL_MEDIA_KEY, keep_tool_image};
 use crate::{
     Handler, ToolContext, ToolError, ToolGroup, WorkspaceConfig, parameter_schema, truthy,
 };
+
+mod injected;
+
+pub(crate) use injected::wait_state;
+use injected::{Mouse, Pointer, element_value, pointer};
 
 const ID: &str = "browser";
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
@@ -330,13 +335,20 @@ impl<H: BrowserHost> Browser<H> {
                 match name {
                     "click" => {
                         let sel = s("selector");
-                        click(&page, &sel).await?;
+                        pointer(
+                            &page,
+                            &sel,
+                            Pointer::Click,
+                            &mut Mouse::default(),
+                            "page.click",
+                        )
+                        .await?;
                         Ok(json!({ "clicked": args.get("selector"), "url": url_of(&page).await? }))
                     }
                     "type" => {
                         let sel = s("selector");
                         if truthy(args.get("clear")) {
-                            fill(&page, &sel, "page.fill").await?;
+                            injected::fill(&page, &sel, "", "page.fill").await?;
                         }
                         type_text(&page, &sel, &s("text")).await?;
                         Ok(omit_absent(&[
@@ -405,7 +417,13 @@ impl<H: BrowserHost> Browser<H> {
                         Ok(json!({ "success": true }))
                     }
                     "select" => {
-                        select_option(&page, &s("selector"), &s("value")).await?;
+                        injected::select_option(
+                            &page,
+                            &s("selector"),
+                            &s("value"),
+                            "page.selectOption",
+                        )
+                        .await?;
                         Ok(omit_absent(&[
                             ("selected", args.get("value")),
                             ("selector", args.get("selector")),
@@ -427,8 +445,15 @@ impl<H: BrowserHost> Browser<H> {
                         ]))
                     }
                     "hover" => {
-                        let (x, y) = point_of(&page, &s("selector"), "page.hover").await?;
-                        mouse(&page, DispatchMouseEventType::MouseMoved, x, y, 0).await?;
+                        let sel = s("selector");
+                        pointer(
+                            &page,
+                            &sel,
+                            Pointer::Hover,
+                            &mut Mouse::default(),
+                            "page.hover",
+                        )
+                        .await?;
                         Ok(omit_absent(&[("hovered", args.get("selector"))]))
                     }
                     "press_key" => {
@@ -436,14 +461,12 @@ impl<H: BrowserHost> Browser<H> {
                         Ok(omit_absent(&[("pressed", args.get("key"))]))
                     }
                     "drag" => {
-                        let (sx, sy) =
-                            point_of(&page, &s("sourceSelector"), "page.dragAndDrop").await?;
-                        let (tx, ty) =
-                            point_of(&page, &s("targetSelector"), "page.dragAndDrop").await?;
-                        mouse(&page, DispatchMouseEventType::MouseMoved, sx, sy, 0).await?;
-                        mouse(&page, DispatchMouseEventType::MousePressed, sx, sy, 1).await?;
-                        mouse(&page, DispatchMouseEventType::MouseMoved, tx, ty, 0).await?;
-                        mouse(&page, DispatchMouseEventType::MouseReleased, tx, ty, 1).await?;
+                        // ponytail: one 30 s deadline per half, not one for
+                        // both as Playwright's; a ceiling only for slow drags.
+                        let mut held = Mouse::default();
+                        let api = "page.dragAndDrop";
+                        pointer(&page, &s("sourceSelector"), Pointer::Down, &mut held, api).await?;
+                        pointer(&page, &s("targetSelector"), Pointer::Up, &mut held, api).await?;
                         Ok(omit_absent(&[
                             ("dragged", args.get("sourceSelector")),
                             ("to", args.get("targetSelector")),
@@ -723,22 +746,13 @@ impl<H: BrowserHost> Browser<H> {
     ) -> Result<Value, ToolError> {
         let bytes = if truthy(args.get("selector")) {
             let sel = args.get("selector").map(js_string).unwrap_or_default();
-            wait_state(
-                page,
-                &sel,
-                "visible",
-                DEFAULT_TIMEOUT_MS,
-                "locator.screenshot",
-            )
-            .await?;
-            let r = js(page, &with_select(r"(el) => { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height }; }"), vec![json!(sel)])
-                .await
-                .map_err(|e| page_error("locator.screenshot", &e))?;
+            let (x, y, width, height) =
+                injected::element_box(page, &sel, "locator.screenshot").await?;
             let clip = Clip {
-                x: r["x"].as_f64().unwrap_or_default(),
-                y: r["y"].as_f64().unwrap_or_default(),
-                width: r["w"].as_f64().unwrap_or_default(),
-                height: r["h"].as_f64().unwrap_or_default(),
+                x,
+                y,
+                width,
+                height,
                 scale: 1.0,
             };
             capture(page, Some(clip), true).await?
@@ -1433,193 +1447,21 @@ pub(crate) async fn js(page: &Page, decl: &str, args: Vec<Value>) -> Result<Valu
     call.await_promise = Some(true);
     let res = page.execute(call).await.map_err(|e| e.to_string())?.result;
     if let Some(ex) = res.exception_details {
-        return Err(ex
-            .exception
-            .and_then(|o| o.description.or_else(|| o.value.map(|v| js_string(&v))))
-            .unwrap_or(ex.text));
+        return Err(thrown(ex));
     }
     Ok(res.result.value.unwrap_or(Value::Null))
 }
 
-pub(crate) async fn url_of(page: &Page) -> Result<String, ToolError> {
-    js(page, "() => location.href", vec![])
-        .await
-        .map(|v| v.as_str().unwrap_or_default().to_owned())
-        .map_err(failed)
+/// An exception's text as Playwright's `getExceptionMessage` gives it.
+fn thrown(ex: ExceptionDetails) -> String {
+    ex.exception
+        .and_then(|o| o.description.or_else(|| o.value.map(|v| js_string(&v))))
+        .unwrap_or(ex.text)
 }
 
-pub(crate) async fn title_of(page: &Page) -> Result<String, ToolError> {
-    js(page, "() => document.title", vec![])
-        .await
-        .map(|v| v.as_str().unwrap_or_default().to_owned())
-        .map_err(failed)
-}
-
-/// Playwright's selector engines that the tool's callers use: CSS, `css=`,
-/// `text=`/quoted text (case-insensitive substring, deepest element) and
-/// `xpath=`/`//`. First match or null.
-const SELECT: &str = r#"(sel) => {
-  const norm = (s) => s.replace(/\s+/g, ' ').trim();
-  if (sel.startsWith('xpath=') || sel.startsWith('//') || sel.startsWith('..')) {
-    const x = sel.startsWith('xpath=') ? sel.slice(6) : sel;
-    return document.evaluate(x, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
-  }
-  let text = null, exact = false;
-  if (sel.startsWith('text=')) text = sel.slice(5);
-  else if (/^".*"$|^'.*'$/s.test(sel)) text = sel;
-  if (text !== null) {
-    if (/^".*"$|^'.*'$/s.test(text)) { text = text.slice(1, -1); exact = true; }
-    const want = exact ? norm(text) : norm(text).toLowerCase();
-    const hit = (el) => { const t = norm(el.textContent || ''); return exact ? t === want : t.toLowerCase().includes(want); };
-    for (const el of document.querySelectorAll('body, body *')) {
-      if (['SCRIPT', 'STYLE', 'HEAD'].includes(el.tagName) || !hit(el)) continue;
-      if (![...el.children].some(hit)) return el;
-    }
-    return null;
-  }
-  return document.querySelector(sel.startsWith('css=') ? sel.slice(4) : sel);
-}"#;
-
-fn with_select(body: &str) -> String {
-    format!(
-        "function(sel, ...rest) {{ const el = ({SELECT})(sel); return ({body})(el, ...rest); }}"
-    )
-}
-
-/// Whether the element is in `state` (`attached`, `detached`, `visible`, `hidden`,
-/// or `enabled`: visible and not disabled).
-const STATE: &str = r"(el, state) => {
-  const visible = !!el && el.isConnected && (() => { const s = getComputedStyle(el); const r = el.getBoundingClientRect(); return s.visibility !== 'hidden' && r.width > 0 && r.height > 0; })();
-  switch (state) {
-    case 'attached': return !!el;
-    case 'detached': return !el;
-    case 'visible': return visible;
-    case 'hidden': return !visible;
-    default: return visible && !el.disabled;
-  }
-}";
-
-/// Poll until the selector's element is in `state`, or Playwright's timeout error.
-pub(crate) async fn wait_state(
-    page: &Page,
-    sel: &str,
-    state: &str,
-    timeout_ms: u64,
-    api: &str,
-) -> Result<(), ToolError> {
-    let start = Instant::now();
-    let decl = with_select(STATE);
-    loop {
-        let ok = js(page, &decl, vec![json!(sel), json!(state)])
-            .await
-            .map_err(|e| page_error(api, &e))?;
-        if ok == Value::Bool(true) {
-            return Ok(());
-        }
-        if timeout_ms > 0 && start.elapsed() >= Duration::from_millis(timeout_ms) {
-            return Err(failed(format!("{api}: Timeout {timeout_ms}ms exceeded.")));
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
-/// A value of the first match, once it is attached (`locator.first().<x>()`).
-async fn element_value(
-    page: &Page,
-    sel: &str,
-    getter: &str,
-    api: &str,
-) -> Result<Value, ToolError> {
-    wait_state(page, sel, "attached", DEFAULT_TIMEOUT_MS, api).await?;
-    js(page, &with_select(getter), vec![json!(sel)])
-        .await
-        .map_err(|e| page_error(api, &e))
-}
-
-/// The element's centre in the viewport after scrolling it into view, once it
-/// is visible and enabled.
-async fn point_of(page: &Page, sel: &str, api: &str) -> Result<(f64, f64), ToolError> {
-    wait_state(page, sel, "enabled", DEFAULT_TIMEOUT_MS, api).await?;
-    let p = js(page, &with_select(r"(el) => { const v = el.getBoundingClientRect(); if (v.top < 0 || v.left < 0 || v.bottom > innerHeight || v.right > innerWidth) el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }"), vec![json!(sel)])
-        .await
-        .map_err(|e| page_error(api, &e))?;
-    Ok((
-        p["x"].as_f64().unwrap_or_default(),
-        p["y"].as_f64().unwrap_or_default(),
-    ))
-}
-
-async fn mouse(
-    page: &Page,
-    kind: DispatchMouseEventType,
-    x: f64,
-    y: f64,
-    clicks: i64,
-) -> Result<(), ToolError> {
-    let mut e = DispatchMouseEventParams::new(kind.clone(), x, y);
-    if kind != DispatchMouseEventType::MouseMoved {
-        e.button = Some(MouseButton::Left);
-        e.click_count = Some(clicks);
-    }
-    e.buttons = Some(i64::from(kind == DispatchMouseEventType::MousePressed));
-    page.execute(e)
-        .await
-        .map(drop)
-        .map_err(|e| failed(e.to_string()))
-}
-
-/// `page.click`: wait, move, press, release; then wait for a navigation the
-/// click started to commit (Playwright's `noWaitAfter: false`).
-async fn click(page: &Page, sel: &str) -> Result<(), ToolError> {
-    let (x, y) = point_of(page, sel, "page.click").await?;
-    let mut requested = page
-        .event_listener::<EventFrameRequestedNavigation>()
-        .await
-        .map_err(|e| failed(e.to_string()))?;
-    let mut navigated = page
-        .event_listener::<EventFrameNavigated>()
-        .await
-        .map_err(|e| failed(e.to_string()))?;
-    mouse(page, DispatchMouseEventType::MouseMoved, x, y, 0).await?;
-    mouse(page, DispatchMouseEventType::MousePressed, x, y, 1).await?;
-    mouse(page, DispatchMouseEventType::MouseReleased, x, y, 1).await?;
-    if tokio::time::timeout(Duration::from_millis(100), requested.next())
-        .await
-        .is_ok()
-    {
-        let _ =
-            tokio::time::timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS), navigated.next()).await;
-    }
-    Ok(())
-}
-
-/// `page.fill(selector, '')`: focus, select all, press Delete.
-async fn fill(page: &Page, sel: &str, api: &str) -> Result<(), ToolError> {
-    wait_state(page, sel, "enabled", DEFAULT_TIMEOUT_MS, api).await?;
-    let decl = with_select(
-        r"(el) => {
-      const input = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
-      if (!input && !el.isContentEditable) throw new Error('Element is not an <input>, <textarea> or [contenteditable] element');
-      el.focus();
-      if (input) el.select(); else document.getSelection().selectAllChildren(el);
-    }",
-    );
-    js(page, &decl, vec![json!(sel)])
-        .await
-        .map_err(|e| page_error(api, e.trim_start_matches("Error: ")))?;
-    // Playwright presses Delete on the selection (`keyboard.press('Delete')`).
-    match key_definition("Delete") {
-        Some(def) => key(page, &def, 0).await,
-        None => Ok(()),
-    }
-}
-
-/// `page.type`: focus the element, then press each character.
+/// `page.type`: focus the first match, then press each character.
 async fn type_text(page: &Page, sel: &str, text: &str) -> Result<(), ToolError> {
-    wait_state(page, sel, "attached", DEFAULT_TIMEOUT_MS, "page.type").await?;
-    js(page, &with_select(FOCUS), vec![json!(sel)])
-        .await
-        .map_err(|e| page_error("page.type", &e))?;
+    injected::focus(page, sel, "page.type").await?;
     for c in text.chars() {
         let name = match c {
             '\n' | '\r' => "Enter".to_owned(),
@@ -1638,35 +1480,18 @@ async fn type_text(page: &Page, sel: &str, text: &str) -> Result<(), ToolError> 
     Ok(())
 }
 
-/// `selectOption`: the first option whose value or label is `value`.
-async fn select_option(page: &Page, sel: &str, value: &str) -> Result<(), ToolError> {
-    let decl = with_select(
-        r"(el, value) => {
-      if (!el) return false;
-      if (!(el instanceof HTMLSelectElement)) throw new Error('Element is not a <select> element');
-      const option = [...el.options].find((o) => o.value === value || o.label === value);
-      if (!option) return false;
-      for (const o of el.options) o.selected = o === option;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
-    }",
-    );
-    let start = Instant::now();
-    loop {
-        let done = js(page, &decl, vec![json!(sel), json!(value)])
-            .await
-            .map_err(|e| page_error("page.selectOption", e.trim_start_matches("Error: ")))?;
-        if done == Value::Bool(true) {
-            return Ok(());
-        }
-        if start.elapsed() >= Duration::from_millis(DEFAULT_TIMEOUT_MS) {
-            return Err(failed(format!(
-                "page.selectOption: Timeout {DEFAULT_TIMEOUT_MS}ms exceeded."
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+pub(crate) async fn url_of(page: &Page) -> Result<String, ToolError> {
+    js(page, "() => location.href", vec![])
+        .await
+        .map(|v| v.as_str().unwrap_or_default().to_owned())
+        .map_err(failed)
+}
+
+pub(crate) async fn title_of(page: &Page) -> Result<String, ToolError> {
+    js(page, "() => document.title", vec![])
+        .await
+        .map(|v| v.as_str().unwrap_or_default().to_owned())
+        .map_err(failed)
 }
 
 /// A key of Playwright's US layout that the tool's callers press.
@@ -1840,9 +1665,6 @@ pub(crate) async fn capture(
         .decode::<&str>(res.result.data.as_ref())
         .map_err(|e| failed(e.to_string()))
 }
-
-/// Playwright's `focusNode(node, resetSelectionIfNotFocused = true)`.
-const FOCUS: &str = "(el) => { const was = document.activeElement === el; el.focus(); el.focus(); if (!was && el.nodeName.toLowerCase() === 'input') { try { el.setSelectionRange(0, 0); } catch {} } }";
 
 /// `page.content()`: the doctype plus the document element's markup.
 pub(crate) const CONTENT: &str = "() => { let s = ''; if (document.doctype) s = new XMLSerializer().serializeToString(document.doctype); if (document.documentElement) s += document.documentElement.outerHTML; return s; }";

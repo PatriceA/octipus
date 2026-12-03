@@ -1235,5 +1235,151 @@
   },
   {
     "session": true
+  },
+  {
+    "action": "navigate",
+    "result": {
+      "pageId": "{page:9}",
+      "url": "http://site.test:{P}/semantics",
+      "title": "Semantics"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "clicked": "text=Open",
+      "url": "http://site.test:{P}/semantics"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "clicked": "div:has-text(\"Beta\") >> role=button",
+      "url": "http://site.test:{P}/semantics"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "clicked": "role=button[name=\"Save draft\"]",
+      "url": "http://site.test:{P}/semantics"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "clicked": "#card2 >> text=Open",
+      "url": "http://site.test:{P}/semantics"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "clicked": "#card >> xpath=.//button",
+      "url": "http://site.test:{P}/semantics"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "clicked": "button:has-text(\"Open\") >> nth=1",
+      "url": "http://site.test:{P}/semantics"
+    }
+  },
+  {
+    "action": "navigate",
+    "result": {
+      "text": "Beta"
+    }
+  },
+  {
+    "action": "navigate",
+    "result": {
+      "html": "<span>Beta</span> <button onclick=\"log('beta')\">Open</button>"
+    }
+  },
+  {
+    "action": "navigate",
+    "result": {
+      "success": true
+    }
+  },
+  {
+    "action": "navigate",
+    "result": {
+      "success": true
+    }
+  },
+  {
+    "action": "interact",
+    "error": "page.click: Unknown engine \"foo\" while parsing selector foo=bar"
+  },
+  {
+    "action": "interact",
+    "error": "page.click: Error: Unknown attribute \"foo\", must be one of \"checked\", \"description\", \"disabled\", \"expanded\", \"include-hidden\", \"level\", \"name\", \"pressed\", \"selected\"."
+  },
+  {
+    "action": "interact",
+    "result": {
+      "hovered": "text=Alpha"
+    }
+  },
+  {
+    "action": "execute",
+    "result": {
+      "result": "alpha;beta;save;beta;alpha;beta;"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "clicked": "#arm",
+      "url": "http://site.test:{P}/semantics"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "clicked": "#covered",
+      "url": "http://site.test:{P}/semantics"
+    }
+  },
+  {
+    "action": "execute",
+    "result": {
+      "result": "alpha;beta;save;beta;alpha;beta;armed;covered;"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "dragged": "#drag",
+      "to": "#drop"
+    }
+  },
+  {
+    "action": "execute",
+    "result": {
+      "result": "alpha;beta;save;beta;alpha;beta;armed;covered;dragstart;dragenter;drop:payload;dragend;"
+    }
+  },
+  {
+    "action": "interact",
+    "result": {
+      "clicked": "text=go to page 2",
+      "url": "http://site.test:{P}/page2"
+    }
+  },
+  {
+    "action": "navigate",
+    "result": {
+      "text": "second page"
+    }
+  },
+  {
+    "action": "navigate",
+    "result": {
+      "closed": "{page:9}"
+    }
   }
 ]
