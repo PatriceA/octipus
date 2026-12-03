@@ -12,6 +12,7 @@
 //! serve the same files.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -792,7 +793,6 @@ fn js_number(f: f64) -> Yaml {
 /// js-yaml's core int: `0o`/`0x`/signed decimal; explicit `!!int` also
 /// takes `0b` and signs on every radix. `None` when it does not match or
 /// the value is not finite.
-#[allow(clippy::cast_precision_loss)] // a JS number rounds the same way
 fn core_int(v: &str, explicit: bool) -> Option<f64> {
     let rest = v.strip_prefix(['-', '+']).unwrap_or(v);
     let signed = rest.len() != v.len();
@@ -806,18 +806,31 @@ fn core_int(v: &str, explicit: bool) -> Option<f64> {
     {
         return None;
     }
-    // ponytail: beyond u128 a non-decimal radix folds in f64 (JS rounds
-    // exactly); only reachable with > 32 hex digits.
-    let n = u128::from_str_radix(digits, radix)
-        .map(|n| n as f64)
-        .or_else(|_| digits.parse::<f64>())
-        .unwrap_or_else(|_| {
-            digits.chars().fold(0.0, |a, c| {
-                a * f64::from(radix) + f64::from(c.to_digit(radix).unwrap_or(0))
-            })
-        });
+    let n = if radix == 10 {
+        digits.parse::<f64>().ok()?
+    } else {
+        pow2_radix_f64(digits, radix)
+    };
     let n = if v.starts_with('-') { -n } else { n };
     n.is_finite().then_some(n)
+}
+
+/// Digits of radix 2, 8 or 16 as the nearest f64, ties to even, like JS
+/// `parseInt`. The top 128 significant bits go through the exact `u128`
+/// cast with the rest folded into a sticky bit, then scale by a power of two.
+fn pow2_radix_f64(digits: &str, radix: u32) -> f64 {
+    let width = radix.trailing_zeros() as usize;
+    let mut bits = String::with_capacity(digits.len() * width);
+    for c in digits.chars() {
+        let _ = write!(bits, "{:0width$b}", c.to_digit(radix).unwrap_or(0));
+    }
+    let bits = bits.trim_start_matches('0');
+    let (head, tail) = bits.split_at(bits.len().min(128));
+    let sticky = u128::from(tail.contains('1'));
+    let m = u128::from_str_radix(head, 2).unwrap_or(0) | sticky;
+    #[allow(clippy::cast_precision_loss)] // u128 -> f64 rounds to nearest even
+    let m = m as f64;
+    m * 2f64.powi(i32::try_from(tail.len()).unwrap_or(i32::MAX))
 }
 
 /// js-yaml's core float pattern, implicit and explicit alike.
@@ -1119,6 +1132,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // one oracle table
     fn scalars_resolve_like_js_yaml() {
         // Expected values from js-yaml 5.5 `yaml.load("x: <case>")` and the
         // loader's String(value): Some(Some(s)) = meta "x" is s, Some(None) =
@@ -1143,6 +1157,45 @@ mod tests {
                 Some(Some("100000000000000000000")),
             ),
             ("!!int 9007199254740993", Some(Some("9007199254740992"))),
+            // Past u128: radix kept, rounded to nearest even like parseInt.
+            (
+                "!!int 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+                Some(Some("1.461501637330903e+48")),
+            ),
+            (
+                "!!int 0o77777777777777777777777777777777777777777777777777",
+                Some(Some("1.42724769270596e+45")),
+            ),
+            (
+                "!!int -0x100000000000000000000000000000000000",
+                Some(Some("-1.393796574908164e+42")),
+            ),
+            (
+                "!!int 0x20000000000001000000000000000000008",
+                Some(Some("1.7422457186352053e+41")),
+            ),
+            (
+                "!!int 0b10000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                Some(Some("1.0889035741470031e+40")),
+            ),
+            (
+                "!!int 0b100000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+                Some(Some("2.1778071482940066e+40")),
+            ),
+            (
+                "0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+                Some(Some("1.461501637330903e+48")),
+            ),
+            (
+                "0o77777777777777777777777777777777777777777777777777",
+                Some(Some("1.42724769270596e+45")),
+            ),
+            (
+                "0x1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                Some(Some(
+                    "0x1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                )),
+            ),
             ("!!int 1_000", None),
             ("!!int 1.0", None),
             ("!!int 0X1F", None),
