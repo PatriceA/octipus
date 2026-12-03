@@ -821,6 +821,67 @@ fn preflight_refusals_never_navigate_or_call_the_provider() {
     assert!(leftover().is_empty(), "{:?}", leftover());
 }
 
+/// URL policy and SSRF checks precede the extension enforcement refusal.
+/// A denied second URL must not navigate the first, even with a connected bridge.
+#[test]
+fn compare_refusal_precedence_matches_node_without_side_effects() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    let public = "http://site.test:{P}/";
+    let denied = "http://denied.test:{P}/";
+    let private = "http://private.test:{P}/";
+    let mut ops = vec![
+        json!({ "tool": "#session", "missing": true, "policy": {
+            "requireEnforcement": true,
+            "rules": [{ "action": "deny", "host": "denied.test" }]
+        } }),
+        json!({ "tool": "#connect" }),
+        json!({ "tool": "#env", "env": { "topics": { "vision": {
+            "name": "eyes", "provider": "openai", "modelId": "gpt-4o",
+            "supportsVision": true, "topics": ["vision"]
+        } } } }),
+    ];
+    for (a, b) in [
+        (denied, public),
+        (public, denied),
+        (private, denied),
+        (denied, private),
+        (public, public),
+    ] {
+        ops.push(op("compare_pages", json!({ "urlA": a, "urlB": b })));
+    }
+    ops.push(json!({ "tool": "#log" }));
+    let start = std::time::Instant::now();
+    let want = node(&ops, dir.path());
+    let node_time = start.elapsed();
+    let start = std::time::Instant::now();
+    let got = rust(&ops, dir.path());
+    eprintln!(
+        "visual refusal benchmark (5 isolated preflights): node={node_time:?}, rust={:?}",
+        start.elapsed()
+    );
+    assert_same(&ops, &want, &got);
+    for (i, expected) in [
+        (3, "denied.test"),
+        (4, "denied.test"),
+        (5, "URL blocked:"),
+        (6, "denied.test"),
+        (7, "requireEnforcement"),
+    ] {
+        assert!(
+            got[i]["error"].as_str().unwrap().contains(expected),
+            "wrong refusal at {i}: {}",
+            got[i]
+        );
+        assert_eq!(got[i]["calls"], json!([]), "provider called at {i}");
+        assert_eq!(got[i]["ext"], json!([]), "extension called at {i}");
+    }
+    assert_eq!(got[8]["log"], json!([]));
+    assert!(leftover().is_empty(), "{:?}", leftover());
+}
+
 /// Malformed/primitive provider answers and provider failures must retain
 /// Node's fallback shape after a successful extension capture.
 #[test]
