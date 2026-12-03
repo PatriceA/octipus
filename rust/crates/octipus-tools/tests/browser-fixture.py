@@ -9,6 +9,10 @@ Host header, path); GET /__log answers the log and empties it. Pages:
                on ?img=<url>)
   /page2       a second page
   /form        a same-origin login form that echoes the username
+  /semantics   Playwright's selector engines and actionability: two cards
+               with an "Open" button each, an ARIA button, a button covered
+               until 1 s after #arm is clicked, an HTML5 draggable and its
+               drop zone, a link to /page2
   /redirect    302 to ?to=<url>
   /late        white until /slow (answered after 1.5 s) turns the page red
                ?fetch=<url> selects a redirect or a failing CORS request
@@ -66,6 +70,23 @@ FORM = """<!doctype html>
 </body></html>"""
 
 
+SEMANTICS = """<!doctype html>
+<html><head><title>Semantics</title>
+<style>.box { width: 80px; height: 40px; border: 1px solid #000; } .wrap { position: relative; display: inline-block; } #cover { position: absolute; inset: 0; }</style>
+</head><body>
+<p id="log"></p>
+<div id="card"><span>Alpha</span> <button onclick="log('alpha')">Open</button></div>
+<div id="card2"><span>Beta</span> <button onclick="log('beta')">Open</button></div>
+<div role="button" aria-label="Save draft" onclick="log('save')">S</div>
+<button id="arm" onclick="log('armed'); setTimeout(() => document.getElementById('cover').remove(), 1000)">Arm</button>
+<span class="wrap"><button id="covered" onclick="log('covered')">Covered</button><span id="cover" onclick="log('cover')"></span></span>
+<div id="drag" class="box" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'payload'); log('dragstart')" ondragend="log('dragend')">drag me</div>
+<div id="drop" class="box" ondragenter="log('dragenter')" ondragover="event.preventDefault()" ondrop="event.preventDefault(); log('drop:' + event.dataTransfer.getData('text/plain'))" onmouseup="log('mouseup')">drop here</div>
+<a href="/page2">go to page 2</a>
+<script>function log(m) { document.getElementById('log').textContent += m + ';'; }</script>
+</body></html>"""
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -104,6 +125,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, "loaded", "text/plain")
         if url.path == "/form":
             return self.send(200, FORM)
+        if url.path == "/semantics":
+            return self.send(200, SEMANTICS)
         if url.path == "/redirect":
             return self.send(302, "", headers=[("Location", q.get("to", ["/"])[0])])
         return self.send(404, "not found", "text/plain")
