@@ -471,7 +471,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 
 **User standard.** "After use the lanes clean up, nothing for testing is left behind. That should be an Octipus standard."
 
-**Upstream.** Coding tentacle opened on 3 Dec 2026 to add lane teardown (lane env `OCTIPUS_LANE_ID`/`OCTIPUS_LANE_WORKTREE`; kill the worktree's processes and remove containers labelled `octipus.lane=<id>` at stage end and lane end; extend the orphan reaper). The PR is recorded here when opened.
+**Upstream.** PR #620 (`fix/lane-teardown-cleanup`): lane env `OCTIPUS_LANE_ID`/`OCTIPUS_LANE_WORKTREE` on every stage process; teardown at every stage boundary and lane exit kills processes in the worktree and removes containers/networks labelled `octipus.lane=<id>`; orphan reaper extended; `run_test_container` labels automatically. Linux-only process cleanup.
 
 **Required Rust behaviour.** The same teardown is built into the Rust pipeline lanes: lane env vars, teardown at stage end and at lane end (merged, skipped, failed, requeued), the reaper sweep, and a record of what was removed in the lane log. Nothing outside the lane is touched.
 
