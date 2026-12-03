@@ -464,6 +464,26 @@
   {
    "contentType": "application/json",
    "method": "GET",
+   "path": "/api/notifications?type=%00",
+   "request": null,
+   "response": {
+    "error": "Invalid type filter \"\u0000\""
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/notifications?type=a%00b",
+   "request": null,
+   "response": {
+    "error": "Invalid type filter \"a\u0000b\""
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
    "path": "/api/notifications?type=<hex>",
    "request": null,
    "response": {
@@ -803,6 +823,16 @@
   {
    "error": null,
    "name": "GET /notifications?type=",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /notifications?type=%00",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /notifications?type=a%00b",
    "passed": true
   },
   {

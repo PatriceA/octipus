@@ -79,6 +79,13 @@ export const RULES = {
    * diffs. Ceiling: an explicit order inside that ±1 day band around `-now` is indistinguishable from the default.
    */
   clockOrderKeys: /^(sortOrder|sort_order)$/,
+  /**
+   * camelCase calendar-day keys (`myDayOn`, the day a to-do was put in My Day, src/core/tasks): the backend stamps the
+   * run's day, so a date-only value is relabelled `<day+N>` relative to the normalising clock's UTC day (normalisation
+   * runs right after capture; `midnightWait` keeps a run off midnight). A wrong day offset still diffs. snake_case
+   * `_on` columns stay under `timeKeys`.
+   */
+  relativeDayKeys: /[a-z]On$/,
   clockOrderWindowMs: 86_400_000,
   /**
    * Prompt-composition sections whose text starts with the worker clock line `CURRENT DATE/TIME: <long-date>` (a Brief
@@ -236,6 +243,15 @@ function normalizeDocContent(value: unknown, ctx: NormalizeContext): unknown {
   return value ?? null;
 }
 
+/** A `YYYY-MM-DD` day as `<day+N>` / `<day-N>` against the current UTC day; an invalid date stays as it is. */
+export function relativeDay(day: string, nowMs = Date.now()): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+  const at = Date.parse(`${day}T00:00:00Z`);
+  if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== day) return day;
+  const n = Math.round((at - Math.floor(nowMs / 86_400_000) * 86_400_000) / 86_400_000);
+  return `<day${n < 0 ? '' : '+'}${n}>`;
+}
+
 /** Recursively normalise a JSON value. Object keys are sorted so key order never counts as a difference. */
 export function normalize(value: unknown, ctx: NormalizeContext, key = ''): unknown {
   if (value === null || value === undefined) return value ?? null;
@@ -243,6 +259,7 @@ export function normalize(value: unknown, ctx: NormalizeContext, key = ''): unkn
   if (key && RULES.redactKeys.test(key) && !RULES.keepKeys.test(key) && (typeof value === 'string' || typeof value === 'number')) return value === '' ? '' : '<redacted>';
   if (key && typeof value === 'string' && RULES.anchorKeys.test(key) && RULES.anchorValue.test(value)) return label(value, ctx, 'anchor');
   if (key && typeof value === 'number' && RULES.clockOrderKeys.test(key) && value < 0 && Math.abs(value + Date.now()) <= RULES.clockOrderWindowMs) return '<time>';
+  if (key && typeof value === 'string' && RULES.relativeDayKeys.test(key) && /^\d{4}-\d{2}-\d{2}$/.test(value)) return relativeDay(value);
   if (key && RULES.timeKeys.test(key) && (typeof value === 'string' || typeof value === 'number')) return '<time>';
   if (key && RULES.durationKeys.test(key) && typeof value === 'number') return '<num>';
   // An id the string patterns already recognise (uuid, api-<time36>) keeps that more specific form.

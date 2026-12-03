@@ -6248,6 +6248,45 @@
   },
   {
    "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/logging.level",
+   "request": {
+    "value": "a\u0000b"
+   },
+   "response": {
+    "error": "Invalid value for logging.level: Invalid option: expected one of \"trace\"|\"debug\"|\"info\"|\"warn\"|\"error\"|\"fatal\""
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/settings/%00",
+   "request": null,
+   "response": {
+    "error": "Unknown setting \"\u0000\""
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/batch",
+   "request": {
+    "settings": {
+     "no\u0000key": 1
+    }
+   },
+   "response": {
+    "errors": {
+     "no\u0000key": "Unknown setting: no\u0000key"
+    },
+    "updated": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
    "method": "GET",
    "path": "/api/settings/logging.level",
    "request": null,
@@ -26841,6 +26880,21 @@
   },
   {
    "error": null,
+   "name": "PUT /settings/logging.level: NUL value",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /settings/%00",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/batch: NUL key",
+   "passed": true
+  },
+  {
+   "error": null,
    "name": "GET /settings/logging.level after the writes",
    "passed": true
   },
@@ -27101,8 +27155,8 @@
    "sha": "e79b8cd35424f500"
   },
   "audit_log": {
-   "count": 373,
-   "sha": "c238c88250343678",
+   "count": 375,
+   "sha": "8f736b0198cfd427",
    "rows": [
     {
      "action": "agent_completed",
@@ -31611,6 +31665,26 @@
      "resource_type": "settings",
      "session_id": null,
      "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/batch",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:674>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
      "user_id": "<uuid:639>",
      "workspace_id": null
     },
@@ -31624,26 +31698,6 @@
       "path": "/api/settings/cli-tools-kubeconfig",
       "principalKind": "user",
       "status": 200
-     },
-     "id": "<uuid:674>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "settings",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PUT",
-      "path": "/api/settings/cli-tools-kubeconfig",
-      "principalKind": "user",
-      "status": 400
      },
      "id": "<uuid:675>",
      "ip_address": "127.0.0.1",
@@ -31663,9 +31717,29 @@
       "method": "PUT",
       "path": "/api/settings/cli-tools-kubeconfig",
       "principalKind": "user",
-      "status": 403
+      "status": 400
      },
      "id": "<uuid:676>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/cli-tools-kubeconfig",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:677>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -31685,7 +31759,7 @@
       "principalKind": "user",
       "status": 400
      },
-     "id": "<uuid:677>",
+     "id": "<uuid:678>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -31705,7 +31779,7 @@
       "principalKind": "user",
       "status": 403
      },
-     "id": "<uuid:678>",
+     "id": "<uuid:679>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -31724,26 +31798,6 @@
       "path": "/api/settings/companion-maintenance",
       "principalKind": "user",
       "status": 400
-     },
-     "id": "<uuid:679>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "settings",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PUT",
-      "path": "/api/settings/companion-maintenance",
-      "principalKind": "user",
-      "status": 403
      },
      "id": "<uuid:680>",
      "ip_address": "127.0.0.1",
@@ -31751,6 +31805,26 @@
      "resource_type": "settings",
      "session_id": null,
      "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/companion-maintenance",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:681>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
      "user_id": "<uuid:639>",
      "workspace_id": null
     },
@@ -31765,7 +31839,7 @@
       "principalKind": "user",
       "status": 400
      },
-     "id": "<uuid:681>",
+     "id": "<uuid:682>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -31785,7 +31859,7 @@
       "principalKind": "user",
       "status": 403
      },
-     "id": "<uuid:682>",
+     "id": "<uuid:683>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -31805,7 +31879,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:683>",
+     "id": "<uuid:684>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -31825,7 +31899,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:684>",
+     "id": "<uuid:685>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -31845,7 +31919,7 @@
       "principalKind": "anonymous",
       "status": 401
      },
-     "id": "<uuid:685>",
+     "id": "<uuid:686>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -31886,26 +31960,6 @@
       "status": 200
      },
      "id": "<uuid:292>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "settings",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PUT",
-      "path": "/api/settings/logging.level",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:686>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -31991,7 +32045,7 @@
      "resource_type": "settings",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:639>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -32001,7 +32055,7 @@
      "details": {
       "duration": "<num>",
       "method": "PUT",
-      "path": "/api/settings/modules.enabled",
+      "path": "/api/settings/logging.level",
       "principalKind": "user",
       "status": 200
      },
@@ -32021,11 +32075,51 @@
      "details": {
       "duration": "<num>",
       "method": "PUT",
-      "path": "/api/settings/no.such.key",
+      "path": "/api/settings/logging.level",
       "principalKind": "user",
       "status": 200
      },
      "id": "<uuid:692>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:639>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/modules.enabled",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:693>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/no.such.key",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:694>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -32065,7 +32159,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:693>",
+     "id": "<uuid:695>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -32085,46 +32179,6 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:694>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "settings",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PUT",
-      "path": "/api/settings/security.shellSshAgent",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:695>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "settings",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PUT",
-      "path": "/api/settings/security.shellSshAgent",
-      "principalKind": "user",
-      "status": 200
-     },
      "id": "<uuid:696>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
@@ -32141,7 +32195,7 @@
      "details": {
       "duration": "<num>",
       "method": "PUT",
-      "path": "/api/settings/sessions.retentionDays",
+      "path": "/api/settings/security.shellSshAgent",
       "principalKind": "user",
       "status": 200
      },
@@ -32161,7 +32215,7 @@
      "details": {
       "duration": "<num>",
       "method": "PUT",
-      "path": "/api/settings/sessions.retentionDays",
+      "path": "/api/settings/security.shellSshAgent",
       "principalKind": "user",
       "status": 200
      },
@@ -32221,7 +32275,7 @@
      "details": {
       "duration": "<num>",
       "method": "PUT",
-      "path": "/api/settings/voice.profiles",
+      "path": "/api/settings/sessions.retentionDays",
       "principalKind": "user",
       "status": 200
      },
@@ -32241,11 +32295,51 @@
      "details": {
       "duration": "<num>",
       "method": "PUT",
-      "path": "/api/settings/voice.sttProvider",
+      "path": "/api/settings/sessions.retentionDays",
       "principalKind": "user",
       "status": 200
      },
      "id": "<uuid:702>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/voice.profiles",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:703>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/voice.sttProvider",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:704>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "settings",
@@ -32959,37 +33053,9 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:703>",
-     "ip_address": null,
-     "resource_id": "<uuid:704>",
-     "resource_type": "credential",
-     "session_id": null,
-     "user_agent": null,
-     "user_id": "system",
-     "workspace_id": null
-    },
-    {
-     "action": "credential_accessed",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {},
      "id": "<uuid:705>",
      "ip_address": null,
-     "resource_id": "<uuid:704>",
-     "resource_type": "credential",
-     "session_id": null,
-     "user_agent": null,
-     "user_id": "system",
-     "workspace_id": null
-    },
-    {
-     "action": "credential_accessed",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {},
-     "id": "<uuid:706>",
-     "ip_address": null,
-     "resource_id": "<uuid:704>",
+     "resource_id": "<uuid:706>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -33003,7 +33069,7 @@
      "details": {},
      "id": "<uuid:707>",
      "ip_address": null,
-     "resource_id": "<uuid:704>",
+     "resource_id": "<uuid:706>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -33017,7 +33083,35 @@
      "details": {},
      "id": "<uuid:708>",
      "ip_address": null,
-     "resource_id": "<uuid:704>",
+     "resource_id": "<uuid:706>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid:709>",
+     "ip_address": null,
+     "resource_id": "<uuid:706>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_accessed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid:710>",
+     "ip_address": null,
+     "resource_id": "<uuid:706>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -33069,9 +33163,9 @@
       "name": "litellm_api_key",
       "scope": "system"
      },
-     "id": "<uuid:709>",
+     "id": "<uuid:711>",
      "ip_address": null,
-     "resource_id": "<uuid:704>",
+     "resource_id": "<uuid:706>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -33511,7 +33605,7 @@
       "action": "reset",
       "key": "artifacts.tokenSecret"
      },
-     "id": "<uuid:710>",
+     "id": "<uuid:712>",
      "ip_address": null,
      "resource_id": "artifacts.tokenSecret",
      "resource_type": "setting",
@@ -33562,7 +33656,7 @@
       "action": "reset",
       "key": "security.shellSandbox"
      },
-     "id": "<uuid:711>",
+     "id": "<uuid:713>",
      "ip_address": null,
      "resource_id": "security.shellSandbox",
      "resource_type": "setting",
@@ -33579,7 +33673,7 @@
       "action": "reset",
       "key": "sessions.retentionDays"
      },
-     "id": "<uuid:712>",
+     "id": "<uuid:714>",
      "ip_address": null,
      "resource_id": "sessions.retentionDays",
      "resource_type": "setting",
@@ -33596,7 +33690,7 @@
       "action": "reset",
       "key": "voice.profiles"
      },
-     "id": "<uuid:713>",
+     "id": "<uuid:715>",
      "ip_address": null,
      "resource_id": "voice.profiles",
      "resource_type": "setting",
@@ -33729,7 +33823,7 @@
        "logging.level"
       ]
      },
-     "id": "<uuid:714>",
+     "id": "<uuid:716>",
      "ip_address": null,
      "resource_id": "batch",
      "resource_type": "setting",
@@ -33767,7 +33861,7 @@
        "sessions.retentionDays"
       ]
      },
-     "id": "<uuid:715>",
+     "id": "<uuid:717>",
      "ip_address": null,
      "resource_id": "batch",
      "resource_type": "setting",
@@ -33787,7 +33881,7 @@
        "security.shellSshAgent"
       ]
      },
-     "id": "<uuid:716>",
+     "id": "<uuid:718>",
      "ip_address": null,
      "resource_id": "batch",
      "resource_type": "setting",
@@ -33821,7 +33915,7 @@
       "isSecret": false,
       "key": "learning.relatedSimilarity"
      },
-     "id": "<uuid:717>",
+     "id": "<uuid:719>",
      "ip_address": null,
      "resource_id": "learning.relatedSimilarity",
      "resource_type": "setting",
@@ -33872,7 +33966,7 @@
       "isSecret": false,
       "key": "logging.level"
      },
-     "id": "<uuid:718>",
+     "id": "<uuid:720>",
      "ip_address": null,
      "resource_id": "logging.level",
      "resource_type": "setting",
@@ -33889,7 +33983,7 @@
       "isSecret": false,
       "key": "security.shellSandbox"
      },
-     "id": "<uuid:719>",
+     "id": "<uuid:721>",
      "ip_address": null,
      "resource_id": "security.shellSandbox",
      "resource_type": "setting",
@@ -33906,7 +34000,7 @@
       "isSecret": false,
       "key": "security.shellSshAgent"
      },
-     "id": "<uuid:720>",
+     "id": "<uuid:722>",
      "ip_address": null,
      "resource_id": "security.shellSshAgent",
      "resource_type": "setting",
@@ -33923,7 +34017,7 @@
       "isSecret": false,
       "key": "sessions.retentionDays"
      },
-     "id": "<uuid:721>",
+     "id": "<uuid:723>",
      "ip_address": null,
      "resource_id": "sessions.retentionDays",
      "resource_type": "setting",
@@ -33940,7 +34034,7 @@
       "isSecret": false,
       "key": "voice.profiles"
      },
-     "id": "<uuid:722>",
+     "id": "<uuid:724>",
      "ip_address": null,
      "resource_id": "voice.profiles",
      "resource_type": "setting",
@@ -33957,7 +34051,7 @@
       "isSecret": true,
       "key": "artifacts.tokenSecret"
      },
-     "id": "<uuid:723>",
+     "id": "<uuid:725>",
      "ip_address": null,
      "resource_id": "artifacts.tokenSecret",
      "resource_type": "setting",
@@ -33974,7 +34068,7 @@
       "isSecret": true,
       "key": "litellm.apiKey"
      },
-     "id": "<uuid:724>",
+     "id": "<uuid:726>",
      "ip_address": null,
      "resource_id": "litellm.apiKey",
      "resource_type": "setting",
@@ -33991,7 +34085,7 @@
       "name": "conf-tool",
       "operation": "remove"
      },
-     "id": "<uuid:725>",
+     "id": "<uuid:727>",
      "ip_address": null,
      "resource_id": "security.cliRuntimes",
      "resource_type": "setting",
@@ -34007,7 +34101,7 @@
      "details": {
       "operation": "remove"
      },
-     "id": "<uuid:726>",
+     "id": "<uuid:728>",
      "ip_address": null,
      "resource_id": "security.cliKubeconfigs",
      "resource_type": "setting",
@@ -34023,7 +34117,7 @@
      "details": {
       "operation": "remove"
      },
-     "id": "<uuid:727>",
+     "id": "<uuid:729>",
      "ip_address": null,
      "resource_id": "conf-env",
      "resource_type": "execution_environment",
@@ -34454,7 +34548,7 @@
   },
   "settings": {
    "count": 22,
-   "sha": "c3cea8468a980f2c",
+   "sha": "b3a7f2482f6e759f",
    "rows": [
     {
      "category": "agent",
@@ -34552,7 +34646,7 @@
      "created_at": "<time>",
      "default_value": "",
      "description": "N8N service URL",
-     "id": "<uuid:728>",
+     "id": "<uuid:730>",
      "is_secret": false,
      "key": "n8n.url",
      "updated_at": "<time>",
@@ -34565,7 +34659,7 @@
      "created_at": "<time>",
      "default_value": "0.7",
      "description": "Similarity (0–1) from which, up to the duplicate threshold, the merge model decides whether two skill proposals are one skill.",
-     "id": "<uuid:729>",
+     "id": "<uuid:731>",
      "is_secret": false,
      "key": "learning.relatedSimilarity",
      "updated_at": "<time>",
@@ -34578,7 +34672,7 @@
      "created_at": "<time>",
      "default_value": "",
      "description": "LiteLLM API key",
-     "id": "<uuid:730>",
+     "id": "<uuid:732>",
      "is_secret": true,
      "key": "litellm.apiKey",
      "updated_at": "<time>",
@@ -34645,7 +34739,7 @@
      "created_at": "<time>",
      "default_value": "false",
      "description": "Forward the host SSH_AUTH_SOCK agent into personal shell sandboxes, with ~/.ssh/known_hosts read-only. Allows signing with agent-loaded keys without exposing private key files. Shared spaces never receive the host agent. Octipus must inherit a live SSH_AUTH_SOCK when started.",
-     "id": "<uuid:731>",
+     "id": "<uuid:733>",
      "is_secret": false,
      "key": "security.shellSshAgent",
      "updated_at": "<time>",
@@ -34658,7 +34752,7 @@
      "created_at": "<time>",
      "default_value": "off",
      "description": "Confine shell commands with bubblewrap/firejail (Linux) or sandbox-exec (macOS): off (no confinement), auto (use a runner when one is on PATH, otherwise run unconfined; on macOS only plugin package servers use sandbox-exec, shell commands stay unconfined), required (refuse to run commands when no runner is found; on macOS shell commands use sandbox-exec). Sandboxed commands get a read-only OS, a writable workspace and no network unless the call asks for it.",
-     "id": "<uuid:732>",
+     "id": "<uuid:734>",
      "is_secret": false,
      "key": "security.shellSandbox",
      "updated_at": "<time>",
@@ -34671,7 +34765,7 @@
      "created_at": "<time>",
      "default_value": null,
      "description": null,
-     "id": "<uuid:733>",
+     "id": "<uuid:735>",
      "is_secret": false,
      "key": "security.cliRuntimes",
      "updated_at": "<time>",
@@ -34686,7 +34780,7 @@
      "created_at": "<time>",
      "default_value": null,
      "description": null,
-     "id": "<uuid:734>",
+     "id": "<uuid:736>",
      "is_secret": false,
      "key": "security.cliKubeconfigs",
      "updated_at": "<time>",
@@ -34701,7 +34795,7 @@
      "created_at": "<time>",
      "default_value": null,
      "description": null,
-     "id": "<uuid:735>",
+     "id": "<uuid:737>",
      "is_secret": false,
      "key": "security.executionEnvironments",
      "updated_at": "<time>",
@@ -34716,7 +34810,7 @@
      "created_at": "<time>",
      "default_value": "14",
      "description": "Delete chat sessions idle for more than this many days (0 = keep forever). Sessions marked \"keep\" are never deleted.",
-     "id": "<uuid:736>",
+     "id": "<uuid:738>",
      "is_secret": false,
      "key": "sessions.retentionDays",
      "updated_at": "<time>",
@@ -34731,7 +34825,7 @@
       "$json": []
      },
      "description": "Voice profiles: a voice the engine offers, a description of a voice, or a reference clip to clone (managed on Settings → Voice → Voices)",
-     "id": "<uuid:737>",
+     "id": "<uuid:739>",
      "is_secret": false,
      "key": "voice.profiles",
      "updated_at": "<time>",
@@ -34846,7 +34940,7 @@
   },
   "vault": {
    "count": 3,
-   "sha": "dbac17d7458bf282",
+   "sha": "c36026ff1a00bb87",
    "rows": [
     {
      "allowed_agents": [],
@@ -34883,7 +34977,7 @@
      "encryption_auth_tag": "<redacted>",
      "encryption_iv": "<redacted>",
      "expires_at": null,
-     "id": "<uuid:704>",
+     "id": "<uuid:706>",
      "is_active": true,
      "key_version": 2,
      "last_accessed_at": "<time>",
