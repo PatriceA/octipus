@@ -1413,4 +1413,33 @@ mod tests {
         assert_eq!(snap.skills[1].id, "external:agents-user:b:SKILL");
         assert!(snap.skills.iter().all(|s| s.sources.len() == 1));
     }
+    #[test]
+    fn invalid_primary_on_rescan_promotes_valid_alias_without_mutating_old_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cwd, home) = fixture(dir.path());
+        let opts = Options {
+            cwd,
+            home: home.clone(),
+            dirs: vec![],
+            enabled: true,
+        };
+        let old = load(&opts);
+        let canonical = "external:agents-user:shared:SKILL";
+        let alias = "external:codex-user:.system:shared:SKILL";
+        assert_eq!(old.canonical_id(alias), canonical);
+        fs::write(
+            Path::new(&home).join(".agents/skills/shared/SKILL.md"),
+            "---\nname: Invalid\ndescription: Invalid tag\nx: !custom v\n---\nBody\n",
+        )
+        .unwrap();
+        let fresh = load(&opts);
+        assert!(fresh.get(canonical).is_none());
+        assert_eq!(fresh.canonical_id(canonical), canonical);
+        assert_eq!(fresh.source_ids(canonical), [canonical]);
+        assert_eq!(fresh.canonical_id(alias), alias);
+        assert_eq!(fresh.source_ids(alias), [alias]);
+        assert_eq!(fresh.get(alias).unwrap().name, "Shared");
+        assert_eq!(old.canonical_id(alias), canonical);
+        assert_eq!(old.get(canonical).unwrap().sources.len(), 3);
+    }
 }

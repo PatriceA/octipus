@@ -5718,3 +5718,104 @@ async fn mounted_skill_world() -> (tempfile::TempDir, Pg, World) {
     }
     (home, pg, w)
 }
+
+#[tokio::test]
+async fn non_200_mounted_reload_preserves_snapshot_until_node_accepts() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU16, Ordering};
+
+    let status = Arc::new(AtomicU16::new(403));
+    let upstream_status = status.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let app = Router::new().fallback(move || {
+            let code = upstream_status.load(Ordering::SeqCst);
+            async move {
+                (
+                    StatusCode::from_u16(code).unwrap(),
+                    axum::Json(json!({"upstreamStatus": code})),
+                )
+            }
+        });
+        axum::serve(listener, app).await.unwrap();
+    });
+    let (home, _pg, w) = mounted_skill_world().await;
+    let w = World::with_upstream(
+        w.pool,
+        &[("HOME", home.path().to_str().unwrap())],
+        &upstream,
+    );
+    let admin = [("authorization", "Bearer mounted-admin")];
+    let path = "/api/skills/external:agents-user:qa-mounted:SKILL";
+    let (code, body, _, _) = w.call("GET", path, &admin).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(body["name"], "QA mounted");
+    std::fs::write(
+        home.path().join(".agents/skills/qa-mounted/SKILL.md"),
+        "---\nname: QA accepted\ndescription: Changed file\n---\nBody\n",
+    )
+    .unwrap();
+
+    // A transport-successful response is insufficient: only Node's exact
+    // 200 acknowledges a completed reload. Exercise both loose path forms.
+    for code in [403, 500, 201] {
+        status.store(code, Ordering::SeqCst);
+        for reload in ["/api/skills/reload-mounted", "/api/skills/reload-mounted/"] {
+            let (actual, body, kind, _) = w.call("POST", reload, &admin).await;
+            assert_eq!(actual.as_u16(), code);
+            assert_eq!(kind, Some(RouteKind::Proxied));
+            assert_eq!(body["upstreamStatus"], code);
+            let (actual, body, _, _) = w.call("GET", path, &admin).await;
+            assert_eq!(actual, StatusCode::OK);
+            assert_eq!(body["name"], "QA mounted");
+        }
+    }
+
+    status.store(200, Ordering::SeqCst);
+    let (code, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!((code, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
+    let (code, body, _, _) = w.call("GET", path, &admin).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(body["name"], "QA accepted");
+    server.abort();
+}
+
+#[tokio::test]
+async fn mounted_reload_promotes_remaining_source_and_removes_old_alias() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let app = Router::new().fallback(|| async { axum::Json(json!({"reloaded": 1})) });
+        axum::serve(listener, app).await.unwrap();
+    });
+    let (home, _pg, w) = mounted_skill_world().await;
+    let w = World::with_upstream(
+        w.pool,
+        &[("HOME", home.path().to_str().unwrap())],
+        &upstream,
+    );
+    let admin = [("authorization", "Bearer mounted-admin")];
+    let canonical = "/api/skills/external:agents-user:qa-mounted:SKILL";
+    let alias = "/api/skills/external:codex-user:.system:qa-mounted:SKILL";
+    let (code, body, _, _) = w.call("GET", alias, &admin).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(body["id"], "external:agents-user:qa-mounted:SKILL");
+    assert_eq!(body["sources"].as_array().unwrap().len(), 2);
+
+    std::fs::remove_file(home.path().join(".agents/skills/qa-mounted/SKILL.md")).unwrap();
+    // Filesystem changes remain invisible until the successful Node reload.
+    let (code, body, _, _) = w.call("GET", canonical, &admin).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(body["sources"].as_array().unwrap().len(), 2);
+    let (code, _, kind, _) = w.call("POST", "/api/skills/reload-mounted/", &admin).await;
+    assert_eq!((code, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
+
+    let (code, body, kind, _) = w.call("GET", canonical, &admin).await;
+    assert_eq!((code, kind), (StatusCode::NOT_FOUND, None), "{body}");
+    let (code, body, kind, _) = w.call("GET", alias, &admin).await;
+    assert_eq!((code, kind), (StatusCode::OK, None));
+    assert_eq!(body["id"], "external:codex-user:.system:qa-mounted:SKILL");
+    assert_eq!(body["sources"].as_array().unwrap().len(), 1);
+    server.abort();
+}
