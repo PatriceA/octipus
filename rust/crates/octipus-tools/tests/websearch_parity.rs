@@ -506,6 +506,25 @@ fn network_changed(op: &Value, want: &Value, got: &Value) -> bool {
             ))
 }
 
+/// A fixture log that differs only in `www.google.com` requests. Node's
+/// `searchViaBrowser` swallows a failed Google navigation (a connection reset
+/// in the CONNECT tunnel) and falls back to `DuckDuckGo`; for a query whose
+/// Google page has no results ("nogoogle") the answer is the same either way,
+/// so the missing log entry is the only trace of that abort.
+fn google_dropped(op: &Value, want: &Value, got: &Value) -> bool {
+    let rest = |v: &Value| -> Option<Vec<Value>> {
+        Some(
+            v["log"]
+                .as_array()?
+                .iter()
+                .filter(|e| e["host"] != "www.google.com")
+                .cloned()
+                .collect(),
+        )
+    };
+    op["tool"] == "#log" && rest(want).is_some() && rest(want) == rest(got)
+}
+
 /// The differences between two runs.
 fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<Difference> {
     let (want, got) = (want.as_array().unwrap(), got.as_array().unwrap());
@@ -522,7 +541,7 @@ fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<Difference> {
         .filter(|(_, (w, g))| w != g)
         .map(|(i, (w, g))| Difference {
             line: format!("#{i} {}\n  node: {w}\n  rust: {g}", ops[i]),
-            transient: network_changed(&ops[i], w, g),
+            transient: network_changed(&ops[i], w, g) || google_dropped(&ops[i], w, g),
             log: ops[i]["tool"] == "#log",
         })
         .collect()
@@ -584,7 +603,26 @@ fn only_network_change_differences_are_retried() {
         &ddg
     ));
 
-    let ops = vec![search.clone(), json!({ "tool": "#log" })];
+    let log = json!({ "tool": "#log" });
+    let g = json!({ "host": "www.google.com", "path": "/search?q=nogoogle" });
+    let d = json!({ "host": "html.duckduckgo.com", "path": "/html/?q=nogoogle" });
+    assert!(google_dropped(
+        &log,
+        &json!({ "log": [d] }),
+        &json!({ "log": [d, g] })
+    ));
+    assert!(!google_dropped(
+        &log,
+        &json!({ "log": [] }),
+        &json!({ "log": [d] })
+    ));
+    assert!(!google_dropped(
+        &search,
+        &json!({ "log": [d] }),
+        &json!({ "log": [d, g] })
+    ));
+
+    let ops = vec![search.clone(), log];
     let mut runs = 0;
     let genuine = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         until_same(|| {
