@@ -570,6 +570,31 @@ mod tests {
     }
 
     #[test]
+    fn answer_parsing_respects_fence_precedence_and_json_boundaries() {
+        // A matched fence wins over surrounding braces, even if its JSON is
+        // malformed. It must not silently fall back to another object.
+        assert_eq!(
+            parse_answer(Some("{\"outside\":1} ```json\nnot JSON\n```")),
+            None
+        );
+        assert_eq!(
+            parse_answer(Some(
+                "```json\r\n{\"first\":1}\r\n``` ```json{\"second\":2}```"
+            )),
+            Some(json!({ "first": 1 }))
+        );
+        assert_eq!(parse_answer(Some("   \n\t")), None);
+        assert_eq!(parse_answer(Some("{\"a\":1,}")), None);
+        assert_eq!(parse_answer(Some("[1,]")), None);
+        assert_eq!(parse_answer(Some("false")), Some(json!(false)));
+        assert_eq!(parse_answer(Some("0")), Some(json!(0)));
+        assert_eq!(
+            parse_answer(Some("\"plain text\"")),
+            Some(json!("plain text"))
+        );
+    }
+
+    #[test]
     fn spread_follows_object_spread() {
         let mut out = Map::new();
         spread(&mut out, &json!({ "a": 1 }));

@@ -49,6 +49,9 @@ use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 const USER: &str = "11111111-2222-3333-4444-555555555555";
+// The cleanup assertion inspects all Chromium children of this test process.
+// Another scenario must not be capturing when that assertion runs.
+static SERIAL: Mutex<()> = Mutex::new(());
 const HOST_RULES: &str = "--host-resolver-rules=MAP private.test 127.0.0.2, MAP rebind.test 127.0.0.2, MAP *.test 127.0.0.1";
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAKElEQVQ4jWNgWMVAK8QwajTDaIAwjKaQVaNZhmG0DGEYLVRXDalaBgCsNI6A9GegowAAAABJRU5ErkJggg==";
 const HOSTS: &[(&str, &str)] = &[
@@ -705,6 +708,9 @@ fn assert_same(ops: &[Value], want: &Value, got: &Value) {
 
 #[test]
 fn rust_matches_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().unwrap();
     let ops = ops();
     let want = node(&ops, dir.path());
@@ -720,8 +726,130 @@ fn rust_matches_node() {
     assert!(leftover().is_empty(), "{:?}", leftover());
 }
 
+/// A compare must judge both URLs before opening either one, including when
+/// Chromium is absent. Assert side effects as well as equality: a peer bug
+/// must not make two unsafe implementations appear conformant.
+#[test]
+fn preflight_refusals_never_navigate_or_call_the_provider() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    let public = "http://site.test:{P}/";
+    let private = "http://private.test:{P}/";
+    let mut ops = vec![
+        json!({ "tool": "#session", "missing": true }),
+        json!({ "tool": "#env", "env": { "topics": { "vision": {
+            "name": "eyes", "provider": "openai", "modelId": "gpt-4o",
+            "supportsVision": true, "topics": ["vision"]
+        } } } }),
+        json!({ "tool": "#connect" }),
+    ];
+    for (a, b) in [(public, private), (private, public)] {
+        ops.push(op("compare_pages", json!({ "urlA": a, "urlB": b })));
+    }
+    // Null, missing, and empty values exercise distinct boundary paths.
+    ops.extend([
+        op("compare_pages", json!({})),
+        op("compare_pages", json!({ "urlA": null, "urlB": public })),
+        op("analyze_page", json!({ "url": "" })),
+        op("compare_pages", json!({ "urlA": public, "urlB": "" })),
+        json!({ "tool": "#session", "missing": true, "policy": {
+            "requireEnforcement": true,
+            "rules": [{ "action": "allow", "host": "site.test" }]
+        } }),
+        op("compare_pages", json!({ "urlA": public, "urlB": public })),
+        json!({ "tool": "#disconnect" }),
+        op("analyze_page", json!({ "url": public })),
+        json!({ "tool": "#log" }),
+    ]);
+    let want = node(&ops, dir.path());
+    let got = rust(&ops, dir.path());
+    assert_same(&ops, &want, &got);
+    let answers = got.as_array().unwrap();
+    for (i, operation) in ops.iter().enumerate() {
+        if operation["tool"].as_str().unwrap().starts_with('#') {
+            continue;
+        }
+        assert_eq!(answers[i]["calls"], json!([]), "provider called at {i}");
+        assert_eq!(answers[i]["ext"], json!([]), "extension called at {i}");
+        assert!(
+            answers[i].get("error").is_some() || answers[i]["result"].get("error").is_some(),
+            "expected refusal at {i}: {}",
+            answers[i]
+        );
+    }
+    assert_eq!(answers.last().unwrap()["log"], json!([]));
+    for i in [10, 12] {
+        assert!(
+            answers[i]["error"]
+                .as_str()
+                .unwrap()
+                .contains("requireEnforcement")
+        );
+    }
+    assert!(leftover().is_empty(), "{:?}", leftover());
+}
+
+/// Malformed/primitive provider answers and provider failures must retain
+/// Node's fallback shape after a successful extension capture.
+#[test]
+fn extension_provider_boundaries_match_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    let public = "http://site.test:{P}/";
+    let replies = json!([
+        {}, { "content": "false" }, { "content": "0" },
+        { "content": "[1,2]" }, { "error": "vision unavailable" }
+    ]);
+    let mut ops = vec![
+        json!({ "tool": "#session", "missing": true }),
+        json!({ "tool": "#connect" }),
+        json!({ "tool": "#env", "env": { "topics": { "vision": {
+            "name": "eyes", "provider": "openai", "modelId": "gpt-4o",
+            "supportsVision": true, "topics": ["vision"]
+        } }, "replies": replies } }),
+    ];
+    for _ in 0..5 {
+        ops.push(op(
+            "compare_pages",
+            json!({ "urlA": public, "urlB": public }),
+        ));
+    }
+    ops.push(json!({ "tool": "#log" }));
+    let start = std::time::Instant::now();
+    let want = node(&ops, dir.path());
+    let node_time = start.elapsed();
+    let start = std::time::Instant::now();
+    let got = rust(&ops, dir.path());
+    eprintln!(
+        "visual compare boundary benchmark (5 calls, 10 captures): node={node_time:?}, rust={:?}",
+        start.elapsed()
+    );
+    assert_same(&ops, &want, &got);
+    for i in 3..6 {
+        assert_eq!(got[i]["result"], json!({ "backend": "browser-ext" }));
+    }
+    assert_eq!(
+        got[6]["result"],
+        json!({ "backend": "browser-ext", "0": 1, "1": 2 })
+    );
+    assert_eq!(got[7]["error"], "vision unavailable");
+    for i in 3..8 {
+        assert_eq!(got[i]["calls"].as_array().unwrap().len(), 1);
+        assert_eq!(got[i]["ext"].as_array().unwrap().len(), 4);
+    }
+    assert_eq!(got[8]["log"], json!([]));
+    assert!(leftover().is_empty(), "{:?}", leftover());
+}
+
 #[test]
 fn rust_matches_the_recorded_fixture() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().unwrap();
     let ops = ops();
     let want: Value =

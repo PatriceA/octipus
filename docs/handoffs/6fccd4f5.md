@@ -111,4 +111,132 @@ or GitHub action.
 
 ## Known-issue candidates
 
-None.
+Implementation reported none. Testing found a visual test-isolation defect
+(fixed here) and two out-of-scope workspace gate defects, tracked as pipeline
+items `a073ff11` and `7ce54713`; evidence is below.
+
+## Testing stage — 2026-12-03
+
+Added two differential integration tests in `visual_parity.rs`:
+
+- `preflight_refusals_never_navigate_or_call_the_provider`: both compare URL
+  orders with a private destination; absent, null and empty arguments;
+  `requireEnforcement` with the extension connected and disconnected.
+  Independently asserts no provider call, extension command or fixture request
+  on every refusal, in addition to exact live-Node equality.
+- `extension_provider_boundaries_match_node`: absent content, boolean, zero,
+  array object-spread and a provider failure after capture. Checks exact
+  results, completion/extension call counts and an empty fixture log.
+  Observational five-call/ten-capture benchmark: Node 13.402 s, Rust 12.111 s
+  in the passing focused run; includes the mandatory capture waits and Node
+  peer startup, so it is not a production latency claim.
+
+Added `answer_parsing_respects_fence_precedence_and_json_boundaries` under
+`visual.rs` tests: a malformed matched fence cannot fall back to surrounding
+JSON; first-fence precedence, CRLF, whitespace-only input, trailing commas
+and primitive JSON results.
+
+Found and fixed a test isolation defect (P2): the process-wide Chromium-child
+cleanup assertion counted another concurrent test's active browser as a leak.
+Reproduce with the expanded `cargo test -p octipus-tools --test visual_parity
+-- --nocapture`: it exited 101, with both new tests failing only at
+`leftover().is_empty()` after their parity/side-effect checks passed.
+All four tests now hold `SERIAL`; nextest includes `visual_parity` in its
+`serial-parity` group as required by `AGENTS.md`. The same command then exited
+0: 4 passed, 0 failed. No production behavior changed.
+
+### Focused checks
+
+All Rust commands run in `rust/`; npm commands in `conformance/`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo test -p octipus-tools --test visual_parity -- --nocapture` (baseline) | 0 | 2 passed, 0 failed; live Node and recorded fixture |
+| same (expanded, before serialization) | 101 | 2 passed, 2 failed; cleanup assertion counted concurrent browser |
+| same (after serialization) | 0 | 4 passed, 0 failed; zero live-Node differences |
+| `cargo test -p octipus-tools --lib visual -- --nocapture` | 0 | 4 passed, 0 failed, 177 filtered out |
+| `npm test` | 0 | 14 + 309 passed; 0 failed |
+| `npm run lint` | 0 | 70 files checked, no fixes |
+| `npm run typecheck` | 0 | no diagnostics |
+| `npm run coverage` | 0 | HTTP 220/797 (27.6%); WS 26/26 + 24/24; MCP 88/88; native-group ratchet passes |
+
+No instrumented Rust line/branch coverage was collected. The 68-op recorded
+fixture is unchanged; the new live tests add 23 ops (including session/env/log
+controls). Proxy table, native-route registry and reference `src/`,
+`mcp-server/`, `web/` are unchanged. Existing deviations above remain; this
+item does not register visual with the native executor.
+
+### Out-of-scope gate failures
+
+- P2, pipeline `a073ff11-09b6-4a4c-a12a-e2499b9ae86e`:
+  `octipus-api::tasks_parity::{rust_matches_the_recorded_fixture,rust_matches_node}`.
+  The former fails at `tasks_parity.rs:666` on op 5 (`list_tasks`, `view: next`);
+  the latter at line 654 (`Node no longer gives the recorded answers`).
+  Recorded Daily standup reason: `was due 2467 days ago`; live Rust and live
+  Node: `was due 2468 days ago`. No task fixture was re-recorded or changed.
+- P2, pipeline `7ce54713-c04c-4481-9774-55cb6a6fa94e`:
+  `octipus-tools::artifacts_tool_parity::rust_matches_node` fails at line 826,
+  `the carried bundles differ`. Both arrays contain
+  `a1000000-0000-4000-8000-000000000001/<new 20>` and
+  `a1000000-0000-4000-8000-000000000001/f1000000-0000-4000-8000-000000000001`,
+  in opposite orders. Ordering semantics need investigation in that item;
+  this stage does not weaken the assertion.
+
+Both defects were added to the pipeline after checking existing items. They
+are outside this visual item's scope; the four-green-Rust-gates acceptance
+criterion cannot be claimed while the workspace gate fails.
+
+## Gate record
+
+HEAD before the testing commit: `797f8c02b7c2c0f195b3797b03b80e514df95086`.
+Commands tested the working tree including this stage's test additions. The
+first workspace run compiled the new integration tests; the final run also
+includes serialization and the new parser unit test. No production Rust code
+changed between those runs. This is a failing gate record, not permission to
+reuse a green gate or merge the item.
+
+Rust commands run in `rust/`; conformance commands run in `conformance/`.
+All exits were read from actual command results or the runner's saved exit
+files. Logs and exit files are git-ignored under `conformance/runs/i6fcc/`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | both checks, including final state |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | both checks, including final state |
+| `cargo deny check` | 0 | both checks; advisories, bans, licenses, sources ok |
+| `cargo nextest run --workspace --no-fail-fast` (initial state) | 100 | 1441 run: 1438 passed, 3 failed, 41 skipped; 460.866 s |
+| `cargo nextest run --workspace --no-fail-fast` (final state) | 100 | 1442 run: 1439 passed, 3 failed, 41 skipped; 544.886 s |
+| `npm test` | 0 | 14 + 309 passed, 0 failed |
+| `npm run lint` | 0 | 70 files checked |
+| `npm run typecheck` | 0 | no diagnostics |
+| `npm run coverage` | 0 | HTTP 220/797; WS 26/26 + 24/24; MCP 88/88 |
+
+The same three workspace failures occurred in both runs: the two
+`tasks_parity` tests and the `artifacts_tool_parity` live test listed above.
+The artifact paths were reversed in both runs (with the left/right order
+swapped on the second run). All four visual integration tests and all four
+visual unit tests passed in the final workspace run. Focused `cargo test`
+also passed with its default test threading after the serialization fix.
+
+Acceptance:
+
+- **Met:** analyze/compare live-Node parity against fake pages and completion
+  provider; recorded fixture replay.
+- **Met:** egress/SSRF refusals match Node before navigation, including the
+  explicit zero-side-effect assertions for either compare URL order.
+- **Met:** extension `requireEnforcement` refusal matches Node, connected or
+  disconnected.
+- **Not met:** four Rust gates plus conformance gates all exit 0. Seven gates
+  exit 0; the workspace test gate exits 100 on the unrelated defects above.
+
+Container check after this lane's DB tests completed returned no Octipus
+containers created on 2026-12-03. A later check showed new test containers
+whose live owning PIDs resolve to `lane-8d0068fe-96ec62cf` binaries; those
+belong to another lane and were left alone. No container was created directly
+by this stage, and none of this lane's test containers remained. No arena
+container was modified. No push or GitHub action occurred.
+
+Next stage: review the visual tests and serialization fix. Resolve pipeline
+items `a073ff11` and `7ce54713` in their own scopes, then rerun the full gate;
+do not report this item as having four green Rust gates. Keep the existing
+visual deviations and executor-registration follow-up unchanged.
