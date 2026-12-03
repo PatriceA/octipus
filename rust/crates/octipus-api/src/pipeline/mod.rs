@@ -55,6 +55,8 @@ pub struct Native {
     quotas: QuotaCache,
     /// The vault keys, derived on first use (100 000 PBKDF2 rounds).
     vault: tokio::sync::OnceCell<Arc<VaultKeys>>,
+    /// The mounted-skill snapshot and usage ticks (Node's skill registry).
+    skills: crate::routes::skill_registry::Registry,
 }
 
 impl Native {
@@ -71,6 +73,7 @@ impl Native {
             baseline_ip_limit,
             quotas: QuotaCache::default(),
             vault: tokio::sync::OnceCell::new(),
+            skills: crate::routes::skill_registry::Registry::default(),
         }
     }
 
@@ -99,9 +102,20 @@ impl Native {
         &self.settings
     }
 
+    /// The skill registry's filesystem snapshot.
+    pub(crate) fn skills(&self) -> &crate::routes::skill_registry::Registry {
+        &self.skills
+    }
+
     /// Node answered a write the front proxied. Node's own caches already
     /// show it; catch up before the client sees the answer.
-    pub(crate) async fn after_node_write(&self, path: &str) {
+    pub(crate) async fn after_node_write(&self, path: &str, status: StatusCode) {
+        // Node rescanned its mounted skills; rescan the front's copy too.
+        // Elysia's loose paths: one trailing slash reaches the same route.
+        let route = path.strip_suffix('/').unwrap_or(path);
+        if route == "/api/skills/reload-mounted" && status == StatusCode::OK {
+            self.skills.reload(self).await;
+        }
         // `setOverride`/`clearOverride` drop the user's entry (admin.ts).
         // ponytail: drops every user's entry, which only refills from the
         // same rows; parse the user id if refill load ever matters.

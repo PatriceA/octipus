@@ -1,23 +1,22 @@
-//! `/api/skills` (src/api/routes/skills.ts, skill-topic-assignments.ts): the
-//! operations that read and write database rows only.
+//! `/api/skills` (src/api/routes/skills.ts, skill-topic-assignments.ts).
 //!
-//! Native: the plain JSON exports (`GET /skills/export`,
-//! `GET /skills/{id}/export`; `toPortableSkill` in src/skills/markdown.ts)
-//! and the topic-assignment writes (`PATCH /skills/topics/{id}`,
-//! `PATCH /skills/topics/bulk/{skillId}`, `DELETE /skills/topics/{id}`).
+//! Native: the registry reads and writes over the Rust skill snapshot
+//! ([`super::skill_registry`]): list, one skill (with its usage tick), the
+//! usage modes, deletes and personal removals, the topic list and create; the
+//! plain JSON exports (`toPortableSkill` in src/skills/markdown.ts) and the
+//! topic-assignment writes.
 //!
-//! Node keeps everything that reads the skill registry's filesystem snapshot
-//! (src/skills/registry.ts: list, one skill, usage, deletes, topic list and
-//! create, `reload-mounted`; consistency audit §4, MOVE-WITH-3a), the
-//! markdown exports, the exchange routes (bundle hashing, imports, registry
-//! downloads), the skill create and edit (`isInPersonWrite` reads the login
-//! session's user agent and the principal's kind, which the Rust principal
-//! does not carry yet) and the proposal routes (learning service, model
-//! calls). A bulk toggle of a mounted id (`external:…`) needs the snapshot's
-//! source ids and goes to Node as well.
+//! Node keeps `POST /skills/reload-mounted` (it reloads Node's snapshot; the
+//! front reloads its own after Node's 200), the markdown exports, the
+//! exchange routes (bundle hashing, imports, registry downloads), the skill
+//! create and edit (`isInPersonWrite` reads the login session's user agent
+//! and the principal's kind, which the Rust principal does not carry yet)
+//! and the proposal routes (learning service, model calls).
 
 use std::collections::HashSet;
 use std::sync::Arc;
+
+use axum::http::StatusCode;
 
 use axum::Extension;
 use axum::body::Bytes;
@@ -25,11 +24,13 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, Method};
 use serde_json::{Map, Value, json};
 
-use super::notes::{body_object, escapes_ok, rows};
+use super::notes::{body_object, escapes_ok, rows, utf16_len};
 use super::notifications::query_map;
 use super::persona::json_body;
+use super::skill_registry::{Snapshot, is_external};
 use crate::AppState;
-use crate::pipeline::{Failure, Principal, Reply, guards, js_trim};
+use crate::pipeline::workspace::is_uuid;
+use crate::pipeline::{Failure, Native, Principal, Reply, Workspace, guards, js_trim};
 
 /// `skill_topic_assignments` row as Drizzle's `.returning()` gives it.
 const TOPIC_JSON: &str = "json_build_object('id', t.id, 'skillId', t.skill_id, 'topic', t.topic,
@@ -47,9 +48,11 @@ const SKILL_JSON: &str = "json_build_object('name', s.name, 'category', s.catego
 const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
     OR s.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = $1::uuid))";
 
-/// Bodies the native handlers parse (the topic toggles).
+/// Bodies the native handlers parse (topic toggles, usage modes, topic
+/// assignments).
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
-    method == Method::PATCH && rest.starts_with("/topics/")
+    (method == Method::PATCH && (rest.starts_with("/topics/") || rest == "/usage"))
+        || (method == Method::POST && rest == "/topics")
 }
 
 /// Whether Node answers this request (see the module comment); decided
@@ -68,6 +71,10 @@ pub(crate) fn to_node(
         return true;
     }
     if *method == Method::GET {
+        // A literal route of skill-proposals.ts, not a skill id.
+        if rest == "/proposals" {
+            return true;
+        }
         let Some(q) = query else { return false };
         if !escapes_ok(q) {
             return true;
@@ -77,12 +84,6 @@ pub(crate) fn to_node(
         return pairs
             .iter()
             .any(|(k, v)| !seen.insert(k.as_str()) || (k == "format" && v == "markdown"));
-    }
-    if rest
-        .strip_prefix("/topics/bulk/")
-        .is_some_and(|id| id.starts_with("external:"))
-    {
-        return true;
     }
     reads_body(method, rest) && json_body(headers, body).is_none()
 }
@@ -252,8 +253,8 @@ pub(crate) async fn topic_update(
     })
 }
 
-/// `PATCH /api/skills/topics/bulk/{skillId}` (a database skill's id: its
-/// only source id).
+/// `PATCH /api/skills/topics/bulk/{skillId}`: every assignment of the
+/// skill's source ids (a mounted skill found in several places has several).
 pub(crate) async fn topic_bulk(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -265,12 +266,13 @@ pub(crate) async fn topic_bulk(
         return Err(Failure::Validation("body".into()));
     };
     admin_or_reply!(principal);
+    let ids = snapshot(&state).await?.source_ids(&skill_id);
     let texts: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "UPDATE skill_topic_assignments AS t
             SET is_active = $2, updated_at = date_trunc('milliseconds', clock_timestamp())
-          WHERE t.skill_id = $1 RETURNING {TOPIC_JSON}"
+          WHERE t.skill_id = ANY($1) RETURNING {TOPIC_JSON}"
     )))
-    .bind(&skill_id)
+    .bind(&ids)
     .bind(active)
     .fetch_all(state.db()?)
     .await?;
@@ -293,6 +295,646 @@ pub(crate) async fn topic_delete(
             .fetch_optional(state.db()?)
             .await?;
     Ok(Reply::ok(json!({ "deleted": deleted.is_some() })))
+}
+
+// ── registry reads and writes (src/skills/registry.ts) ─────────────────
+
+/// Every `SkillView` column (all but `description_embedding`), in schema order.
+const VIEW_JSON: &str = r#"json_build_object('id', s.id, 'name', s.name, 'category', s.category,
+    'description', s.description, 'content', s.content, 'principles', s.principles,
+    'bestPractices', s.best_practices, 'antiPatterns', s.anti_patterns, 'frameworks', s.frameworks,
+    'isSystem', s.is_system, 'userId', s.user_id, 'orgId', s.org_id, 'triggers', s.triggers,
+    'descriptionHash', s.description_hash, 'alwaysInject', s.always_inject,
+    'lastUsedAt', to_char(s.last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'usageCount', s.usage_count,
+    'archivedAt', to_char(s.archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'curationNotes', s.curation_notes,
+    'ownerEditedAt', to_char(s.owner_edited_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'createdAt', to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'updatedAt', to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text"#;
+
+fn native(state: &AppState) -> Result<&Native, Failure> {
+    state
+        .native
+        .as_ref()
+        .ok_or_else(|| Failure::internal("native route without a database"))
+}
+
+/// The registry's filesystem snapshot (taken on first use).
+async fn snapshot(state: &AppState) -> Result<Arc<Snapshot>, Failure> {
+    let native = native(state)?;
+    Ok(native.skills().snapshot(native).await)
+}
+
+fn id_of(v: &Value) -> &str {
+    v.get("id").and_then(Value::as_str).unwrap_or_default()
+}
+
+/// `hiddenSkillRepository.ids(user)`.
+async fn hidden_ids(state: &AppState, user: Option<&str>) -> Result<HashSet<String>, Failure> {
+    let Some(user) = user else {
+        return Ok(HashSet::new());
+    };
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT skill_id FROM hidden_skills WHERE user_id = $1")
+            .bind(user)
+            .fetch_all(state.db()?)
+            .await?;
+    Ok(ids.into_iter().collect())
+}
+
+/// Drop what the user removed for themselves (any source id of the skill).
+fn not_hidden(snap: &Snapshot, hidden: &HashSet<String>, skills: Vec<Value>) -> Vec<Value> {
+    skills
+        .into_iter()
+        .filter(|s| {
+            !snap
+                .source_ids(id_of(s))
+                .iter()
+                .any(|id| hidden.contains(id))
+        })
+        .collect()
+}
+
+/// `getAll(owner)`: database skills (visible to the owner; every row for the
+/// system user or none), then the mounted ones, minus the owner's removals.
+async fn all_skills(
+    state: &AppState,
+    snap: &Snapshot,
+    owner: Option<&str>,
+) -> Result<Vec<Value>, Failure> {
+    let texts: Vec<String> = match owner.filter(|u| *u != "system") {
+        Some(u) => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT {VIEW_JSON} FROM skills s WHERE {VISIBLE}"
+            )))
+            .bind(u)
+            .fetch_all(state.db()?)
+            .await?
+        }
+        None => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT {VIEW_JSON} FROM skills s"
+            )))
+            .fetch_all(state.db()?)
+            .await?
+        }
+    };
+    let hidden = hidden_ids(state, owner).await?;
+    let mut skills = rows(&texts)?;
+    skills.extend(snap.skills.iter().map(|s| snap.json(s)));
+    Ok(not_hidden(snap, &hidden, skills))
+}
+
+/// `getByIds(ids, user)`: database rows ordered by id (`findByIds` /
+/// `findVisibleByIds`), then the mounted ones in the order asked.
+async fn get_by_ids(
+    state: &AppState,
+    snap: &Snapshot,
+    ids: &[&str],
+    user: Option<&str>,
+) -> Result<Vec<Value>, Failure> {
+    let mut wanted: Vec<String> = vec![];
+    for id in ids {
+        let id = snap.canonical_id(id).to_owned();
+        if !wanted.contains(&id) {
+            wanted.push(id);
+        }
+    }
+    let db_ids: Vec<&String> = wanted.iter().filter(|id| !is_external(id)).collect();
+    let texts: Vec<String> = if db_ids.is_empty() {
+        vec![]
+    } else {
+        match user.filter(|u| *u != "system") {
+            Some(u) => sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT {VIEW_JSON} FROM skills s WHERE s.id = ANY($2) AND {VISIBLE} ORDER BY s.id"
+            )))
+            .bind(u)
+            .bind(&db_ids)
+            .fetch_all(state.db()?)
+            .await?,
+            None => {
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT {VIEW_JSON} FROM skills s WHERE s.id = ANY($1) ORDER BY s.id"
+                )))
+                .bind(&db_ids)
+                .fetch_all(state.db()?)
+                .await?
+            }
+        }
+    };
+    let hidden = hidden_ids(state, user).await?;
+    let mut skills = rows(&texts)?;
+    skills.extend(
+        wanted
+            .iter()
+            .filter(|id| is_external(id))
+            .filter_map(|id| snap.get(id))
+            .map(|s| snap.json(s)),
+    );
+    Ok(not_hidden(snap, &hidden, skills))
+}
+
+/// `registry.get(id, user)`.
+async fn registry_get(
+    state: &AppState,
+    snap: &Snapshot,
+    id: &str,
+    user: Option<&str>,
+) -> Result<Option<Value>, Failure> {
+    let id = snap.canonical_id(id);
+    if user.is_some() {
+        return Ok(get_by_ids(state, snap, &[id], user)
+            .await?
+            .into_iter()
+            .next());
+    }
+    if is_external(id) {
+        return Ok(snap.get(id).map(|s| snap.json(s)));
+    }
+    let text: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {VIEW_JSON} FROM skills s WHERE s.id = $1 LIMIT 1"
+    )))
+    .bind(id)
+    .fetch_optional(state.db()?)
+    .await?;
+    Ok(text
+        .map(|t| rows(&[t]))
+        .transpose()?
+        .and_then(|mut r| r.pop()))
+}
+
+fn status(code: StatusCode, error: &str) -> Reply {
+    Reply::status(code, json!({ "error": error }))
+}
+
+fn not_authenticated() -> Reply {
+    status(StatusCode::UNAUTHORIZED, "Not authenticated")
+}
+
+/// `GET /api/skills`: what the user sees, with the Skills page's flags.
+pub(crate) async fn list(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    let snap = snapshot(&state).await?;
+    let user = principal.user.as_ref();
+    let owner = user.map(|u| u.id.as_str());
+    let found = all_skills(&state, &snap, owner).await?;
+    let skills: Vec<Value> = found
+        .into_iter()
+        .filter(|s| user.is_some() || s["isSystem"] == true)
+        .map(|mut s| {
+            let mounted = is_external(id_of(&s));
+            let system = s["isSystem"] == true;
+            let own = s["userId"].as_str().is_some_and(|u| Some(u) == owner);
+            let org = !s["orgId"].is_null();
+            let admin = user.is_some_and(|u| u.is_admin);
+            if let Value::Object(m) = &mut s {
+                m.insert("mounted".into(), mounted.into());
+                m.insert(
+                    "canEdit".into(),
+                    (user.is_some() && !mounted && (admin || (!system && own))).into(),
+                );
+                m.insert(
+                    "canDelete".into(),
+                    (user.is_some() && (system || admin || own || org)).into(),
+                );
+                m.insert(
+                    "removeOnly".into(),
+                    (system || mounted || (org && !own)).into(),
+                );
+            }
+            s
+        })
+        .collect();
+    Ok(Reply::ok(json!({ "skills": skills })))
+}
+
+/// `GET /api/skills/{id}`: one skill; loading a database skill's body counts
+/// as its use (the MCP `get_skill`).
+pub(crate) async fn one(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    let snap = snapshot(&state).await?;
+    let user = principal.user.as_ref().map(|u| u.id.as_str());
+    let skill = registry_get(&state, &snap, &id, user)
+        .await?
+        .filter(|s| user.is_some() || s["isSystem"] == true);
+    let Some(skill) = skill else {
+        return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
+    };
+    if !is_external(id_of(&skill)) {
+        native(&state)?
+            .skills()
+            .record_usage(state.db()?, &[id_of(&skill).to_owned()]);
+    }
+    Ok(Reply::ok(skill))
+}
+
+/// The owner of a personal chat the principal reaches by id
+/// (`scopedRepos(principal).sessions.findById`); a space principal has no
+/// personal door (Node throws).
+async fn session_owner(
+    state: &AppState,
+    principal: &Principal,
+    id: &str,
+) -> Result<Option<String>, Failure> {
+    let ws = match &principal.workspace {
+        Some(Workspace::Shared { .. }) => {
+            return Err(Failure::internal(
+                "Personal repositories reached with a space principal",
+            ));
+        }
+        Some(Workspace::Personal { id }) => Some(id.clone()),
+        None => None,
+    };
+    if !is_uuid(id) {
+        return Ok(None);
+    }
+    let owner_filter = if principal.is_admin() {
+        "TRUE"
+    } else {
+        "s.user_id = $1::uuid"
+    };
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT s.user_id::text FROM sessions s
+          WHERE s.id = $3::uuid AND ($1::uuid IS NOT NULL) AND {owner_filter}
+            AND ($2::uuid IS NULL OR s.workspace_id = $2::uuid OR s.workspace_id IS NULL)
+            AND (s.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw
+                 WHERE pw.id = s.workspace_id AND pw.kind = 'personal'))
+            AND s.kind = 'chat' LIMIT 1"
+    )))
+    .bind(principal.user.as_ref().map(|u| u.id.clone()))
+    .bind(ws)
+    .bind(id)
+    .fetch_optional(state.db()?)
+    .await?)
+}
+
+/// `getSkillModes`: user defaults, then the session's choices over them,
+/// keyed by canonical id in first-seen order.
+async fn skill_modes(
+    state: &AppState,
+    snap: &Snapshot,
+    owner: &str,
+    session: Option<&str>,
+) -> Result<Vec<(String, String)>, Failure> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT skill_id, scope, mode FROM skill_selections
+          WHERE user_id = $1 AND scope = ANY($2)",
+    )
+    .bind(owner)
+    .bind(match session {
+        Some(s) => vec![String::new(), s.to_owned()],
+        None => vec![String::new()],
+    })
+    .fetch_all(state.db()?)
+    .await?;
+    let mut modes: Vec<(String, String)> = vec![];
+    for default in [true, false] {
+        for (skill, scope, mode) in &rows {
+            if scope.is_empty() != default {
+                continue;
+            }
+            let id = snap.canonical_id(skill);
+            match modes.iter_mut().find(|(k, _)| k == id) {
+                Some(entry) => entry.1.clone_from(mode),
+                None => modes.push((id.to_owned(), mode.clone())),
+            }
+        }
+    }
+    Ok(modes)
+}
+
+/// `GET /api/skills/usage?sessionId`.
+pub(crate) async fn usage(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    RawQuery(raw): RawQuery,
+) -> Result<Reply, Failure> {
+    let q = query_map(raw.as_deref());
+    let session = q.get("sessionId").map(String::as_str);
+    if session.is_some_and(|s| !is_uuid(s)) {
+        return Err(Failure::Validation("query".into()));
+    }
+    let Some(user) = principal.user.as_ref() else {
+        return Ok(not_authenticated());
+    };
+    let mut owner = user.id.clone();
+    if let Some(id) = session {
+        match session_owner(&state, &principal, id).await? {
+            Some(o) => owner = o,
+            None => return Ok(status(StatusCode::NOT_FOUND, "Session not found")),
+        }
+    }
+    let snap = snapshot(&state).await?;
+    let modes = skill_modes(&state, &snap, &owner, session).await?;
+    let available = all_skills(&state, &snap, Some(&owner)).await?;
+    let mode_of = |id: &str| {
+        modes
+            .iter()
+            .find(|(k, _)| k == id)
+            .map_or("automatic", |(_, m)| m.as_str())
+            .to_owned()
+    };
+    let mut skills: Vec<Value> = available
+        .iter()
+        .map(|s| {
+            json!({ "id": s["id"], "name": s["name"], "description": s["description"],
+                "mode": mode_of(id_of(s)), "available": true })
+        })
+        .collect();
+    // Deleted or unmounted pins remain removable rather than silently disappearing.
+    for (id, mode) in &modes {
+        if !available.iter().any(|s| id_of(s) == id) {
+            skills.push(json!({ "id": id, "name": id,
+                "description": "This selected skill is unavailable. Choose Automatic to continue without it.",
+                "mode": mode, "available": false }));
+        }
+    }
+    Ok(Reply::ok(json!({ "skills": skills })))
+}
+
+/// The `PATCH /api/skills/usage` body schema.
+fn usage_body(b: &Map<String, Value>) -> Result<(String, String, Option<String>), Failure> {
+    let invalid = || Failure::Validation("body".into());
+    let skill = match b.get("skillId") {
+        Some(Value::String(s)) if (1..=512).contains(&utf16_len(s)) => s.clone(),
+        _ => return Err(invalid()),
+    };
+    let mode = match b.get("mode") {
+        Some(Value::String(m)) if ["automatic", "always", "session"].contains(&m.as_str()) => {
+            m.clone()
+        }
+        _ => return Err(invalid()),
+    };
+    let session = match b.get("sessionId") {
+        None => None,
+        Some(Value::String(s)) if is_uuid(s) => Some(s.clone()),
+        Some(_) => return Err(invalid()),
+    };
+    Ok((skill, mode, session))
+}
+
+/// `PATCH /api/skills/usage`: the user's mode for a skill, as a default or
+/// for one of their chats (`skillSelectionRepository.set`).
+pub(crate) async fn set_usage(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let (skill_id, mode, session) = usage_body(&body_object(&bytes)?)?;
+    let Some(user) = principal.user.as_ref() else {
+        return Ok(not_authenticated());
+    };
+    let owner = user.id.clone();
+    if let Some(id) = &session {
+        let Some(chat_owner) = session_owner(&state, &principal, id).await? else {
+            return Ok(status(StatusCode::NOT_FOUND, "Session not found"));
+        };
+        // Admins may read another user's chat, but never change that user's skill defaults.
+        if chat_owner != owner {
+            return Ok(status(
+                StatusCode::FORBIDDEN,
+                "Only the chat owner can change its skills",
+            ));
+        }
+    }
+    if mode == "session" && session.is_none() {
+        return Ok(status(StatusCode::BAD_REQUEST, "A session is required"));
+    }
+    let snap = snapshot(&state).await?;
+    let skill_id = snap.canonical_id(&skill_id).to_owned();
+    if mode != "automatic"
+        && !all_skills(&state, &snap, Some(&owner))
+            .await?
+            .iter()
+            .any(|s| id_of(s) == skill_id)
+    {
+        return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
+    }
+    let aliases = snap.source_ids(&skill_id);
+    let scope = if mode == "always" {
+        String::new()
+    } else {
+        session.clone().unwrap_or_default()
+    };
+    let old: Vec<&String> = aliases.iter().filter(|id| **id != skill_id).collect();
+    let mut tx = state.db()?.begin().await?;
+    if !old.is_empty() {
+        sqlx::query(
+            "DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = ANY($2) AND scope = $3",
+        )
+        .bind(&owner)
+        .bind(&old)
+        .bind(&scope)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if mode == "automatic" && session.is_none() {
+        sqlx::query(
+            "DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = $2 AND scope = $3",
+        )
+        .bind(&owner)
+        .bind(&skill_id)
+        .bind(&scope)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO skill_selections (user_id, skill_id, scope, mode) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (user_id, scope, skill_id) DO UPDATE SET mode = $4",
+        )
+        .bind(&owner)
+        .bind(&skill_id)
+        .bind(&scope)
+        .bind(&mode)
+        .execute(&mut *tx)
+        .await?;
+    }
+    // Choosing Always also clears this session's override.
+    if let (true, Some(id)) = (mode == "always", &session) {
+        sqlx::query(
+            "DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = ANY($2) AND scope = $3",
+        )
+        .bind(&owner)
+        .bind(&aliases)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Reply::ok(json!({ "saved": true })))
+}
+
+/// `DELETE /api/skills/{id}`: a shared, system or mounted skill is removed
+/// for the user only (`hiddenSkillRepository.hide`); an own one is deleted.
+pub(crate) async fn delete_skill(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    let Some(user) = principal.user.as_ref() else {
+        return Ok(not_authenticated());
+    };
+    let owner = user.id.as_str();
+    let snap = snapshot(&state).await?;
+    let Some(existing) = registry_get(&state, &snap, &id, Some(owner)).await? else {
+        return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
+    };
+    let id = id_of(&existing);
+    let row_owner = existing["userId"].as_str();
+    let mut tx = state.db()?.begin().await?;
+    if existing["isSystem"] == true
+        || is_external(id)
+        || (!existing["orgId"].is_null() && row_owner != Some(owner))
+    {
+        let mut ids = snap.source_ids(id);
+        ids.dedup();
+        sqlx::query(
+            "INSERT INTO hidden_skills (user_id, skill_id) SELECT $1, unnest($2::text[])
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(owner)
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+        // Removing a skill also removes this user's defaults and all session pins.
+        sqlx::query("DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = ANY($2)")
+            .bind(owner)
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return Ok(Reply::ok(json!({ "deleted": true, "removal": "personal" })));
+    }
+    if !user.is_admin && row_owner != Some(owner) {
+        return Ok(status(StatusCode::FORBIDDEN, "Not authorized"));
+    }
+    sqlx::query("DELETE FROM skill_selections WHERE skill_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let deleted = sqlx::query("DELETE FROM skills WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    Ok(Reply::ok(
+        json!({ "deleted": deleted > 0, "removal": "deleted" }),
+    ))
+}
+
+/// `GET /api/skills/topics?topic&skillId`: every assignment (an empty filter
+/// is none), for a non-admin only those of skills they see.
+pub(crate) async fn topics(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    RawQuery(raw): RawQuery,
+) -> Result<Reply, Failure> {
+    let Some(user) = principal.user.as_ref() else {
+        return Ok(not_authenticated());
+    };
+    let q = query_map(raw.as_deref());
+    let topic = q.get("topic").filter(|t| !t.is_empty());
+    let skill = q.get("skillId").filter(|t| !t.is_empty());
+    let snap = snapshot(&state).await?;
+    let ids = skill.map(|s| snap.source_ids(s));
+    let mut filters = vec![];
+    if topic.is_some() {
+        filters.push(format!("t.topic = ${}", filters.len() + 1));
+    }
+    if ids.is_some() {
+        filters.push(format!("t.skill_id = ANY(${})", filters.len() + 1));
+    }
+    let filter = if filters.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", filters.join(" AND "))
+    };
+    let mut query = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        r#"SELECT json_build_object('id', t.id, 'skillId', t.skill_id, 'skillName', s.name,
+            'topic', t.topic, 'isActive', t.is_active,
+            'createdAt', to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+            'updatedAt', to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text
+          FROM skill_topic_assignments t LEFT JOIN skills s ON t.skill_id = s.id{filter}"#
+    )));
+    if let Some(t) = topic {
+        query = query.bind(t);
+    }
+    if let Some(ids) = &ids {
+        query = query.bind(ids);
+    }
+    let texts: Vec<String> = query.fetch_all(state.db()?).await?;
+    let mut assignments = rows(&texts)?;
+    if !principal.is_admin() {
+        // Another user's private skill stays invisible, name included.
+        let visible: HashSet<String> = all_skills(&state, &snap, Some(&user.id))
+            .await?
+            .iter()
+            .flat_map(|s| snap.source_ids(id_of(s)))
+            .collect();
+        assignments.retain(|a| a["skillId"].as_str().is_some_and(|id| visible.contains(id)));
+    }
+    for a in &mut assignments {
+        let raw_id = a["skillId"].as_str().unwrap_or_default().to_owned();
+        let canonical = snap.canonical_id(&raw_id).to_owned();
+        if a["skillName"].is_null() {
+            a["skillName"] = snap
+                .get(&canonical)
+                .map_or_else(|| raw_id.clone().into(), |s| s.name.clone().into());
+        }
+        a["skillId"] = canonical.into();
+    }
+    Ok(Reply::ok(json!({ "assignments": assignments })))
+}
+
+/// `POST /api/skills/topics`: assign a skill (by any of its ids) to a topic.
+pub(crate) async fn assign_topic(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    let str_of = |k: &str| match b.get(k) {
+        Some(Value::String(s)) => Ok(s.clone()),
+        _ => Err(Failure::Validation("body".into())),
+    };
+    let (skill_id, topic) = (str_of("skillId")?, str_of("topic")?);
+    let active = is_active(&b, false)?.unwrap_or(true);
+    admin_or_reply!(principal);
+    let user = principal.user.as_ref().map(|u| u.id.as_str());
+    let snap = snapshot(&state).await?;
+    let Some(skill) = registry_get(&state, &snap, &skill_id, user).await? else {
+        return Ok(Reply::ok(json!({ "error": "Skill not found" })));
+    };
+    let skill_id = id_of(&skill).to_owned();
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM skill_topic_assignments WHERE skill_id = ANY($1) AND topic = $2 LIMIT 1",
+    )
+    .bind(snap.source_ids(&skill_id))
+    .bind(&topic)
+    .fetch_optional(state.db()?)
+    .await?;
+    if let Some(id) = existing {
+        return Ok(Reply::ok(
+            json!({ "error": "Assignment already exists", "existingId": id }),
+        ));
+    }
+    let text: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO skill_topic_assignments AS t (skill_id, topic, is_active)
+         VALUES ($1, $2, $3) RETURNING {TOPIC_JSON}"
+    )))
+    .bind(&skill_id)
+    .bind(&topic)
+    .bind(active)
+    .fetch_one(state.db()?)
+    .await?;
+    Ok(Reply::ok(rows(&[text])?.remove(0)))
 }
 
 #[cfg(test)]
@@ -325,7 +967,12 @@ mod tests {
         assert!(!patch("/topics/x", b"{}"));
         assert!(patch("/topics/x", b"not json"));
         assert!(!patch("/topics/bulk/conf-skill", br#"{"isActive":true}"#));
-        assert!(patch("/topics/bulk/external:a:b", br#"{"isActive":true}"#));
+        assert!(!patch("/topics/bulk/external:a:b", br#"{"isActive":true}"#));
+        assert!(get("/proposals", None));
+        assert!(!get("/usage", Some("sessionId=x")));
+        assert!(patch("/usage", b"nope"));
+        assert!(to_node(&Method::POST, "/topics", None, &h, b"nope"));
+        assert!(!to_node(&Method::POST, "/topics", None, &h, b"{}"));
         assert!(to_node(
             &Method::PATCH,
             "/topics/x",

@@ -9,6 +9,7 @@ pub(crate) mod persona;
 pub(crate) mod recurring_tasks;
 pub(crate) mod settings;
 pub(crate) mod settings_host;
+pub(crate) mod skill_registry;
 pub(crate) mod skills;
 pub(crate) mod tasks;
 pub(crate) mod tools;

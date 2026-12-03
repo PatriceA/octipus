@@ -345,6 +345,41 @@
     },
     {
       "method": "GET",
+      "path": "/api/skills",
+      "group": "skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/usage",
+      "group": "skills"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/skills/usage",
+      "group": "skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/topics",
+      "group": "skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/topics",
+      "group": "skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/{id}",
+      "group": "skills"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/skills/{id}",
+      "group": "skills"
+    },
+    {
+      "method": "GET",
       "path": "/api/skills/export",
       "group": "skills"
     },
