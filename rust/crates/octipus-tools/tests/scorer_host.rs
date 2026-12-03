@@ -135,3 +135,61 @@ async fn a_retry_is_judged_against_the_first_attempts_baseline() {
     // and fail `minFilesChanged`.
     assert_eq!(r.status, ChildStatus::Ok, "notes: {:?}", r.notes);
 }
+
+#[tokio::test]
+async fn concurrent_baselines_keep_original_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(dir.path().to_str().unwrap());
+    tokio::join!(h.baseline(), h.baseline(), h.baseline());
+    std::fs::write(dir.path().join("created.txt"), "first").unwrap();
+    tokio::join!(h.baseline(), h.baseline());
+    assert_eq!(h.files_touched().await, Some(1));
+}
+
+#[tokio::test]
+async fn children_own_separate_baselines_in_the_same_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = host(dir.path().to_str().unwrap());
+    let second = host(dir.path().to_str().unwrap());
+    first.baseline().await;
+    std::fs::write(dir.path().join("first.txt"), "first").unwrap();
+    second.baseline().await;
+    assert_eq!(first.files_touched().await, Some(1));
+    assert_eq!(second.files_touched().await, Some(0));
+    std::fs::write(dir.path().join("second.txt"), "second").unwrap();
+    assert_eq!(first.files_touched().await, Some(2));
+    assert_eq!(second.files_touched().await, Some(1));
+}
+
+#[tokio::test]
+async fn missing_tree_baseline_counts_later_deliverables() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path().join("later");
+    let h = host(tree.to_str().unwrap());
+    h.baseline().await;
+    assert_eq!(h.files_touched().await, Some(0));
+    std::fs::create_dir(&tree).unwrap();
+    std::fs::write(tree.join("deliverable.whl"), "package").unwrap();
+    h.baseline().await;
+    assert_eq!(h.files_touched().await, Some(1));
+}
+
+#[tokio::test]
+async fn deletions_count_but_cache_and_spill_writes_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old.txt");
+    std::fs::write(&old, "old").unwrap();
+    let h = host(dir.path().to_str().unwrap());
+    h.baseline().await;
+    std::fs::remove_file(old).unwrap();
+    for rel in [
+        "node_modules/cache.js",
+        ".octipus/tool-output/result.txt",
+        "pkg/__pycache__/x.pyc",
+    ] {
+        let path = dir.path().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "noise").unwrap();
+    }
+    assert_eq!(h.files_touched().await, Some(1));
+}
