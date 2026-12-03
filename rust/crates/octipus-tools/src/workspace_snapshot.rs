@@ -12,7 +12,7 @@
 //! are refused by this server's shell paths).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{MAIN_SEPARATOR, Path};
 
 use crate::spill::SPILL_DIR;
 
@@ -60,6 +60,16 @@ pub struct WorkspaceSnapshot {
     pub files: HashMap<String, String>,
     /// The walk did not see the whole tree: not to be diffed.
     pub truncated: bool,
+}
+
+/// `relative(...).split(sep).join('/')`: the filters below match on `/`
+/// paths; the stored key keeps the native separator, as Node's does.
+fn to_slash(rel: &str, sep: char) -> std::borrow::Cow<'_, str> {
+    if sep == '/' {
+        rel.into()
+    } else {
+        rel.replace(sep, "/").into()
+    }
 }
 
 /// `isHarnessArtifact`: the tool-output spill, by relative path.
@@ -139,7 +149,9 @@ impl Walk<'_> {
                 continue;
             };
             if kind.is_dir() {
-                if PRUNED_DIRS.contains(&name.as_str()) || is_harness_artifact(&self.rel(&path)) {
+                if PRUNED_DIRS.contains(&name.as_str())
+                    || is_harness_artifact(&to_slash(&self.rel(&path), MAIN_SEPARATOR))
+                {
                     continue;
                 }
                 self.dir(&path);
@@ -150,7 +162,7 @@ impl Walk<'_> {
                 continue;
             }
             let rel = self.rel(&path);
-            if is_egg_info_metadata(&rel) {
+            if is_egg_info_metadata(&to_slash(&rel, MAIN_SEPARATOR)) {
                 continue;
             }
             if self.files.len() >= self.max_files {
@@ -227,6 +239,22 @@ pub fn count_changed_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_separators_match_filters() {
+        let spill = to_slash(".octipus\\tool-output", '\\');
+        assert!(is_harness_artifact(&spill));
+        assert!(!is_harness_artifact(&to_slash(".octipus\\plans", '\\')));
+        assert!(is_egg_info_metadata(&to_slash(
+            "src\\p.egg-info\\PKG-INFO",
+            '\\'
+        )));
+        assert!(!is_egg_info_metadata(&to_slash(
+            "p.egg-info\\notes.txt",
+            '\\'
+        )));
+        assert_eq!(to_slash("a\\b", '/'), "a\\b");
+    }
 
     #[test]
     fn diffs_count_writes_and_skip_by_products() {
