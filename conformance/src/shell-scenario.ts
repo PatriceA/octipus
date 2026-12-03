@@ -152,4 +152,15 @@ export async function testShellNative(runner: TestRunner, _client: APIClient): P
     });
     await res.text();
   });
+  // A decoded NUL (`%00`, `\u0000`) goes to Node, which answers it (items 38, a0ea1082).
+  await step('NUL in the command', 'run', { command: 'echo a\u0000b' });
+  await step('NUL in which', 'which', { name: 'sh\u0000' });
+  await runner.test('NUL in the function name', async () => {
+    const res = await fetch(`${base}/tools/shell/tools/run%00/execute`, {
+      method: 'POST',
+      headers: { Connection: 'close', 'Content-Type': 'application/json', Authorization: `Bearer ${fixtures.authToken}` },
+      body: JSON.stringify({ args: { command: 'echo nul' } }),
+    });
+    await res.text();
+  });
 }

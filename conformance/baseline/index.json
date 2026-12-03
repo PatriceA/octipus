@@ -231,7 +231,7 @@
   },
   {
    "name": "vault-native",
-   "tests": 113,
+   "tests": 119,
    "failed": 0,
    "unmatched": 0
   },
@@ -249,7 +249,7 @@
   },
   {
    "name": "shell-native",
-   "tests": 64,
+   "tests": 67,
    "failed": 0,
    "unmatched": 0
   }

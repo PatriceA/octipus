@@ -2325,8 +2325,8 @@
    "sha": "e79b8cd35424f500"
   },
   "audit_log": {
-   "count": 1074,
-   "sha": "be87143feef7cedb",
+   "count": 1078,
+   "sha": "43850e3b254c76dc",
    "rows": [
     {
      "action": "agent_completed",
@@ -3649,7 +3649,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1537>",
+     "id": "<uuid:1541>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -4889,7 +4889,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1538>",
+     "id": "<uuid:1542>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "spaces",
@@ -5345,11 +5345,31 @@
      "details": {
       "duration": "<num>",
       "method": "DELETE",
-      "path": "/api/vault/nope",
+      "path": "/api/vault/a%00b",
       "principalKind": "user",
       "status": 200
      },
      "id": "<uuid:1409>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/vault/nope",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:1410>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7565,27 +7585,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/vault/<uuid:1392>",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:1410>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PATCH",
-      "path": "/api/vault/<uuid:1392>",
+      "path": "/api/vault/%00",
       "principalKind": "user",
       "status": 200
      },
@@ -7625,11 +7625,51 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
+      "path": "/api/vault/<uuid:1392>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:1413>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/vault/<uuid:1392>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:1414>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
       "path": "/api/vault/<uuid:1394>",
       "principalKind": "user",
       "status": 400
      },
-     "id": "<uuid:1413>",
+     "id": "<uuid:1415>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7649,7 +7689,7 @@
       "principalKind": "user",
       "status": 400
      },
-     "id": "<uuid:1414>",
+     "id": "<uuid:1416>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7668,46 +7708,6 @@
       "path": "/api/vault/<uuid:1398>",
       "principalKind": "user",
       "status": 400
-     },
-     "id": "<uuid:1418>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PATCH",
-      "path": "/api/vault/<uuid:1400>",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:1419>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PATCH",
-      "path": "/api/vault/<uuid:1400>",
-      "principalKind": "user",
-      "status": 200
      },
      "id": "<uuid:1420>",
      "ip_address": "127.0.0.1",
@@ -7787,9 +7787,49 @@
       "method": "PATCH",
       "path": "/api/vault/<uuid:1400>",
       "principalKind": "user",
-      "status": 400
+      "status": 200
      },
      "id": "<uuid:1424>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/vault/<uuid:1400>",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:1425>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/vault/<uuid:1400>",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:1426>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7809,7 +7849,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1425>",
+     "id": "<uuid:1427>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7825,11 +7865,11 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/vault/<uuid:1415>",
+      "path": "/api/vault/<uuid:1417>",
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1416>",
+     "id": "<uuid:1418>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7845,11 +7885,11 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/vault/<uuid:1415>",
+      "path": "/api/vault/<uuid:1417>",
       "principalKind": "user",
       "status": 400
      },
-     "id": "<uuid:1417>",
+     "id": "<uuid:1419>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7869,7 +7909,7 @@
       "principalKind": "anonymous",
       "status": 401
      },
-     "id": "<uuid:1426>",
+     "id": "<uuid:1428>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7889,7 +7929,7 @@
       "principalKind": "user",
       "status": 400
      },
-     "id": "<uuid:1427>",
+     "id": "<uuid:1429>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7909,7 +7949,7 @@
       "principalKind": "user",
       "status": 403
      },
-     "id": "<uuid:1428>",
+     "id": "<uuid:1430>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -7929,7 +7969,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1429>",
+     "id": "<uuid:1431>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -10409,7 +10449,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1539>",
+     "id": "<uuid:1543>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -12109,7 +12149,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1540>",
+     "id": "<uuid:1544>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "sessions",
@@ -12129,7 +12169,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1541>",
+     "id": "<uuid:1545>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "sessions",
@@ -13629,7 +13669,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1542>",
+     "id": "<uuid:1546>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "spaces",
@@ -13649,7 +13689,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1543>",
+     "id": "<uuid:1547>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "spaces",
@@ -13669,7 +13709,7 @@
       "principalKind": "user",
       "status": 201
      },
-     "id": "<uuid:1544>",
+     "id": "<uuid:1548>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "spaces",
@@ -13689,7 +13729,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1545>",
+     "id": "<uuid:1549>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "spaces",
@@ -15269,7 +15309,7 @@
       "principalKind": "anonymous",
       "status": 401
      },
-     "id": "<uuid:1430>",
+     "id": "<uuid:1432>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -15290,46 +15330,6 @@
       "status": 200
      },
      "id": "<uuid:139>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/vault",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:1431>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/vault",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:1432>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -15915,7 +15915,7 @@
      "resource_type": "vault",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:639>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -15927,7 +15927,7 @@
       "method": "POST",
       "path": "/api/vault",
       "principalKind": "user",
-      "status": 400
+      "status": 200
      },
      "id": "<uuid:1462>",
      "ip_address": "127.0.0.1",
@@ -15947,7 +15947,7 @@
       "method": "POST",
       "path": "/api/vault",
       "principalKind": "user",
-      "status": 400
+      "status": 200
      },
      "id": "<uuid:1463>",
      "ip_address": "127.0.0.1",
@@ -15967,7 +15967,7 @@
       "method": "POST",
       "path": "/api/vault",
       "principalKind": "user",
-      "status": 400
+      "status": 200
      },
      "id": "<uuid:1464>",
      "ip_address": "127.0.0.1",
@@ -15987,7 +15987,7 @@
       "method": "POST",
       "path": "/api/vault",
       "principalKind": "user",
-      "status": 403
+      "status": 200
      },
      "id": "<uuid:1465>",
      "ip_address": "127.0.0.1",
@@ -16007,7 +16007,7 @@
       "method": "POST",
       "path": "/api/vault",
       "principalKind": "user",
-      "status": 403
+      "status": 400
      },
      "id": "<uuid:1466>",
      "ip_address": "127.0.0.1",
@@ -16015,7 +16015,7 @@
      "resource_type": "vault",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:639>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -16027,7 +16027,7 @@
       "method": "POST",
       "path": "/api/vault",
       "principalKind": "user",
-      "status": 403
+      "status": 400
      },
      "id": "<uuid:1467>",
      "ip_address": "127.0.0.1",
@@ -16035,7 +16035,7 @@
      "resource_type": "vault",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:639>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -16047,7 +16047,7 @@
       "method": "POST",
       "path": "/api/vault",
       "principalKind": "user",
-      "status": 403
+      "status": 400
      },
      "id": "<uuid:1468>",
      "ip_address": "127.0.0.1",
@@ -16067,7 +16067,7 @@
       "method": "POST",
       "path": "/api/vault",
       "principalKind": "user",
-      "status": 409
+      "status": 403
      },
      "id": "<uuid:1469>",
      "ip_address": "127.0.0.1",
@@ -16075,7 +16075,7 @@
      "resource_type": "vault",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:130>",
+     "user_id": "<uuid:639>",
      "workspace_id": null
     },
     {
@@ -16085,9 +16085,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/vault/<uuid:1392>/api-certificate",
+      "path": "/api/vault",
       "principalKind": "user",
-      "status": 200
+      "status": 403
      },
      "id": "<uuid:1470>",
      "ip_address": "127.0.0.1",
@@ -16095,7 +16095,7 @@
      "resource_type": "vault",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:130>",
+     "user_id": "<uuid:639>",
      "workspace_id": null
     },
     {
@@ -16105,9 +16105,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/vault/<uuid:1392>/api-certificate",
+      "path": "/api/vault",
       "principalKind": "user",
-      "status": 400
+      "status": 403
      },
      "id": "<uuid:1471>",
      "ip_address": "127.0.0.1",
@@ -16115,7 +16115,7 @@
      "resource_type": "vault",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:130>",
+     "user_id": "<uuid:639>",
      "workspace_id": null
     },
     {
@@ -16125,9 +16125,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/vault/<uuid:1394>/rotate",
+      "path": "/api/vault",
       "principalKind": "user",
-      "status": 200
+      "status": 403
      },
      "id": "<uuid:1472>",
      "ip_address": "127.0.0.1",
@@ -16145,9 +16145,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/vault/<uuid:1394>/rotate",
+      "path": "/api/vault",
       "principalKind": "user",
-      "status": 400
+      "status": 409
      },
      "id": "<uuid:1473>",
      "ip_address": "127.0.0.1",
@@ -16155,7 +16155,7 @@
      "resource_type": "vault",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:639>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -16165,7 +16165,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/vault/<uuid:1396>/rotate",
+      "path": "/api/vault/<uuid:1392>/api-certificate",
       "principalKind": "user",
       "status": 200
      },
@@ -16185,107 +16185,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/vault/<uuid:1398>/rotate",
-      "principalKind": "user",
-      "status": 400
-     },
-     "id": "<uuid:1476>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/vault/<uuid:1400>/rotate",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:1477>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/vault/<uuid:1400>/rotate",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:1478>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/vault/<uuid:1400>/rotate",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:1479>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/vault/<uuid:1400>/rotate",
-      "principalKind": "user",
-      "status": 400
-     },
-     "id": "<uuid:1480>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "vault",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:639>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/vault/<uuid:1415>/rotate",
+      "path": "/api/vault/<uuid:1392>/api-certificate",
       "principalKind": "user",
       "status": 400
      },
@@ -16305,7 +16205,87 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/vault/<uuid:706>/rotate",
+      "path": "/api/vault/<uuid:1394>/rotate",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:1476>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault/<uuid:1394>/rotate",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:1477>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:639>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault/<uuid:1396>/rotate",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:1478>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault/<uuid:1398>/rotate",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:1480>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault/<uuid:1400>/rotate",
       "principalKind": "user",
       "status": 200
      },
@@ -16325,11 +16305,111 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
+      "path": "/api/vault/<uuid:1400>/rotate",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:1482>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault/<uuid:1400>/rotate",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:1483>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault/<uuid:1400>/rotate",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:1484>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:639>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault/<uuid:1417>/rotate",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:1479>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/vault/<uuid:706>/rotate",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:1485>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "vault",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
       "path": "/api/vault/<uuid:839>/api-certificate",
       "principalKind": "user",
       "status": 404
      },
-     "id": "<uuid:1482>",
+     "id": "<uuid:1486>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -16349,7 +16429,7 @@
       "principalKind": "anonymous",
       "status": 401
      },
-     "id": "<uuid:1483>",
+     "id": "<uuid:1487>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -16369,7 +16449,7 @@
       "principalKind": "user",
       "status": 400
      },
-     "id": "<uuid:1484>",
+     "id": "<uuid:1488>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -16389,7 +16469,7 @@
       "principalKind": "user",
       "status": 403
      },
-     "id": "<uuid:1485>",
+     "id": "<uuid:1489>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -16409,7 +16489,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1486>",
+     "id": "<uuid:1490>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -17949,7 +18029,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1487>",
+     "id": "<uuid:1491>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -17969,7 +18049,7 @@
       "principalKind": "user",
       "status": 400
      },
-     "id": "<uuid:1488>",
+     "id": "<uuid:1492>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -17985,11 +18065,11 @@
      "details": {
       "duration": "<num>",
       "method": "PUT",
-      "path": "/api/vault/<uuid:1415>/login",
+      "path": "/api/vault/<uuid:1417>/login",
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1489>",
+     "id": "<uuid:1493>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -18009,7 +18089,7 @@
       "principalKind": "user",
       "status": 404
      },
-     "id": "<uuid:1490>",
+     "id": "<uuid:1494>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -18029,7 +18109,7 @@
       "principalKind": "user",
       "status": 404
      },
-     "id": "<uuid:1491>",
+     "id": "<uuid:1495>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -18049,7 +18129,7 @@
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:1492>",
+     "id": "<uuid:1496>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "vault",
@@ -18063,7 +18143,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1493>",
+     "id": "<uuid:1497>",
      "ip_address": null,
      "resource_id": "<uuid:1400>",
      "resource_type": "credential",
@@ -18077,7 +18157,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1494>",
+     "id": "<uuid:1498>",
      "ip_address": null,
      "resource_id": "<uuid:706>",
      "resource_type": "credential",
@@ -18091,7 +18171,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1495>",
+     "id": "<uuid:1499>",
      "ip_address": null,
      "resource_id": "<uuid:706>",
      "resource_type": "credential",
@@ -18105,7 +18185,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1496>",
+     "id": "<uuid:1500>",
      "ip_address": null,
      "resource_id": "<uuid:706>",
      "resource_type": "credential",
@@ -18119,7 +18199,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1497>",
+     "id": "<uuid:1501>",
      "ip_address": null,
      "resource_id": "<uuid:1392>",
      "resource_type": "credential",
@@ -18133,7 +18213,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1498>",
+     "id": "<uuid:1502>",
      "ip_address": null,
      "resource_id": "<uuid:1394>",
      "resource_type": "credential",
@@ -18147,7 +18227,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1546>",
+     "id": "<uuid:154>",
      "ip_address": null,
      "resource_id": "<uuid:2>",
      "resource_type": "credential",
@@ -18161,7 +18241,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:154>",
+     "id": "<uuid:1550>",
      "ip_address": null,
      "resource_id": "<uuid:2>",
      "resource_type": "credential",
@@ -18935,7 +19015,7 @@
       "name": "conf_vault_a",
       "scope": "user"
      },
-     "id": "<uuid:1499>",
+     "id": "<uuid:1503>",
      "ip_address": null,
      "resource_id": "<uuid:1403>",
      "resource_type": "credential",
@@ -18953,7 +19033,7 @@
       "name": "conf_vault_a",
       "scope": "user"
      },
-     "id": "<uuid:1500>",
+     "id": "<uuid:1504>",
      "ip_address": null,
      "resource_id": "<uuid:1400>",
      "resource_type": "credential",
@@ -18971,7 +19051,7 @@
       "name": "conf_vault_adminsys",
       "scope": "system"
      },
-     "id": "<uuid:1501>",
+     "id": "<uuid:1505>",
      "ip_address": null,
      "resource_id": "<uuid:1390>",
      "resource_type": "credential",
@@ -18989,7 +19069,7 @@
       "name": "conf_vault_b",
       "scope": "user"
      },
-     "id": "<uuid:1502>",
+     "id": "<uuid:1506>",
      "ip_address": null,
      "resource_id": "<uuid:1392>",
      "resource_type": "credential",
@@ -19007,9 +19087,9 @@
       "name": "conf_vault_c",
       "scope": "user"
      },
-     "id": "<uuid:1503>",
+     "id": "<uuid:1507>",
      "ip_address": null,
-     "resource_id": "<uuid:1504>",
+     "resource_id": "<uuid:1508>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19025,9 +19105,9 @@
       "name": "conf_vault_c",
       "scope": "user"
      },
-     "id": "<uuid:1505>",
+     "id": "<uuid:1509>",
      "ip_address": null,
-     "resource_id": "<uuid:1506>",
+     "resource_id": "<uuid:1510>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19043,9 +19123,9 @@
       "name": "conf_vault_exp",
       "scope": "user"
      },
-     "id": "<uuid:1507>",
+     "id": "<uuid:1511>",
      "ip_address": null,
-     "resource_id": "<uuid:1508>",
+     "resource_id": "<uuid:1512>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19062,9 +19142,9 @@
       "origin": "https://example.com",
       "scope": "user"
      },
-     "id": "<uuid:1509>",
+     "id": "<uuid:1513>",
      "ip_address": null,
-     "resource_id": "<uuid:1415>",
+     "resource_id": "<uuid:1417>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19080,9 +19160,9 @@
       "name": "conf_vault_noexp",
       "scope": "user"
      },
-     "id": "<uuid:1510>",
+     "id": "<uuid:1514>",
      "ip_address": null,
-     "resource_id": "<uuid:1511>",
+     "resource_id": "<uuid:1515>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19098,7 +19178,7 @@
       "name": "conf_vault_sys",
       "scope": "system"
      },
-     "id": "<uuid:1512>",
+     "id": "<uuid:1516>",
      "ip_address": null,
      "resource_id": "<uuid:1394>",
      "resource_type": "credential",
@@ -19116,7 +19196,7 @@
       "name": "conf_vault_ws",
       "scope": "workspace"
      },
-     "id": "<uuid:1513>",
+     "id": "<uuid:1517>",
      "ip_address": null,
      "resource_id": "<uuid:1398>",
      "resource_type": "credential",
@@ -19134,9 +19214,9 @@
       "name": "conf_vault_ws0",
       "scope": "workspace"
      },
-     "id": "<uuid:1514>",
+     "id": "<uuid:1518>",
      "ip_address": null,
-     "resource_id": "<uuid:1515>",
+     "resource_id": "<uuid:1519>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19206,7 +19286,7 @@
       "name": "twilio_auth_token",
       "scope": "system"
      },
-     "id": "<uuid:1516>",
+     "id": "<uuid:1520>",
      "ip_address": null,
      "resource_id": "<uuid:1396>",
      "resource_type": "credential",
@@ -19234,7 +19314,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1517>",
+     "id": "<uuid:1521>",
      "ip_address": null,
      "resource_id": "<uuid:1403>",
      "resource_type": "credential",
@@ -19248,7 +19328,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1518>",
+     "id": "<uuid:1522>",
      "ip_address": null,
      "resource_id": "<uuid:1400>",
      "resource_type": "credential",
@@ -19262,7 +19342,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1519>",
+     "id": "<uuid:1523>",
      "ip_address": null,
      "resource_id": "<uuid:1400>",
      "resource_type": "credential",
@@ -19276,7 +19356,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1520>",
+     "id": "<uuid:1524>",
      "ip_address": null,
      "resource_id": "<uuid:1394>",
      "resource_type": "credential",
@@ -19290,7 +19370,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1521>",
+     "id": "<uuid:1525>",
      "ip_address": null,
      "resource_id": "<uuid:1396>",
      "resource_type": "credential",
@@ -19309,9 +19389,9 @@
       "origin": "https://example.com",
       "scope": "user"
      },
-     "id": "<uuid:1522>",
+     "id": "<uuid:1526>",
      "ip_address": null,
-     "resource_id": "<uuid:1415>",
+     "resource_id": "<uuid:1417>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19325,65 +19405,9 @@
      "details": {
       "removed": true
      },
-     "id": "<uuid:1523>",
-     "ip_address": null,
-     "resource_id": "<uuid:1392>",
-     "resource_type": "credential",
-     "session_id": null,
-     "user_agent": null,
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "credential_updated",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {},
-     "id": "<uuid:1524>",
-     "ip_address": null,
-     "resource_id": "<uuid:1400>",
-     "resource_type": "credential",
-     "session_id": null,
-     "user_agent": null,
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "credential_updated",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {},
-     "id": "<uuid:1525>",
-     "ip_address": null,
-     "resource_id": "<uuid:1400>",
-     "resource_type": "credential",
-     "session_id": null,
-     "user_agent": null,
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "credential_updated",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {},
-     "id": "<uuid:1526>",
-     "ip_address": null,
-     "resource_id": "<uuid:1400>",
-     "resource_type": "credential",
-     "session_id": null,
-     "user_agent": null,
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "credential_updated",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {},
      "id": "<uuid:1527>",
      "ip_address": null,
-     "resource_id": "<uuid:1400>",
+     "resource_id": "<uuid:1392>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19397,7 +19421,7 @@
      "details": {},
      "id": "<uuid:1528>",
      "ip_address": null,
-     "resource_id": "<uuid:1392>",
+     "resource_id": "<uuid:1400>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19411,7 +19435,7 @@
      "details": {},
      "id": "<uuid:1529>",
      "ip_address": null,
-     "resource_id": "<uuid:1392>",
+     "resource_id": "<uuid:1400>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19425,7 +19449,7 @@
      "details": {},
      "id": "<uuid:1530>",
      "ip_address": null,
-     "resource_id": "<uuid:1392>",
+     "resource_id": "<uuid:1400>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19439,7 +19463,7 @@
      "details": {},
      "id": "<uuid:1531>",
      "ip_address": null,
-     "resource_id": "<uuid:1392>",
+     "resource_id": "<uuid:1400>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19453,7 +19477,7 @@
      "details": {},
      "id": "<uuid:1532>",
      "ip_address": null,
-     "resource_id": "<uuid:1415>",
+     "resource_id": "<uuid:1392>",
      "resource_type": "credential",
      "session_id": null,
      "user_agent": null,
@@ -19467,6 +19491,62 @@
      "details": {},
      "id": "<uuid:1533>",
      "ip_address": null,
+     "resource_id": "<uuid:1392>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_updated",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid:1534>",
+     "ip_address": null,
+     "resource_id": "<uuid:1392>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_updated",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid:1535>",
+     "ip_address": null,
+     "resource_id": "<uuid:1392>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_updated",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid:1536>",
+     "ip_address": null,
+     "resource_id": "<uuid:1417>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_updated",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {},
+     "id": "<uuid:1537>",
+     "ip_address": null,
      "resource_id": "<uuid:1403>",
      "resource_type": "credential",
      "session_id": null,
@@ -19479,7 +19559,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1534>",
+     "id": "<uuid:1538>",
      "ip_address": null,
      "resource_id": "<uuid:1394>",
      "resource_type": "credential",
@@ -19493,7 +19573,7 @@
      "channel_type": null,
      "created_at": "<time>",
      "details": {},
-     "id": "<uuid:1535>",
+     "id": "<uuid:1539>",
      "ip_address": null,
      "resource_id": "<uuid:706>",
      "resource_type": "credential",
@@ -22300,7 +22380,7 @@
      "details": {
       "archived": true
      },
-     "id": "<uuid:1547>",
+     "id": "<uuid:1551>",
      "ip_address": null,
      "resource_id": "<uuid:988>",
      "resource_type": "space",
@@ -22318,9 +22398,9 @@
       "title": "Gateway room",
       "visibility": "space"
      },
-     "id": "<uuid:1548>",
+     "id": "<uuid:1552>",
      "ip_address": null,
-     "resource_id": "<uuid:1549>",
+     "resource_id": "<uuid:1553>",
      "resource_type": "room",
      "session_id": null,
      "user_agent": null,
@@ -22334,7 +22414,7 @@
      "details": {
       "archived": false
      },
-     "id": "<uuid:1550>",
+     "id": "<uuid:1554>",
      "ip_address": null,
      "resource_id": "<uuid:988>",
      "resource_type": "space",
@@ -22868,7 +22948,7 @@
   },
   "cost_log": {
    "count": 41,
-   "sha": "8f5b28b8bbf4d272",
+   "sha": "913ec871ff4dba79",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -24276,7 +24356,7 @@
      "cached_input_tokens": 0,
      "created_at": "<time>",
      "funding": "own",
-     "id": "<uuid:1551>",
+     "id": "<uuid:1555>",
      "input_tokens": 100,
      "metadata": {
       "actualModel": "fake-model",
@@ -24299,7 +24379,7 @@
      "model_name": "custom-openai fake-model",
      "output_tokens": 25,
      "request_type": "chat",
-     "session_id": "<uuid:1552>",
+     "session_id": "<uuid:1556>",
      "total_cost": 0,
      "user_id": "<uuid:130>",
      "workspace_id": null
@@ -24424,7 +24504,7 @@
   },
   "messages": {
    "count": 46,
-   "sha": "a01d9d2ee95e5ae0",
+   "sha": "2ba2f5797cf888f4",
    "rows": [
     {
      "agent_id": "<hex>",
@@ -27488,13 +27568,13 @@
      "author_user_id": "<uuid:130>",
      "content": "Hello room",
      "created_at": "<time>",
-     "id": "<uuid:1553>",
+     "id": "<uuid:1557>",
      "metadata": {
       "addressed": false,
-      "clientId": "<id:1554>"
+      "clientId": "<id:1558>"
      },
      "role": "user",
-     "session_id": "<uuid:1549>",
+     "session_id": "<uuid:1553>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -27504,13 +27584,13 @@
      "author_user_id": "<uuid:130>",
      "content": "Second post",
      "created_at": "<time>",
-     "id": "<uuid:1555>",
+     "id": "<uuid:1559>",
      "metadata": {
       "addressed": false,
-      "clientId": "<id:1556>"
+      "clientId": "<id:1560>"
      },
      "role": "user",
-     "session_id": "<uuid:1549>",
+     "session_id": "<uuid:1553>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -27520,13 +27600,13 @@
      "author_user_id": null,
      "content": "Conformance fake reply.",
      "created_at": "<time>",
-     "id": "<uuid:1557>",
+     "id": "<uuid:1561>",
      "metadata": {
       "directReply": true,
       "sessionGeneration": ""
      },
      "role": "assistant",
-     "session_id": "<uuid:1552>",
+     "session_id": "<uuid:1556>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -27536,13 +27616,13 @@
      "author_user_id": null,
      "content": "Side question: what is two plus two?",
      "created_at": "<time>",
-     "id": "<uuid:1558>",
+     "id": "<uuid:1562>",
      "metadata": {
       "promptContext": "CURRENT DATE/TIME: <long-date>",
       "sessionGeneration": ""
      },
      "role": "user",
-     "session_id": "<uuid:1552>",
+     "session_id": "<uuid:1556>",
      "tool_call_id": null,
      "tool_calls": null,
      "tool_name": null
@@ -27584,7 +27664,7 @@
   },
   "note_revisions": {
    "count": 5,
-   "sha": "406c1202e93d5957",
+   "sha": "1fc6bed28eb4472e",
    "rows": [
     {
      "authors": [
@@ -27593,7 +27673,7 @@
      "body": "# Gateway plan\n\nfirst line\nlive line\n",
      "body_sha256": "<hex>",
      "created_at": "<time>",
-     "id": "<uuid:1559>",
+     "id": "<uuid:1563>",
      "note_id": "<uuid:1134>",
      "on_behalf_of_user_id": null,
      "origin": "live",
@@ -28175,12 +28255,12 @@
   },
   "room_reads": {
    "count": 1,
-   "sha": "8db34b6fea00f8b1",
+   "sha": "fafa77ee02d536de",
    "rows": [
     {
-     "last_read_message_id": "<uuid:1555>",
+     "last_read_message_id": "<uuid:1559>",
      "muted": false,
-     "session_id": "<uuid:1549>",
+     "session_id": "<uuid:1553>",
      "user_id": "<uuid:130>"
     }
    ]
@@ -28199,7 +28279,7 @@
   },
   "sessions": {
    "count": 16,
-   "sha": "cb71a41c32e73724",
+   "sha": "368dea760a5ed860",
    "rows": [
     {
      "channel_id": "<id:210>",
@@ -28290,14 +28370,14 @@
      "workspace_id": "<uuid:135>"
     },
     {
-     "channel_id": "<uuid:1549>",
+     "channel_id": "<uuid:1553>",
      "channel_type": "room",
      "completed_at": null,
      "context": {},
      "created_at": "<time>",
      "flow_label": null,
      "group_channel_id": null,
-     "id": "<uuid:1549>",
+     "id": "<uuid:1553>",
      "kind": "room",
      "message_count": 2,
      "metadata": {},
@@ -28411,7 +28491,7 @@
      "created_at": "<time>",
      "flow_label": null,
      "group_channel_id": null,
-     "id": "<uuid:1552>",
+     "id": "<uuid:1556>",
      "kind": "chat",
      "message_count": 2,
      "metadata": {},
@@ -28435,7 +28515,7 @@
      "created_at": "<time>",
      "flow_label": null,
      "group_channel_id": null,
-     "id": "<uuid:1560>",
+     "id": "<uuid:1564>",
      "kind": "chat",
      "message_count": 0,
      "metadata": {},
@@ -30575,7 +30655,7 @@
   },
   "vault": {
    "count": 18,
-   "sha": "24a6710ee2bfa149"
+   "sha": "26df32de096c5d07"
   },
   "verification_evidence": {
    "count": 9,

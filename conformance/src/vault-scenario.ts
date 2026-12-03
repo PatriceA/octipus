@@ -238,4 +238,12 @@ export async function testVaultNative(runner: TestRunner, _client: APIClient): P
   await step('bob: delete a system row', 'DELETE', '/vault/{litellm}', undefined, notFound, { token: BOB_TOKEN });
   await step('bob: delete own row', 'DELETE', '/vault/{bobA}', undefined, success, { token: BOB_TOKEN });
   await step('list after the deletes', 'GET', '/vault', undefined, is(200));
+
+  // ── a decoded NUL (`%00`, `\u0000`) is rejected by PostgreSQL; Node answers these (items 38, a0ea1082) ──
+  await step('list: NUL workspace id', 'GET', '/vault?workspaceId=%00');
+  await step('create: NUL name', 'POST', '/vault', { name: 'conf_vault_nul\u0000', value: 'v', credentialType: 'api_key' });
+  await step('create: NUL description', 'POST', '/vault', { name: 'conf_vault_nul_desc', value: 'v', credentialType: 'api_key', description: 'a\u0000b' });
+  await step('update: NUL id', 'PATCH', '/vault/%00', { description: 'x' });
+  await step('delete: NUL id', 'DELETE', '/vault/a%00b');
+  await step('list after the NUL steps', 'GET', '/vault', undefined, is(200));
 }
