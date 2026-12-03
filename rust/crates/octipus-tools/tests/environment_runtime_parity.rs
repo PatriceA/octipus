@@ -154,8 +154,31 @@ impl World {
     }
 
     fn logs(&self) -> Value {
-        json!({ "ssh": self.take("ssh-log.jsonl"), "gh": self.take("root/gh-log.jsonl") })
+        json!({ "ssh": transport_logs(self.take("ssh-log.jsonl")), "gh": self.take("root/gh-log.jsonl") })
     }
+}
+
+/// A detached `true` may reach SSH before or after the following `which`.
+/// Keep every request and all foreground ordering, but compare the detached
+/// probe last. Draining it alone cannot establish an order with other calls.
+fn transport_logs(mut runs: Vec<Value>) -> Vec<Value> {
+    runs.sort_by_key(|run| run["input"]["command"] == "'true'");
+    runs
+}
+
+#[test]
+fn transport_log_comparison_preserves_foreground_order() {
+    let request = |command| json!({ "input": { "command": command } });
+    let a = request("first");
+    let b = request("second");
+    let detached = request("'true'");
+    let expected = vec![a.clone(), b.clone(), detached.clone()];
+    assert_eq!(
+        transport_logs(vec![a.clone(), detached.clone(), b.clone()]),
+        expected
+    );
+    assert_eq!(transport_logs(expected.clone()), expected);
+    assert_ne!(transport_logs(vec![b, a, detached]), expected);
 }
 
 fn environment(w: &Path, backend: &str) -> Value {
