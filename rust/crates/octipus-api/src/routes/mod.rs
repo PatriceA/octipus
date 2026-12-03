@@ -172,8 +172,30 @@ fn has_nul(uri: &Uri, body: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::has_nul;
-    use axum::http::Uri;
+    use super::{hand_over, has_nul};
+    use crate::pipeline::Native;
+    use axum::body::{Body, to_bytes};
+    use axum::extract::Request;
+    use axum::http::{Method, Uri, header};
+    use octipus_core::config::Env;
+    use sqlx::postgres::PgPoolOptions;
+
+    fn native() -> Native {
+        // No connection is opened: these decisions must precede all SQL.
+        Native::new(
+            PgPoolOptions::new()
+                .connect_lazy("postgresql://localhost:1/nul_guard_test")
+                .unwrap(),
+            Env::default(),
+        )
+    }
+
+    async fn assert_body(req: Request, expected: &[u8]) {
+        assert_eq!(
+            to_bytes(req.into_body(), usize::MAX).await.unwrap(),
+            expected
+        );
+    }
 
     #[test]
     fn nul_in_path_query_or_body() {
@@ -183,5 +205,198 @@ mod tests {
         assert!(has_nul(&uri("/api/tasks"), br#"{"title":"a\u0000"}"#));
         assert!(has_nul(&uri("/api/tasks"), b"{\"title\":\"a\0\"}"));
         assert!(!has_nul(&uri("/api/notes?q=%20"), br#"{"title":"\u0001"}"#));
+    }
+
+    #[test]
+    fn nul_boundaries_and_literal_escapes() {
+        let uri: Uri = "/api/tasks".parse().unwrap();
+        for body in [
+            b"\0".as_slice(),
+            b"\0abc",
+            b"abc\0",
+            br"\u0000",
+            br"abc\u0000",
+            br"\\u0000",
+        ] {
+            assert!(has_nul(&uri, body), "{body:?}");
+        }
+        for body in [
+            b"".as_slice(),
+            b"u0000",
+            br"\u000",
+            br"\u0001",
+            br"\u0010",
+            b"%00",
+        ] {
+            assert!(!has_nul(&uri, body), "{body:?}");
+        }
+        for path in [
+            "/api/tasks?%00=value",
+            "/api/tasks?x=%00&x=ok",
+            "/api/tasks?x=ok&x=%00",
+            "/api/tasks?%00",
+        ] {
+            assert!(has_nul(&path.parse().unwrap(), b""), "{path}");
+        }
+        for path in [
+            "/api/tasks?x=%2500",
+            "/api/tasks?x=%0",
+            "/api/tasks?x=%01",
+            "/api/tasks?x=000",
+        ] {
+            assert!(!has_nul(&path.parse().unwrap(), b""), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn every_native_group_delegates_nul_queries_before_sql() {
+        let native = native();
+        for path in [
+            "/api/notifications",
+            "/api/settings",
+            "/api/persona",
+            "/api/notes",
+            "/api/tasks",
+            "/api/recurring-tasks",
+            "/api/skills",
+            "/api/knowledge",
+            "/api/admin/audit",
+            "/api/vault",
+            "/api/tools",
+        ] {
+            for suffix in ["?value=a%00b", "?%00=value", "/%00"] {
+                let uri = format!("{path}{suffix}");
+                let req = Request::builder()
+                    .uri(&uri)
+                    .header("x-test-marker", "unchanged")
+                    .body(Body::from("unread body"))
+                    .unwrap();
+                let req = hand_over(&native, req).await.expect_err(&uri);
+                assert_eq!(req.uri().to_string(), uri);
+                assert_eq!(req.headers()["x-test-marker"], "unchanged");
+                assert_body(req, b"unread body").await;
+            }
+        }
+        native.db.close().await;
+    }
+
+    #[tokio::test]
+    async fn buffered_nul_bodies_reach_proxy_byte_for_byte() {
+        let native = native();
+        for (method, path) in [
+            (Method::PUT, "/api/settings/logging.level"),
+            (Method::PATCH, "/api/persona"),
+            (Method::POST, "/api/notes"),
+            (Method::POST, "/api/tasks"),
+            (Method::PUT, "/api/tasks/id"),
+            (Method::PATCH, "/api/tasks/id"),
+            (Method::POST, "/api/recurring-tasks"),
+            (Method::PATCH, "/api/skills/usage"),
+            (Method::POST, "/api/knowledge/search"),
+            (Method::POST, "/api/vault"),
+        ] {
+            for body in [
+                br#"{"title":"a\u0000b"}"#.as_slice(),
+                b"{\"title\":\"a\0b\"}",
+                br#"{"\u0000":"key"}"#,
+            ] {
+                let req = Request::builder()
+                    .method(method.clone())
+                    .uri(path)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::CONTENT_LENGTH, body.len())
+                    .body(Body::from(body))
+                    .unwrap();
+                let req = hand_over(&native, req).await.expect_err(path);
+                assert_eq!(req.method(), method);
+                assert_eq!(
+                    req.headers()[header::CONTENT_LENGTH],
+                    body.len().to_string()
+                );
+                assert_body(req, body).await;
+            }
+        }
+        native.db.close().await;
+    }
+
+    #[tokio::test]
+    async fn clean_tasks_remain_native_with_body_intact() {
+        let native = native();
+        for method in [Method::POST, Method::PUT, Method::PATCH] {
+            let body = br#"{"title":"normal \u0001 text"}"#;
+            let req = Request::builder()
+                .method(method)
+                .uri("/api/tasks")
+                .header(header::CONTENT_LENGTH, body.len())
+                .body(Body::from(body.as_slice()))
+                .unwrap();
+            assert_body(hand_over(&native, req).await.unwrap(), body).await;
+        }
+        native.db.close().await;
+    }
+
+    #[tokio::test]
+    async fn task_buffer_limit_and_unknown_lengths_preserve_proxy_body() {
+        const LIMIT: usize = 1 << 20;
+        let native = native();
+        for length in [
+            None,
+            Some("invalid".to_owned()),
+            Some((LIMIT + 1).to_string()),
+        ] {
+            let body = br#"{"title":"a\u0000b"}"#;
+            let mut req = Request::builder().method(Method::POST).uri("/api/tasks");
+            if let Some(length) = length {
+                req = req.header(header::CONTENT_LENGTH, length);
+            }
+            assert_body(
+                hand_over(&native, req.body(Body::from(body.as_slice())).unwrap())
+                    .await
+                    .unwrap_err(),
+                body,
+            )
+            .await;
+        }
+        // Largest bufferable body, with the NUL escape ending at its last byte.
+        let mut body = vec![b' '; LIMIT - 6];
+        body.extend_from_slice(br"\u0000");
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/tasks")
+            .header(header::CONTENT_LENGTH, body.len())
+            .body(Body::from(body.clone()))
+            .unwrap();
+        assert_body(hand_over(&native, req).await.unwrap_err(), &body).await;
+        native.db.close().await;
+    }
+
+    #[tokio::test]
+    async fn unrelated_routes_keep_their_body() {
+        let native = native();
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/unrelated?x=%00")
+            .body(Body::from(b"\0".as_slice()))
+            .unwrap();
+        assert_body(hand_over(&native, req).await.unwrap(), b"\0").await;
+        native.db.close().await;
+    }
+
+    #[test]
+    fn benchmark_nul_scan_without_timing_threshold() {
+        let uri: Uri = "/api/tasks?status=open".parse().unwrap();
+        let mut body = vec![b'x'; 1 << 20];
+        body.extend_from_slice(br"\u0000");
+        let started = std::time::Instant::now();
+        for _ in 0..100 {
+            assert!(has_nul(
+                std::hint::black_box(&uri),
+                std::hint::black_box(&body)
+            ));
+        }
+        eprintln!(
+            "100 NUL scans of 1 MiB: {:?} (observational)",
+            started.elapsed()
+        );
     }
 }
