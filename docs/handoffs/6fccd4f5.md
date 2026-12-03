@@ -545,3 +545,33 @@ expected 2, `tests/pipeline_lanes.rs:1392`). It is outside this item and
 stays in item a4fef346. All nine visual tests and the artifact parity tests
 passed. The four-green-Rust-gates criterion is therefore not met on this
 HEAD; do not reuse the Address Review 3 green record for it.
+
+## Capacity-slot test fix and gate record — QA 5 (green)
+
+The workspace gate stayed red on the capacity-slot test
+(`octipus-agent::pipeline_lanes capacity_waits_spend_nothing_and_keep_a_slot_free`,
+peak 1 instead of 2) even though `493a8f02` had already moved its `busyMs`
+window. Root cause: after the outside-load window ends, each refused lane
+retries on its own `CAPACITY_BACKOFF` (500 ms) phase, but the item work only
+lasted 150 ms. Two lanes held a slot at the same time only when their retry
+phases fell within 150 ms of each other; under nextest load the lanes start
+further apart and the peak stayed at 1. The test now uses
+`implement_ms: 1500`, three backoff periods, so a second lane always retries
+while the first still holds its slot. Test-only change; the walker and the
+assertions are unchanged. This touches item a4fef346's test, so that item
+should check for a merge overlap.
+
+HEAD before the commit: `7e846ced` plus the one-line test change (the gate ran
+on the working tree, which this commit records).
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | |
+| 4 parallel runs `cargo nextest run -p octipus-agent --test pipeline_lanes capacity_waits` | 0 ×4 | `conformance/runs/i6fcc/qa5-cap-{1..4}.log` |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | `qa5-clippy.log` |
+| `cargo deny check` | 0 | `qa5-deny.log` |
+| `cargo nextest run --workspace --no-fail-fast` | 0 | 1443 run: 1443 passed, 41 skipped; 718.0 s (`qa5-nextest.{log,exit}`) |
+| `npm test` / `lint` / `typecheck` / `coverage` | 0 | `qa5-{test,lint,typecheck,coverage}.log` |
+
+All nine visual tests passed in the workspace run. Visual deviations, proxy
+table and native-route registry unchanged. No push or GitHub action.
