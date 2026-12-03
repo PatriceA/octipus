@@ -54,7 +54,7 @@ export async function testNotificationsNative(runner: TestRunner, client: APICli
     check(data.unreadCount === 2, `unreadCount ${data.unreadCount}`);
   });
 
-  for (const query of ['unread=1', 'unread=true', 'type=agent', 'type=pipeline_summary', 'limit=1&offset=1', 'limit=abc&offset=-3', 'limit=0', 'limit=500', 'offset=2', 'type=Bad', 'type=', `type=${'a'.repeat(33)}`]) {
+  for (const query of ['unread=1', 'unread=true', 'type=agent', 'type=pipeline_summary', 'limit=1&offset=1', 'limit=abc&offset=-3', 'limit=0', 'limit=500', 'offset=2', 'type=Bad', 'type=', 'type=%00', 'type=a%00b', `type=${'a'.repeat(33)}`]) {
     await runner.test(`GET /notifications?${query}`, async () => {
       await client.request('GET', `/notifications?${query}`);
     });

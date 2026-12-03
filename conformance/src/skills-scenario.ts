@@ -149,6 +149,10 @@ export async function testSkillsNative(runner: TestRunner, _client: APIClient): 
   await step('usage', 'GET', '/skills/usage', undefined, is(200));
   await step('usage: bad session id', 'GET', '/skills/usage?sessionId=nope', undefined, is(422));
   await step('usage: missing session', 'GET', `/skills/usage?sessionId=${MISSING}`, undefined, is(404));
+  // A decoded NUL (`%00`, `\u0000`) is rejected by PostgreSQL; Node answers these (item 38).
+  await step('usage: NUL session id', 'GET', '/skills/usage?sessionId=%00');
+  await step('one: NUL id', 'GET', '/skills/%00');
+  await step('usage set: NUL mode', 'PATCH', '/skills/usage', { skillId: ADMIN_SKILL, mode: '\u0000' });
   await step('usage set: bad mode', 'PATCH', '/skills/usage', { skillId: ADMIN_SKILL, mode: 'never' }, is(422));
   await step('usage set: empty skill id', 'PATCH', '/skills/usage', { skillId: '', mode: 'always' }, is(422));
   await step('usage set: session mode without session', 'PATCH', '/skills/usage', { skillId: ADMIN_SKILL, mode: 'session' }, is(400));

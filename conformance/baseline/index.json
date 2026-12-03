@@ -177,7 +177,7 @@
   },
   {
    "name": "notifications-native",
-   "tests": 21,
+   "tests": 23,
    "failed": 0,
    "unmatched": 0
   },
@@ -189,31 +189,31 @@
   },
   {
    "name": "settings-native",
-   "tests": 76,
+   "tests": 79,
    "failed": 0,
    "unmatched": 0
   },
   {
    "name": "persona-native",
-   "tests": 93,
+   "tests": 95,
    "failed": 0,
    "unmatched": 0
   },
   {
    "name": "notes-native",
-   "tests": 215,
+   "tests": 219,
    "failed": 0,
    "unmatched": 0
   },
   {
    "name": "tasks-native",
-   "tests": 329,
+   "tests": 334,
    "failed": 0,
    "unmatched": 0
   },
   {
    "name": "skills-native",
-   "tests": 157,
+   "tests": 160,
    "failed": 0,
    "unmatched": 0
   },
