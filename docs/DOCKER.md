@@ -133,7 +133,7 @@ Mount into subdirectories of `/data/workspace` so agents can access them via the
 
 ## Upgrading PostgreSQL 16 to 18
 
-The database image is `pgvector/pgvector:pg18` with its data in the volume `octipus-pgdata18`. Earlier versions of this compose file ran `pgvector/pgvector:pg16` with the volume `octipus-pgdata` mounted at `/var/lib/postgresql/data`. PostgreSQL does not upgrade a data directory in place, so the data moves over with a dump and restore. The new stack never mounts the old volume: it stays untouched until you remove it yourself, and is your rollback.
+The database image is `pgvector/pgvector:pg18` with its data in the volume `octipus-pgdata18`. Earlier versions of this compose file ran PostgreSQL 16 with the volume `octipus-pgdata` mounted at `/var/lib/postgresql/data`. PostgreSQL does not upgrade a data directory in place, so the data moves over with a dump and restore. The new stack never mounts the old volume: it stays untouched until you remove it yourself, and is your rollback.
 
 Run the steps in order from the compose directory and stop at the first error (the commands are written for `bash` with `set -euo pipefail`):
 
