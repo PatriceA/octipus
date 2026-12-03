@@ -94,6 +94,10 @@ fn rules() -> Value {
         ]).to_string() }),
         json!({ "has": ["pr", "checks", "6"], "code": 2, "stderr": "boom\n" }),
         json!({ "has": ["pr", "checks", "7"], "code": 1, "stdout": "  \n" }),
+        r(&["pr", "checks", "10"], &json!({ "name": "a", "bucket": "pass" }).to_string()),
+        r(&["pr", "checks", "11"], "null"),
+        r(&["pr", "checks", "12"], "\"p🦞\""),
+        r(&["pr", "checks", "13"], &json!([{ "bucket": "pass" }, null]).to_string()),
         r(&["run", "view", "42", "--log-failed"], "l1\r\nl2\r\nl3\rl4\nl5\n"),
         r(&["run", "view", "--job"], "only\n"),
         r(&["api", "repos/o/r/milestones?state=open&per_page=100"], &json!([
@@ -801,6 +805,38 @@ fn valid_boundaries_and_unicode_match_node_as_literal_argv() {
     };
     assert_eq!(flag_value("--title"), title);
     assert_eq!(flag_value("--body"), body);
+}
+
+/// `pr_checks` on gh JSON that is not an array: Node's `for…of` throws for
+/// objects and null, walks a string's code points, and fails on a null entry.
+#[test]
+fn pr_checks_non_array_json_matches_node() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ops: Vec<Value> = (10..=13)
+        .map(|n| json!({ "tool": "pr_checks", "args": { "repo": "o/r", "number": n } }))
+        .collect();
+    let (answers, log) = compare_boundary_ops(&ops);
+    assert_eq!(log.len(), ops.len());
+    let error = |i: usize| answers[i]["error"].as_str().unwrap_or_default().to_owned();
+    assert!(
+        error(0).contains("checks is not iterable"),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        error(1).contains("checks is not iterable"),
+        "{}",
+        answers[1]
+    );
+    assert_eq!(
+        answers[2]["result"]["counts"],
+        json!({ "unknown": 2 }),
+        "{}",
+        answers[2]
+    );
+    assert!(error(3).contains("reading 'bucket'"), "{}", answers[3]);
 }
 
 /// Opt-in timing of the read flow against the isolated fake, never a live API.

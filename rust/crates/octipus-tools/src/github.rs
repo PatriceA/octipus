@@ -1602,10 +1602,23 @@ impl Call<'_> {
                 let trimmed = js::trim(&raw);
                 let checks = parse(if trimmed.is_empty() { "[]" } else { trimmed })?;
                 let mut counts = Map::new();
-                for c in checks.as_array().into_iter().flatten() {
-                    let bucket = get(c, "bucket").filter(|b| !b.is_null()).map_or_else(|| "unknown".into(), js_string);
+                let mut tally = |bucket: String| {
                     let n = counts.get(&bucket).and_then(Value::as_u64).unwrap_or(0);
                     counts.insert(bucket, json!(n + 1));
+                };
+                // Node's `for (const c of checks)`: arrays and strings iterate,
+                // anything else throws, and so does a null entry's `.bucket`.
+                match &checks {
+                    Value::Array(list) => {
+                        for c in list {
+                            if c.is_null() {
+                                return Err(failed("Cannot read properties of null (reading 'bucket')"));
+                            }
+                            tally(get(c, "bucket").filter(|b| !b.is_null()).map_or_else(|| "unknown".into(), js_string));
+                        }
+                    }
+                    Value::String(s) => s.chars().for_each(|_| tally("unknown".into())),
+                    _ => return Err(failed("checks is not iterable")),
                 }
                 Ok(json!({ "counts": js::normalize(Value::Object(counts)), "checks": checks }))
             }
