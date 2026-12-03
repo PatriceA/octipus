@@ -1025,21 +1025,82 @@ fn leftover(prefix: &str) -> Vec<String> {
         .collect()
 }
 
-fn assert_same(ops: &[Value], want: &Value, got: &Value) {
+/// Runs of one comparison; see [`same`].
+const ATTEMPTS: usize = 3;
+
+/// The differing answers of two runs, one line each.
+fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<String> {
     let (want, got) = (want.as_array().unwrap(), got.as_array().unwrap());
     assert_eq!(want.len(), got.len(), "answer count");
-    let mut diffs = Vec::new();
-    for (i, (w, g)) in want.iter().zip(got).enumerate() {
-        if w != g {
-            diffs.push(format!("#{i} {}\n  node: {w}\n  rust: {g}", ops[i]));
+    want.iter()
+        .zip(got)
+        .enumerate()
+        .filter(|(_, (w, g))| w != g)
+        .map(|(i, (w, g))| format!("#{i} {}\n  node: {w}\n  rust: {g}", ops[i]))
+        .collect()
+}
+
+/// Runs `run` (Node's answers, Rust's answers) until both agree, at most
+/// [`ATTEMPTS`] times, and returns the agreeing pair. Chromium aborts a
+/// navigation with `net::ERR_NETWORK_CHANGED` when the host's interfaces
+/// change (containers of concurrent tests or lanes coming and going), on
+/// either side and at random; a later answer of the same run may then differ
+/// too. Only a run with that abort in a difference is retried; any other
+/// difference fails at once, and a genuine one also reproduces on the retry.
+fn same(ops: &[Value], mut run: impl FnMut() -> (Value, Value)) -> (Value, Value) {
+    for n in 1.. {
+        let (want, got) = run();
+        let diffs = differences(ops, &want, &got);
+        if diffs.is_empty() {
+            return (want, got);
         }
+        let aborted = diffs.iter().any(|d| d.contains("net::ERR_NETWORK_CHANGED"));
+        assert!(
+            aborted && n < ATTEMPTS,
+            "{} differences:\n{}",
+            diffs.len(),
+            diffs.join("\n")
+        );
+        eprintln!(
+            "attempt {n}: {} differences after a Chromium network change, retrying",
+            diffs.len()
+        );
     }
-    assert!(
-        diffs.is_empty(),
-        "{} differences:\n{}",
-        diffs.len(),
-        diffs.join("\n")
-    );
+    unreachable!()
+}
+
+#[test]
+fn only_network_change_differences_are_retried() {
+    let ops = [json!({ "tool": "open" })];
+    let ok = json!([{ "error": "refused" }]);
+    let aborted = json!([{ "error": "page.goto: net::ERR_NETWORK_CHANGED at x" }]);
+    let mut runs = 0;
+    same(&ops, || {
+        runs += 1;
+        let got = if runs == 1 { &aborted } else { &ok };
+        (ok.clone(), got.clone())
+    });
+    assert_eq!(runs, 2, "a network-change abort is retried");
+
+    let mut runs = 0;
+    let genuine = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        same(&ops, || {
+            runs += 1;
+            (ok.clone(), json!([{ "error": "other" }]))
+        })
+    }));
+    assert!(genuine.is_err());
+    assert_eq!(runs, 1, "a genuine difference is not retried");
+
+    let mut runs = 0;
+    let persistent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        same(&ops, || {
+            runs += 1;
+            (ok.clone(), aborted.clone())
+        })
+    }));
+    assert!(persistent.is_err());
+    assert_eq!(runs, ATTEMPTS, "retries are bounded");
 }
 
 #[test]
@@ -1052,7 +1113,8 @@ fn rust_matches_node() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().unwrap();
     let ops = ops();
-    let want = node(&ops, dir.path());
+    // Recorded only from a run both sides agree on (no network-change abort).
+    let (want, _) = same(&ops, || (node(&ops, dir.path()), rust(&ops, dir.path())));
     if std::env::var_os("RECORD_BROWSER_FIXTURE").is_some() {
         std::fs::write(
             recorded_path(),
@@ -1060,8 +1122,6 @@ fn rust_matches_node() {
         )
         .unwrap();
     }
-    let got = rust(&ops, dir.path());
-    assert_same(&ops, &want, &got);
     assert!(
         leftover("octipus-chromium-").is_empty(),
         "{:?}",
@@ -1157,16 +1217,18 @@ fn selector_boundaries_and_shadow_dom_match_node() {
         "evaluate",
         json!({ "pageId": page, "script": "window.events" }),
     ));
-    let started = Instant::now();
-    let want = node(&ops, dir.path());
-    let node_time = started.elapsed();
-    let started = Instant::now();
-    let got = rust(&ops, dir.path());
-    eprintln!(
-        "selector workload (24 repeated reads plus actions/boundaries, launch and shutdown included): Node {node_time:?}, Rust {:?}",
-        started.elapsed()
-    );
-    assert_same(&ops, &want, &got);
+    let (want, got) = same(&ops, || {
+        let started = Instant::now();
+        let want = node(&ops, dir.path());
+        let node_time = started.elapsed();
+        let started = Instant::now();
+        let got = rust(&ops, dir.path());
+        eprintln!(
+            "selector workload (24 repeated reads plus actions/boundaries, launch and shutdown included): Node {node_time:?}, Rust {:?}",
+            started.elapsed()
+        );
+        (want, got)
+    });
     for answers in [&want, &got] {
         for offset in 0..24 {
             assert_eq!(
@@ -1245,9 +1307,7 @@ fn actionability_waits_for_stable_replacement_like_node() {
             json!({ "pageId": page, "script": "window.events" }),
         ),
     ];
-    let want = node(&ops, dir.path());
-    let got = rust(&ops, dir.path());
-    assert_same(&ops, &want, &got);
+    let (want, got) = same(&ops, || (node(&ops, dir.path()), rust(&ops, dir.path())));
     for answers in [&want, &got] {
         assert_eq!(
             answers[5]["result"]["result"],
@@ -1270,8 +1330,7 @@ fn rust_matches_the_recorded_fixture() {
     let ops = ops();
     let want: Value =
         serde_json::from_str(&std::fs::read_to_string(recorded_path()).unwrap()).unwrap();
-    let got = rust(&ops, dir.path());
-    assert_same(&ops, &want, &got);
+    same(&ops, || (want.clone(), rust(&ops, dir.path())));
     // Every Chromium this test launched is gone once the group shut down.
     assert!(
         leftover("octipus-chromium-").is_empty(),
