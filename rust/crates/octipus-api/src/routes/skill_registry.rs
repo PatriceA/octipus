@@ -728,11 +728,9 @@ struct TopScalars {
 /// `String(key)` for a scalar key; `None` for a collection.
 fn key_string(n: &Node) -> Option<String> {
     match n {
-        Node::Scalar(Yaml::String(s) | Yaml::Real(s)) => Some(s.clone()),
-        Node::Scalar(Yaml::Integer(i)) => Some(i.to_string()),
-        Node::Scalar(Yaml::Boolean(b)) => Some(b.to_string()),
         Node::Scalar(Yaml::Null) => Some("null".into()),
-        _ => None,
+        Node::Scalar(y) => scalar_string(y),
+        Node::Nested => None,
     }
 }
 
@@ -746,28 +744,110 @@ fn tag_name(tag: Option<&Tag>) -> Option<String> {
 }
 
 /// A scalar the way the loader resolves it: js-yaml's core schema, where an
-/// explicit tag applies to quoted scalars too and any tag outside the schema
-/// (`!custom`, `!!binary`, `!!timestamp`, ...) fails the whole document.
+/// explicit tag applies to quoted scalars too, the non-specific `!` makes any
+/// scalar a string and any tag outside the schema (`!custom`, `!!binary`,
+/// `!!timestamp`, ...) fails the whole document.
 fn resolve_scalar(v: String, style: TScalarStyle, tag: Option<&Tag>) -> Yaml {
-    let Some(name) = tag_name(tag) else {
-        return if style == TScalarStyle::Plain {
-            Yaml::from_str(&v)
-        } else {
-            Yaml::String(v)
-        };
+    let Some(name) = tag.map(|t| format!("{}{}", t.handle, t.suffix)) else {
+        if style != TScalarStyle::Plain {
+            return Yaml::String(v);
+        }
+        return core_null(&v)
+            .or_else(|| core_bool(&v))
+            .or_else(|| core_int(&v, false).map(js_number))
+            .or_else(|| core_float(&v).map(js_number))
+            .unwrap_or(Yaml::String(v));
     };
-    match name.strip_prefix(CORE_TAG) {
-        Some("str") => Yaml::String(v),
-        Some("null") if v.is_empty() => Yaml::Null,
-        Some(kind @ ("bool" | "int" | "float" | "null")) => match (kind, Yaml::from_str(&v)) {
-            ("bool", y @ Yaml::Boolean(_))
-            | ("int", y @ Yaml::Integer(_))
-            | ("float", y @ (Yaml::Real(_) | Yaml::Integer(_)))
-            | ("null", y @ Yaml::Null) => y,
-            _ => Yaml::BadValue,
-        },
-        _ => Yaml::BadValue,
+    if name == "!" {
+        return Yaml::String(v);
     }
+    let resolved = match name.strip_prefix(CORE_TAG) {
+        Some("str") => return Yaml::String(v),
+        Some("null") => core_null(&v),
+        Some("bool") => core_bool(&v),
+        Some("int") => core_int(&v, true).map(js_number),
+        Some("float") => core_float(&v).map(js_number),
+        _ => None,
+    };
+    resolved.unwrap_or(Yaml::BadValue)
+}
+
+fn core_null(v: &str) -> Option<Yaml> {
+    matches!(v, "" | "~" | "null" | "Null" | "NULL").then_some(Yaml::Null)
+}
+
+fn core_bool(v: &str) -> Option<Yaml> {
+    match v {
+        "true" | "True" | "TRUE" => Some(Yaml::Boolean(true)),
+        "false" | "False" | "FALSE" => Some(Yaml::Boolean(false)),
+        _ => None,
+    }
+}
+
+/// A JS number kept as a `Real` that `str::parse::<f64>` reads back.
+fn js_number(f: f64) -> Yaml {
+    Yaml::Real(format!("{f:?}"))
+}
+
+/// js-yaml's core int: `0o`/`0x`/signed decimal; explicit `!!int` also
+/// takes `0b` and signs on every radix. `None` when it does not match or
+/// the value is not finite.
+#[allow(clippy::cast_precision_loss)] // a JS number rounds the same way
+fn core_int(v: &str, explicit: bool) -> Option<f64> {
+    let rest = v.strip_prefix(['-', '+']).unwrap_or(v);
+    let signed = rest.len() != v.len();
+    let (radix, digits) = [("0b", 2), ("0o", 8), ("0x", 16)]
+        .into_iter()
+        .find_map(|(p, r)| rest.strip_prefix(p).map(|d| (r, d)))
+        .unwrap_or((10, rest));
+    if digits.is_empty()
+        || !digits.chars().all(|c| c.is_digit(radix))
+        || (!explicit && (radix == 2 || (signed && radix != 10)))
+    {
+        return None;
+    }
+    // ponytail: beyond u128 a non-decimal radix folds in f64 (JS rounds
+    // exactly); only reachable with > 32 hex digits.
+    let n = u128::from_str_radix(digits, radix)
+        .map(|n| n as f64)
+        .or_else(|_| digits.parse::<f64>())
+        .unwrap_or_else(|_| {
+            digits.chars().fold(0.0, |a, c| {
+                a * f64::from(radix) + f64::from(c.to_digit(radix).unwrap_or(0))
+            })
+        });
+    let n = if v.starts_with('-') { -n } else { n };
+    n.is_finite().then_some(n)
+}
+
+/// js-yaml's core float pattern, implicit and explicit alike.
+fn core_float(v: &str) -> Option<f64> {
+    if matches!(v, ".nan" | ".NaN" | ".NAN") {
+        return Some(f64::NAN);
+    }
+    let rest = v.strip_prefix(['-', '+']).unwrap_or(v);
+    if matches!(rest, ".inf" | ".Inf" | ".INF") {
+        return Some(if v.starts_with('-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        });
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (mant, exp) = rest
+        .split_once(['e', 'E'])
+        .map_or((rest, None), |(m, e)| (m, Some(e)));
+    let mant_ok = match mant.split_once('.') {
+        None => digits(mant),
+        Some(("", frac)) => digits(frac),
+        Some((int, frac)) => digits(int) && (frac.is_empty() || digits(frac)),
+    };
+    let exp_ok = exp.is_none_or(|e| digits(e.strip_prefix(['-', '+']).unwrap_or(e)));
+    if !mant_ok || !exp_ok {
+        return None;
+    }
+    let f = v.parse::<f64>().ok()?;
+    f.is_finite().then_some(f)
 }
 
 /// js-yaml's core schema knows `!!map` and `!!seq` for collections only.
@@ -808,17 +888,10 @@ fn scalar_string(y: &Yaml) -> Option<String> {
     match y {
         Yaml::String(s) => Some(s.clone()),
         Yaml::Integer(i) => Some(i.to_string()),
-        Yaml::Real(r) => Some(match r.parse::<f64>() {
-            Ok(f) if f.is_finite() => number_to_string(f),
-            _ => match r
-                .trim_start_matches(['+', '-'])
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                ".inf" if r.starts_with('-') => "-Infinity".into(),
-                ".inf" => "Infinity".into(),
-                _ => "NaN".into(),
-            },
+        Yaml::Real(r) => r.parse::<f64>().ok().map(|f| match f {
+            f if f.is_nan() => "NaN".into(),
+            f if f.is_infinite() => if f > 0.0 { "Infinity" } else { "-Infinity" }.into(),
+            f => number_to_string(f),
         }),
         Yaml::Boolean(b) => Some(b.to_string()),
         _ => None,
@@ -1043,6 +1116,91 @@ mod tests {
         assert_eq!(meta.get("n").map(String::as_str), Some("7"));
         assert_eq!(meta.get("t").map(String::as_str), Some("v"));
         assert!(!meta.contains_key("c"));
+    }
+
+    #[test]
+    fn scalars_resolve_like_js_yaml() {
+        // Expected values from js-yaml 5.5 `yaml.load("x: <case>")` and the
+        // loader's String(value): Some(Some(s)) = meta "x" is s, Some(None) =
+        // null (no entry), None = the document fails (empty meta).
+        let cases: &[(&str, Option<Option<&str>>)] = &[
+            ("! 123", Some(Some("123"))),
+            ("! true", Some(Some("true"))),
+            ("! null", Some(Some("null"))),
+            ("! ~", Some(Some("~"))),
+            ("! 0x1F", Some(Some("0x1F"))),
+            ("! 'q'", Some(Some("q"))),
+            ("!!int 0x1F", Some(Some("31"))),
+            ("!!int 0o17", Some(Some("15"))),
+            ("!!int 0b101", Some(Some("5"))),
+            ("!!int -0b101", Some(Some("-5"))),
+            ("!!int -0x1F", Some(Some("-31"))),
+            ("!!int +7", Some(Some("7"))),
+            ("!!int -0", Some(Some("0"))),
+            ("!!int 017", Some(Some("17"))),
+            (
+                "!!int 99999999999999999999",
+                Some(Some("100000000000000000000")),
+            ),
+            ("!!int 9007199254740993", Some(Some("9007199254740992"))),
+            ("!!int 1_000", None),
+            ("!!int 1.0", None),
+            ("!!int 0X1F", None),
+            ("!!int .inf", None),
+            ("!!float 1", Some(Some("1"))),
+            ("!!float .inf", Some(Some("Infinity"))),
+            ("!!float -.Inf", Some(Some("-Infinity"))),
+            ("!!float .nan", Some(Some("NaN"))),
+            ("!!float 1e3", Some(Some("1000"))),
+            ("!!float 1.", Some(Some("1"))),
+            ("!!float +.5", Some(Some("0.5"))),
+            ("!!float -1.5e-3", Some(Some("-0.0015"))),
+            ("!!float 1E+3", Some(Some("1000"))),
+            ("!!float 1_0.5", None),
+            ("!!float 1e", None),
+            ("!!float 0x10", None),
+            ("!!float 1e400", None),
+            ("!!bool True", Some(Some("true"))),
+            ("!!bool TRUE", Some(Some("true"))),
+            ("!!bool tRue", None),
+            ("!!null NULL", Some(None)),
+            ("!!null x", None),
+            ("!!str ~", Some(Some("~"))),
+            ("0x1F", Some(Some("31"))),
+            ("0x1f", Some(Some("31"))),
+            ("0X1F", Some(Some("0X1F"))),
+            ("0o17", Some(Some("15"))),
+            ("+0o17", Some(Some("+0o17"))),
+            ("-0x1F", Some(Some("-0x1F"))),
+            ("0b101", Some(Some("0b101"))),
+            ("1_000", Some(Some("1_000"))),
+            ("017", Some(Some("17"))),
+            ("-0.0", Some(Some("0"))),
+            ("1.0", Some(Some("1"))),
+            ("12e03", Some(Some("12000"))),
+            (".5", Some(Some("0.5"))),
+            ("99999999999999999999", Some(Some("100000000000000000000"))),
+            ("0.1e-7", Some(Some("1e-8"))),
+            ("1e400", Some(Some("1e400"))),
+            ("inf", Some(Some("inf"))),
+            ("nan", Some(Some("nan"))),
+            ("infinity", Some(Some("infinity"))),
+            ("-.inf", Some(Some("-Infinity"))),
+            (".NaN", Some(Some("NaN"))),
+            ("True", Some(Some("true"))),
+            ("NULL", Some(None)),
+        ];
+        for (case, want) in cases {
+            let (meta, _) =
+                parse_frontmatter(&format!("---\nname: n\ndescription: d\nx: {case}\n---\n"));
+            let got = (!meta.is_empty()).then(|| meta.get("x").map(String::as_str));
+            assert_eq!(got, *want, "{case}");
+        }
+        // Keys resolve the same way before String(key).
+        let (meta, _) = parse_frontmatter("---\nname: n\n0x1F: a\n1.0: b\n.inf: c\n~: d\n---\n");
+        for k in ["31", "1", "Infinity", "null"] {
+            assert!(meta.contains_key(k), "{k}");
+        }
     }
 
     #[test]
