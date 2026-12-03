@@ -488,3 +488,38 @@ Evidence (logs under `conformance/runs/i6fcc/`, git-ignored):
 
 The workspace suite was not rerun in this stage: only an `octipus-tools`
 test file changed, and the post-merge gate runs the full suite.
+
+## QA validation after artifact snapshot fix (2026-12-03)
+
+Validated HEAD `32be35d2b7692d64d835c13cab4a40ae7db5fa9b` in the assigned lane.
+Working tree was clean before validation. Followed the latest handoff's
+crate-only recheck; this is not a new full-workspace gate record.
+
+| Command (cwd: `rust/`) | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | No output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | `qa4-clippy.log`, `qa4-clippy.exit` |
+| `cargo nextest run -p octipus-tools --no-fail-fast` | 0 | `qa4-tools.log`, `qa4-tools.exit`: 491 passed, 0 failed, 25 skipped; 531.296 s |
+
+Evidence files live under `conformance/runs/i6fcc/` (git-ignored).
+All nine visual tests passed: four unit tests in `src/visual.rs` and five
+integration tests in `tests/visual_parity.rs`. Live Node and recorded-fixture
+comparisons passed with zero differences. Preflight refusals assert no page,
+provider or extension side effects; extension enforcement and provider
+boundaries, malformed inputs, delayed fetches, redirects, failed fetches,
+screenshot colour, cleanup and informational performance timing remain
+covered. No additional test gap identified within this revalidation scope;
+no test source or production code changed.
+
+Historical coverage only (read from `addr3-coverage.log`, not rerun here):
+HTTP 220/797 (27.6%), client WS 26/26, server WS 24/24, MCP 88/88.
+These are contract-operation counts, not Rust line/branch coverage.
+Workspace nextest, deny and conformance gates were not rerun in this stage;
+the post-merge gate remains required. Do not treat the older green workspace
+record as a fresh run on 32be35d2.
+
+Visual item has no new blocking findings in the checks run. Artifact
+bundle-order item `7ce54713` remains resolved by 32be35d2; its parity tests
+passed in this crate run. Capacity-slot intermittent issue `a4fef346` remains
+open and outside scope. Visual deviations, proxy table and native-route
+registry unchanged. No push or GitHub action.
