@@ -77,6 +77,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 whoami = "2"
 
 [dev-dependencies]
+# The mail DB parity test seals the vault's system secrets as Node does.
+octipus-security.workspace = true
 chrono.workspace = true
 # Test images for the vision parity check, and its host's image download.
 regex = "1"

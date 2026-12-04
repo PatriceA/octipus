@@ -44,6 +44,7 @@ pub mod profiles;
 pub mod recovery;
 pub mod scheduling;
 pub mod scorers;
+pub mod session_level;
 pub mod shell;
 pub mod spill;
 pub mod task_state;

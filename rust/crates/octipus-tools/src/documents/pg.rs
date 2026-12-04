@@ -17,15 +17,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use octipus_models::js;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-use tokio::task::JoinHandle;
 
 use super::{Document, DocumentsHost, ExportOutcome, ExportRequest, KnowledgeHit};
 use crate::ToolContext;
+use crate::session_level::{SessionLevels, effective, is_uuid};
 
 /// What a repository failure answers. Node's answer carries Drizzle's
 /// `Failed query: <sql>` (known issue #10); Rust gives no SQL.
@@ -79,26 +78,14 @@ pub enum RenderError {
 /// `markdownToDocx(markdown, { title })` or `sheetsToXlsx(markdownToSheets(markdown))`.
 pub type Render = Box<dyn Fn(&ExportRequest) -> Result<Vec<u8>, RenderError> + Send + Sync>;
 
-/// Session id → (level, last-use tick).
-type Levels = HashMap<String, (i64, u64)>;
-
-/// session-level.ts `MAX_SESSIONS`.
-const MAX_SESSIONS: usize = 2_000;
-
 pub struct PgDocuments {
     db: PgPool,
     /// `config.workspace.documentsPath`, resolved.
     documents_root: PathBuf,
-    /// `isModuleOn('protection')`: the level reaches the agent only then.
-    protection_on: bool,
     search: Search,
     render: Render,
-    /// Session id → (level read, last use) (session-level.ts `levels`),
-    /// bounded to [`MAX_SESSIONS`] least recently used like Node.
-    // ponytail: O(n) scan on eviction, fine at 2,000; an LRU crate if the bound grows.
-    levels: Mutex<(u64, Levels)>,
-    /// Pending write-throughs, awaited by [`PgDocuments::settle`].
-    writes: Mutex<Vec<JoinHandle<()>>>,
+    /// The session protection levels (`readLevel`).
+    levels: SessionLevels,
 }
 
 impl PgDocuments {
@@ -111,93 +98,18 @@ impl PgDocuments {
         render: Render,
     ) -> Self {
         Self {
+            levels: SessionLevels::new(db.clone(), protection_on),
             db,
             documents_root,
-            protection_on,
             search,
             render,
-            levels: Mutex::default(),
-            writes: Mutex::default(),
         }
     }
 
     /// Waits for the level writes started so far (Node's background
     /// `raiseProtectionLevel` chain).
     pub async fn settle(&self) {
-        let pending = std::mem::take(
-            &mut *self
-                .writes
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        for write in pending {
-            let _ = write.await;
-        }
-    }
-
-    /// `raiseSessionLevel`: never lowers; 1 until something leveled is read;
-    /// only uuid session ids are written through.
-    fn raise(&self, session_id: &str, level: Option<i64>) {
-        if session_id.is_empty() {
-            return;
-        }
-        let next = effective(level);
-        {
-            let mut guard = self
-                .levels
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let (tick, levels) = &mut *guard;
-            *tick += 1;
-            let known = levels.get_mut(session_id).map(|entry| {
-                entry.1 = *tick; // a session in use stays in the cache
-                entry.0
-            });
-            if next <= known.unwrap_or(1) {
-                return;
-            }
-            levels.insert(session_id.to_owned(), (next, *tick));
-            if levels.len() > MAX_SESSIONS {
-                // An evicted session is written through again: `greatest` keeps the row right.
-                if let Some(oldest) = levels
-                    .iter()
-                    .min_by_key(|(_, (_, used))| *used)
-                    .map(|(id, _)| id.clone())
-                {
-                    levels.remove(&oldest);
-                }
-            }
-        }
-        if !is_uuid(session_id) {
-            return;
-        }
-        let Ok(rt) = tokio::runtime::Handle::try_current() else {
-            tracing::error!(
-                session_id,
-                "protection level: no runtime to persist the session level"
-            );
-            return;
-        };
-        let (db, id) = (self.db.clone(), session_id.to_owned());
-        let write = rt.spawn(async move {
-            let done = sqlx::query(
-                "UPDATE sessions SET protection_level = greatest(coalesce(protection_level, 0), $2::int2)
-                 WHERE id = $1::uuid",
-            )
-            .bind(&id)
-            .bind(next)
-            .execute(&db)
-            .await;
-            if let Err(err) = done {
-                tracing::error!(%err, session_id = id, "protection level: persisting the session level failed");
-            }
-        });
-        let mut writes = self
-            .writes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        writes.retain(|w| !w.is_finished());
-        writes.push(write);
+        self.levels.settle().await;
     }
 
     async fn rows(
@@ -229,15 +141,6 @@ impl PgDocuments {
             })?;
         rows.into_iter().map(document).collect()
     }
-}
-
-/// `effectiveProtectionLevel`: 1–4, anything else is unclear (4).
-fn effective(level: Option<i64>) -> i64 {
-    level.filter(|l| (1..=4).contains(l)).unwrap_or(4)
-}
-
-fn is_uuid(s: &str) -> bool {
-    s.len() == 36 && uuid::Uuid::try_parse(s).is_ok()
 }
 
 fn document(r: Row) -> Result<Document, String> {
@@ -334,8 +237,7 @@ impl DocumentsHost for PgDocuments {
     }
 
     fn read_level(&self, session_id: &str, level: Option<i64>) -> Option<i64> {
-        self.raise(session_id, level);
-        self.protection_on.then(|| effective(level))
+        self.levels.read_level(session_id, level)
     }
 
     async fn read_knowledge(&self, session_id: &str, source_ids: &[Option<String>]) {
@@ -371,12 +273,12 @@ impl DocumentsHost for PgDocuments {
                     .iter()
                     .map(|id| effective(stored.get(*id).copied().flatten()))
                     .max();
-                self.raise(session_id, level);
+                self.levels.raise(session_id, level);
             }
             Err(err) => {
                 // Levels that cannot be read count as unclear: the hits were handed over.
                 tracing::warn!(%err, session_id, "protection level: document levels unreadable");
-                self.raise(session_id, None);
+                self.levels.raise(session_id, None);
             }
         }
     }
@@ -470,67 +372,5 @@ mod tests {
             export_filename(&long, "docx"),
             format!("{}.docx", "é".repeat(120))
         );
-    }
-
-    #[test]
-    fn effective_levels() {
-        assert_eq!(effective(Some(2)), 2);
-        assert_eq!(effective(Some(0)), 4);
-        assert_eq!(effective(Some(5)), 4);
-        assert_eq!(effective(None), 4);
-    }
-
-    #[tokio::test]
-    async fn finished_level_writes_are_reaped_and_failed_writes_settle() {
-        let db = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
-            .unwrap();
-        // A closed pool fails immediately, without a network or timeout dependency.
-        db.close().await;
-        let docs = PgDocuments::new(
-            db,
-            PathBuf::new(),
-            true,
-            Box::new(|_, _, _| Ok(Vec::new())),
-            Box::new(|_| Ok(Vec::new())),
-        );
-        let mut finished = tokio::spawn(async {});
-        (&mut finished).await.unwrap();
-        docs.writes.lock().unwrap().push(finished);
-
-        let session = "55555555-5555-4555-8555-555555555551";
-        docs.raise(session, Some(3));
-        assert_eq!(docs.writes.lock().unwrap().len(), 1);
-        docs.settle().await;
-        assert!(docs.writes.lock().unwrap().is_empty());
-
-        // A lower read must neither enqueue another write nor prevent repeated settlement.
-        docs.raise(session, Some(2));
-        assert!(docs.writes.lock().unwrap().is_empty());
-        docs.settle().await;
-    }
-
-    #[tokio::test]
-    async fn level_cache_keeps_the_most_recent_sessions() {
-        let db = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
-            .unwrap();
-        let docs = PgDocuments::new(
-            db,
-            PathBuf::new(),
-            true,
-            Box::new(|_, _, _| Ok(Vec::new())),
-            Box::new(|_| Ok(Vec::new())),
-        );
-        docs.raise("s-0", Some(2));
-        for i in 1..=MAX_SESSIONS {
-            docs.raise(&format!("s-{i}"), Some(2));
-            docs.raise("s-0", Some(2)); // in use: stays cached
-        }
-        let (_, levels) = &*docs.levels.lock().unwrap();
-        assert_eq!(levels.len(), MAX_SESSIONS);
-        assert!(levels.contains_key("s-0"));
-        assert!(!levels.contains_key("s-1"));
-        assert!(levels.contains_key(&format!("s-{MAX_SESSIONS}")));
     }
 }

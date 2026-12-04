@@ -7,11 +7,11 @@
 //! protection level), send.ts (`sendDraft`, `composeMessage`, the Sent copy),
 //! hosts.ts (`pinMailHost`) and secrets.ts (`outgoingPassword`).
 //!
-//! The mail repository (`reposFor(context).mail`, Postgres, scoped by
-//! personal/space), the vault, the session protection level (`readLevel`)
-//! and the email channel's configured mailbox are not native yet: they come
-//! through [`MailHost`]. SMTP goes through lettre, the IMAP Sent copy over a
-//! minimal IMAP client (LOGIN, LIST, APPEND).
+//! The mail repository (`reposFor(context).mail`), the vault, the session
+//! protection level (`readLevel`) and the email channel's configured mailbox
+//! come through [`MailHost`]; [`PgMail`] is the Postgres one. SMTP goes
+//! through lettre, the IMAP Sent copy over a minimal IMAP client (LOGIN,
+//! LIST, APPEND).
 //!
 //! The message is composed like nodemailer's `MailComposer` (header order,
 //! address quoting, Q/B choice, 7bit/quoted-printable/base64 choice) but not
@@ -40,6 +40,9 @@ use crate::git::js_string;
 use crate::permissions::{Level, Permission};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
 
+pub mod pg;
+pub use pg::PgMail;
+
 const ID: &str = "mail";
 /// Longest body `read_mail` hands the model.
 const READ_MAX: usize = 20_000;
@@ -57,9 +60,21 @@ const NEXT: &str =
 /// `MailAddress`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailAddress {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    /// `None`: no `name` key; `Some(None)`: a stored `"name": null`, kept
+    /// as Node keeps it (answers and `claimForSend`'s jsonb compare see it).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
     pub address: String,
+}
+
+/// A key that is present, `null` included.
+#[allow(clippy::option_option)] // absent vs null: Node keeps both apart
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }
 
 /// `MailServer`: one side of an account's connection.
@@ -872,7 +887,7 @@ pub fn parse_recipients(input: Option<&Value>) -> Result<Vec<MailAddress>, Strin
         let lower = address.to_lowercase();
         if !out.iter().any(|a| a.address.to_lowercase() == lower) {
             out.push(MailAddress {
-                name: clean.filter(|c| !c.is_empty()),
+                name: clean.filter(|c| !c.is_empty()).map(Some),
                 address,
             });
         }
@@ -948,7 +963,7 @@ fn quote(original: &MailMessage) -> String {
     let who = original.from_address.as_ref().map_or_else(
         || "The sender".to_owned(),
         |a| match &a.name {
-            Some(n) if !n.is_empty() => format!("{n} <{}>", a.address),
+            Some(Some(n)) if !n.is_empty() => format!("{n} <{}>", a.address),
             _ => a.address.clone(),
         },
     );
@@ -1280,7 +1295,7 @@ fn address_name(name: &str) -> String {
 
 fn format_address(a: &MailAddress) -> String {
     match &a.name {
-        Some(n) if !n.is_empty() => format!("{} <{}>", address_name(n), a.address),
+        Some(Some(n)) if !n.is_empty() => format!("{} <{}>", address_name(n), a.address),
         _ => a.address.clone(),
     }
 }
@@ -1328,7 +1343,11 @@ fn quoted_printable(text: &str) -> String {
 pub fn compose_message(account: &MailAccount, draft: &MailMessage) -> Composed {
     let message_id_header = format!("<{}@{}>", uuid::Uuid::new_v4(), domain_of(&account.address));
     let from = MailAddress {
-        name: account.display_name.clone().filter(|n| !n.is_empty()),
+        name: account
+            .display_name
+            .clone()
+            .filter(|n| !n.is_empty())
+            .map(Some),
         address: account.address.clone(),
     };
     let list = |v: &[MailAddress]| v.iter().map(format_address).collect::<Vec<_>>().join(", ");
