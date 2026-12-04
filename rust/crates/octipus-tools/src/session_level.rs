@@ -157,6 +157,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn read_levels_are_monotonic_isolated_and_hidden_when_disabled() {
+        for enabled in [false, true] {
+            let levels = SessionLevels::new(closed(), enabled);
+            for input in [Some(1), Some(2), Some(4), Some(1)] {
+                assert_eq!(
+                    levels.read_level("session-a", input),
+                    enabled.then_some(effective(input))
+                );
+            }
+            assert_eq!(levels.levels.lock().unwrap().1["session-a"].0, 4);
+            levels.read_level("session-b", Some(2));
+            levels.read_level("", None);
+            let guard = levels.levels.lock().unwrap();
+            assert_eq!(guard.1["session-b"].0, 2);
+            assert_eq!(guard.1.len(), 2);
+            assert!(!guard.1.contains_key(""));
+            assert!(levels.writes.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn level_and_session_id_boundaries() {
+        for level in [i64::MIN, -1, 0, 5, i64::MAX] {
+            assert_eq!(effective(Some(level)), 4);
+        }
+        for level in 1..=4 {
+            assert_eq!(effective(Some(level)), level);
+        }
+        assert!(is_uuid("ABCDEF00-0000-4000-8000-000000000001"));
+        for id in [
+            "",
+            "abcdef00000040008000000000000001",
+            "{abcdef00-0000-4000-8000-000000000001}",
+            "abcdef00-0000-4000-8000-00000000000z",
+        ] {
+            assert!(!is_uuid(id), "accepted {id}");
+        }
+    }
+
+    #[tokio::test]
     async fn finished_level_writes_are_reaped_and_failed_writes_settle() {
         let db = closed();
         // A closed pool fails immediately, without a network or timeout dependency.

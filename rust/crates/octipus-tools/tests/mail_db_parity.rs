@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use octipus_security::vault::{VaultCiphertext, VaultKeyRow, VaultKeys};
 use octipus_tools::environment::SpaceRun;
-use octipus_tools::mail::PgMail;
+use octipus_tools::mail::{MailHost, MailListFilter, PgMail, SendOutcome};
 use octipus_tools::session_level::SessionLevels;
 use octipus_tools::{Mail, ToolContext, ToolError, ToolGroup, call};
 use serde_json::{Map, Value, json};
@@ -797,6 +797,206 @@ async fn failures_send_no_sql_and_non_members_are_refused() {
     .await;
     assert_eq!(answers[0]["error"], "Mail query failed.", "{answers:?}");
     assert_eq!(answers[1]["error"], "Space not found", "{answers:?}");
+    drop(fake);
+    db.close().await;
+    admin.close().await;
+}
+
+/// A claim compares every editable field and has exactly one winner, even
+/// when two senders read the same draft before either one claims it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_drafts_and_concurrent_claims_cannot_send_twice() {
+    let (_pg, url, pool) = common::start_pg().await;
+    pool.close().await;
+    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
+        .await
+        .unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let fake = Fake::start(d.path(), "claims");
+    let (_, db) = database(&url, &admin, "claims", &fake).await;
+    let host = PgMail::new(
+        db.clone(),
+        Arc::new(SessionLevels::new(db.clone(), true)),
+        secret(db.clone()),
+        Box::new(|| None),
+    );
+    let ctx = context(&op(Who::Personal(U1, None), S1, "", json!({})));
+    let id = msg(7); // Stored name:null must survive the jsonb comparison.
+    let draft = host.message(&ctx, &id).await.unwrap().unwrap();
+    for field in 0..7 {
+        let mut stale = draft.clone();
+        match field {
+            0 => stale.to_addresses[0].address = "changed@example.org".into(),
+            1 => stale.cc_addresses.push(draft.to_addresses[0].clone()),
+            2 => stale.subject.push_str(" changed"),
+            3 => stale.body_text.push_str(" changed"),
+            4 => stale.body_html = Some("<p>changed</p>".into()),
+            5 => stale.in_reply_to = Some("<changed@example.org>".into()),
+            _ => stale.references = Some("<changed@example.org>".into()),
+        }
+        assert!(
+            host.claim_for_send(&ctx, &id, &stale)
+                .await
+                .unwrap()
+                .is_none(),
+            "stale field {field} claimed draft"
+        );
+        assert_eq!(
+            host.message(&ctx, &id).await.unwrap().unwrap().status,
+            "draft"
+        );
+    }
+    let outsider = context(&op(Who::Personal(U2, None), S3, "", json!({})));
+    assert!(
+        host.claim_for_send(&outsider, &id, &draft)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        host.claim_for_send(&ctx, "invalid", &draft)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let (a, b) = tokio::join!(
+        host.claim_for_send(&ctx, &id, &draft),
+        host.claim_for_send(&ctx, &id, &draft)
+    );
+    assert_eq!(
+        usize::from(a.unwrap().is_some()) + usize::from(b.unwrap().is_some()),
+        1
+    );
+    assert_eq!(
+        host.message(&ctx, &id).await.unwrap().unwrap().status,
+        "sending"
+    );
+    host.finish_send(
+        &id,
+        SendOutcome::Sent {
+            message_id_header: "<claim@example.org>".into(),
+        },
+    )
+    .await
+    .unwrap();
+    // A delayed failure must not overwrite a completed send.
+    host.finish_send(
+        &id,
+        SendOutcome::Failed {
+            error: "late failure".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let sent = host.message(&ctx, &id).await.unwrap().unwrap();
+    assert_eq!(sent.status, "sent");
+    assert_eq!(sent.error, None);
+    assert_eq!(
+        sent.message_id_header.as_deref(),
+        Some("<claim@example.org>")
+    );
+    assert!(
+        host.claim_for_send(&ctx, &id, &draft)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        fake.received().is_empty(),
+        "repository claims must not perform SMTP/IMAP IO"
+    );
+    drop(fake);
+    db.close().await;
+    admin.close().await;
+}
+
+/// Query boundaries exercise the repository directly so handler validation
+/// cannot conceal a missing clamp or malformed-id guard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn list_boundaries_literal_backslash_and_query_benchmark() {
+    let (_pg, url, pool) = common::start_pg().await;
+    pool.close().await;
+    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
+        .await
+        .unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let fake = Fake::start(d.path(), "queries");
+    let (_, db) = database(&url, &admin, "queries", &fake).await;
+    let host = PgMail::new(
+        db.clone(),
+        Arc::new(SessionLevels::new(db.clone(), true)),
+        secret(db.clone()),
+        Box::new(|| None),
+    );
+    let ctx = context(&op(Who::Personal(U1, None), S1, "", json!({})));
+    let filter = |limit| MailListFilter {
+        limit,
+        ..MailListFilter::default()
+    };
+    let all = host.list(&ctx, filter(200)).await.unwrap();
+    assert!(all.len() > 1);
+    for limit in [i64::MIN, 0, 1] {
+        let rows = host.list(&ctx, filter(limit)).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, all[0].id);
+    }
+    assert_eq!(
+        host.list(&ctx, filter(i64::MAX)).await.unwrap().len(),
+        all.len()
+    );
+    sqlx::query(
+        "INSERT INTO mail_messages (account_id, user_id, status, from_address,
+             to_addresses, cc_addresses, subject, snippet, body_text, date)
+         SELECT account_id, user_id, status, from_address, to_addresses,
+             cc_addresses, subject, snippet, body_text, date
+         FROM mail_messages CROSS JOIN generate_series(1, 210) WHERE id = $1::uuid",
+    )
+    .bind(msg(1))
+    .execute(&db)
+    .await
+    .unwrap();
+    for (limit, expected) in [(199, 199), (200, 200), (201, 200), (i64::MAX, 200)] {
+        assert_eq!(
+            host.list(&ctx, filter(limit)).await.unwrap().len(),
+            expected
+        );
+    }
+    assert!(
+        host.list(
+            &ctx,
+            MailListFilter {
+                account_id: Some("not-a-uuid".into()),
+                ..filter(200)
+            }
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    sqlx::query("UPDATE mail_messages SET subject = $1 WHERE id = $2::uuid")
+        .bind(r"C:\mail")
+        .bind(msg(12))
+        .execute(&db)
+        .await
+        .unwrap();
+    let query = MailListFilter {
+        q: Some(r"\".into()),
+        ..filter(200)
+    };
+    let found = host.list(&ctx, query.clone()).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, msg(12));
+    let start = std::time::Instant::now();
+    for _ in 0..30 {
+        let rows = host.list(&ctx, query.clone()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, msg(12));
+    }
+    eprintln!(
+        "30 isolated mail-list queries: {:?} (observational)",
+        start.elapsed()
+    );
     drop(fake);
     db.close().await;
     admin.close().await;
