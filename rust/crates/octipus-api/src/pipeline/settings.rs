@@ -604,6 +604,36 @@ mod tests {
         assert!(s.artifacts_host.is_empty());
     }
 
+    /// The spawn tools read `swarm.levelDefaults` from the live snapshot per
+    /// spawn (`getLevelDefault` reads config each call), so an event applied
+    /// here reaches the next spawn without a restart.
+    #[test]
+    fn settings_changed_level_defaults_reach_the_next_swarm_config() {
+        use octipus_core::swarm::SwarmConfig;
+        let mut s = Settings::resolve(&[], &Env::new());
+        let before = SwarmConfig::from_settings(&s.service).level_defaults.agent;
+        s.apply("swarm.levelDefaults.agent.tokens", &json!(54_321));
+        s.apply("swarm.levelDefaults.agent.fanOut", &json!(2));
+        let after = SwarmConfig::from_settings(&s.service).level_defaults.agent;
+        assert_ne!(before.tokens, 54_321);
+        assert_eq!(after.tokens, 54_321);
+        assert_eq!(after.fan_out, 2);
+    }
+
+    #[test]
+    fn malformed_swarm_events_preserve_other_depths_and_prior_snapshots() {
+        use octipus_core::swarm::SwarmConfig;
+        for value in [json!("54321"), Value::Null, json!(true), json!([])] {
+            let mut s = Settings::resolve(&[], &Env::new());
+            s.apply("swarm.levelDefaults.agent.tokens", &json!(54_321));
+            let before = SwarmConfig::from_settings(&s.service);
+            s.apply("swarm.levelDefaults.agent.tokens", &value);
+            let after = SwarmConfig::from_settings(&s.service);
+            assert_eq!(before.level_defaults.agent.tokens, 54_321);
+            assert_eq!(after, SwarmConfig::default(), "invalid event: {value}");
+        }
+    }
+
     #[test]
     fn row_beats_env_and_env_beats_default() {
         let e = env(&[

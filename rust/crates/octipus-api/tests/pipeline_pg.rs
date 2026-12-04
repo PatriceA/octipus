@@ -16,6 +16,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
+use octipus_agent::swarm::ChildStatus;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, RouteKind, native_route_table, router};
 use octipus_core::config::Env;
@@ -6453,5 +6454,140 @@ async fn qa_memory_chain_cap_cycle_and_tenant_boundary() {
         (status, kind),
         (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
     );
+    pool.close().await;
+}
+
+async fn swarm_spawn_attempt(
+    native: &Native,
+) -> (ChildStatus, Option<octipus_agent::swarm::NodeBudget>) {
+    use octipus_agent::swarm::{SpawnRequest, SwarmNode, spawn_child};
+    let d = native
+        .swarm_config()
+        .await
+        .expect("snapshot")
+        .level_defaults;
+    let root = SwarmNode::root("r", "general", &d);
+    let req = SpawnRequest {
+        id: "c".into(),
+        role: "research".into(),
+        task_brief: "work".into(),
+    };
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let s = Arc::clone(&seen);
+    let r = spawn_child(&root, req, &d, move |n| {
+        let s = Arc::clone(&s);
+        async move {
+            *s.lock().unwrap() = Some(n.budget());
+            Ok("done".to_owned())
+        }
+    })
+    .await;
+    (r.status, seen.lock().unwrap().clone())
+}
+
+async fn swarm_spawn_budget(native: &Native) -> octipus_agent::swarm::NodeBudget {
+    let (status, budget) = swarm_spawn_attempt(native).await;
+    assert_eq!(status, ChildStatus::Ok);
+    budget.expect("child ran")
+}
+
+/// Item 74afb27c: a `swarm.levelDefaults` change written the way Node's
+/// `SettingsService.set` writes it (row, then `settings:changed`) reaches the
+/// next native spawn through the front's live listener, without a restart.
+#[tokio::test]
+async fn settings_changed_level_defaults_reach_the_next_native_spawn() {
+    let (_pg, pool) = start().await;
+    let native = Native::new(pool.clone(), Env::new());
+    let w = World::new(pool.clone(), &[]);
+
+    // First spawn: the listener is up and serves the registry defaults.
+    let before = swarm_spawn_budget(&native).await;
+    assert_ne!(before.tokens_cap, 54_321);
+    assert_ne!(before.fan_out_cap, 2);
+
+    w.set_setting(
+        "swarm.levelDefaults.agent.tokens",
+        "54321",
+        "number",
+        json!(54_321),
+    )
+    .await;
+    w.set_setting("swarm.levelDefaults.agent.fanOut", "2", "number", json!(2))
+        .await;
+
+    // Delivery is asynchronous; the next spawn after it carries the change.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let d = native.swarm_config().await.unwrap().level_defaults.agent;
+        if d.tokens == 54_321 && d.fan_out == 2 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "settings:changed not applied");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let after = swarm_spawn_budget(&native).await;
+    assert_eq!(after.tokens_cap, 54_321);
+    assert_eq!(after.fan_out_cap, 2);
+    assert_eq!(after.wall_cap, before.wall_cap);
+
+    // Schema boundaries, invalid stored rows, then recovery on the same
+    // listener. Invalid rows use the documented Rust fallback; these writes
+    // deliberately bypass the API's validation.
+    for (tokens, fan_out, expected_tokens, expected_fan_out) in [
+        (1_000, 20, 1_000, 20),
+        (3_999, 20, 3_999, 20),
+        (4_000, 20, 4_000, 20),
+        (999, 21, before.tokens_cap, before.fan_out_cap),
+        (12_345, 0, 12_345, 0),
+    ] {
+        w.set_setting(
+            "swarm.levelDefaults.agent.tokens",
+            &tokens.to_string(),
+            "number",
+            json!(tokens),
+        )
+        .await;
+        w.set_setting(
+            "swarm.levelDefaults.agent.fanOut",
+            &fan_out.to_string(),
+            "number",
+            json!(fan_out),
+        )
+        .await;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let d = native.swarm_config().await.unwrap().level_defaults.agent;
+            if d.tokens == expected_tokens && d.fan_out == expected_fan_out {
+                break;
+            }
+            assert!(Instant::now() < deadline, "settings update not applied");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if expected_tokens < 4_000 {
+            // Valid configuration can still be below the runtime's minimum
+            // useful child budget. Refusal must not execute the worker.
+            assert_eq!(
+                swarm_spawn_attempt(&native).await,
+                (ChildStatus::Budget, None)
+            );
+        } else {
+            let budget = swarm_spawn_budget(&native).await;
+            assert_eq!(budget.tokens_cap, expected_tokens);
+            assert_eq!(budget.fan_out_cap, expected_fan_out);
+            assert_eq!(budget.wall_cap, before.wall_cap);
+        }
+        assert_eq!(after.tokens_cap, 54_321, "prior spawn keeps its budget");
+        assert_eq!(after.fan_out_cap, 2);
+    }
+
+    // Observe the hot per-spawn path without a timing threshold that would
+    // depend on concurrent lane load. Each spawn has an isolated root.
+    let started = Instant::now();
+    for _ in 0..100 {
+        let budget = swarm_spawn_budget(&native).await;
+        assert_eq!(budget.tokens_cap, 12_345);
+        assert_eq!(budget.fan_out_cap, 0);
+    }
+    eprintln!("100 live-settings spawns: {:?}", started.elapsed());
     pool.close().await;
 }

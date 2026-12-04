@@ -142,6 +142,58 @@ pub async fn reap_orphaned_swarm_nodes(
     result
 }
 
+/// The swarm half of Node's boot: `gateway.start()` runs the awaited first
+/// reaper pass, then `index.ts` runs the ledger resume
+/// (`reconcileAllIncomplete`) with the same age threshold. The reaper does the
+/// node-table cleanup first; the reconcile only adds the replayable history.
+/// Returns the periodic reaper task and the reconcile's `(roots, reconciled)`.
+///
+/// Call only from the process whose `workers` registry runs the swarm's
+/// agents. Node's gateway reaps at start whatever `OCTIPUS_BACKGROUND_WORKERS`
+/// says, and a registry that does not hold Node's agents reports every live
+/// Node child as a zombie, so this must not run beside a Node gateway.
+pub async fn start_at_boot<S, W, F, Fut>(
+    store: Arc<S>,
+    workers: Arc<W>,
+    settings: F,
+    every: Duration,
+    now_ms: i64,
+) -> (tokio::task::JoinHandle<()>, (usize, usize))
+where
+    S: SwarmStore + 'static,
+    W: Workers + 'static,
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = (Duration, Option<WorktreeSweep>)> + Send,
+{
+    let (older_than, _) = settings().await;
+    let task = start_periodic(Arc::clone(&store), workers, settings, every).await;
+    // A boot dropped mid-reconcile must not leave the detached loop reaping.
+    let mut guard = AbortOnDrop(Some(task.abort_handle()));
+    let resumed = super::ledger::SwarmLedger::new(&*store, older_than)
+        .reconcile_all_incomplete(now_ms)
+        .await;
+    guard.0 = None;
+    if resumed.1 > 0 {
+        tracing::warn!(
+            roots = resumed.0,
+            reconciled = resumed.1,
+            "Swarm ledger resume reconciled in-flight nodes"
+        );
+    }
+    (task, resumed)
+}
+
+/// Aborts the periodic reaper unless the boot that started it completes.
+struct AbortOnDrop(Option<tokio::task::AbortHandle>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.take() {
+            h.abort();
+        }
+    }
+}
+
 /// `startPeriodicOrphanReaper`: one pass now (awaited, so the boot reconcile
 /// runs after it), then every `every`, re-reading the threshold and the
 /// worktree sweep (`swarm.worktreeIsolation`) each tick. Abort the returned

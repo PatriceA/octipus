@@ -102,6 +102,18 @@ impl Native {
         &self.settings
     }
 
+    /// The swarm configuration as of now, `None` while no settings snapshot
+    /// could be loaded. Native spawn tools call this once per spawn, as
+    /// Node's `getLevelDefault` reads config on each call, so a
+    /// `settings:changed` event for `swarm.levelDefaults.*` reaches the next
+    /// spawn without a restart.
+    pub async fn swarm_config(&self) -> Option<octipus_core::swarm::SwarmConfig> {
+        let snapshot = self.settings.current().await?;
+        Some(octipus_core::swarm::SwarmConfig::from_settings(
+            &snapshot.service,
+        ))
+    }
+
     /// The skill registry's filesystem snapshot.
     pub(crate) fn skills(&self) -> &crate::routes::skill_registry::Registry {
         &self.skills
