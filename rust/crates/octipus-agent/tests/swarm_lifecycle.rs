@@ -940,6 +940,106 @@ async fn boot_reaps_before_ledger_reconcile() {
     assert_eq!(*workers.stopped.lock().unwrap(), ["b"]);
 }
 
+fn no_workers() -> Arc<FakeWorkers> {
+    Arc::new(FakeWorkers {
+        live: HashMap::new(),
+        stopped: Mutex::new(vec![]),
+    })
+}
+
+/// Aborts the periodic reaper and proves it ended by cancellation, not a panic.
+async fn stop_reaper(task: tokio::task::JoinHandle<()>) {
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+}
+
+/// A boot with nothing in the store reaps nothing and resumes nothing.
+#[tokio::test]
+async fn boot_on_an_empty_store_does_nothing() {
+    let mem = Arc::new(Mem::default());
+    let workers = no_workers();
+    let (task, resumed) = start_at_boot(
+        Arc::clone(&mem),
+        Arc::clone(&workers),
+        || async { (Duration::ZERO, None) },
+        Duration::from_hours(1),
+        0,
+    )
+    .await;
+    stop_reaper(task).await;
+    assert_eq!(resumed, (0, 0));
+    assert!(workers.stopped.lock().unwrap().is_empty());
+    assert!(mem.events.lock().unwrap().is_empty());
+}
+
+/// A second boot finds the orphan the first boot settled:
+/// no second worker stop and no second terminal ledger event.
+#[tokio::test]
+async fn repeated_boot_reaps_and_resumes_an_orphan_once() {
+    let mem = Arc::new(Mem::default());
+    mem.create_node(&node("b", Some("root"), SpawnMode::Await))
+        .await
+        .unwrap();
+    SwarmLedger::new(&*mem, Duration::ZERO)
+        .record_spawn(ROOT_SESSION, "b", Some("root"), "t", "research", 1)
+        .await
+        .unwrap();
+    let workers = no_workers();
+    let boot = || {
+        start_at_boot(
+            Arc::clone(&mem),
+            Arc::clone(&workers),
+            || async { (Duration::ZERO, None) },
+            Duration::from_hours(1),
+            0,
+        )
+    };
+    let (first, resumed) = boot().await;
+    stop_reaper(first).await;
+    assert_eq!(resumed, (1, 1));
+    assert_eq!(mem.row("b").error.as_deref(), Some("orphaned_stale"));
+
+    let (second, resumed) = boot().await;
+    stop_reaper(second).await;
+    assert_eq!(resumed, (0, 0));
+    assert_eq!(mem.row("b").status, "cancelled");
+    assert_eq!(mem.row("b").error.as_deref(), Some("orphaned_stale"));
+    assert_eq!(mem.terminal_events("b"), [LedgerEvent::Reconcile]);
+    assert_eq!(*workers.stopped.lock().unwrap(), ["b"]);
+}
+
+/// A node younger than the threshold may belong to a live sibling process:
+/// the reaper leaves it running and the resume visits its root but reconciles
+/// nothing. `Mem` ages rows by `Instant` and stamps ledger events at 0 ms, so a
+/// year-long threshold keeps the node young on both sides without sleeping.
+#[tokio::test]
+async fn boot_leaves_a_young_node_running_and_unreconciled() {
+    const YEAR: Duration = Duration::from_hours(365 * 24);
+    let mem = Arc::new(Mem::default());
+    mem.create_node(&node("b", Some("root"), SpawnMode::Await))
+        .await
+        .unwrap();
+    SwarmLedger::new(&*mem, YEAR)
+        .record_spawn(ROOT_SESSION, "b", Some("root"), "t", "research", 1)
+        .await
+        .unwrap();
+    let workers = no_workers();
+    let (task, resumed) = start_at_boot(
+        Arc::clone(&mem),
+        Arc::clone(&workers),
+        || async { (YEAR, None) },
+        Duration::from_hours(1),
+        1,
+    )
+    .await;
+    stop_reaper(task).await;
+    assert_eq!(resumed, (1, 0));
+    assert_eq!(mem.row("b").status, "running");
+    assert_eq!(mem.row("b").error, None);
+    assert!(mem.terminal_events("b").is_empty());
+    assert!(workers.stopped.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn restart_reconcile_cancels_in_flight_nodes_once() {
     let mem = Mem::default();
