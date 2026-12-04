@@ -13,7 +13,7 @@ describe('QA: scenario inventory and benchmark', () => {
     const files = readdirSync(new URL('../../scripts/e2e/tests/', import.meta.url)).filter((file) => file.endsWith('.ts')).map((file) => file.slice(0, -3)).sort();
     const names = SCENARIOS.map((scenario) => scenario.name);
     assert.equal(new Set(names).size, names.length);
-    assert.deepEqual(names.filter((name) => !['model-setup', 'mcp-tools', 'notifications-native', 'notifications-tenancy', 'settings-native', 'persona-native', 'notes-native', 'tasks-native', 'skills-native', 'knowledge-native', 'audit-native', 'vault-native', 'gateway-native', 'remote-link', 'shell-native', 'history-native'].includes(name)).sort(), files);
+    assert.deepEqual(names.filter((name) => !['model-setup', 'mcp-tools', 'notifications-native', 'notifications-tenancy', 'settings-native', 'persona-native', 'notes-native', 'tasks-native', 'skills-native', 'knowledge-native', 'audit-native', 'vault-native', 'gateway-native', 'remote-link', 'shell-native', 'history-native', 'channels-native'].includes(name)).sort(), files);
     assert.equal(files.length, 27);
   });
 

@@ -131,4 +131,8 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: the memory, runs and trajectories groups with seeded rows (src/history-scenario.ts). After
   // shell-native; last, so no earlier recording changes.
   { name: 'history-native', load: async () => [(await import('./history-scenario.ts')).testHistoryNative] },
+  // Conformance-owned: every channels operation — group-channel enrolments incl. bind/unbind refusals and the
+  // webhook receivers with the module on (src/channels-scenario.ts). After history-native; last, so no earlier
+  // recording changes.
+  { name: 'channels-native', load: async () => [(await import('./channels-scenario.ts')).testChannelsNative] },
 ];

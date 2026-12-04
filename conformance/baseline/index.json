@@ -258,6 +258,12 @@
    "tests": 93,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "channels-native",
+   "tests": 56,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }
