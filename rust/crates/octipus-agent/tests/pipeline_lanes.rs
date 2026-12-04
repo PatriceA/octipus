@@ -22,11 +22,12 @@ use std::time::{Duration, Instant};
 
 use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
+use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
 use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, HumanField, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
-    StageSpec, load_item_lanes,
+    Answer, Ask, EvidenceRequest, HumanField, PipelineEffects, PipelineManager, RunConfig,
+    StageResult, StageRun, StageSpec, VerifyRun, load_item_lanes,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -141,6 +142,9 @@ struct Item {
 
 #[derive(Default)]
 struct Log {
+    verify_commands: Vec<String>,
+    hook_scopes: Vec<String>,
+    qa_verified: Vec<bool>,
     events: Vec<String>,
     active: HashSet<String>,
     peak: usize,
@@ -222,6 +226,16 @@ impl Fx {
             .await
             .unwrap();
             ids.insert(i.title, id);
+        }
+        for i in self.items.iter().filter(|i| !i.queued) {
+            if let Some(criteria) = self.meta["criteria"].get(i.title) {
+                sqlx::query("UPDATE plan_items SET acceptance = $2::jsonb WHERE id = $1::uuid")
+                    .bind(&ids[i.title])
+                    .bind(criteria.to_string())
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+            }
         }
         let mut tokens = serde_json::Map::new();
         for i in self.items.iter().filter(|i| !i.queued) {
@@ -451,10 +465,16 @@ impl Fx {
             }
             "QA" => {
                 let mut l = self.log.lock().unwrap();
+                l.qa_verified.push(run.framework_verified);
                 l.active.remove(&title);
                 l.events.push(format!("qa:{title}"));
                 if item.qa_fail {
                     return reply(QA_FAIL.into());
+                }
+                if self.meta["hooks"] == true {
+                    // A declared producer belongs to the audit scope: the
+                    // scripted verdict must name it, like a real auditor.
+                    return reply(QA_PASS.replace("\"ok\"", "\"Implement: checked item files\""));
                 }
                 reply(QA_PASS.into())
             }
@@ -464,6 +484,49 @@ impl Fx {
 }
 
 impl PipelineEffects for Fx {
+    async fn verify_command(&self, run: VerifyRun) -> String {
+        self.log.lock().unwrap().verify_commands.push(run.command);
+        "VERIFY COMMAND: exit 0".into()
+    }
+
+    fn evidence_hooks_configured(&self) -> bool {
+        self.meta["hooks"].as_bool().unwrap_or(false)
+    }
+
+    async fn run_evidence_hooks(&self, request: EvidenceRequest) -> EvidenceRun {
+        let visit = {
+            let mut log = self.log.lock().unwrap();
+            log.hook_scopes.push(request.check_scope);
+            log.hook_scopes.len()
+        };
+        // The backstop must inspect the merged tree, containing both items.
+        assert_eq!(
+            std::fs::read_to_string(self.git.repo.join("a.txt")).unwrap(),
+            "A\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(self.git.repo.join("b.txt")).unwrap(),
+            "B\n"
+        );
+        if self.meta["hookBlockedOnce"] == true && visit == 1 {
+            return EvidenceRun {
+                blocked: Some("scripted hook runner unavailable".into()),
+                ..EvidenceRun::default()
+            };
+        }
+        let passed = self.meta["hookFails"] != true;
+        EvidenceRun {
+            results: vec![EvidenceHookResult {
+                name: "merged-tree".into(),
+                command: "scripted merged-tree check".into(),
+                passed,
+                exit_code: Some(i64::from(!passed)),
+                ..EvidenceHookResult::default()
+            }],
+            ..EvidenceRun::default()
+        }
+    }
+
     async fn run_stage(&self, run: StageRun) -> StageResult {
         self.slot(run).await
     }
@@ -777,6 +840,215 @@ fn item(title: &'static str, lane: Option<Value>) -> Item {
         lane,
         ..Item::default()
     }
+}
+
+fn evidence_items() -> Vec<Item> {
+    vec![
+        Item {
+            file: Some("a.txt"),
+            ..item("A", lane(&["a.txt"]))
+        },
+        Item {
+            file: Some("b.txt"),
+            ..item("B", lane(&["b.txt"]))
+        },
+    ]
+}
+
+fn evidence_specs() -> Vec<StageSpec> {
+    let mut stages = specs(&["Implement", "QA"]);
+    stages[1].produces_artifacts = true;
+    stages[2].verify_command = Some("scripted project check".into());
+    stages
+}
+
+/// In the serial path the same command runs once, just before the last QA.
+/// Earlier items must not claim framework verification they never received.
+#[tokio::test]
+async fn serial_verify_command_runs_only_for_last_item() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let fx = Fx::new(
+        &pool,
+        git,
+        vec![item("A", None), item("B", None)],
+        json!({"maxParallelItems": 1}),
+    );
+    let mut stages = specs(&["Implement", "QA"]);
+    stages[2].verify_command = Some("scripted project check".into());
+    let manager = PipelineManager::new(pool.clone(), fx);
+    let (id, _) = manager
+        .create_and_run(&config(), &stages, |_| {})
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.verify_commands, ["scripted project check"]);
+    assert_eq!(log.qa_verified, [false, true]);
+    assert!(log.hook_scopes.is_empty());
+}
+
+/// A lane lacks its siblings' changes: neither a project-wide verify command
+/// nor evidence hooks may run there. The final hook sees both merged files.
+#[tokio::test]
+async fn lane_evidence_runs_only_after_merge_and_verify_command_is_skipped() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let fx = Fx::new(
+        &pool,
+        git,
+        evidence_items(),
+        json!({"maxParallelItems": 2, "hooks": true}),
+    );
+    let manager = PipelineManager::new(pool.clone(), fx);
+    let (id, _) = manager
+        .create_and_run(&config(), &evidence_specs(), |_| {})
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.items.values().all(|s| s == "done"));
+    let log = manager.effects().log.lock().unwrap();
+    assert!(log.verify_commands.is_empty(), "{:?}", log.verify_commands);
+    assert_eq!(log.hook_scopes, ["run:final"]);
+    assert_eq!(log.qa_verified, [false, false]);
+    assert_eq!(log.implement_inputs["A"].len(), 1);
+    assert_eq!(log.implement_inputs["B"].len(), 1);
+}
+
+/// A passing lane audit cannot override a failing merged-tree hook. No lane
+/// is reimplemented after this final failure; the run remains unaccepted.
+#[tokio::test]
+async fn lane_evidence_final_failure_rejects_successful_lane_audits() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let fx = Fx::new(
+        &pool,
+        git,
+        evidence_items(),
+        json!({"maxParallelItems": 2, "hooks": true, "hookFails": true}),
+    );
+    let manager = PipelineManager::new(pool.clone(), fx);
+    let (id, _) = manager
+        .create_and_run(&config(), &evidence_specs(), |_| {})
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "failed", "{}", o.summary);
+    assert!(
+        o.summary
+            .contains("failed when the run was about to complete")
+    );
+    assert!(o.items.values().all(|s| s == "done"));
+    let rows: Vec<(bool, String)> = sqlx::query_as(
+        "SELECT passed, detail->>'checkScope' FROM verification_evidence
+         WHERE pipeline_id = $1::uuid AND kind = 'pre_verify'",
+    )
+    .bind(&id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [(false, "run:final".into())]);
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.hook_scopes, ["run:final"]);
+    assert_eq!(log.implement_inputs["A"].len(), 1);
+    assert_eq!(log.implement_inputs["B"].len(), 1);
+}
+
+/// A hook runner refusal at the backstop checkpoints after all lanes merged.
+/// Repairing it and resuming must run only the hook, without replaying workers.
+#[tokio::test]
+async fn lane_evidence_final_block_resume_replays_no_stage() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let fx = Fx::new(
+        &pool,
+        git,
+        evidence_items(),
+        json!({"maxParallelItems": 2, "hooks": true, "hookBlockedOnce": true}),
+    );
+    let manager = PipelineManager::new(pool.clone(), fx);
+    let stages = evidence_specs();
+    let (id, _) = manager
+        .create_and_run(&config(), &stages, |_| {})
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert!(o.items.values().all(|s| s == "done"));
+    assert!(o.meta["environmentBlock"]["itemId"].is_null());
+    let before = manager.effects().log.lock().unwrap().runs.clone();
+    manager
+        .resume(&config(), &id, &stages, None, false)
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.hook_scopes, ["run:final", "run:final"]);
+    assert_eq!(log.runs, before);
+    assert!(log.verify_commands.is_empty());
+}
+
+/// Coordinator-owned criteria block only their lane, before its worker runs.
+/// The sibling merges; after a visible-plan repair only the blocked lane runs.
+#[tokio::test]
+async fn lane_coordinator_criterion_blocks_before_worker_and_resumes_after_repair() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let (manager, id) = walk(
+        &pool,
+        git,
+        evidence_items(),
+        json!({"maxParallelItems": 2,
+            "criteria": {"A": ["visible plan step g01 is done"]}}),
+        &body,
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(o.items["A"], "pending");
+    assert_eq!(o.items["B"], "done");
+    let a = &o.meta["lanes"][item_id(&o, "A")];
+    assert!(a["blocked"].as_str().unwrap().contains("g01"));
+    assert!(!a["checkpoint"].is_null());
+    {
+        let log = manager.effects().log.lock().unwrap();
+        assert!(
+            !log.runs.iter().any(|r| r.ends_with(":A")),
+            "{:?}",
+            log.runs
+        );
+        assert_eq!(log.implement_inputs["B"].len(), 1);
+    }
+    let plan = json!({"revision": 7, "previous": [], "current": {
+        "id": "wp-1", "revision": 7, "kind": "execution", "title": "Visible",
+        "goal": "Ship", "steps": [{"id": "g01", "title": "step", "status": "done", "evidence": ""}],
+        "updatedAt": "2026-12-04T00:00:00.000Z", "feedback": [], "history": []
+    }});
+    sqlx::query(
+        "UPDATE sessions SET metadata = COALESCE(metadata, '{}'::jsonb) ||
+           jsonb_build_object('workPlan', $2::jsonb) WHERE id = $1::uuid",
+    )
+    .bind(SESSION)
+    .bind(plan.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.items.values().all(|s| s == "done"));
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.implement_inputs["A"].len(), 1);
+    assert_eq!(log.implement_inputs["B"].len(), 1);
+    assert!(log.implement_inputs["A"][0].contains("revision 7"));
+    assert!(at(&o.history, "merged:B") < at(&o.history, "merged:A"));
 }
 
 /// R1: B depends on A, C touches what A touches: B never starts before A
