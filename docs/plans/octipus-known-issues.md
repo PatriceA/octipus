@@ -489,3 +489,16 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - The lane list shows which flag holds an item, and how to clear it.
 
 **Regression test.** A lane is requeued to run alone after a conflict, its branch is updated so the merge becomes clean, and `parallel: auto` is set. At the next scheduling round, the lane starts alongside another lane, and the items behind it are no longer queued for it.
+
+**Repeat (4 Dec 2026).** Item 4a-0 (`611396ed`) was added by a stage as "runs alone". It waited for blocked lane 4a (`c22574b9`), which in turn waited for the user, so the run paused at about 18:43 UTC. The coordinator set `parallel: auto` and literal `touches`. The item started, but once admitted it was still treated as running alone ("serial item running: 4a-0"), so every other Phase 4 item stayed queued until it finished. A `parallel: auto` override must also apply to an item that is already running.
+
+## 46. A gate item ordered before its prerequisites loops without limit and starves every lane
+
+**Symptom.** The Phase 3 gate (`be411ec6`) runs alone and has no `dependsOn`. It was ordered before 1bcb2442 (native `/gateway`) and c9764a53 (chat/sessions native), both still pending and never started. From 4 Dec 2026 it went through Implementation → Testing → Code Review → QA about 186 times, each pass confirming "NOT MET" for the same 10 missing route groups, at about 0.9M tokens and with the only run-alone slot occupied, so no other item ran. The user chose to park it at about 17:38 UTC. `dependsOn` cannot be set on an active item, and a plain resume replays the active attempt, so the coordinator had to stop the run, skip the item and add a replacement with `dependsOn` before the Phase 4 gate.
+
+**Rust requirement.**
+- The scheduler refuses to start an item whose declared or detected prerequisites (items it names as required, `dependsOn`) are not merged, and shows "waiting for <ids>" instead.
+- A QA failure loop on the same item is capped: after N consecutive `qa_fail` verdicts with the same unmet criteria and no new commit, the item is parked as blocked with a clear reason, and its lane is freed.
+- An active or blocked item can be parked in place: `dependsOn` can be set on it, which ends its current attempt and returns it to the queue, without a stop/skip/re-add.
+
+**Regression test.** A run-alone gate item whose acceptance names two pending items is ordered first. The scheduler does not start it, other items run, and the gate starts only after both are merged. Separately, an item whose QA fails 3 times with identical criteria and no commits is parked as blocked, and the next item starts.
