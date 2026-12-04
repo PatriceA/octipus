@@ -11,7 +11,8 @@
  * (rust/crates/octipus-tools/src/cli_agent/worker.rs); keep the two in step.
  * Deleted with src/ in phase 6 (the parity it checks ends there).
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, vi } from 'vitest';
 
@@ -184,6 +185,8 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
   w.systemMessages = [...(s.systemMessages ?? [])];
   w.messages = (s.systemMessages ?? []).map((content: string) => ({ role: 'system', content, timestamp: new Date() }));
   w.generation = sessionGeneration(fx.sessions.get(sessionId)?.context);
+  // The bridge's tool list is all a muse run reads from it (prepareMuseHome).
+  if (s.bridgeTools) w.bridge = { toolNames: () => s.bridgeTools };
   if (s.connection) w.connection = { url: 'http://127.0.0.1:4555', key: 'cap-key', conversationId: sessionId, planMode: false, maxIterations: s.maxIterations ?? 10 };
   // Node's steering-interrupt acknowledgement timeout is a fixed 30 s; the
   // scenario shortens it (Rust: WorkerSetup.interrupt_ack).
@@ -211,6 +214,9 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
     }
   }
   globalThis.setTimeout = realSetTimeout;
+  // run()'s finally: the last launch's muse home and config files go.
+  w.launchCleanup?.();
+  w.launchCleanup = undefined;
   releaseCliSessions(context.id);
   const counters = w.parser?.getSideEffectCounters() ?? null;
   return {
@@ -225,7 +231,14 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
       diagnostics: worker.getExecutionDiagnostics(),
     },
     counters,
+    tmpLeft: tmpLeft(),
   };
+}
+
+/** Per-launch vendor scratch (muse home, VIBE_HOME, grok home) left in `<tmp>/octipus-cli`. */
+function tmpLeft(): string[] {
+  const dir = join(tmpdir(), 'octipus-cli');
+  return existsSync(dir) ? readdirSync(dir).filter(n => /^(?:muse-home|vibe-home|grok)-/.test(n)).sort() : [];
 }
 
 const basePath = process.env.PATH ?? '';

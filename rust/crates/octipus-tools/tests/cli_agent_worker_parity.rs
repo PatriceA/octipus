@@ -303,7 +303,115 @@ fn scenarios() -> Vec<Value> {
     legacy["sessionContext"] = json!({ "conversationGeneration": null,
         "clearedAt": "2001-01-01T00:00:00.000Z" });
     cases.push(legacy);
+    cases.extend(vendor_scenarios());
     cases
+}
+
+/// Muse Code, Mistral Vibe and Grok Build through the worker: muse's per-run
+/// home and session-log check, its allowance quota, vibe's buffered output and
+/// per-launch `VIBE_HOME`, and each vendor's quota wording.
+fn vendor_scenarios() -> Vec<Value> {
+    let vendor = |name: &str, model: &str, extra: Value| {
+        let mut s = json!({ "name": name, "model": model, "connection": true, "settings": {},
+            "systemMessages": ["You are a test agent."], "maxIterations": 10, "maxTokenBudget": 0, "timeoutMs": 60_000 });
+        for (k, v) in extra.as_object().unwrap() {
+            s[k] = v.clone();
+        }
+        s
+    };
+    // `muse serve`: initialize, initialized and the session open, then the turn.
+    let muse_turn = |events: &[&str]| {
+        let mut lines = vec![
+            "@read".to_owned(),
+            "@read".into(),
+            "@read".into(),
+            r#"{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"muse"}}}"#.into(),
+            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"__SID__"}}"#.into(),
+            "@read".into(),
+            r#"{"jsonrpc":"2.0","id":3,"result":{"turnId":"t1"}}"#.into(),
+        ];
+        lines.extend(events.iter().map(|&e| e.to_owned()));
+        lines.push("@exit 0".into());
+        json!(lines)
+    };
+    let answer = |text: &str| {
+        json!({ "jsonrpc": "2.0", "method": "item/completed",
+            "params": { "item": { "itemId": "a1", "kind": "agentMessage", "text": text } } })
+        .to_string()
+    };
+    let completed =
+        r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"terminal":"completed"}}"#;
+    let muse = |name: &str, extra: Value| {
+        let mut s = vendor(
+            name,
+            "cli/muse",
+            json!({ "bridgeTools": ["notes", "web_search"] }),
+        );
+        for (k, v) in extra.as_object().unwrap() {
+            s[k] = v.clone();
+        }
+        s
+    };
+    let a1 = answer("Muse one.");
+    let a2 = answer("Muse two.");
+    let grok_init = r#"{"type":"system","subtype":"init","session_id":"g-1","model":"grok-code-fast","tools":["search_tool","use_tool","octipus__notes"],"mcp_servers":[{"name":"octipus","status":"connected"}]}"#;
+    vec![
+        // muse keeps the session log: the second turn resumes it.
+        muse(
+            "muse-resume",
+            json!({ "turns": [user("hello", "m-1", 1), user("again", "m-3", 3)],
+            "spawns": [muse_turn(&["@muse-log", &a1, completed]), muse_turn(&[&a2, completed])] }),
+        ),
+        // muse no longer holds the session: the second turn starts cold.
+        muse(
+            "muse-session-log-gone",
+            json!({ "turns": [user("hello", "m-1", 1), user("again", "m-3", 3)],
+            "spawns": [muse_turn(&[&a1, completed]), muse_turn(&[&a2, completed])] }),
+        ),
+        // The vendor reports its allowance spent and the turn fails: quota
+        // marked until the vendor's reset, QUOTA_EXHAUSTED.
+        muse(
+            "muse-allowance-spent",
+            json!({ "turns": [user("go", "m-1", 1)],
+            "spawns": [muse_turn(&[
+                r#"{"jsonrpc":"2.0","method":"usage/changed","params":{"window":{"usedPercent":100,"resetsAtMs":1922313600000}}}"#,
+                r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"terminal":"failed","error":{"message":"allowance spent"}}}"#])] }),
+        ),
+        muse(
+            "muse-quota-stderr",
+            json!({ "turns": [user("go", "m-1", 1)],
+            "spawns": [["@read", "@stderr You have reached your subscription limit.", "@quit 1"]] }),
+        ),
+        // Buffered JSON at exit, no usage: character estimate; VIBE_HOME removed.
+        vendor(
+            "vibe-buffered",
+            "cli/vibe",
+            json!({ "turns": [user("vibe it", "m-1", 1)],
+            "spawns": [[r#"[{"role":"user","content":"vibe it"},"#,
+                r#"{"role":"assistant","content":"Vibe answer."}]"#, "@exit 0"]] }),
+        ),
+        vendor(
+            "vibe-quota",
+            "cli/vibe",
+            json!({ "turns": [user("go", "m-1", 1)],
+            "spawns": [["@stderr Error: rate limit reached", "@quit 2"]] }),
+        ),
+        vendor(
+            "grok-run",
+            "cli/grok",
+            json!({ "settings": { "model": "grok-code-fast" }, "turns": [user("grok it", "m-1", 1)],
+            "spawns": [[grok_init,
+                r#"{"type":"assistant","message":{"id":"g1","content":[{"type":"text","text":"Grok done."}],"usage":{"input_tokens":8,"output_tokens":2}}}"#,
+                r#"{"type":"result","subtype":"success","result":"Grok done.","num_turns":1,"usage":{"input_tokens":8,"output_tokens":5}}"#,
+                "@exit 0"]] }),
+        ),
+        vendor(
+            "grok-quota",
+            "cli/grok",
+            json!({ "turns": [user("go", "m-1", 1)],
+            "spawns": [["@stderr Error: 429 rate limit exceeded for this API key", "@quit 1"]] }),
+        ),
+    ]
 }
 
 /// Lays out one scenario's fake CLI: bin/, spawns/N.txt, codex-mcp.json, work/.
@@ -314,7 +422,7 @@ fn prepare(root: &Path, s: &Value) {
         fs::create_dir_all(dir.join(d)).unwrap();
     }
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-cli-worker.sh");
-    for b in ["claude", "codex"] {
+    for b in ["claude", "codex", "grok", "vibe", "muse"] {
         std::os::unix::fs::symlink(&fake, dir.join("bin").join(b)).unwrap();
     }
     for (i, spawn) in s["spawns"].as_array().unwrap().iter().enumerate() {
@@ -347,7 +455,14 @@ fn spawns(dir: &Path) -> Value {
                 let out = dir.join("out").join(n.to_string());
                 let read = |f: &str| fs::read_to_string(out.join(f)).unwrap_or_else(|_| "<missing>".into());
                 let argv: Vec<String> = read("argv").split('\0').filter(|a| !a.is_empty()).map(str::to_owned).collect();
-                json!({ "argv": argv, "cwd": read("cwd").trim_end(), "env": read("env").lines().collect::<Vec<_>>(), "stdin": read("stdin") })
+                let mut spawn = json!({ "argv": argv, "cwd": read("cwd").trim_end(), "env": read("env").lines().collect::<Vec<_>>(), "stdin": read("stdin") });
+                // The muse settings / vibe config as launched, when the vendor has one.
+                for (file, key) in [("muse-settings", "museSettings"), ("vibe-config", "vibeConfig")] {
+                    if let Ok(text) = fs::read_to_string(out.join(file)) {
+                        spawn[key] = json!(text);
+                    }
+                }
+                spawn
             })
             .collect(),
     )
@@ -379,10 +494,14 @@ fn process_env(root: &Path, scenario: &str) -> Vec<(String, String)> {
 }
 
 fn node_traces(root: &Path) -> Vec<Value> {
+    node_traces_for(root, &scenarios())
+}
+
+fn node_traces_for(root: &Path, cases: &[Value]) -> Vec<Value> {
     let repo = repo();
     let input = root.join("input.json");
     let output = root.join("output.json");
-    fs::write(&input, Value::Array(scenarios()).to_string()).unwrap();
+    fs::write(&input, serde_json::to_string(cases).unwrap()).unwrap();
     let mut cmd = Command::new(repo.join("node_modules/.bin/vitest"));
     cmd.args([
         "run",
@@ -421,12 +540,13 @@ fn node_traces(root: &Path) -> Vec<Value> {
         String::from_utf8_lossy(&out.stderr)
     );
     let report: Value = serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+    assert_eq!(report["traces"].as_array().unwrap().len(), cases.len());
     // The Rust side launches the bridge as `<NODE> <ENTRY>`.
     let subs = [
         (report["entry"].as_str().unwrap(), "<ENTRY>"),
         (report["node"].as_str().unwrap(), "<NODE>"),
     ];
-    scenarios()
+    cases
         .iter()
         .zip(report["traces"].as_array().unwrap())
         .map(|(s, t)| {
@@ -743,7 +863,7 @@ async fn rust_trace(root: &Path, s: &Value) -> Value {
         prompt_dumps: true,
         shell_guard: false,
         shell_guard_hook: None,
-        bridge_tool_names: Vec::new(),
+        bridge_tool_names: serde_json::from_value(s["bridgeTools"].clone()).unwrap_or_default(),
         mcp: McpLaunch {
             command: "<NODE>".into(),
             args: vec!["<ENTRY>".into()],
@@ -825,8 +945,25 @@ async fn rust_trace(root: &Path, s: &Value) -> Value {
             "diagnostics": snap.diagnostics,
         },
         "counters": worker.side_effect_counters(),
+        "tmpLeft": tmp_left(root),
         "spawns": spawns(&dir),
     })
+}
+
+/// Per-launch vendor scratch (muse home, `VIBE_HOME`, grok home) left in `<tmp>/octipus-cli`.
+fn tmp_left(root: &Path) -> Vec<String> {
+    let mut left: Vec<String> = fs::read_dir(root.join("tmp/octipus-cli"))
+        .into_iter()
+        .flatten()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            ["muse-home-", "vibe-home-", "grok-"]
+                .iter()
+                .any(|p| n.starts_with(p))
+        })
+        .collect();
+    left.sort();
+    left
 }
 
 async fn rust_traces(root: &Path) -> Vec<Value> {
@@ -878,6 +1015,15 @@ fn normalise(t: &Value, root: &Path, fingerprints: bool) -> Value {
         &mut text,
     );
     numbered(r"run-[A-Za-z0-9]{6}", "RUN", &mut text);
+    numbered(
+        r"octipus-cli/((?:muse-home|vibe-home|grok)-[A-Za-z0-9_]+)",
+        "SCRATCH",
+        &mut text,
+    );
+    // muse's workspace root is a hash of the (per-run) working directory.
+    numbered(r"muse-ws/([0-9a-f]{16})", "MUSE_WS", &mut text);
+    // Grok's state directory is a hash of its login path and workspace.
+    numbered(r"grok-build/([0-9a-f]{64})", "GROK_STATE", &mut text);
     if fingerprints {
         numbered(r#""fingerprint":"([0-9a-f]{16})""#, "FP", &mut text);
     }
@@ -916,7 +1062,16 @@ fn temp_root() -> (tempfile::TempDir, PathBuf) {
         .prefix("cli-worker-")
         .tempdir()
         .unwrap();
-    let root = fs::canonicalize(guard.path()).unwrap();
+    let parent = fs::canonicalize(guard.path()).unwrap();
+    // Muse's prompt includes the workspace path, even when usage is estimated.
+    // Keep its UTF-16 length fixed across checkout and TMPDIR locations so the
+    // fixture pins actual token counts without normalising away accounting bugs.
+    let padding = 256_usize
+        .checked_sub(parent.to_string_lossy().encode_utf16().count() + 1)
+        .expect("test temporary directory must leave room for a 256-character root");
+    assert!(padding > 0);
+    let root = parent.join("x".repeat(padding));
+    fs::create_dir(&root).unwrap();
     for d in ["home", "tmp", "workspace", "runtime/bin"] {
         fs::create_dir_all(root.join(d)).unwrap();
     }
@@ -1030,6 +1185,15 @@ fn worker_fixture_is_not_degenerate() {
         "space tool home: not a space id: not-a-space",
         "did not finish the steering interrupt within 30 seconds",
         "interrupt acknowledgement timed out; queued steering was not delivered",
+        "session/resume",
+        "mcp__octipus__notes",
+        "Quota exhausted for Muse Code",
+        "Quota exhausted for Mistral Vibe",
+        "Quota exhausted for Grok Build",
+        "VIBE_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH",
+        "GROK_HOME=",
+        "Vibe answer.",
+        "Grok done.",
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
@@ -1077,6 +1241,152 @@ fn boundary_scenarios_pin_outcomes() {
         legacy["cliSessions"]["Claude Code"]["generation"],
         "2001-01-01T00:00:00.000Z"
     );
+}
+
+#[test]
+fn vendor_scenarios_pin_worker_outcomes() {
+    let traces = recorded();
+    let case = |name| traces.iter().find(|t| t["name"] == name).unwrap();
+    let open = |t: &Value, n: usize| {
+        t["spawns"][n]["stdin"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .nth(2)
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .unwrap()
+    };
+    // Session log kept: the second launch resumes the first one's session.
+    let resumed = case("muse-resume");
+    assert_eq!(open(resumed, 1)["method"], "session/resume");
+    assert_eq!(
+        open(resumed, 0)["params"]["sessionId"],
+        open(resumed, 1)["params"]["sessionId"]
+    );
+    // Session log gone: the second launch starts cold under a new id.
+    let cold = case("muse-session-log-gone");
+    assert_eq!(open(cold, 1)["method"], "session/start");
+    assert_ne!(
+        open(cold, 0)["params"]["sessionId"],
+        open(cold, 1)["params"]["sessionId"]
+    );
+    // Allowance spent: one quota mark with the vendor's reset, QUOTA_EXHAUSTED.
+    let spent = case("muse-allowance-spent");
+    assert_eq!(
+        spent["log"]["quota"],
+        json!([{ "key": "muse-code", "resetsAt": "2030-12-01T00:00:00.000Z" }])
+    );
+    assert_eq!(spent["turns"][0]["error"]["name"], "ClassifiedError");
+    assert_eq!(
+        spent["turns"][0]["error"]["resetsAt"],
+        "2030-12-01T00:00:00.000Z"
+    );
+    // Vibe: the buffered answer, a character estimate, its VIBE_HOME seen and removed.
+    let vibe = case("vibe-buffered");
+    assert_eq!(vibe["turns"][0]["result"], "Vibe answer.");
+    assert_eq!(
+        vibe["log"]["usage"][0]["record"]["usage"]["estimated"],
+        true
+    );
+    assert!(
+        vibe["spawns"][0]["vibeConfig"]
+            .as_str()
+            .unwrap()
+            .contains("name = \"octipus\"")
+    );
+    for t in &traces {
+        assert_eq!(t["tmpLeft"], json!([]), "{} left scratch behind", t["name"]);
+    }
+    for (name, key) in [
+        ("muse-quota-stderr", "muse-code"),
+        ("vibe-quota", "mistral-vibe"),
+        ("grok-quota", "grok-build"),
+    ] {
+        let t = case(name);
+        assert_eq!(t["log"]["quota"][0]["key"], key, "{name}");
+        assert_eq!(t["turns"][0]["error"]["name"], "ClassifiedError", "{name}");
+    }
+    assert_eq!(case("grok-run")["turns"][0]["result"], "Grok done.");
+}
+
+/// A failed Muse turn is a quota error only for a numeric allowance >= 100.
+/// Exercise the parser, worker classification, quota host and cleanup together,
+/// with the same inputs sent through Node's real worker.
+#[tokio::test(flavor = "multi_thread")]
+async fn muse_allowance_boundaries_match_node() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    assert_eq!(root.to_string_lossy().encode_utf16().count(), 256);
+    let template = vendor_scenarios()
+        .into_iter()
+        .find(|s| s["name"] == "muse-allowance-spent")
+        .unwrap();
+    let cases: Vec<Value> = [
+        ("below", json!(99.999)),
+        ("exact", json!(100)),
+        ("above", json!(100.001)),
+        ("negative", json!(-1)),
+        ("null", Value::Null),
+        ("string", json!("100")),
+    ]
+    .into_iter()
+    .map(|(name, used)| {
+        let mut s = template.clone();
+        s["name"] = json!(format!("muse-boundary-{name}"));
+        s["spawns"][0][7] = json!(
+            json!({ "jsonrpc": "2.0", "method": "usage/changed",
+                "params": { "window": { "usedPercent": used, "resetsAtMs": 1_922_313_600_000_i64 } } })
+            .to_string()
+        );
+        // Avoid quota keywords: only the allowance can classify this failure.
+        s["spawns"][0][8] = json!(
+            json!({ "jsonrpc": "2.0", "method": "turn/completed",
+                "params": { "terminal": "failed", "error": { "message": "turn failed" } } })
+            .to_string()
+        );
+        s
+    })
+    .collect();
+    for s in &cases {
+        prepare(&root, s);
+    }
+    let node = node_traces_for(&root, &cases);
+    for (s, expected) in cases.iter().zip(node) {
+        prepare(&root, s);
+        let actual = rust_trace(&root, s).await;
+        assert_same(
+            &[normalise(&expected, &root, false)],
+            &[normalise(&actual, &root, false)],
+            "Muse allowance boundary vs live Node",
+        );
+        let exhausted = matches!(
+            s["name"].as_str().unwrap(),
+            "muse-boundary-exact" | "muse-boundary-above"
+        );
+        assert_eq!(
+            actual["log"]["quota"]
+                .as_array()
+                .is_some_and(|q| !q.is_empty()),
+            exhausted,
+            "{}",
+            s["name"]
+        );
+        assert_eq!(
+            actual["turns"][0]["error"]["name"] == "ClassifiedError",
+            exhausted,
+            "{}",
+            s["name"]
+        );
+        if exhausted {
+            assert_eq!(
+                actual["turns"][0]["error"]["resetsAt"],
+                "2030-12-01T00:00:00.000Z"
+            );
+        }
+        assert!(actual["turns"][0].get("error").is_some());
+        assert_eq!(actual["tmpLeft"], json!([]));
+        assert_eq!(actual["spawns"].as_array().unwrap().len(), 1);
+    }
 }
 
 #[test]

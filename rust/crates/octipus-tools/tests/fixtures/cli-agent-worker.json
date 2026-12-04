@@ -329,6 +329,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -774,6 +775,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -1148,6 +1150,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -1400,6 +1403,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -1628,6 +1632,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -1843,6 +1848,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -2006,6 +2012,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -2344,6 +2351,7 @@
         "Bash": 1
       }
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -2579,6 +2587,7 @@
         "Bash": 1
       }
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -2722,6 +2731,7 @@
       }
     },
     "counters": null,
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -2805,6 +2815,7 @@
       }
     },
     "counters": null,
+    "tmpLeft": [],
     "spawns": []
   },
   {
@@ -2947,6 +2958,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -3176,6 +3188,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -3380,6 +3393,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -3624,6 +3638,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -3839,6 +3854,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -4079,6 +4095,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -4456,6 +4473,7 @@
         "Bash": 1
       }
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -4700,6 +4718,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -4960,6 +4979,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -5066,6 +5086,7 @@
       }
     },
     "counters": null,
+    "tmpLeft": [],
     "spawns": []
   },
   {
@@ -5136,6 +5157,7 @@
       }
     },
     "counters": null,
+    "tmpLeft": [],
     "spawns": []
   },
   {
@@ -5442,6 +5464,7 @@
         "Bash": 1
       }
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -5713,6 +5736,7 @@
         "Bash": 1
       }
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -6085,6 +6109,7 @@
       "toolErrors": 0,
       "byName": {}
     },
+    "tmpLeft": [],
     "spawns": [
       {
         "argv": [
@@ -6161,6 +6186,1449 @@
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: 2026-11-29\\n\\n---\\n\\n[assistant] First answer.\\n\\nagain\"}}\n"
+      }
+    ]
+  },
+  {
+    "name": "muse-resume",
+    "turns": [
+      {
+        "result": "Muse one."
+      },
+      {
+        "result": "Muse two."
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/muse",
+          "tool": "Muse Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/muse",
+          "tool": "Muse Code",
+          "status": "spawning"
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-muse-resume_Muse-Code.md",
+          "body": "# Agent agent-muse-resume\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-resume/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\nhello\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-resume/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+        },
+        {
+          "name": "<TS>_agent-muse-resume_Muse-Code.md",
+          "body": "# Agent agent-muse-resume\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-resume/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\nagain\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/resume\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID2>\",\"excludeItems\":true}}\n\n\n## CLI args\n```\n<ROOT>/muse-resume/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Muse Code",
+            "resumed": false
+          }
+        },
+        {
+          "cliRun": {
+            "adapter": "Muse Code",
+            "resumed": true
+          }
+        }
+      ],
+      "sessionWrites": [
+        {
+          "key": "Muse Code",
+          "record": {
+            "id": "<UUID2>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-muse-resume",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Muse Code",
+          "record": {
+            "id": "<UUID2>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-muse-resume",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Muse Code",
+          "record": {
+            "id": "<UUID2>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-muse-resume",
+            "acknowledged": {
+              "id": "m-3",
+              "createdAt": "2001-01-01T00:00:03.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Muse Code",
+          "record": {
+            "id": "<UUID2>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-muse-resume",
+            "acknowledged": {
+              "id": "m-3",
+              "createdAt": "2001-01-01T00:00:03.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/muse",
+            "usage": {
+              "inputTokens": 172,
+              "outputTokens": 3,
+              "totalTokens": 175,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        },
+        {
+          "record": {
+            "model": "cli/muse",
+            "usage": {
+              "inputTokens": 91,
+              "outputTokens": 3,
+              "totalTokens": 94,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        }
+      ]
+    },
+    "cliSessions": {
+      "Muse Code": {
+        "id": "<UUID2>",
+        "fingerprint": "<FP1>",
+        "lastUsedAt": "<TS>",
+        "generation": "",
+        "ownerAgentId": "agent-muse-resume",
+        "acknowledged": {
+          "id": "m-3",
+          "createdAt": "2001-01-01T00:00:03.000Z"
+        },
+        "modelName": "cli-row"
+      }
+    },
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        },
+        {
+          "role": "assistant",
+          "content": "Muse one."
+        },
+        {
+          "role": "user",
+          "content": "again"
+        },
+        {
+          "role": "assistant",
+          "content": "Muse two."
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 0,
+      "maxIterations": 10,
+      "totalTokens": 269,
+      "billableTokens": 269,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Muse Code",
+          "resumed": true
+        },
+        "cliContext": null
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "muse-code",
+        "exitCode": 0,
+        "signal": null
+      }
+    },
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "tmpLeft": [],
+    "spawns": [
+      {
+        "argv": [
+          "serve",
+          "--disable-request-user-input",
+          "-c",
+          "run.reminder_roster=[]"
+        ],
+        "cwd": "<ROOT>/muse-resume/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/muse-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID4>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-resume/work; reach them only through the Octipus tools.\\n\\n---\\n\\nhello\"}]}}\n",
+        "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+      },
+      {
+        "argv": [
+          "serve",
+          "--disable-request-user-input",
+          "-c",
+          "run.reminder_roster=[]"
+        ],
+        "cwd": "<ROOT>/muse-resume/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/muse-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH2>",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/resume\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID2>\",\"excludeItems\":true}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID5>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"Muse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-resume/work; reach them only through the Octipus tools.\\n\\n---\\n\\nagain\"}]}}\n",
+        "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+      }
+    ]
+  },
+  {
+    "name": "muse-session-log-gone",
+    "turns": [
+      {
+        "result": "Muse one."
+      },
+      {
+        "result": "Muse two."
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/muse",
+          "tool": "Muse Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/muse",
+          "tool": "Muse Code",
+          "status": "spawning"
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-muse-session-log-gone_Muse-Code.md",
+          "body": "# Agent agent-muse-session-log-gone\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-session-log-gone/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\nhello\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-session-log-gone/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+        },
+        {
+          "name": "<TS>_agent-muse-session-log-gone_Muse-Code.md",
+          "body": "# Agent agent-muse-session-log-gone\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-session-log-gone/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\nhello\n\n[Octipus] Muse one.\n\nagain\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID4>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-session-log-gone/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Muse Code",
+            "resumed": false
+          }
+        },
+        {
+          "cliRun": {
+            "adapter": "Muse Code",
+            "resumed": false
+          }
+        }
+      ],
+      "sessionWrites": [
+        {
+          "key": "Muse Code",
+          "record": {
+            "id": "<UUID2>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-muse-session-log-gone",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Muse Code",
+          "record": {
+            "id": "<UUID2>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-muse-session-log-gone",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Muse Code",
+          "record": {
+            "id": "<UUID4>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-muse-session-log-gone",
+            "acknowledged": {
+              "id": "m-3",
+              "createdAt": "2001-01-01T00:00:03.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Muse Code",
+          "record": {
+            "id": "<UUID4>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-muse-session-log-gone",
+            "acknowledged": {
+              "id": "m-3",
+              "createdAt": "2001-01-01T00:00:03.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/muse",
+            "usage": {
+              "inputTokens": 172,
+              "outputTokens": 3,
+              "totalTokens": 175,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        },
+        {
+          "record": {
+            "model": "cli/muse",
+            "usage": {
+              "inputTokens": 179,
+              "outputTokens": 3,
+              "totalTokens": 182,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        }
+      ]
+    },
+    "cliSessions": {
+      "Muse Code": {
+        "id": "<UUID4>",
+        "fingerprint": "<FP1>",
+        "lastUsedAt": "<TS>",
+        "generation": "",
+        "ownerAgentId": "agent-muse-session-log-gone",
+        "acknowledged": {
+          "id": "m-3",
+          "createdAt": "2001-01-01T00:00:03.000Z"
+        },
+        "modelName": "cli-row"
+      }
+    },
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        },
+        {
+          "role": "assistant",
+          "content": "Muse one."
+        },
+        {
+          "role": "user",
+          "content": "again"
+        },
+        {
+          "role": "assistant",
+          "content": "Muse two."
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 0,
+      "maxIterations": 10,
+      "totalTokens": 357,
+      "billableTokens": 357,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Muse Code",
+          "resumed": false
+        },
+        "cliContext": null
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "muse-code",
+        "exitCode": 0,
+        "signal": null
+      }
+    },
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "tmpLeft": [],
+    "spawns": [
+      {
+        "argv": [
+          "serve",
+          "--disable-request-user-input",
+          "-c",
+          "run.reminder_roster=[]"
+        ],
+        "cwd": "<ROOT>/muse-session-log-gone/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/muse-session-log-gone/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID5>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-session-log-gone/work; reach them only through the Octipus tools.\\n\\n---\\n\\nhello\"}]}}\n",
+        "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+      },
+      {
+        "argv": [
+          "serve",
+          "--disable-request-user-input",
+          "-c",
+          "run.reminder_roster=[]"
+        ],
+        "cwd": "<ROOT>/muse-session-log-gone/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/muse-session-log-gone/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH2>",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID4>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID6>\",\"sessionId\":\"<UUID4>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-session-log-gone/work; reach them only through the Octipus tools.\\n\\n---\\n\\nhello\\n\\n[Octipus] Muse one.\\n\\nagain\"}]}}\n",
+        "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+      }
+    ]
+  },
+  {
+    "name": "muse-allowance-spent",
+    "turns": [
+      {
+        "error": {
+          "name": "ClassifiedError",
+          "message": "Quota exhausted for Muse Code: \nMuse Code run failed: allowance spent",
+          "resetsAt": "2030-12-01T00:00:00.000Z",
+          "diagnostics": {
+            "exitCode": 0,
+            "signal": null,
+            "stderr": "",
+            "credentialSource": "operator_cli",
+            "credentialOwnerId": null,
+            "quotaProvider": "muse-code"
+          }
+        }
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/muse",
+          "tool": "Muse Code",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "error",
+        "data": {
+          "error": "Muse Code run failed: allowance spent"
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-muse-allowance-spent_Muse-Code.md",
+          "body": "# Agent agent-muse-allowance-spent\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-allowance-spent/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-allowance-spent/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Muse Code",
+            "resumed": false
+          }
+        }
+      ],
+      "quota": [
+        {
+          "key": "muse-code",
+          "resetsAt": "2030-12-01T00:00:00.000Z"
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/muse",
+            "usage": {
+              "inputTokens": 171,
+              "outputTokens": 0,
+              "totalTokens": 171,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": true
+        }
+      ]
+    },
+    "cliSessions": null,
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "go"
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 0,
+      "maxIterations": 10,
+      "totalTokens": 171,
+      "billableTokens": 171,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": "Muse Code run failed: allowance spent",
+      "metadata": {
+        "cliRun": {
+          "adapter": "Muse Code",
+          "resumed": false
+        },
+        "cliContext": null
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "muse-code",
+        "exitCode": 0,
+        "signal": null
+      }
+    },
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "tmpLeft": [],
+    "spawns": [
+      {
+        "argv": [
+          "serve",
+          "--disable-request-user-input",
+          "-c",
+          "run.reminder_roster=[]"
+        ],
+        "cwd": "<ROOT>/muse-allowance-spent/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/muse-allowance-spent/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-allowance-spent/work; reach them only through the Octipus tools.\\n\\n---\\n\\ngo\"}]}}\n",
+        "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+      }
+    ]
+  },
+  {
+    "name": "muse-quota-stderr",
+    "turns": [
+      {
+        "error": {
+          "name": "ClassifiedError",
+          "message": "Quota exhausted for Muse Code: You have reached your subscription limit.\n\n",
+          "diagnostics": {
+            "exitCode": 1,
+            "signal": null,
+            "stderr": "You have reached your subscription limit.\n",
+            "credentialSource": "operator_cli",
+            "credentialOwnerId": null,
+            "quotaProvider": "muse-code"
+          }
+        }
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/muse",
+          "tool": "Muse Code",
+          "status": "spawning"
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-muse-quota-stderr_Muse-Code.md",
+          "body": "# Agent agent-muse-quota-stderr\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-quota-stderr/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-quota-stderr/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Muse Code",
+            "resumed": false
+          }
+        }
+      ],
+      "quota": [
+        {
+          "key": "muse-code",
+          "resetsAt": null
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/muse",
+            "usage": {
+              "inputTokens": 171,
+              "outputTokens": 0,
+              "totalTokens": 171,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": true
+        }
+      ]
+    },
+    "cliSessions": null,
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "go"
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 0,
+      "maxIterations": 10,
+      "totalTokens": 171,
+      "billableTokens": 171,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Muse Code",
+          "resumed": false
+        },
+        "cliContext": null
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "muse-code",
+        "exitCode": 1,
+        "signal": null
+      }
+    },
+    "counters": null,
+    "tmpLeft": [],
+    "spawns": [
+      {
+        "argv": [
+          "serve",
+          "--disable-request-user-input",
+          "-c",
+          "run.reminder_roster=[]"
+        ],
+        "cwd": "<ROOT>/muse-quota-stderr/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/muse-quota-stderr/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n",
+        "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+      }
+    ]
+  },
+  {
+    "name": "vibe-buffered",
+    "turns": [
+      {
+        "result": "Vibe answer."
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/vibe",
+          "tool": "Mistral Vibe",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "message": "Mistral Vibe is running. Live progress and iteration counts are unavailable; output arrives when it finishes."
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-vibe-buffered_Mistral-Vibe.md",
+          "body": "# Agent agent-vibe-buffered\ntool: Mistral Vibe\nmodel: cli/vibe\ncwd: <ROOT>/vibe-buffered/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\nvibe it\n\n## stdinPrompt\n(none)\n\n## CLI args\n```\n<ROOT>/vibe-buffered/bin/vibe -p You are a test agent.\n\nvibe it --output json --trust --agent auto-approve --max-turns 10\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Mistral Vibe",
+            "resumed": false
+          }
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/vibe",
+            "usage": {
+              "inputTokens": 8,
+              "outputTokens": 3,
+              "totalTokens": 11,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        }
+      ]
+    },
+    "cliSessions": null,
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "vibe it"
+        },
+        {
+          "role": "assistant",
+          "content": "Vibe answer."
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 0,
+      "maxIterations": 10,
+      "totalTokens": 11,
+      "billableTokens": 11,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Mistral Vibe",
+          "resumed": false
+        },
+        "cliContext": null
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "mistral-vibe",
+        "exitCode": 0,
+        "signal": null
+      }
+    },
+    "counters": null,
+    "tmpLeft": [],
+    "spawns": [
+      {
+        "argv": [
+          "-p",
+          "You are a test agent.\n\nvibe it",
+          "--output",
+          "json",
+          "--trust",
+          "--agent",
+          "auto-approve",
+          "--max-turns",
+          "10"
+        ],
+        "cwd": "<ROOT>/vibe-buffered/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/vibe-buffered/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "VIBE_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "",
+        "vibeConfig": "[[mcp_servers]]\nname = \"octipus\"\ntransport = \"stdio\"\ncommand = \"<NODE>\"\nargs = [ \"<ENTRY>\" ]\ntool_timeout_sec = 7200\n\n[mcp_servers.env]\nOCTIPUS_AGENT_URL = \"http://127.0.0.1:4555\"\nOCTIPUS_AGENT_KEY = \"cap-key\"\n"
+      }
+    ]
+  },
+  {
+    "name": "vibe-quota",
+    "turns": [
+      {
+        "error": {
+          "name": "ClassifiedError",
+          "message": "Quota exhausted for Mistral Vibe: Error: rate limit reached\n\n",
+          "diagnostics": {
+            "exitCode": 2,
+            "signal": null,
+            "stderr": "Error: rate limit reached\n",
+            "credentialSource": "operator_cli",
+            "credentialOwnerId": null,
+            "quotaProvider": "mistral-vibe"
+          }
+        }
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/vibe",
+          "tool": "Mistral Vibe",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "message": "Mistral Vibe is running. Live progress and iteration counts are unavailable; output arrives when it finishes."
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-vibe-quota_Mistral-Vibe.md",
+          "body": "# Agent agent-vibe-quota\ntool: Mistral Vibe\nmodel: cli/vibe\ncwd: <ROOT>/vibe-quota/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n(none)\n\n## CLI args\n```\n<ROOT>/vibe-quota/bin/vibe -p You are a test agent.\n\ngo --output json --trust --agent auto-approve --max-turns 10\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Mistral Vibe",
+            "resumed": false
+          }
+        }
+      ],
+      "quota": [
+        {
+          "key": "mistral-vibe",
+          "resetsAt": null
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/vibe",
+            "usage": {
+              "inputTokens": 7,
+              "outputTokens": 0,
+              "totalTokens": 7,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": true
+        }
+      ]
+    },
+    "cliSessions": null,
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "go"
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 0,
+      "maxIterations": 10,
+      "totalTokens": 7,
+      "billableTokens": 7,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Mistral Vibe",
+          "resumed": false
+        },
+        "cliContext": null
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "mistral-vibe",
+        "exitCode": 2,
+        "signal": null
+      }
+    },
+    "counters": null,
+    "tmpLeft": [],
+    "spawns": [
+      {
+        "argv": [
+          "-p",
+          "You are a test agent.\n\ngo",
+          "--output",
+          "json",
+          "--trust",
+          "--agent",
+          "auto-approve",
+          "--max-turns",
+          "10"
+        ],
+        "cwd": "<ROOT>/vibe-quota/work",
+        "env": [
+          "HOME=<ROOT>/home",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/vibe-quota/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "VIBE_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": "",
+        "vibeConfig": "[[mcp_servers]]\nname = \"octipus\"\ntransport = \"stdio\"\ncommand = \"<NODE>\"\nargs = [ \"<ENTRY>\" ]\ntool_timeout_sec = 7200\n\n[mcp_servers.env]\nOCTIPUS_AGENT_URL = \"http://127.0.0.1:4555\"\nOCTIPUS_AGENT_KEY = \"cap-key\"\n"
+      }
+    ]
+  },
+  {
+    "name": "grok-run",
+    "turns": [
+      {
+        "result": "Grok done."
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/grok",
+          "tool": "Grok Build",
+          "status": "spawning"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "running",
+          "vendorSessionId": "g-1"
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "type": "iteration_update",
+          "iteration": 1
+        }
+      },
+      {
+        "type": "thought",
+        "data": {
+          "status": "completed",
+          "stats": {
+            "totalTokens": 13,
+            "inputTokens": 8,
+            "outputTokens": 5,
+            "cacheRead": 0,
+            "cacheCreation": 0,
+            "numTurns": 1
+          }
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-grok-run_Grok-Build.md",
+          "body": "# Agent agent-grok-run\ntool: Grok Build\nmodel: cli/grok\ncwd: <ROOT>/grok-run/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngrok it\n\n## stdinPrompt\n(none)\n\n## CLI args\n```\n<ROOT>/grok-run/bin/grok --no-leader --prompt-file <ROOT>/tmp/octipus-cli/<SCRATCH1>/.grok/prompt.txt --output-format streaming-messages-json --tools search_tool,use_tool --no-subagents --disable-web-search --always-approve --max-turns 10 --model grok-code-fast --session-id <UUID1>\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Grok Build",
+            "model": "grok-code-fast",
+            "resumed": false
+          }
+        },
+        {
+          "cliContext": {
+            "model": "grok-code-fast",
+            "source": "CLI initialization",
+            "at": "<TS>"
+          },
+          "cliRun": {
+            "adapter": "Grok Build",
+            "model": "grok-code-fast",
+            "resumed": false
+          }
+        },
+        {
+          "cliContext": {
+            "model": "grok-code-fast",
+            "source": "CLI latest request input",
+            "at": "<TS>",
+            "usedTokens": 8
+          },
+          "cliRun": {
+            "adapter": "Grok Build",
+            "model": "grok-code-fast",
+            "resumed": false
+          }
+        }
+      ],
+      "sessionWrites": [
+        {
+          "key": "Grok Build",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-grok-run",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        },
+        {
+          "key": "Grok Build",
+          "record": {
+            "id": "<UUID1>",
+            "fingerprint": "<FP1>",
+            "lastUsedAt": "<TS>",
+            "generation": "",
+            "ownerAgentId": "agent-grok-run",
+            "acknowledged": {
+              "id": "m-1",
+              "createdAt": "2001-01-01T00:00:01.000Z"
+            },
+            "modelName": "cli-row"
+          }
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/grok",
+            "usage": {
+              "inputTokens": 8,
+              "outputTokens": 5,
+              "totalTokens": 13,
+              "cacheReadTokens": 0,
+              "cacheCreationTokens": 0,
+              "available": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": false
+        }
+      ]
+    },
+    "cliSessions": {
+      "Grok Build": {
+        "id": "<UUID1>",
+        "fingerprint": "<FP1>",
+        "lastUsedAt": "<TS>",
+        "generation": "",
+        "ownerAgentId": "agent-grok-run",
+        "acknowledged": {
+          "id": "m-1",
+          "createdAt": "2001-01-01T00:00:01.000Z"
+        },
+        "modelName": "cli-row"
+      }
+    },
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "grok it"
+        },
+        {
+          "role": "assistant",
+          "content": "Grok done."
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 1,
+      "maxIterations": 10,
+      "totalTokens": 13,
+      "billableTokens": 13,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": null,
+      "metadata": {
+        "cliRun": {
+          "adapter": "Grok Build",
+          "model": "grok-code-fast",
+          "resumed": false
+        },
+        "cliContext": {
+          "model": "grok-code-fast",
+          "source": "CLI latest request input",
+          "at": "<TS>",
+          "usedTokens": 8
+        }
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "grok-build",
+        "exitCode": 0,
+        "signal": null
+      }
+    },
+    "counters": {
+      "toolCalls": 0,
+      "filesChanged": 0,
+      "commandsRun": 0,
+      "approvalsRequired": 0,
+      "approvalsDenied": 0,
+      "autoApproved": 0,
+      "permissionDenials": 0,
+      "toolErrors": 0,
+      "byName": {}
+    },
+    "tmpLeft": [],
+    "spawns": [
+      {
+        "argv": [
+          "--no-leader",
+          "--prompt-file",
+          "<ROOT>/tmp/octipus-cli/<SCRATCH1>/.grok/prompt.txt",
+          "--output-format",
+          "streaming-messages-json",
+          "--tools",
+          "search_tool,use_tool",
+          "--no-subagents",
+          "--disable-web-search",
+          "--always-approve",
+          "--max-turns",
+          "10",
+          "--model",
+          "grok-code-fast",
+          "--session-id",
+          "<UUID1>"
+        ],
+        "cwd": "<ROOT>/home/.octipus/grok-build/<GROK_STATE1>/work",
+        "env": [
+          "GROK_AUTH_PATH=<ROOT>/home/.grok/auth.json",
+          "GROK_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>/.grok",
+          "GROK_LOGIN_ENV=0",
+          "GROK_MANAGED_MCPS_ENABLED=0",
+          "GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED=0",
+          "HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/grok-run/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>/.config",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": ""
+      }
+    ]
+  },
+  {
+    "name": "grok-quota",
+    "turns": [
+      {
+        "error": {
+          "name": "ClassifiedError",
+          "message": "Quota exhausted for Grok Build: Error: 429 rate limit exceeded for this API key\n\nGrok Build did not provide verified scoped tool isolation before completion.",
+          "diagnostics": {
+            "exitCode": 1,
+            "signal": null,
+            "stderr": "Error: 429 rate limit exceeded for this API key\n",
+            "credentialSource": "operator_cli",
+            "credentialOwnerId": null,
+            "quotaProvider": "grok-build"
+          }
+        }
+      }
+    ],
+    "events": [
+      {
+        "type": "thought",
+        "data": {
+          "model": "cli/grok",
+          "tool": "Grok Build",
+          "status": "spawning"
+        }
+      }
+    ],
+    "log": {
+      "dumps": [
+        {
+          "name": "<TS>_agent-grok-quota_Grok-Build.md",
+          "body": "# Agent agent-grok-quota\ntool: Grok Build\nmodel: cli/grok\ncwd: <ROOT>/grok-quota/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n(none)\n\n## CLI args\n```\n<ROOT>/grok-quota/bin/grok --no-leader --prompt-file <ROOT>/tmp/octipus-cli/<SCRATCH1>/.grok/prompt.txt --output-format streaming-messages-json --tools search_tool,use_tool --no-subagents --disable-web-search --always-approve --max-turns 10 --session-id <UUID1>\n```"
+        }
+      ],
+      "metadata": [
+        {
+          "cliRun": {
+            "adapter": "Grok Build",
+            "resumed": false
+          }
+        }
+      ],
+      "quota": [
+        {
+          "key": "grok-build",
+          "resetsAt": null
+        }
+      ],
+      "usage": [
+        {
+          "record": {
+            "model": "cli/grok",
+            "usage": {
+              "inputTokens": 7,
+              "outputTokens": 0,
+              "totalTokens": 7,
+              "available": true,
+              "estimated": true
+            },
+            "modelConfigName": "cli-row"
+          },
+          "incomplete": true
+        }
+      ]
+    },
+    "cliSessions": null,
+    "state": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "go"
+        }
+      ],
+      "steeringQueue": [],
+      "iteration": 0,
+      "maxIterations": 10,
+      "totalTokens": 7,
+      "billableTokens": 7,
+      "aborted": false,
+      "budgetExceeded": false,
+      "abortReason": null,
+      "runError": "Grok Build did not provide verified scoped tool isolation before completion.",
+      "metadata": {
+        "cliRun": {
+          "adapter": "Grok Build",
+          "resumed": false
+        },
+        "cliContext": null
+      },
+      "diagnostics": {
+        "providerStartedAt": "<TS>",
+        "credentialSource": "operator_cli",
+        "credentialOwnerId": null,
+        "quotaProvider": "grok-build",
+        "exitCode": 1,
+        "signal": null
+      }
+    },
+    "counters": null,
+    "tmpLeft": [],
+    "spawns": [
+      {
+        "argv": [
+          "--no-leader",
+          "--prompt-file",
+          "<ROOT>/tmp/octipus-cli/<SCRATCH1>/.grok/prompt.txt",
+          "--output-format",
+          "streaming-messages-json",
+          "--tools",
+          "search_tool,use_tool",
+          "--no-subagents",
+          "--disable-web-search",
+          "--always-approve",
+          "--max-turns",
+          "10",
+          "--session-id",
+          "<UUID1>"
+        ],
+        "cwd": "<ROOT>/home/.octipus/grok-build/<GROK_STATE1>/work",
+        "env": [
+          "GROK_AUTH_PATH=<ROOT>/home/.grok/auth.json",
+          "GROK_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>/.grok",
+          "GROK_LOGIN_ENV=0",
+          "GROK_MANAGED_MCPS_ENABLED=0",
+          "GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED=0",
+          "HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+          "OCTIPUS_AGENT_KEY=cap-key",
+          "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+          "PATH=<ROOT>/grok-quota/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>/.config",
+          "npm_config_store_dir=/tmp/octipus-pnpm-store"
+        ],
+        "stdin": ""
       }
     ]
   }
