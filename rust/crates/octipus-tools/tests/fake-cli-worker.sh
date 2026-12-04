@@ -21,7 +21,7 @@ out="$root/out/$n"
 mkdir -p "$out"
 printf '%s\n' "$PWD" > "$out/cwd"
 for a in "$@"; do printf '%s\0' "$a"; done > "$out/argv"
-env | grep -E '^(HOME|PATH|TMPDIR|TMP|TEMP|OCTIPUS_AGENT_URL|OCTIPUS_AGENT_KEY|npm_config_store_dir|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME|CLAUDECODE|MCP_TOOL_TIMEOUT)=' | sort > "$out/env"
+env | grep -E '^(HOME|PATH|TMPDIR|TMP|TEMP|OCTIPUS_AGENT_URL|OCTIPUS_AGENT_KEY|npm_config_store_dir|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME|CLAUDECODE|MCP_TOOL_TIMEOUT|CODEX_HOME|GH_CONFIG_DIR|GIT_[A-Z0-9_]+)=' | sort > "$out/env"
 : > "$out/stdin"
 field() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\\([^\"]*\\)\".*/\\1/p"; }
 while IFS= read -r line <&3 || [ -n "$line" ]; do

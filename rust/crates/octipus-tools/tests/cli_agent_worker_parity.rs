@@ -25,12 +25,14 @@ use std::sync::{Arc, Mutex, Weak};
 
 use futures_util::future::BoxFuture;
 use octipus_tools::cli_agent::args::{CliConnection, CliSettings, McpLaunch};
+use octipus_tools::cli_agent::worker::INTERRUPT_ACK;
 use octipus_tools::cli_agent::worker::{
     ContextRow, Cursor, Message, QuotaStatus, ResolvedSettings, ToolDef, TurnState,
 };
 use octipus_tools::cli_agent::{
     CliErrorKind, CliWorker, ExecOpts, PermissionFn, WorkerHost, WorkerSetup,
 };
+use octipus_tools::environment::{GitAuthor, Secret, SpaceRun};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
@@ -241,6 +243,61 @@ fn scenarios() -> Vec<Value> {
         .unwrap()
         .insert(2, json!("@burst 2"));
     cases.push(burst);
+    // A space run: a fresh tool home (the space's token, the member as
+    // author) replaces HOME and the git/gh config; the vendor's own config
+    // directory stays at the server's HOME. No build caches.
+    let space = json!({ "workspaceId": "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b", "token": "ghp_spaceToken123",
+        "mayWrite": true, "author": { "name": "ada", "email": "ada@example.test" } });
+    cases.push(with(
+        claude("claude-space-run"),
+        json!({ "space": space.clone(), "turns": [user("hello", "m-1", 1)], "spawns": [ok_spawn("In the space.")] }),
+    ));
+    // A commenter's run: the tool home holds no token.
+    cases.push(with(
+        claude("claude-space-read-only"),
+        json!({ "space": with(space.clone(), json!({ "mayWrite": false })),
+            "turns": [user("hello", "m-1", 1)], "spawns": [ok_spawn("Read only.")] }),
+    ));
+    cases.push(with(
+        claude("claude-space-no-bridge"),
+        json!({ "space": space.clone(), "connection": false, "turns": [user("hello", "m-1", 1)], "spawns": [] }),
+    ));
+    cases.push(with(
+        claude("claude-space-bad-id"),
+        json!({ "space": with(space.clone(), json!({ "workspaceId": "not-a-space" })),
+            "turns": [user("hello", "m-1", 1)], "spawns": [] }),
+    ));
+    // The CLI never acknowledges the steering interrupt: after the (shortened)
+    // timeout the guidance goes through its input stream.
+    let mut unacked = cases[7].clone();
+    unacked["name"] = json!("claude-interrupt-timeout");
+    unacked["interruptAckMs"] = json!(400);
+    unacked["spawns"][0] = json!(["@read", INIT,
+        json!({ "type": "assistant", "message": { "id": "s1", "content": [
+            { "type": "text", "text": "Checking the tests." },
+            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "echo steer-marker" } }] } }).to_string(),
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#,
+        "@read",
+        "@ack-user",
+        // The tool turn ends, then the submitted guidance runs as its own turn.
+        ok_result("Checked the tests."),
+        assistant("s2", "README updated too."),
+        ok_result("Fixed and README updated."),
+        "@exit 0"]);
+    cases.push(unacked);
+    // The CLI reports a cancellation but never acknowledges the interrupt:
+    // the timeout fails the run instead of submitting the guidance.
+    let mut cancelled = cases[7].clone();
+    cancelled["name"] = json!("claude-interrupt-timeout-cancelled");
+    cancelled["interruptAckMs"] = json!(400);
+    cancelled["spawns"][0] = json!(["@read", INIT,
+        json!({ "type": "assistant", "message": { "id": "s1", "content": [
+            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "echo steer-marker" } }] } }).to_string(),
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#,
+        "@read",
+        r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["[Request interrupted by user]"]}"#,
+        "@exit 0"]);
+    cases.push(cancelled);
     let mut legacy = cases[0].clone();
     legacy["name"] = json!("claude-null-generation-resume");
     legacy["sessionContext"] = json!({ "conversationGeneration": null,
@@ -519,8 +576,17 @@ impl WorkerHost for Host {
     fn runtime_env(
         &self,
         env: Vec<(String, String)>,
-        _o: bool,
+        skip_native: bool,
     ) -> BoxFuture<'_, Result<(Vec<(String, String)>, Vec<String>), String>> {
+        if self.s["assertSpaceIsolation"] == true {
+            assert!(skip_native, "space run enabled the native host environment");
+            let home = env.iter().find(|(k, _)| k == "HOME").unwrap().1.clone();
+            assert!(Path::new(&home).is_dir());
+            push(&self.log, "runtimeHomes", json!(home));
+        }
+        if self.s["runtimeEnvError"] == true {
+            return Box::pin(async { Err("runtime environment unavailable".into()) });
+        }
         let secrets: Vec<String> = self.s["secrets"]
             .as_array()
             .into_iter()
@@ -530,6 +596,10 @@ impl WorkerHost for Host {
         Box::pin(async move { Ok((env, secrets)) })
     }
     fn build_caches(&self) -> Result<Option<(Vec<String>, Vec<(String, String)>)>, String> {
+        assert_ne!(
+            self.s["assertSpaceIsolation"], true,
+            "space run requested personal build caches"
+        );
         Ok(Some((Vec::new(), Vec::new())))
     }
     fn cli_binary(&self, binary: &str) -> String {
@@ -641,7 +711,19 @@ async fn rust_trace(root: &Path, s: &Value) -> Value {
         root: s["root"] != json!(false),
         resume_key: s["resumeKey"].as_str().map(str::to_owned),
         room: false,
-        space: false,
+        space: s.get("space").map(|sp| SpaceRun {
+            workspace_id: sp["workspaceId"].as_str().unwrap().into(),
+            github_token: sp["token"].as_str().map(|t| Secret(t.into())),
+            may_write: sp["mayWrite"] == json!(true),
+            author: sp.get("author").map(|a| GitAuthor {
+                name: a["name"].as_str().unwrap().into(),
+                email: a["email"].as_str().unwrap().into(),
+            }),
+            guest_folders: None,
+        }),
+        interrupt_ack: s["interruptAckMs"]
+            .as_u64()
+            .map_or(INTERRUPT_ACK, std::time::Duration::from_millis),
         max_iterations: u32::try_from(s["maxIterations"].as_u64().unwrap_or(10)).unwrap(),
         max_token_budget: s["maxTokenBudget"].as_u64().unwrap_or(0),
         timeout_ms: s["timeoutMs"].as_u64().unwrap_or(60_000),
@@ -765,9 +847,12 @@ fn normalise(t: &Value, root: &Path, fingerprints: bool) -> Value {
     if let Some(log) = t.get_mut("log").and_then(Value::as_object_mut) {
         log.sort_keys();
     }
-    let mut text = t
-        .to_string()
-        .replace(&root.to_string_lossy().into_owned(), "<ROOT>");
+    // Each side's os temp dir holds its space tool homes.
+    let text = Regex::new(r#"(?:/[^/\s"'=\\]+)*/octipus-space-home-[A-Za-z0-9_]+"#)
+        .unwrap()
+        .replace_all(&t.to_string(), "<SPACE_HOME>")
+        .into_owned();
+    let mut text = text.replace(&root.to_string_lossy().into_owned(), "<ROOT>");
     let numbered = |re: &str, tag: &str, text: &mut String| {
         let re = Regex::new(re).unwrap();
         let mut seen: Vec<String> = Vec::new();
@@ -938,6 +1023,13 @@ fn worker_fixture_is_not_degenerate() {
         "cli-native:Bash",
         "Checking the tests.",
         "## CLI args",
+        "HOME=<SPACE_HOME>",
+        "GIT_CONFIG_KEY_1=credential.https://github.com.helper",
+        "CLAUDE_CONFIG_DIR=<ROOT>/home/.claude",
+        "needs the Octipus bridge, which did not start",
+        "space tool home: not a space id: not-a-space",
+        "did not finish the steering interrupt within 30 seconds",
+        "interrupt acknowledgement timed out; queued steering was not delivered",
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
@@ -984,6 +1076,175 @@ fn boundary_scenarios_pin_outcomes() {
     assert_eq!(
         legacy["cliSessions"]["Claude Code"]["generation"],
         "2001-01-01T00:00:00.000Z"
+    );
+}
+
+#[test]
+fn space_vendor_config_defaults_and_overrides() {
+    use octipus_tools::cli_agent::worker::cli_space_env;
+    use octipus_tools::environment::create_space_tool_home;
+
+    let home = create_space_tool_home("0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b", None, None).unwrap();
+    for (server_home, overrides, expected) in [
+        (
+            Some("/server home"),
+            None,
+            Some(("/server home/.claude", "/server home/.codex")),
+        ),
+        (
+            Some("/server home"),
+            Some(("/vendor/claude", "/vendor/codex")),
+            Some(("/vendor/claude", "/vendor/codex")),
+        ),
+        (Some("/server home"), Some(("", "")), Some(("", ""))),
+        (Some(""), None, None),
+        (None, None, None),
+    ] {
+        let mut env = vec![
+            ("PATH".into(), TEST_PATH.into()),
+            ("SSH_AUTH_SOCK".into(), "/host/agent.sock".into()),
+            ("GIT_CONFIG_KEY_99".into(), "user.name".into()),
+            ("GIT_CONFIG_VALUE_99".into(), "host user".into()),
+        ];
+        if let Some(value) = server_home {
+            env.push(("HOME".into(), value.into()));
+        }
+        if let Some((claude, codex)) = overrides {
+            env.push(("CLAUDE_CONFIG_DIR".into(), claude.into()));
+            env.push(("CODEX_HOME".into(), codex.into()));
+        }
+        let env = cli_space_env(env, &home);
+        let get = |key| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get("HOME"), home.dir.to_str());
+        assert_eq!(get("PATH"), Some(TEST_PATH));
+        assert_eq!(get("SSH_AUTH_SOCK"), None);
+        assert_eq!(get("GIT_CONFIG_KEY_99"), None);
+        assert_eq!(get("GIT_CONFIG_VALUE_99"), None);
+        assert_eq!(get("CLAUDE_CONFIG_DIR"), expected.map(|e| e.0));
+        assert_eq!(get("CODEX_HOME"), expected.map(|e| e.1));
+    }
+    assert_eq!(INTERRUPT_ACK, std::time::Duration::from_secs(30));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn space_invocations_use_fresh_homes_and_remove_them_on_exit() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    for fail_second in [false, true] {
+        let mut scenario = scenarios()
+            .into_iter()
+            .find(|s| s["name"] == "claude-space-read-only")
+            .unwrap();
+        scenario["assertSpaceIsolation"] = json!(true);
+        scenario["turns"]
+            .as_array_mut()
+            .unwrap()
+            .push(user("again", "m-2", 2));
+        let second = if fail_second {
+            json!(["@read", INIT, "@quit 1"])
+        } else {
+            scenario["spawns"][0].clone()
+        };
+        scenario["spawns"].as_array_mut().unwrap().push(second);
+        prepare(&root, &scenario);
+        let trace = rust_trace(&root, &scenario).await;
+        assert_eq!(trace["spawns"].as_array().unwrap().len(), 2);
+        assert_eq!(trace["turns"][0]["result"], "Read only.");
+        assert_eq!(trace["turns"][1].get("error").is_some(), fail_second);
+        let homes: Vec<_> = trace["spawns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|spawn| {
+                let home = spawn["env"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .find_map(|e| e.strip_prefix("HOME="))
+                    .unwrap();
+                assert!(Path::new(home).is_absolute());
+                assert!(
+                    Path::new(home)
+                        .file_name()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .starts_with("octipus-space-home-")
+                );
+                assert!(
+                    !Path::new(home).exists(),
+                    "tool home survived invocation: {home}"
+                );
+                home
+            })
+            .collect();
+        assert_ne!(
+            homes[0], homes[1],
+            "vendor resume must not reuse a tool home"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn space_home_is_removed_when_runtime_setup_fails_before_spawn() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    let mut scenario = scenarios()
+        .into_iter()
+        .find(|s| s["name"] == "claude-space-read-only")
+        .unwrap();
+    scenario["assertSpaceIsolation"] = json!(true);
+    scenario["runtimeEnvError"] = json!(true);
+    prepare(&root, &scenario);
+    let trace = rust_trace(&root, &scenario).await;
+    assert_eq!(trace["spawns"], json!([]));
+    assert_eq!(
+        trace["turns"][0]["error"]["message"],
+        "runtime environment unavailable"
+    );
+    let homes = trace["log"]["runtimeHomes"].as_array().unwrap();
+    assert_eq!(homes.len(), 1);
+    assert!(!Path::new(homes[0].as_str().unwrap()).exists());
+}
+
+#[test]
+fn space_and_interrupt_scenarios_pin_delivery_and_refusal() {
+    let traces = recorded();
+    let case = |name| traces.iter().find(|t| t["name"] == name).unwrap();
+    for name in ["claude-space-no-bridge", "claude-space-bad-id"] {
+        let trace = case(name);
+        assert_eq!(trace["spawns"], json!([]));
+        assert_eq!(trace["state"]["iteration"], 0);
+        assert!(trace["turns"][0].get("error").is_some());
+    }
+    let delivered = case("claude-interrupt-timeout");
+    let cancelled = case("claude-interrupt-timeout-cancelled");
+    for (trace, delivered_count) in [(delivered, 1), (cancelled, 0)] {
+        let input = trace["spawns"][0]["stdin"].as_str().unwrap();
+        assert_eq!(input.matches("\"subtype\":\"interrupt\"").count(), 1);
+        assert_eq!(
+            input.matches("Also update the README.").count(),
+            delivered_count
+        );
+        let messages = trace["state"]["messages"].as_array().unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|m| m["role"] == "user" && m["content"] == "Also update the README.")
+                .count(),
+            delivered_count
+        );
+    }
+    assert_eq!(delivered["state"]["steeringQueue"], json!([]));
+    assert_eq!(delivered["turns"][0]["result"], "Fixed and README updated.");
+    assert_eq!(
+        cancelled["state"]["steeringQueue"],
+        json!([{"role":"user", "content":"Also update the README."}])
+    );
+    assert_eq!(
+        cancelled["turns"][0]["error"]["message"],
+        "Claude Code failed during execution: interrupt acknowledgement timed out; queued steering was not delivered"
     );
 }
 

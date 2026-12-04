@@ -46,7 +46,9 @@ use super::vendors::{
     prepare_muse_home,
 };
 use crate::credential_redaction::redact_credential_data;
-use crate::environment::runtime_path_in;
+use crate::environment::{
+    SpaceRun, ToolHome, create_space_tool_home, runtime_path_in, with_tool_home,
+};
 use crate::format::FILE_CHANGE_TOOLS;
 
 /// `emptyCounters()`.
@@ -112,8 +114,9 @@ pub fn merge_counters(a: &Value, b: &Value) -> Value {
 const CLI_MIN_CONTEXT_TOKENS: u64 = 128_000;
 const CHECKPOINT_PREFIX: &str = "[Conversation checkpoint]";
 const TOOL_DISCOVERY_TOOL_ID: &str = "tool_discovery";
-/// How long Claude has to acknowledge a steering interrupt.
-const INTERRUPT_ACK: Duration = Duration::from_secs(30);
+/// How long Claude has to acknowledge a steering interrupt (Node's fixed
+/// 30 s; [`WorkerSetup::interrupt_ack`] overrides it in tests).
+pub const INTERRUPT_ACK: Duration = Duration::from_secs(30);
 
 fn js_regex(pattern: &str) -> regress::Regex {
     regress::Regex::with_flags(pattern, "i").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
@@ -463,6 +466,36 @@ pub fn cli_env_for(
     Ok(env)
 }
 
+/// `openSpaceToolHome` over the caller-resolved space: the token only when
+/// the member may have the agent write, and the member as git author.
+fn open_space_tool_home(space: &SpaceRun) -> Result<ToolHome, String> {
+    let seed = space
+        .github_token
+        .as_ref()
+        .filter(|_| space.may_write)
+        .map(|t| t.0.as_str());
+    create_space_tool_home(&space.workspace_id, seed, space.author.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+/// `cliSpaceEnv`: `HOME`, git and gh config move to the run's tool home and
+/// the host's identity variables go; the vendor's own config directory stays
+/// where `env` had it, so the CLI itself is still signed in.
+#[must_use]
+pub fn cli_space_env(mut env: Env, home: &ToolHome) -> Env {
+    if let Some(h) = get(&env, "HOME")
+        .filter(|h| !h.is_empty())
+        .map(str::to_owned)
+    {
+        for (key, dir) in [("CLAUDE_CONFIG_DIR", ".claude"), ("CODEX_HOME", ".codex")] {
+            if get(&env, key).is_none() {
+                set(&mut env, key, format!("{h}/{dir}"));
+            }
+        }
+    }
+    with_tool_home(env, home)
+}
+
 /// `discoverCodexMcpServers`: the MCP servers Codex would load, so the run
 /// can disable every one of them except the bridge.
 ///
@@ -752,12 +785,13 @@ pub trait WorkerHost: Send + Sync {
         stderr: String,
         run_error: Option<String>,
     ) -> BoxFuture<'_, Result<(String, Option<String>), String>>;
-    /// `nativeCliEnvironment` then `environmentCredentialOptions`: the final
-    /// environment and the credential values to mask.
+    /// `nativeCliEnvironment` (skipped for `octipusToolsOnly` and space runs)
+    /// then `environmentCredentialOptions`: the final environment and the
+    /// credential values to mask.
     fn runtime_env(
         &self,
         env: Env,
-        octipus_tools_only: bool,
+        skip_native: bool,
     ) -> BoxFuture<'_, Result<(Env, Vec<String>), String>>;
     /// `personalBuildCaches()`: writable paths and their environment.
     ///
@@ -799,8 +833,11 @@ pub struct WorkerSetup {
     pub resume_key: Option<String>,
     /// The session is a room (`isRoomSession`): never resumed.
     pub room: bool,
-    /// A shared-space run (refused here: its tool home is item 3i-6's).
-    pub space: bool,
+    /// `context.space`, resolved by the caller (`openSpaceToolHome`'s
+    /// token, role and member): each invocation runs in a fresh tool home.
+    pub space: Option<SpaceRun>,
+    /// The steering-interrupt acknowledgement timeout ([`INTERRUPT_ACK`]).
+    pub interrupt_ack: Duration,
     pub max_iterations: u32,
     pub max_token_budget: u64,
     pub timeout_ms: u64,
@@ -919,6 +956,7 @@ struct Shared {
     live_tools: HashSet<String>,
     seen_live_tools: HashSet<String>,
     interrupt: Option<Interrupt>,
+    interrupt_ack: Duration,
     wake_pending: bool,
     process_running: bool,
     control: Option<mpsc::UnboundedSender<Control>>,
@@ -973,7 +1011,7 @@ impl Shared {
             "thought",
             json!({ "type": "steering_wakeup", "delivery": "CLI interrupt at tool boundary" }),
         );
-        io.set_timer(Some(INTERRUPT_ACK));
+        io.set_timer(Some(self.interrupt_ack));
     }
 
     /// `failUnacknowledgedCancellation`.
@@ -1745,6 +1783,7 @@ impl CliWorker {
         }
         let shared = Shared {
             max_iterations: setup.max_iterations,
+            interrupt_ack: setup.interrupt_ack,
             accepting_steering: true,
             ..Shared::default()
         };
@@ -2412,10 +2451,11 @@ impl CliWorker {
                 .collect()
         });
 
-        if setup.space {
-            // ponytail: a space run's own tool home (openSpaceToolHome) is not wired yet (item 3i-6).
+        // A space run needs the bridge: its adapter's space mode routes native
+        // tools through Octipus's decision path over it (CLI_SPACE_MODES).
+        if setup.space.is_some() && setup.connection.is_none() {
             return Err(CliError::plain(
-                "A CLI model in a shared space is not supported by the Rust worker yet",
+                "A CLI model in a shared space needs the Octipus bridge, which did not start",
             ));
         }
         if owner.is_some() && setup.connection.is_none() {
@@ -2454,7 +2494,11 @@ impl CliWorker {
         } else {
             None
         };
-        let caches = self.host.build_caches().map_err(CliError::plain)?;
+        let caches = if setup.space.is_some() {
+            None
+        } else {
+            self.host.build_caches().map_err(CliError::plain)?
+        };
         // Muse: a per-run config whose only tools are this bridge's.
         let muse_env = if adapter == "Muse Code" {
             Some(
@@ -2507,7 +2551,7 @@ impl CliWorker {
             c.codex_mcp_servers = codex_servers;
             c.shell_guard = setup.shell_guard;
             c.max_iterations = Some(f64::from(max.saturating_sub(iteration).max(1)));
-            c.space = setup.space;
+            c.space = setup.space.is_some();
             c.personal = owner.is_some();
             c.muse.clone_from(&muse);
             c
@@ -2670,6 +2714,14 @@ impl CliWorker {
                 .prompt_dump(&format!("{ts}_{}_{name}.md", setup.agent_id), &body);
         }
 
+        // In a space the CLI's tools run in the run's own tool home (§9.5),
+        // removed when this invocation ends.
+        let tool_home = setup
+            .space
+            .as_ref()
+            .map(open_space_tool_home)
+            .transpose()
+            .map_err(CliError::plain)?;
         let mut base = tool_env.clone();
         if let Some(c) = &setup.connection {
             set(&mut base, "OCTIPUS_AGENT_URL", c.url.clone());
@@ -2684,9 +2736,13 @@ impl CliWorker {
             &setup.workspace_root,
         )
         .map_err(CliError::plain)?;
+        let base = match &tool_home {
+            Some(home) => cli_space_env(base, home),
+            None => base,
+        };
         let (mut env, secrets) = self
             .host
-            .runtime_env(base, tool.octipus_tools_only)
+            .runtime_env(base, tool.octipus_tools_only || tool_home.is_some())
             .await
             .map_err(CliError::plain)?;
         if tool.octipus_tools_only {
