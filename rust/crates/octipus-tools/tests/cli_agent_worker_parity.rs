@@ -576,8 +576,17 @@ impl WorkerHost for Host {
     fn runtime_env(
         &self,
         env: Vec<(String, String)>,
-        _o: bool,
+        skip_native: bool,
     ) -> BoxFuture<'_, Result<(Vec<(String, String)>, Vec<String>), String>> {
+        if self.s["assertSpaceIsolation"] == true {
+            assert!(skip_native, "space run enabled the native host environment");
+            let home = env.iter().find(|(k, _)| k == "HOME").unwrap().1.clone();
+            assert!(Path::new(&home).is_dir());
+            push(&self.log, "runtimeHomes", json!(home));
+        }
+        if self.s["runtimeEnvError"] == true {
+            return Box::pin(async { Err("runtime environment unavailable".into()) });
+        }
         let secrets: Vec<String> = self.s["secrets"]
             .as_array()
             .into_iter()
@@ -587,6 +596,10 @@ impl WorkerHost for Host {
         Box::pin(async move { Ok((env, secrets)) })
     }
     fn build_caches(&self) -> Result<Option<(Vec<String>, Vec<(String, String)>)>, String> {
+        assert_ne!(
+            self.s["assertSpaceIsolation"], true,
+            "space run requested personal build caches"
+        );
         Ok(Some((Vec::new(), Vec::new())))
     }
     fn cli_binary(&self, binary: &str) -> String {
@@ -1063,6 +1076,175 @@ fn boundary_scenarios_pin_outcomes() {
     assert_eq!(
         legacy["cliSessions"]["Claude Code"]["generation"],
         "2001-01-01T00:00:00.000Z"
+    );
+}
+
+#[test]
+fn space_vendor_config_defaults_and_overrides() {
+    use octipus_tools::cli_agent::worker::cli_space_env;
+    use octipus_tools::environment::create_space_tool_home;
+
+    let home = create_space_tool_home("0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b", None, None).unwrap();
+    for (server_home, overrides, expected) in [
+        (
+            Some("/server home"),
+            None,
+            Some(("/server home/.claude", "/server home/.codex")),
+        ),
+        (
+            Some("/server home"),
+            Some(("/vendor/claude", "/vendor/codex")),
+            Some(("/vendor/claude", "/vendor/codex")),
+        ),
+        (Some("/server home"), Some(("", "")), Some(("", ""))),
+        (Some(""), None, None),
+        (None, None, None),
+    ] {
+        let mut env = vec![
+            ("PATH".into(), TEST_PATH.into()),
+            ("SSH_AUTH_SOCK".into(), "/host/agent.sock".into()),
+            ("GIT_CONFIG_KEY_99".into(), "user.name".into()),
+            ("GIT_CONFIG_VALUE_99".into(), "host user".into()),
+        ];
+        if let Some(value) = server_home {
+            env.push(("HOME".into(), value.into()));
+        }
+        if let Some((claude, codex)) = overrides {
+            env.push(("CLAUDE_CONFIG_DIR".into(), claude.into()));
+            env.push(("CODEX_HOME".into(), codex.into()));
+        }
+        let env = cli_space_env(env, &home);
+        let get = |key| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get("HOME"), home.dir.to_str());
+        assert_eq!(get("PATH"), Some(TEST_PATH));
+        assert_eq!(get("SSH_AUTH_SOCK"), None);
+        assert_eq!(get("GIT_CONFIG_KEY_99"), None);
+        assert_eq!(get("GIT_CONFIG_VALUE_99"), None);
+        assert_eq!(get("CLAUDE_CONFIG_DIR"), expected.map(|e| e.0));
+        assert_eq!(get("CODEX_HOME"), expected.map(|e| e.1));
+    }
+    assert_eq!(INTERRUPT_ACK, std::time::Duration::from_secs(30));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn space_invocations_use_fresh_homes_and_remove_them_on_exit() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    for fail_second in [false, true] {
+        let mut scenario = scenarios()
+            .into_iter()
+            .find(|s| s["name"] == "claude-space-read-only")
+            .unwrap();
+        scenario["assertSpaceIsolation"] = json!(true);
+        scenario["turns"]
+            .as_array_mut()
+            .unwrap()
+            .push(user("again", "m-2", 2));
+        let second = if fail_second {
+            json!(["@read", INIT, "@quit 1"])
+        } else {
+            scenario["spawns"][0].clone()
+        };
+        scenario["spawns"].as_array_mut().unwrap().push(second);
+        prepare(&root, &scenario);
+        let trace = rust_trace(&root, &scenario).await;
+        assert_eq!(trace["spawns"].as_array().unwrap().len(), 2);
+        assert_eq!(trace["turns"][0]["result"], "Read only.");
+        assert_eq!(trace["turns"][1].get("error").is_some(), fail_second);
+        let homes: Vec<_> = trace["spawns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|spawn| {
+                let home = spawn["env"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .find_map(|e| e.strip_prefix("HOME="))
+                    .unwrap();
+                assert!(Path::new(home).is_absolute());
+                assert!(
+                    Path::new(home)
+                        .file_name()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .starts_with("octipus-space-home-")
+                );
+                assert!(
+                    !Path::new(home).exists(),
+                    "tool home survived invocation: {home}"
+                );
+                home
+            })
+            .collect();
+        assert_ne!(
+            homes[0], homes[1],
+            "vendor resume must not reuse a tool home"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn space_home_is_removed_when_runtime_setup_fails_before_spawn() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    let mut scenario = scenarios()
+        .into_iter()
+        .find(|s| s["name"] == "claude-space-read-only")
+        .unwrap();
+    scenario["assertSpaceIsolation"] = json!(true);
+    scenario["runtimeEnvError"] = json!(true);
+    prepare(&root, &scenario);
+    let trace = rust_trace(&root, &scenario).await;
+    assert_eq!(trace["spawns"], json!([]));
+    assert_eq!(
+        trace["turns"][0]["error"]["message"],
+        "runtime environment unavailable"
+    );
+    let homes = trace["log"]["runtimeHomes"].as_array().unwrap();
+    assert_eq!(homes.len(), 1);
+    assert!(!Path::new(homes[0].as_str().unwrap()).exists());
+}
+
+#[test]
+fn space_and_interrupt_scenarios_pin_delivery_and_refusal() {
+    let traces = recorded();
+    let case = |name| traces.iter().find(|t| t["name"] == name).unwrap();
+    for name in ["claude-space-no-bridge", "claude-space-bad-id"] {
+        let trace = case(name);
+        assert_eq!(trace["spawns"], json!([]));
+        assert_eq!(trace["state"]["iteration"], 0);
+        assert!(trace["turns"][0].get("error").is_some());
+    }
+    let delivered = case("claude-interrupt-timeout");
+    let cancelled = case("claude-interrupt-timeout-cancelled");
+    for (trace, delivered_count) in [(delivered, 1), (cancelled, 0)] {
+        let input = trace["spawns"][0]["stdin"].as_str().unwrap();
+        assert_eq!(input.matches("\"subtype\":\"interrupt\"").count(), 1);
+        assert_eq!(
+            input.matches("Also update the README.").count(),
+            delivered_count
+        );
+        let messages = trace["state"]["messages"].as_array().unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|m| m["role"] == "user" && m["content"] == "Also update the README.")
+                .count(),
+            delivered_count
+        );
+    }
+    assert_eq!(delivered["state"]["steeringQueue"], json!([]));
+    assert_eq!(delivered["turns"][0]["result"], "Fixed and README updated.");
+    assert_eq!(
+        cancelled["state"]["steeringQueue"],
+        json!([{"role":"user", "content":"Also update the README."}])
+    );
+    assert_eq!(
+        cancelled["turns"][0]["error"]["message"],
+        "Claude Code failed during execution: interrupt acknowledgement timed out; queued steering was not delivered"
     );
 }
 
