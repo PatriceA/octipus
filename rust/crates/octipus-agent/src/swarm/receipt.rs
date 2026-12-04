@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ChildKind, ChildStatus};
+use super::{ChildKind, ChildStatus, WorktreeReport};
 
 /// `SideEffectCounters`: what a worker's tool executor observed over one run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,8 +67,7 @@ pub const RECEIPT_NOT_CERTIFIED: [&str; 2] = ["correctness", "security"];
 
 const NO_COUNTERS: &str = "sideEffects: worker did not expose tool-execution counters";
 
-/// `SwarmReceipt` (schema version 1). The worktree report arrives with the
-/// worktree item.
+/// `SwarmReceipt` (schema version 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwarmReceipt {
     pub node_id: String,
@@ -79,6 +78,8 @@ pub struct SwarmReceipt {
     pub tokens_cap: u64,
     pub duration_ms: u64,
     pub unavailable: Vec<String>,
+    /// The child's own git worktree, when isolation gave it one.
+    pub worktree: Option<WorktreeReport>,
 }
 
 impl SwarmReceipt {
@@ -107,13 +108,14 @@ impl SwarmReceipt {
             tokens_cap: tokens.1,
             duration_ms,
             unavailable,
+            worktree: None,
         }
     }
 
     /// The receipt as Node persists it on `swarm_nodes.receipt`.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "schemaVersion": 1,
             "nodeId": self.node_id,
             "kind": self.kind.as_str(),
@@ -123,7 +125,11 @@ impl SwarmReceipt {
             "durationMs": self.duration_ms,
             "unavailable": self.unavailable,
             "notCertified": RECEIPT_NOT_CERTIFIED,
-        })
+        });
+        if let Some(w) = &self.worktree {
+            v["worktree"] = serde_json::to_value(w).unwrap_or_default();
+        }
+        v
     }
 
     /// `formatReceiptBlock`, the line the parent reads beside the answer.
@@ -136,8 +142,16 @@ impl SwarmReceipt {
             format!(" unavailable=\"{}\"", self.unavailable.join("; "))
         };
         format!(
-            "\n<receipt toolCalls=\"{}\" filesChanged=\"{}\" commandsRun=\"{}\" toolErrors=\"{}\" denials=\"{}\"{unavailable}/>",
-            s.tool_calls, s.files_changed, s.commands_run, s.tool_errors, s.permission_denials
+            "\n<receipt toolCalls=\"{}\" filesChanged=\"{}\" commandsRun=\"{}\" toolErrors=\"{}\" denials=\"{}\"{unavailable}/>{}",
+            s.tool_calls,
+            s.files_changed,
+            s.commands_run,
+            s.tool_errors,
+            s.permission_denials,
+            self.worktree
+                .as_ref()
+                .map(WorktreeReport::block)
+                .unwrap_or_default()
         )
     }
 }

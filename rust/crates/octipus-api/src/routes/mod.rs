@@ -2,17 +2,20 @@
 
 pub(crate) mod audit;
 pub(crate) mod knowledge;
+pub(crate) mod memory;
 pub(crate) mod notes;
 pub(crate) mod notes_write;
 pub(crate) mod notifications;
 pub(crate) mod persona;
 pub(crate) mod recurring_tasks;
+pub(crate) mod runs;
 pub(crate) mod settings;
 pub(crate) mod settings_host;
 pub(crate) mod skill_registry;
 pub(crate) mod skills;
 pub(crate) mod tasks;
 pub(crate) mod tools;
+pub(crate) mod trajectories;
 pub(crate) mod vault;
 
 use axum::body::{Body, Bytes, to_bytes};
@@ -35,6 +38,9 @@ enum Group {
     Audit,
     Vault,
     Tools,
+    Memory,
+    Runs,
+    Trajectories,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -65,6 +71,12 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         (Group::Vault, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/tools") {
         (Group::Tools, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/memory") {
+        (Group::Memory, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/runs") {
+        (Group::Runs, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/trajectories") {
+        (Group::Trajectories, rest.to_owned())
     } else {
         return Ok(req);
     };
@@ -73,7 +85,9 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Settings => settings::reads_body(&parts.method, &rest),
         Group::Persona => persona::reads_body(&parts.method, &rest),
         Group::Notes => notes::reads_body(&parts.method, &rest),
-        Group::Notifications | Group::Audit => false,
+        Group::Notifications | Group::Audit | Group::Memory | Group::Runs | Group::Trajectories => {
+            false
+        }
         // Only for the NUL check below; the tasks routes decide without it.
         Group::Tasks => matches!(parts.method, Method::POST | Method::PUT | Method::PATCH),
         Group::RecurringTasks => recurring_tasks::reads_body(&parts.method, &rest),
@@ -153,6 +167,9 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             Group::Tools => {
                 tools::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
             }
+            Group::Memory => memory::to_node(&rest, parts.uri.query()),
+            Group::Runs => runs::to_node(&rest, parts.uri.query()),
+            Group::Trajectories => trajectories::to_node(&rest, parts.uri.query()),
         };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);

@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 797,
-  "covered": 220,
+  "covered": 226,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -184,8 +184,6 @@
    "GET /api/me/orgs",
    "GET /api/me/workspaces",
    "GET /api/media/public/{token}",
-   "GET /api/memory/{id}",
-   "GET /api/memory/{id}/chain",
    "GET /api/metrics",
    "GET /api/models/billing/report",
    "GET /api/models/cli/quota",
@@ -264,8 +262,6 @@
    "GET /api/remote-spaces/{id}/tasks",
    "GET /api/remote-spaces/{id}/tasks/{taskId}",
    "GET /api/roles",
-   "GET /api/runs/{sessionId}/events",
-   "GET /api/runs/{sessionId}/trace",
    "GET /api/saml/{orgSlug}/login",
    "GET /api/saml/{orgSlug}/metadata",
    "GET /api/scan-folders",
@@ -303,8 +299,6 @@
    "GET /api/spend-budgets/me",
    "GET /api/swarm/nodes/{id}",
    "GET /api/tools/role-map",
-   "GET /api/trajectories",
-   "GET /api/trajectories/{id}",
    "GET /api/verification/{sessionId}",
    "GET /api/voice/calls",
    "GET /api/voice/engines",
@@ -638,6 +632,8 @@
    "GET /api/mcp/tools",
    "GET /api/me/work",
    "GET /api/memory",
+   "GET /api/memory/{id}",
+   "GET /api/memory/{id}/chain",
    "GET /api/models",
    "GET /api/models/cli/status",
    "GET /api/models/health",
@@ -666,6 +662,8 @@
    "GET /api/recurring-tasks",
    "GET /api/recurring-tasks/{id}",
    "GET /api/recurring-tasks/{id}/executions",
+   "GET /api/runs/{sessionId}/events",
+   "GET /api/runs/{sessionId}/trace",
    "GET /api/sessions",
    "GET /api/sessions/{id}",
    "GET /api/sessions/{id}/messages",
@@ -699,6 +697,8 @@
    "GET /api/tools/permissions",
    "GET /api/tools/{id}",
    "GET /api/topics",
+   "GET /api/trajectories",
+   "GET /api/trajectories/{id}",
    "GET /api/vault",
    "PATCH /api/hooks/{id}",
    "PATCH /api/models/{name}",
@@ -1098,7 +1098,7 @@
   },
   "memory": {
    "total": 4,
-   "covered": 2
+   "covered": 4
   },
   "metrics": {
    "total": 1,
@@ -1182,7 +1182,7 @@
   },
   "runs": {
    "total": 2,
-   "covered": 0
+   "covered": 2
   },
   "saml": {
    "total": 3,
@@ -1238,7 +1238,7 @@
   },
   "trajectories": {
    "total": 2,
-   "covered": 0
+   "covered": 2
   },
   "vault": {
    "total": 8,

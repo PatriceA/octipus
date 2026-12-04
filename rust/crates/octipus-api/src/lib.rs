@@ -235,6 +235,9 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let vault = Some("vault");
     // One operation of the `tools` tag, and only for the filesystem and shell groups.
     let tools = Some("tools:/api/tools/{toolId}/tools/{toolName}/execute");
+    let memory = Some("memory");
+    let runs = Some("runs");
+    let trajectories = Some("trajectories");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -604,6 +607,38 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/tools/shell/tools/{name}/execute", tools),
             post(routes::tools::execute_shell),
+        ),
+        (
+            route("GET", "/api/memory", memory),
+            get(routes::memory::list),
+        ),
+        (
+            route("GET", "/api/memory/{id}", memory),
+            get(routes::memory::read),
+        ),
+        (
+            route("DELETE", "/api/memory/{id}", memory),
+            delete(routes::memory::delete),
+        ),
+        (
+            route("GET", "/api/memory/{id}/chain", memory),
+            get(routes::memory::chain),
+        ),
+        (
+            route("GET", "/api/runs/{sessionId}/events", runs),
+            get(routes::runs::events),
+        ),
+        (
+            route("GET", "/api/runs/{sessionId}/trace", runs),
+            get(routes::runs::trace),
+        ),
+        (
+            route("GET", "/api/trajectories", trajectories),
+            get(routes::trajectories::list),
+        ),
+        (
+            route("GET", "/api/trajectories/{id}", trajectories),
+            get(routes::trajectories::read),
         ),
     ]
 }

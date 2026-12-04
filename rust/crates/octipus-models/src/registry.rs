@@ -120,6 +120,18 @@ impl ModelConfigRow {
     }
 }
 
+/// `/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i`.
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+
 /// A `real` column as Node reads it: postgres.js parses the float4's
 /// shortest decimal text (`0.4`), not its exact binary value (`0.4000000059…`).
 fn real(v: f32) -> f64 {
@@ -350,6 +362,100 @@ impl ModelRegistry {
     ) -> Result<Vec<ModelConfigRow>, sqlx::Error> {
         self.many("owner_user_id = $1::uuid ORDER BY name", &[user_id])
             .await
+    }
+
+    /// `getModelVisibleTo(name, userId)`: the row named `name` (any state)
+    /// when `user` may see it.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn get_model_visible_to(
+        &self,
+        name: &str,
+        user: &str,
+    ) -> Result<Option<ModelConfigRow>, sqlx::Error> {
+        let row = if is_extension_model_name(name) {
+            self.extension(name)
+        } else {
+            self.one("name = $1", &[name]).await?
+        };
+        match row {
+            Some(r) if self.is_visible_to(&r, user).await? => Ok(Some(r)),
+            _ => Ok(None),
+        }
+    }
+
+    /// `getModelByModelIdVisibleTo(modelId, userId)`: install rows first,
+    /// enabled first, then by name.
+    ///
+    /// # Errors
+    /// Database failure (also a `user` that is not a uuid, as in Node).
+    pub async fn get_model_by_model_id_visible_to(
+        &self,
+        model_id: &str,
+        user: &str,
+    ) -> Result<Option<ModelConfigRow>, sqlx::Error> {
+        if is_extension_model_name(model_id) {
+            return self.get_model_visible_to(model_id, user).await;
+        }
+        let rows = self
+            .many(
+                "model_id = $1 AND (owner_user_id IS NULL OR owner_user_id = $2::uuid)
+                 ORDER BY owner_user_id IS NOT NULL, is_enabled DESC, name",
+                &[model_id, user],
+            )
+            .await?;
+        for row in rows {
+            if self.is_visible_to(&row, user).await? {
+                return Ok(Some(row));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn is_visible_to(&self, row: &ModelConfigRow, user: &str) -> Result<bool, sqlx::Error> {
+        if let Some(owner) = &row.owner_user_id {
+            return Ok(owner == user);
+        }
+        if !self.may_use_install_models(Some(user)).await? {
+            return Ok(false);
+        }
+        let Some(org) = &row.org_id else {
+            return Ok(true);
+        };
+        if user == "system" {
+            return Ok(false);
+        }
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM org_members WHERE user_id = $1::uuid AND org_id::text = $2)",
+        )
+        .bind(user)
+        .bind(org)
+        .fetch_one(&self.db)
+        .await
+    }
+
+    /// `mayUseInstallModels(userId)`: system jobs may; otherwise an active
+    /// local account that is an admin or has `install_models`. Fails closed
+    /// on a missing or non-uuid id. Uncached (Node caches 15 s).
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn may_use_install_models(&self, user: Option<&str>) -> Result<bool, sqlx::Error> {
+        let Some(user) = user else { return Ok(false) };
+        if user == "system" {
+            return Ok(true);
+        }
+        if !is_uuid(user) {
+            return Ok(false);
+        }
+        sqlx::query_scalar(
+            "SELECT COALESCE((SELECT is_active AND kind = 'local' AND (is_admin OR install_models)
+                              FROM users WHERE id = $1::uuid), false)",
+        )
+        .bind(user)
+        .fetch_one(&self.db)
+        .await
     }
 
     /// `getModelsByProvider(provider)`.

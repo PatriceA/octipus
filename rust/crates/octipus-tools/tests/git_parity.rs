@@ -338,11 +338,15 @@ fn normalise_text(s: &str) -> String {
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
             // A digit spares English words (`defaced`); a short hash of
             // letters only (~0.1% of commits) is still one in a hash
-            // position: after `[main ` or at the start of a line.
-            && (word.bytes().any(|b| b.is_ascii_digit())
-                || out.is_empty()
-                || out.ends_with('\n')
-                || out.ends_with("[main "));
+            // position: at a line start (also indented, as in fetch's
+            // `   a..b`), or after a prefix git puts before a hash.
+            && (word.bytes().any(|b| b.is_ascii_digit()) || {
+                let line = out.rsplit('\n').next().unwrap_or_default();
+                line.trim_start().is_empty()
+                    || ["[main ", "..", "index ", "(", "main: ", "is now at "]
+                        .iter()
+                        .any(|p| line.ends_with(p))
+            });
         out.push_str(if hex { "<hash>" } else { word });
         word.clear();
     };
@@ -781,9 +785,63 @@ fn hash_mask_handles_letter_only_hashes_without_hiding_prose() {
         ("[main abcdef] short", "[main abcdef] short"),
         ("[main EFBC AEB] uppercase", "[main EFBC AEB] uppercase"),
         ("commit 123abcd", "commit <hash>"),
+        (
+            "From x\n   fecafec..abcdefa  main",
+            "From x\n   <hash>..<hash>  main",
+        ),
+        (
+            "index fecafec..abcdefa 100644",
+            "index <hash>..<hash> 100644",
+        ),
+        (
+            "Dropped refs/stash@{0} (fecafec)",
+            "Dropped refs/stash@{0} (<hash>)",
+        ),
+        ("WIP on main: fecafec msg", "WIP on main: <hash> msg"),
+        ("HEAD is now at fecafec msg", "HEAD is now at <hash> msg"),
+        ("x  defaced", "x  defaced"),
     ] {
         assert_eq!(normalise_text(input), expected, "{input}");
     }
+}
+
+#[test]
+fn hash_mask_preserves_length_and_character_boundaries() {
+    for len in [6, 7, 40, 41] {
+        for digit in [false, true] {
+            let mut hash = "a".repeat(len);
+            if digit {
+                hash.replace_range(..1, "1");
+            }
+            let input = format!("index {hash}..{hash} 100644");
+            let expected = if (7..=40).contains(&len) {
+                "index <hash>..<hash> 100644".to_owned()
+            } else {
+                input.clone()
+            };
+            assert_eq!(normalise_text(&input), expected, "{input}");
+        }
+    }
+    for input in [
+        "index ABCDEFA..abcdefg 100644",
+        "HEAD is now at ab_cd_ef msg",
+        "[main abc-def] msg",
+        "text fecafec remains",
+        "text indexx fecafec remains",
+    ] {
+        assert_eq!(normalise_text(input), input, "{input}");
+    }
+}
+
+#[test]
+fn hash_mask_is_stable_across_multiline_fetch_and_diff_output() {
+    let input = "From local\n\t fecafec..abcdefa  main -> origin/main\nindex abcdefa..fedcbaa 100644\ntext defaced remains\n";
+    let expected = "From local\n\t <hash>..<hash>  main -> origin/main\nindex <hash>..<hash> 100644\ntext defaced remains\n";
+    let once = normalise_text(input);
+    assert_eq!(once, expected);
+    assert_eq!(normalise_text(&once), once);
+    assert_eq!(normalise_text(""), "");
+    assert_eq!(normalise_text(" \t\n"), " \t\n");
 }
 
 /// Node and Rust give equal answers and leave equal repositories; Node's

@@ -23,7 +23,7 @@ import {
   type Scorer,
   type ScorerFailure,
 } from '@/core/swarm/scorers';
-import { applyScorerVerdict, preferEarlierAttempt, SwarmSpawner } from '@/core/swarm/spawner';
+import { applyScorerVerdict, forkOrOrdinary, preferEarlierAttempt, SwarmSpawner } from '@/core/swarm/spawner';
 import type { ChildResult } from '@/core/swarm/types';
 import { getModelRegistry } from '@/models/model-registry';
 
@@ -76,13 +76,16 @@ async function ladder(op: Record<string, unknown>): Promise<unknown> {
   const spawner = new SwarmSpawner({} as never);
   const calls: unknown[] = [];
   (spawner as unknown as { singleSpawnAndRun: unknown }).singleSpawnAndRun = async (
-    o: { childModel: string; childModelName: string; route?: string; reason: string; childMessage: string; budget: { tokens: { cap: number }; wallClockMs: { cap: number } } },
+    o: { childModel: string; childModelName: string; route?: string; reason: string; childMessage: string; fork?: { model: string }; ordinary?: { childMessage: string }; budget: { tokens: { cap: number }; wallClockMs: { cap: number } } },
     isCrashRetry: boolean,
   ) => {
+    // What the attempt actually runs, as `singleSpawnAndRun` decides it.
+    const run = forkOrOrdinary(o);
     calls.push({
       model: o.childModel, name: o.childModelName, route: o.route ?? 'primary', reason: o.reason,
-      newNode: isCrashRetry, message: o.childMessage, tokensCap: o.budget.tokens.cap,
+      newNode: isCrashRetry, message: run.childMessage, tokensCap: o.budget.tokens.cap,
       wallS: Math.round(o.budget.wallClockMs.cap / 1000),
+      ...(op.fork ? { fork: !!run.fork } : {}),
     });
     const s = results[Math.min(calls.length - 1, results.length - 1)];
     return scripted(s, `n${calls.length}`, o.budget.tokens.cap);
@@ -104,6 +107,8 @@ async function ladder(op: Record<string, unknown>): Promise<unknown> {
     },
     topicPath: 'coding', subtopic: 'x', brief: { taskBrief: 'write notes.md', topicPath: 'coding' }, briefHash: 'h1',
     childMessage: 'ORIGINAL TASK BODY', reason: 'normal', spawnMode: 'await', worktree: null,
+    // A fork seeded on `op.fork`'s model (contract-retry.test.ts's forkOnOtherModel case).
+    ...(op.fork ? { fork: { model: op.fork }, ordinary: { childTools: [], childMessage: 'ORDINARY TASK BODY' } } : {}),
   });
   return {
     calls,

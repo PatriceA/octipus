@@ -95,6 +95,7 @@ async fn a_retry_is_judged_against_the_first_attempts_baseline() {
         backup: None,
         message: "Write out.txt".into(),
         contract_retries: 1,
+        fork: None,
         scorers: effective_scorers(None, None, &explicit),
         wants_file_evidence: true,
         scorer_host: Some(&h),

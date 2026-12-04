@@ -23,7 +23,7 @@ use common::{node_command, repo_root};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use octipus_agent::swarm::{
-    Attempt, AttemptPlan, BackupResolver, ChildKind, ChildResult, ChildStatus, LevelDefaults,
+    Attempt, AttemptPlan, BackupResolver, ChildKind, ChildResult, ChildStatus, Fork, LevelDefaults,
     ModelChoice, Route, Scorable, Scorer, ScorerContext, ScorerFailure, ScorerOutcome,
     SideEffectCounters, SpawnReason, SwarmNode, SwarmReceipt, apply_scorer_verdict,
     derive_code_diff_scorer, derive_schema_scorer, format_command_output, looks_catastrophic,
@@ -526,6 +526,21 @@ fn ops() -> Vec<Value> {
             json!([gate("missing", 1), gate("x", 1)]),
             json!({"retries": 1, "wallCapMs": 30_200}),
         ),
+        // A fork on another model than its seed runs the ordinary child, the
+        // contract feedback leading its message (contract-retry.test.ts).
+        (
+            json!([gate("missing", 10), r("ok", 5)]),
+            json!({"fork": "parent-model"}),
+        ),
+        // A fork on its seed's model stays the fork until the backup retry.
+        (
+            json!([r("provider_error", 10), gate("missing", 20), r("ok", 5)]),
+            json!({"fork": "m1", "backup": {"id": "b1", "name": "b1-row"}}),
+        ),
+        (
+            json!([gate("missing", 10), r("ok", 5)]),
+            json!({"fork": "m1"}),
+        ),
     ];
     for (results, over) in scenarios {
         ops.push(ladder(results, &over));
@@ -634,6 +649,10 @@ fn rust_ladder(op: &Value) -> Value {
                 .checked_sub(Duration::from_millis(op["elapsedMs"].as_u64().unwrap()))
                 .unwrap(),
             contract_retries: u32::try_from(op["retries"].as_u64().unwrap()).unwrap(),
+            fork: op["fork"].as_str().map(|m| Fork {
+                model_id: m.to_owned(),
+                ordinary_message: "ORDINARY TASK BODY".to_owned(),
+            }),
         };
         let results = op["results"].as_array().unwrap();
         let calls = Mutex::new(Vec::new());
@@ -644,6 +663,9 @@ fn rust_ladder(op: &Value) -> Value {
                 "reason": a.reason.as_str(), "newNode": a.new_node, "message": a.message,
                 "tokensCap": a.tokens_cap, "wallS": (a.wall_cap.as_millis() + 500) / 1000,
             }));
+            if op["fork"].is_string() {
+                c.last_mut().unwrap()["fork"] = json!(a.fork);
+            }
             let s = &results[(c.len() - 1).min(results.len() - 1)];
             let r = scripted(s, &format!("n{}", c.len()), a.tokens_cap);
             async move { r }
@@ -848,6 +870,8 @@ fn fixture_is_not_degenerate() {
         "none of the 2 alternatives passed",
         "earlier chars omitted",
         "\"disabled\"",
+        "ORDINARY TASK BODY",
+        "\"fork\":true",
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }

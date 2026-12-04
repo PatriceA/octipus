@@ -538,6 +538,25 @@ fn lost_engine_requests(want: &Value, got: &Value) -> bool {
         })
 }
 
+/// A fixture log that differs only in `www.google.com` requests. Node's
+/// `searchViaBrowser` swallows a failed Google navigation (a connection reset
+/// in the CONNECT tunnel) and falls back to `DuckDuckGo`; for a query whose
+/// Google page has no results ("nogoogle") the answer is the same either way,
+/// so the missing log entry is the only trace of that abort.
+fn google_dropped(op: &Value, want: &Value, got: &Value) -> bool {
+    let rest = |v: &Value| -> Option<Vec<Value>> {
+        Some(
+            v["log"]
+                .as_array()?
+                .iter()
+                .filter(|e| e["host"] != "www.google.com")
+                .cloned()
+                .collect(),
+        )
+    };
+    op["tool"] == "#log" && rest(want).is_some() && rest(want) == rest(got)
+}
+
 /// The differences between two runs.
 fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<Difference> {
     let (want, got) = (want.as_array().unwrap(), got.as_array().unwrap());
@@ -554,7 +573,7 @@ fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<Difference> {
         .filter(|(_, (w, g))| w != g)
         .map(|(i, (w, g))| Difference {
             line: format!("#{i} {}\n  node: {w}\n  rust: {g}", ops[i]),
-            transient: network_changed(&ops[i], w, g),
+            transient: network_changed(&ops[i], w, g) || google_dropped(&ops[i], w, g),
             log: ops[i]["tool"] == "#log",
         })
         .collect()
@@ -647,7 +666,25 @@ fn only_network_change_differences_are_retried() {
         &json!({ "log": [searx] })
     ));
 
-    let ops = vec![search.clone(), json!({ "tool": "#log" })];
+    let g = json!({ "host": "www.google.com", "path": "/search?q=nogoogle" });
+    let d = json!({ "host": "html.duckduckgo.com", "path": "/html/?q=nogoogle" });
+    assert!(google_dropped(
+        &log,
+        &json!({ "log": [d] }),
+        &json!({ "log": [d, g] })
+    ));
+    assert!(!google_dropped(
+        &log,
+        &json!({ "log": [] }),
+        &json!({ "log": [d] })
+    ));
+    assert!(!google_dropped(
+        &search,
+        &json!({ "log": [d] }),
+        &json!({ "log": [d, g] })
+    ));
+
+    let ops = vec![search.clone(), log];
     let mut runs = 0;
     let genuine = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         until_same(|| {
@@ -808,6 +845,102 @@ fn lost_request_signature_does_not_retry_genuine_answer_or_count_differences() {
         );
         assert_eq!(runs, 1, "genuine mismatch must fail immediately");
     }
+}
+
+#[test]
+fn google_log_retry_accepts_recovery_on_the_final_attempt() {
+    let ops = vec![json!({ "tool": "#log" })];
+    let want = json!([{ "log": [{ "host": "www.google.com", "path": "/search?q=nogoogle" }] }]);
+    let missing = json!([{ "log": [] }]);
+    let mut runs = 0;
+    until_same(|| {
+        runs += 1;
+        differences(&ops, &want, if runs == ATTEMPTS { &want } else { &missing })
+    });
+    assert_eq!(runs, ATTEMPTS);
+}
+
+#[test]
+fn persistent_google_log_difference_fails_at_the_retry_bound() {
+    let ops = vec![json!({ "tool": "#log" })];
+    let want = json!([{ "log": [{ "host": "www.google.com", "path": "/search?q=nogoogle" }] }]);
+    let got = json!([{ "log": [] }]);
+    let mut runs = 0;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        until_same(|| {
+            runs += 1;
+            differences(&ops, &want, &got)
+        });
+    }));
+    assert_eq!(
+        runs, ATTEMPTS,
+        "missing Google requests must never be accepted"
+    );
+    let panic = result.expect_err("persistent parity differences must fail");
+    assert!(
+        panic
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("1 differences:")
+    );
+}
+
+#[test]
+fn google_log_retry_does_not_hide_a_genuine_answer_difference() {
+    let ops = vec![json!({ "tool": "#log" }), json!({ "tool": "search" })];
+    let want = json!([
+        { "log": [{ "host": "www.google.com", "path": "/search?q=nogoogle" }] },
+        { "result": { "method": "google", "resultCount": 1 } }
+    ]);
+    let got = json!([
+        { "log": [] },
+        { "result": { "method": "google", "resultCount": 2 } }
+    ]);
+    let mut runs = 0;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        until_same(|| {
+            runs += 1;
+            differences(&ops, &want, &got)
+        });
+    }));
+    assert_eq!(runs, 1, "genuine answer changes must fail immediately");
+    let panic = result.expect_err("transient log differences cannot hide answer changes");
+    assert!(
+        panic
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("not a network change")
+    );
+}
+
+#[test]
+fn google_log_retry_rejects_malformed_logs_and_non_google_changes() {
+    let op = json!({ "tool": "#log" });
+    let empty = json!({ "log": [] });
+    for malformed in [
+        json!(null),
+        json!({}),
+        json!({ "log": null }),
+        json!({ "log": {} }),
+    ] {
+        assert!(!google_dropped(&op, &malformed, &empty));
+        assert!(!google_dropped(&op, &empty, &malformed));
+    }
+    for host in [
+        "google.com",
+        "www.google.com.example",
+        "html.duckduckgo.com",
+    ] {
+        let changed = json!({ "log": [{ "host": host, "path": "/search" }] });
+        assert!(!google_dropped(&op, &empty, &changed));
+        assert!(!google_dropped(&op, &changed, &empty));
+    }
+    let changed = json!({ "log": [
+        { "host": "www.google.com", "path": "/search" },
+        { "host": "html.duckduckgo.com", "path": "/html" }
+    ] });
+    assert!(!google_dropped(&op, &empty, &changed));
+    assert!(!google_dropped(&op, &changed, &empty));
 }
 
 #[test]

@@ -23,8 +23,10 @@ mod ledger;
 mod policy;
 mod reaper;
 mod receipt;
+mod routing;
 mod scorers;
 mod store;
+mod worktree;
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,8 +37,8 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 pub use attempts::{
-    AppliedRoutePolicy, Attempt, AttemptPlan, AttemptRunner, BackupResolver, ModelChoice, Route,
-    SpawnReason, prefer_earlier_attempt, run_attempts,
+    AppliedRoutePolicy, Attempt, AttemptPlan, AttemptRunner, BackupResolver, Fork, ModelChoice,
+    Route, SpawnReason, prefer_earlier_attempt, run_attempts,
 };
 pub use budget::{
     AGENT_TOKENS, BUDGET_RESERVE_FRACTION, BUDGET_WARN_FRACTION, InsufficientBudget, LevelDefault,
@@ -70,6 +72,12 @@ pub use reaper::{
     start_periodic,
 };
 pub use receipt::{RECEIPT_NOT_CERTIFIED, SideEffectCounters, SwarmReceipt};
+pub use routing::{
+    ChildRoute, MAX_REASON_CHARS, PreSpawn, PreSpawnRoute, RegistryBackup, Requester, RouteHost,
+    Target, as_lane, canonical_topic, check_model_availability, describe_model,
+    is_personal_bindable_topic, personal_row_allowed, resolve_by_name, resolve_by_topic,
+    resolve_child_model, route_around_unavailable, route_mismatch_message, route_refusal,
+};
 pub use scorers::{
     MAX_REGEX_PATTERN_LEN, MAX_SCORER_GATE, NotEvaluated, Scorable, Scorer, ScorerContext,
     ScorerFailure, ScorerHost, ScorerOutcome, ScorerTarget, apply_scorer_verdict,
@@ -80,6 +88,14 @@ pub use scorers::{
 pub use store::{
     LedgerEvent, LedgerRow, NewNode, NodeRow, NodeUpdate, PgSwarmStore, StoreError, SwarmStore,
     TASK_BRIEF_PREVIEW_MAX, brief_preview, child_result_from_json, child_result_json,
+};
+pub use worktree::{
+    MergeOutcome, Removal, SERVER_GIT_CONFIG, StaleReport, StaleWorktreeResult,
+    WORKTREE_BRANCH_PREFIX, WorktreeHandle, WorktreeReport, WorktreeSweep, create_worktree,
+    finish_worktree, git_top_level_of, has_lane_worktrees, has_tracked_changes,
+    inherited_tree_metadata, is_lane_worktree_id, is_valid_worktree_id, is_worktree_live,
+    prepare_worktree, reap_stale_worktrees, release_worktree, remove_worktree, settle_worktree,
+    worktree_cwd_override, worktrees_root,
 };
 
 use crate::{GuardAction, guard_input};
@@ -165,6 +181,11 @@ pub struct ChildResult {
     /// The scorer gate's verdict, when it ran.
     pub scorer_outcome: Option<ScorerOutcome>,
     pub applied_route_policy: Option<AppliedRoutePolicy>,
+    /// The child's own worktree, once settled (`swarm.worktreeIsolation`).
+    pub worktree: Option<WorktreeReport>,
+    /// `recordAttemptTree`: the worktree the attempt that produced this
+    /// result ran in. Only such an `ok` result may merge that worktree.
+    pub attempt_tree: Option<std::path::PathBuf>,
 }
 
 impl ChildResult {
@@ -190,6 +211,8 @@ impl ChildResult {
             receipt: None,
             scorer_outcome: None,
             applied_route_policy: None,
+            worktree: None,
+            attempt_tree: None,
         }
     }
 
@@ -1203,6 +1226,8 @@ pub struct Routing<'a> {
     pub backup: Option<&'a dyn BackupResolver>,
     pub message: String,
     pub contract_retries: u32,
+    /// Set for a fork spawn: see [`Fork`].
+    pub fork: Option<Fork>,
     /// The gate, usually [`effective_scorers`].
     pub scorers: Vec<Scorer>,
     /// Measure the workspace diff for the gate ([`wants_file_evidence`]).
@@ -1256,6 +1281,7 @@ where
         wall_cap: budget.wall_cap,
         started: budget.started_at,
         contract_retries: routing.contract_retries,
+        fork: routing.fork.clone(),
     };
     let mut runner = Routed {
         parent,
