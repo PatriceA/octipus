@@ -2019,6 +2019,34 @@ fn lane_parallel_defaults_and_invalid_inputs_match_node_contract() {
     }
 }
 
+/// A failed git subprocess must release the shared lock, including the
+/// ignored failures from removing an absent worktree and branch.
+#[test]
+fn failed_lane_git_commands_release_lock_and_allow_retry() {
+    let (_dir, git) = repo();
+    let base = git.head().unwrap();
+    let item = "retry001";
+
+    let error = git.add(item, "refs/heads/missing-base").unwrap_err();
+    assert!(error.contains("git worktree add"), "{error}");
+    assert!(!git.path(item).exists());
+    assert_eq!(git.head().unwrap(), base);
+
+    let path = git.add(item, &base).unwrap();
+    assert_eq!(sh(&path, &["rev-parse", "HEAD"]).trim(), base);
+    assert_eq!(
+        std::fs::read_to_string(path.join("shared.txt")).unwrap(),
+        "base\n"
+    );
+
+    git.remove(item);
+    git.remove(item);
+    assert!(!path.exists());
+    assert_eq!(sh(&git.repo, &["worktree", "list"]).lines().count(), 1);
+    assert!(sh(&git.repo, &["branch", "--list", &GitLanes::branch(item)]).is_empty());
+    assert_eq!(git.head().unwrap(), base);
+}
+
 /// Concurrent lane worktree add and remove on one repository must not race
 /// on `.git/worktrees/*/commondir` (the `skip_during_work_...` gate flake).
 #[test]
