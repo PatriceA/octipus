@@ -1,6 +1,8 @@
 import type { AgentContext } from '@/core/types';
 import { executionEnvironmentFor } from '@/security/execution-environments';
+import { execFile } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { join, relative, sep } from 'node:path';
 import { SPILL_DIR } from '@/core/tool-output-spill';
 import { coreLogger } from '@/utils/logger';
@@ -141,6 +143,13 @@ export interface DiffOptions {
    * that already existed and changed always counts — see `countChangedFiles`.
    */
   countPackages?: boolean;
+  /**
+   * Count changes to paths git ignores (`rust/target/`, `dist/`, test output).
+   * Set for a stage that DECLARED it produces artifacts, where a build directory
+   * may be the deliverable; left false for every other stage, where ignored
+   * output is the by-product of running the checks it was asked to run.
+   */
+  countIgnored?: boolean;
 }
 
 /**
@@ -184,6 +193,19 @@ export interface WorkspaceSnapshot {
    * it as "no filesystem evidence available" and fall back to the counters.
    */
   truncated: boolean;
+  /**
+   * Paths git ignores, as git reports them: a directory ends with `/` and covers
+   * everything beneath it. Empty when the root is not a git work tree.
+   */
+  ignored?: string[];
+  /**
+   * Tracked files whose content matches `head`, and that commit. A check that
+   * regenerates a tracked file byte-for-byte (`coverage.json`, a contract
+   * capture) moves its mtime without editing it; with both sides at the same
+   * HEAD and the file clean on both, the diff skips it. Absent outside git.
+   */
+  head?: string;
+  clean?: string[];
 }
 
 /** How one snapshot is taken. */
@@ -275,7 +297,47 @@ export async function snapshotWorkspace(
   }
 
   await walk(root);
-  return { files, truncated };
+  return { files, truncated, ignored: await gitIgnoredPaths(root), ...(await gitCleanTracked(root)) };
+}
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * What git ignores under `root`. Not a git work tree (or no git) → `[]`, so
+ * nothing is exempted. `--directory` reports a wholly ignored directory once
+ * (`rust/target/`) instead of listing its tens of thousands of files.
+ */
+async function gitIgnoredPaths(root: string): Promise<string[]> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-C', root, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'],
+      { maxBuffer: 64 * 1024 * 1024 },
+    );
+    return stdout.split('\0').filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** HEAD and the tracked files whose content still equals it. Not git → `{}`. */
+async function gitCleanTracked(root: string): Promise<{ head?: string; clean?: string[] }> {
+  try {
+    const git = (args: string[]) => execFileAsync('git', ['-C', root, ...args], { maxBuffer: 64 * 1024 * 1024 });
+    const head = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    // `git diff HEAD` re-hashes a file whose stat changed, so a byte-identical
+    // rewrite is not listed; staged and unstaged edits both are.
+    const dirty = new Set((await git(['diff', '--name-only', '-z', 'HEAD'])).stdout.split('\0').filter(Boolean));
+    const clean = (await git(['ls-files', '-z'])).stdout.split('\0').filter((p) => p && !dirty.has(p));
+    return { head, clean };
+  } catch {
+    return {};
+  }
+}
+
+function isIgnored(path: string, ignored: string[]): boolean {
+  const rel = path.split(sep).join('/');
+  return ignored.some((p) => (p.endsWith('/') ? rel.startsWith(p) : rel === p));
 }
 
 /**
@@ -291,11 +353,21 @@ export function countChangedFiles(
   opts: DiffOptions = {},
 ): number | null {
   if (!before || !after || before.truncated || after.truncated) return null;
-  const { countPackages = false } = opts;
+  const { countPackages = false, countIgnored = false } = opts;
+  // Either side's list: a file can become ignored only by being created under
+  // an ignored directory, which `after` sees; one deleted from an ignored
+  // directory is in `before`'s.
+  const ignored = countIgnored ? [] : [...(before.ignored ?? []), ...(after.ignored ?? [])];
+
+  // Same commit on both sides and content equal to it on both: only the mtime moved.
+  const unchanged = before.head && before.head === after.head && before.clean && after.clean
+    ? new Set(before.clean.filter(new Set(after.clean).has, new Set(after.clean))) : new Set<string>();
 
   let changed = 0;
   for (const [path, stamp] of after.files) {
     if (before.files.get(path) === stamp) continue;
+    if (ignored.length > 0 && isIgnored(path, ignored)) continue;
+    if (unchanged.has(path.split(sep).join('/'))) continue;
     // A package the stage CREATED is exempt for a non-producing stage; one that
     // already existed and changed is not. The distinction is the whole point:
     // a verification stage builds a new wheel on its way to an isolated
@@ -304,7 +376,7 @@ export function countChangedFiles(
     changed++;
   }
   for (const path of before.files.keys()) {
-    if (!after.files.has(path)) changed++;
+    if (!after.files.has(path) && !(ignored.length > 0 && isIgnored(path, ignored))) changed++;
   }
   return changed;
 }
