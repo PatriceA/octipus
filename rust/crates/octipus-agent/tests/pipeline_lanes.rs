@@ -24,15 +24,15 @@ use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, HumanField, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult,
-    StageRun, StageSpec, Verdict, load_item_lanes,
+    Answer, Ask, HumanField, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
+    StageSpec, load_item_lanes,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 const USER: &str = "00000000-0000-4000-8000-0000000000b7";
 const SESSION: &str = "00000000-0000-4000-8000-0000000000d7";
-const QA_PASS: &str = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"ok\"}\n```";
+const QA_PASS: &str = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"ok\", \"whatIDidNotCheck\": [\"load\"], \"confidence\": \"high\"}\n```";
 const QA_FAIL: &str =
     "```json\n{\"passed\": false, \"issues\": [\"broken\"], \"feedback\": \"no\"}\n```";
 
@@ -403,14 +403,6 @@ impl PipelineEffects for Fx {
         self.slot(run).await
     }
 
-    async fn gate_verdict(&self, reply: &str, _acceptance: &[String]) -> Verdict {
-        Verdict {
-            passed: reply.contains("\"passed\": true"),
-            feedback: "scripted".into(),
-            ..Verdict::default()
-        }
-    }
-
     async fn ask(&self, _pipeline_id: &str, ask: Ask) -> Answer {
         let title_in = |text: &str| {
             self.items
@@ -552,25 +544,6 @@ impl PipelineEffects for Fx {
             return Err("cargo test: 1 failed".into());
         }
         Ok(())
-    }
-
-    async fn handoff(
-        &self,
-        from: &NodeRow,
-        to: &NodeRow,
-        _d: &str,
-        _r: &str,
-        output: &str,
-    ) -> Value {
-        json!({ "timestamp": "2026-11-30T10:00:00.000Z", "from": from.name, "to": to.name, "completedWork": output })
-    }
-
-    fn format_handoffs(&self, chain: &[Value]) -> String {
-        chain
-            .iter()
-            .map(|h| h["completedWork"].as_str().unwrap_or_default().to_owned())
-            .collect::<Vec<_>>()
-            .join("\n\n")
     }
 
     fn lanes(&self) -> Option<GitLanes> {

@@ -39,9 +39,134 @@ pub(crate) fn js_to_fixed2(n: f64) -> String {
     format!("{n:.2}")
 }
 
+/// `s.slice(-n)` in JavaScript: the last `n` UTF-16 units.
+pub(crate) fn js_tail(s: &str, n: usize) -> &str {
+    let len = js_len(s);
+    js_slice(s, len.saturating_sub(n), len)
+}
+
+/// UTF-16 unit index of byte offset `byte` (a char boundary) in `s`.
+pub(crate) fn js_units(s: &str, byte: usize) -> usize {
+    js_len(&s[..byte])
+}
+
+/// JavaScript's whitespace (`String.prototype.trim`): Rust's set plus U+FEFF.
+fn js_space(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
+}
+
+/// `s.trim()` in JavaScript.
+pub(crate) fn js_trim(s: &str) -> &str {
+    s.trim_matches(js_space)
+}
+
+/// `s.trimEnd()` in JavaScript.
+pub(crate) fn js_trim_end(s: &str) -> &str {
+    s.trim_end_matches(js_space)
+}
+
+/// `String(v)` for a JSON value, as `Array.prototype.join` and template
+/// literals render it.
+pub(crate) fn js_string(v: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "null".to_owned(),
+        Value::Bool(b) => b.to_string(),
+        // ponytail: integral floats print without ".0"; exponent forms (|n| >= 1e21) differ from V8.
+        Value::Number(n) => match n.as_f64() {
+            Some(f) if n.is_f64() && f.fract() == 0.0 && f.abs() < 1e21 => format!("{f:.0}"),
+            _ => n.to_string(),
+        },
+        Value::Array(a) => a
+            .iter()
+            .map(|x| {
+                if x.is_null() {
+                    String::new()
+                } else {
+                    js_string(x)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_owned(),
+    }
+}
+
+/// A JavaScript `RegExp` literal (ECMAScript syntax, run by `regress`). A
+/// pattern that fails to compile never matches; `tests` compile every one.
+pub(crate) struct JsRegex(Option<regress::Regex>);
+
+impl JsRegex {
+    pub(crate) fn new(pattern: &str, flags: &str) -> Self {
+        Self(regress::Regex::with_flags(pattern, flags).ok())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn compiled(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// `text.match(re)` without `g`: the first match.
+    pub(crate) fn find(&self, text: &str) -> Option<regress::Match> {
+        self.0.as_ref()?.find(text)
+    }
+
+    /// `re.test(text)` on a fresh `lastIndex`.
+    pub(crate) fn test(&self, text: &str) -> bool {
+        self.find(text).is_some()
+    }
+
+    /// Capture group `i` of the first match, as `text.match(re)?.[i]`.
+    pub(crate) fn group<'t>(&self, text: &'t str, i: usize) -> Option<&'t str> {
+        self.find(text)?.group(i).map(|r| &text[r])
+    }
+
+    /// `text.matchAll(re)` (or a `g` literal's matches).
+    pub(crate) fn find_all(&self, text: &str) -> Vec<regress::Match> {
+        self.0
+            .as_ref()
+            .map(|re| re.find_iter(text).collect())
+            .unwrap_or_default()
+    }
+
+    /// `text.replace(/…/g, f)`: every match replaced by `f(match)`.
+    pub(crate) fn replace_all(
+        &self,
+        text: &str,
+        mut f: impl FnMut(&regress::Match) -> String,
+    ) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for m in self.find_all(text) {
+            out.push_str(&text[at..m.start()]);
+            out.push_str(&f(&m));
+            at = m.end();
+        }
+        out.push_str(&text[at..]);
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn js_string_helpers() {
+        use serde_json::json;
+        assert_eq!(js_trim("\u{feff} a \n"), "a");
+        assert_eq!(js_trim_end(" a \n"), " a");
+        assert_eq!(js_tail("a😀b", 3), "😀b");
+        assert_eq!(js_string(&json!(1.0)), "1");
+        assert_eq!(js_string(&json!([1, null, "x"])), "1,,x");
+        assert_eq!(js_string(&json!({"a": 1})), "[object Object]");
+        let re = JsRegex::new("a(b)?", "g");
+        assert_eq!(
+            re.replace_all("xabya", |m| format!("[{}]", m.group(1).is_some())),
+            "x[true]y[false]"
+        );
+    }
 
     #[test]
     fn slices_by_utf16_units() {

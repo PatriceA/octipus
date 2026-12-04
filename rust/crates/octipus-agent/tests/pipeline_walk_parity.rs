@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use common::{Pg, node_command, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, HumanField, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult,
-    StageRun, StageSpec, StopActor, Verdict,
+    Answer, Ask, HumanField, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
+    StageSpec, StopActor,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
@@ -35,6 +35,19 @@ fn qa_fail(issue: &str) -> String {
         "```json\n{{\"passed\": false, \"issues\": [\"{issue}\"], \"feedback\": \"Implement: {issue}\",\n \"whatIDidNotCheck\": [], \"confidence\": \"high\"}}\n```"
     )
 }
+
+fn qa_fail_n(issues: &[&str]) -> String {
+    format!(
+        "```json\n{{\"passed\": false, \"issues\": {}, \"feedback\": \"Implement: {}\",\n \"whatIDidNotCheck\": [], \"confidence\": \"high\"}}\n```",
+        json!(issues),
+        issues.join("; ")
+    )
+}
+
+/// pipeline-loop.test.ts reply shapes the real gate must route as Node does.
+const PROSE_ONLY: &str =
+    "Implement: I ran the item end to end and it holds up. Overall I am satisfied.";
+const THIN_PASS: &str = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"Implement: ran it.\", \"confidence\": \"high\"}\n```";
 
 fn templates() -> Value {
     let loop_steps = |implement: Value| {
@@ -163,6 +176,21 @@ fn scenarios() -> Vec<Value> {
                 "answers": [{ "approved": false, "response": "Stop Pipeline" }, yes], "resumes": 1 }),
         json!({ "name": "plan_wait_resume_unanswered", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
                 "answers": [timed_out, timed_out], "resumes": 1 }),
+        // The real gate (item #64): a thin pass and a prose-only report are
+        // repaired, not retried; repairs never spend the QA retry budget.
+        json!({ "name": "thin_pass_repaired", "template": "walk-loop", "replies": { "QA": [THIN_PASS, QA_PASS] }, "answers": [] }),
+        json!({ "name": "prose_never_answers", "template": "walk-loop", "replies": { "QA": [PROSE_ONLY] }, "answers": [] }),
+        json!({ "name": "misses_around_failures", "template": "walk-loop",
+                "replies": { "QA": [PROSE_ONLY, qa_fail_n(&["first defect"]), PROSE_ONLY, qa_fail_n(&["second defect"]), PROSE_ONLY, QA_PASS] }, "answers": [] }),
+        // The attempt ledger: the first attempt (one issue) beats the later ones.
+        json!({ "name": "qa_exhausted_best", "template": "walk-loop",
+                "replies": { "QA": [qa_fail_n(&["one"]), qa_fail_n(&["one", "two"]), qa_fail_n(&["one", "two", "three"])] }, "answers": [] }),
+        // Doubt debt: Implement hands off with LOW confidence (a structured
+        // handoff block), so a pass that never names it is re-audited on the
+        // audit_gate_failed edge.
+        json!({ "name": "doubt_reaudit", "template": "walk-loop",
+                "replies": { "Implement": ["done\n```handoff\n{\"completedWork\": \"did it\", \"confidence\": \"low\"}\n```"],
+                             "QA": ["```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"looked fine\", \"whatIDidNotCheck\": [\"x\"], \"confidence\": \"high\"}\n```", QA_PASS] }, "answers": [] }),
     ]
 }
 
@@ -199,6 +227,7 @@ fn spec(step: &Value) -> StageSpec {
     let s = |k: &str| step.get(k).and_then(Value::as_str).map(str::to_owned);
     let b = |k: &str| step.get(k).and_then(Value::as_bool).unwrap_or(false);
     let n = |k: &str| step.get(k).and_then(Value::as_u64);
+    let produces_artifacts = b("producesArtifacts");
     StageSpec {
         stage: Stage {
             name: s("name").unwrap(),
@@ -219,6 +248,7 @@ fn spec(step: &Value) -> StageSpec {
                 .unwrap_or_else(|| json!([])),
         )
         .unwrap(),
+        produces_artifacts,
         ..StageSpec::default()
     }
 }
@@ -247,55 +277,24 @@ impl Fx {
     }
 }
 
-/// `gateQaVerdict` for the shapes these scenarios script: a JSON block is
-/// judged, anything else is an unreadable report (a verdict repair).
-fn gate(reply: &str) -> Verdict {
-    let block = reply
-        .split_once("```json")
-        .and_then(|(_, rest)| rest.split_once("```"))
-        .and_then(|(body, _)| serde_json::from_str::<Value>(body).ok());
-    let Some(v) = block else {
-        let reason = "the stage produced no machine-readable verdict. Emit the required ```json block with passed / confidence / issues / feedback / whatIDidNotCheck — a verdict nobody can read cannot be audited, and an unaudited pass is not a pass.";
-        return Verdict {
-            issues: vec![reason.into()],
-            feedback: reason.into(),
-            audit_gate_failed: true,
-            audit_gate_reason: Some("unparseable".into()),
-            ..Verdict::default()
-        };
-    };
-    Verdict {
-        passed: v["passed"].as_bool().unwrap_or(false),
-        issues: v["issues"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|i| i.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        feedback: v["feedback"].as_str().unwrap_or_default().into(),
-        ..Verdict::default()
-    }
-}
-
 impl PipelineEffects for Fx {
     async fn run_stage(&self, run: StageRun) -> StageResult {
         let (n, stop, pause, broken) = {
             let mut s = self.script.lock().unwrap();
             let n = *s.per_stage.get(&run.name).unwrap_or(&0);
             s.per_stage.insert(run.name.clone(), n + 1);
-            let correcting = run
-                .qa
-                .as_ref()
-                .is_some_and(|q| q.correcting_report.is_some());
+            // Read from the prompt text, as the peer reads Node's.
+            let item = run
+                .input
+                .split_once("CURRENT PLAN ITEM (#")
+                .and_then(|(_, rest)| rest.split_once("): "))
+                .map(|(_, rest)| rest.split('\n').next().unwrap_or_default().to_owned());
             s.calls.push(json!({
                 "stage": run.name,
-                // The correction prompt replaces the composed input, item block included.
-                "item": run.item.as_ref().filter(|_| !correcting).map(|(_, title)| title.clone()),
+                "item": item,
                 "feedback": run.input.starts_with("Previous attempt had issues:"),
                 "contract": run.input.contains("Previous attempt failed its stage contract"),
-                "repair": correcting,
+                "repair": run.input.contains("Your audit REPORT below was rejected"),
             }));
             let at = |k: &str| s.scenario[k][&run.name].as_u64() == Some(n);
             let broken = s.scenario["contractFail"][&run.name]
@@ -360,10 +359,6 @@ impl PipelineEffects for Fx {
         }
     }
 
-    async fn gate_verdict(&self, reply: &str, _acceptance: &[String]) -> Verdict {
-        gate(reply)
-    }
-
     async fn ask(&self, _pipeline_id: &str, ask: Ask) -> Answer {
         let mut s = self.script.lock().unwrap();
         if let Ask::Human {
@@ -394,25 +389,6 @@ impl PipelineEffects for Fx {
             response: a["response"].as_str().map(str::to_owned),
             reason: a["reason"].as_str().map(str::to_owned),
         }
-    }
-
-    async fn handoff(
-        &self,
-        from: &NodeRow,
-        to: &NodeRow,
-        _description: &str,
-        _raw: &str,
-        output: &str,
-    ) -> Value {
-        json!({ "timestamp": "2026-11-29T10:00:00.000Z", "from": from.name, "to": to.name, "completedWork": output })
-    }
-
-    fn format_handoffs(&self, chain: &[Value]) -> String {
-        chain
-            .iter()
-            .map(|h| h["completedWork"].as_str().unwrap_or_default().to_owned())
-            .collect::<Vec<_>>()
-            .join("\n\n")
     }
 }
 
@@ -618,11 +594,43 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
                 "pendingFeedback": s["pendingFeedback"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()),
                 "pendingRejection": s["pendingRejection"].is_string(),
                 "loopMarks": s["loopMarks"],
+                // `head` depends on the workspace each side resolved.
+                "qaAttempts": rename(&s["qaAttempts"]).as_object().map(|o| o.iter().map(|(k, v)| {
+                    let entries: Vec<Value> = v.as_array().into_iter().flatten().map(|a| {
+                        let mut a = a.clone();
+                        a.as_object_mut().map(|o| o.remove("head"));
+                        a
+                    }).collect();
+                    (k.clone(), Value::from(entries))
+                }).collect::<serde_json::Map<_, _>>()),
                 "resumable": s["attemptId"].is_string(),
             })
         })
         .collect();
+    let evidence: Vec<(String, String, bool, Option<String>, String)> = sqlx::query_as(
+        "SELECT stage, kind::text, passed, confidence, detail::text FROM verification_evidence
+          WHERE pipeline_id = $1::uuid AND kind IN ('qa_verdict', 'audit_coverage') ORDER BY kind, created_at, id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let evidence: Vec<Value> = evidence
+        .into_iter()
+        .map(|(stage, kind, passed, confidence, detail)| {
+            let mut detail: Value = serde_json::from_str(&detail).unwrap();
+            if let Some(scope) = detail.get("checkScope").and_then(Value::as_str) {
+                let renamed = titles
+                    .iter()
+                    .fold(scope.to_owned(), |k, (id, t)| k.replace(id, t));
+                detail["checkScope"] = json!(renamed);
+            }
+            json!([stage, kind, passed, confidence, detail])
+        })
+        .collect();
     json!({
+        "evidence": evidence,
+        "bestAttempt": summary.lines().find(|l| l.starts_with("Best attempt so far")),
         "status": p.get::<String, _>(0),
         "completedAt": p.get::<bool, _>(2),
         "summaryHead": summary.lines().next().unwrap_or_default(),
@@ -789,6 +797,70 @@ async fn walker_matches_node() {
     );
     assert_eq!(stages("human_wait_twice"), ["Do"]);
     assert_eq!(t("human_wait_twice")["status"], "completed");
+
+    // The real gate (item #64): repairs, re-audits and the attempt ledger.
+    let edge = |n: &str, cond: &str| -> i64 {
+        t(n)["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e[0].as_str().unwrap().ends_with(cond))
+            .map(|e| e[1].as_i64().unwrap())
+            .sum()
+    };
+    let kinds = |n: &str| -> Vec<(String, bool)> {
+        t(n)["evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r[1].as_str().unwrap().to_owned(), r[2].as_bool().unwrap()))
+            .collect()
+    };
+    assert_eq!(
+        kinds("success").len(),
+        4,
+        "two items: one qa_verdict and one audit_coverage each"
+    );
+    assert_eq!(t("audit_repaired")["evidence"][0][4]["fault"], "report");
+    assert_eq!(t("audit_repaired")["evidence"][1][4]["repairAttempt"], 1);
+    assert_eq!(t("thin_pass_repaired")["status"], "completed");
+    assert_eq!(t("thin_pass_repaired")["calls"][3]["repair"], true);
+    assert_eq!(edge("thin_pass_repaired", ":audit_gate_failed"), 0);
+    assert_eq!(t("prose_never_answers")["status"], "failed");
+    assert_eq!(visits("prose_never_answers"), [1, 1, 1, 3]);
+    assert_eq!(t("misses_around_failures")["status"], "completed");
+    assert_eq!(edge("misses_around_failures", ":qa_fail"), 2);
+    assert_eq!(edge("doubt_reaudit", ":audit_gate_failed"), 1);
+    assert_eq!(
+        t("doubt_reaudit")["evidence"][0][4]["unaddressedDoubt"],
+        json!(["Implement"])
+    );
+    assert!(
+        t("qa_exhausted_best")["bestAttempt"]
+            .as_str()
+            .unwrap()
+            .starts_with(
+                "Best attempt so far was #1: 1 issue. The latest, #3, is worse: 3 issues."
+            ),
+        "{}",
+        t("qa_exhausted_best")["bestAttempt"]
+    );
+    assert_eq!(t("qa_exhausted_abort")["bestAttempt"], Value::Null);
+    let ledger = t("qa_exhausted_best")["checkpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|c| {
+            c["qaAttempts"]
+                .as_object()
+                .filter(|o| !o.is_empty())
+                .cloned()
+        })
+        .unwrap();
+    // The third verdict is judged after the last checkpoint (the run ends at
+    // the escalation), so the saved ledger holds the first two.
+    assert_eq!(ledger.values().next().unwrap().as_array().unwrap().len(), 2);
 
     // Human-input metadata: no fields, one choice field, several fields.
     let q = |n: &str| t(n)["questions"][0].clone();

@@ -39,11 +39,21 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 use tokio_util::sync::CancellationToken;
 
+use crate::handoff::{
+    HANDOFF_EMIT_INSTRUCTION, HandoffEnd, create_handoff_context, format_handoff_chain,
+    handoff_confidence_by_stage, parse_structured_handoff, strip_handoff_block,
+    strip_pipeline_control_blocks,
+};
 use crate::pipeline::{
     EdgeCondition, GraphNode, NodeKind, NodeOutcome, PipelineGraph, Stage,
     compile_template_to_graph, is_retry_exhausted, route_exhausted, select_edge, validate_graph,
 };
 use crate::pipeline_lanes::{GitLanes, LaneSpec, Parallel, wait_reason};
+use crate::qa_gate::{
+    EvidenceRow, GateScope, QaAttempt, attempt_from_verdict, audit_scope_before,
+    describe_best_attempt, gate_qa_verdict, incomplete_attempt_note, qa_verdict_correction_input,
+    with_qa_verdict_contract,
+};
 
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
@@ -58,6 +68,7 @@ const STOPPED_SUMMARY: &str = "Pipeline stopped; resume from the saved stage che
 /// One template stage as the walker needs it (`StageTemplate` + the fields
 /// `buildStagesFromTemplate` resolves).
 #[derive(Debug, Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // the template's own flags
 pub struct StageSpec {
     pub stage: Stage,
     pub role: String,
@@ -74,6 +85,8 @@ pub struct StageSpec {
     /// The template's default `maxParallelItems` for the loop this stage
     /// starts; the run's `metadata.maxParallelItems` wins.
     pub max_parallel_items: Option<u32>,
+    /// `producesArtifacts`: the stage is in its auditors' coverage scope.
+    pub produces_artifacts: bool,
 }
 
 /// One `StageTemplate.humanFields` entry. Advisory: the answer is text either
@@ -150,8 +163,8 @@ pub struct FinalEvidence {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WalkState {
-    /// `QaAttempt[]` per auditor node; carried and reset per item, not yet
-    /// appended to (the attempt ledger arrives with the verdict gate).
+    /// `QaAttempt[]` per auditor node ([`crate::qa_gate::QaAttempt`]):
+    /// every verdict the gate let stand, reset per item.
     pub qa_attempts: BTreeMap<String, Value>,
     pub contract_retries: BTreeMap<String, u32>,
     pub verdict_repairs: BTreeMap<String, u32>,
@@ -287,19 +300,16 @@ pub struct StageRun {
     pub name: String,
     pub role: String,
     pub visit: i32,
-    /// The composed prompt (template, item block, QA feedback, handoff
-    /// instruction marker, contract feedback). For a QA stage the effect
-    /// wraps it in the verdict contract (`withQaVerdictContract`) or, when
-    /// [`QaPrompt::correcting_report`] is set, replaces it with the
-    /// correction prompt (`qaVerdictCorrectionInput`).
+    /// The worker's prompt, complete: template, item block, QA feedback,
+    /// `HANDOFF_EMIT_INSTRUCTION`, the verdict contract or correction prompt
+    /// of a QA stage, contract feedback and `incompleteAttemptNote`.
     pub input: String,
     /// `stageContext`: what the previous stage produced.
     pub stage_context: String,
     pub item: Option<(String, String)>,
     pub attempt_id: String,
     pub resumed: bool,
-    /// What this attempt said before it was interrupted; the effect prepends
-    /// `incompleteAttemptNote` to `input`.
+    /// What this attempt said before it was interrupted (already in `input`).
     pub partial: Option<StagePartial>,
     /// Whether the node has an outgoing edge (`HANDOFF_EMIT_INSTRUCTION`).
     pub emits_handoff: bool,
@@ -371,6 +381,8 @@ pub enum Ask {
         node: String,
         attempts: u32,
         verdict: Verdict,
+        /// `describeBestAttempt`: set when an earlier attempt beat the last.
+        best_attempt: String,
     },
 }
 
@@ -393,28 +405,23 @@ impl Answer {
 }
 
 /// The walker's effects. Production wires these to the worker spawner, the
-/// QA gate, the approval channel and `createHandoffContext`; tests script them.
+/// approval channel and the decision model; tests script them. The QA gate
+/// and the handoffs are the walker's own ([`crate::qa_gate`], [`crate::handoff`]).
 pub trait PipelineEffects: Send + Sync {
     fn run_stage(&self, run: StageRun) -> impl Future<Output = StageResult> + Send;
-    /// `gateQaVerdict` on the raw reply (the effect strips the handoff block).
-    fn gate_verdict(
-        &self,
-        reply: &str,
-        acceptance: &[String],
-    ) -> impl Future<Output = Verdict> + Send;
     fn ask(&self, pipeline_id: &str, ask: Ask) -> impl Future<Output = Answer> + Send;
-    /// `createHandoffContext` for a forward edge, from the last reply: `raw`
-    /// when it carries a structured handoff block, else the stripped `output`.
-    fn handoff(
-        &self,
-        from: &NodeRow,
-        to: &NodeRow,
-        description: &str,
-        raw: &str,
-        output: &str,
-    ) -> impl Future<Output = Value> + Send;
-    /// `formatHandoffChain`.
-    fn format_handoffs(&self, chain: &[Value]) -> String;
+    /// The decision model on a passing audit report (`applyDecisionQaVerdict`):
+    /// the probability that the report approves the work, `None` when no
+    /// decision model is bound.
+    fn qa_decision(&self, _report: String) -> impl Future<Output = Option<f64>> + Send {
+        async { None }
+    }
+    /// `workspaceHead`: the short HEAD (plus " plus uncommitted changes") the
+    /// attempt ledger records; `cwd` is a lane's worktree, `None` the run's
+    /// workspace. `None` outside git.
+    fn workspace_head(&self, _cwd: Option<&str>) -> impl Future<Output = Option<String>> + Send {
+        async { None }
+    }
     /// The git worktrees plan-item lanes run in. Without them items run
     /// one at a time, whatever `maxParallelItems` says.
     fn lanes(&self) -> Option<GitLanes> {
@@ -1914,17 +1921,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 )
                 && let Some(target) = nodes.get(&edge.to)
             {
-                let handoff = self
-                    .effects
-                    .handoff(
-                        &node,
-                        target,
-                        &cfg.description,
-                        &previous_raw,
-                        &s.previous_output,
-                    )
-                    .await;
-                s.handoff_chain.push(handoff);
+                s.handoff_chain.push(handoff_between(
+                    &node,
+                    target,
+                    &cfg.description,
+                    &previous_raw,
+                    &s.previous_output,
+                ));
             }
             cursor = Some(edge.to.clone());
         }
@@ -2079,7 +2082,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let handoff_text = if s.handoff_chain.is_empty() {
             String::new()
         } else {
-            self.effects.format_handoffs(&s.handoff_chain)
+            format_handoff_chain(&s.handoff_chain)
         };
         let context = if handoff_text.is_empty() {
             s.previous_output.clone()
@@ -2135,6 +2138,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
             );
         }
         let emits_handoff = run.graph.edges.iter().any(|e| e.from == cur);
+        if emits_handoff {
+            input.push_str(HANDOFF_EMIT_INSTRUCTION);
+        }
         let correcting = is_qa && s.pending_rejection.is_some() && s.rejected_report.is_some();
         let report_under_correction = if correcting {
             s.rejected_report.clone()
@@ -2142,6 +2148,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
             None
         };
         if is_qa {
+            input = match &report_under_correction {
+                Some(report) => qa_verdict_correction_input(
+                    report,
+                    s.pending_rejection.as_deref().unwrap_or_default(),
+                    emits_handoff,
+                    &acceptance,
+                ),
+                None => {
+                    with_qa_verdict_contract(&input, s.pending_rejection.as_deref(), &acceptance)
+                }
+            };
             s.judged_context.insert(cur.to_owned(), context.clone());
         }
         let retry_key = format!("{}:{cur}", item.map_or("run", |i| i.id.as_str()));
@@ -2152,6 +2169,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let retry_limit = spec.stage.max_retries.unwrap_or(3);
         if let Some(cf) = &s.contract_feedback {
             input.push_str(&format!("\n\nPrevious attempt failed its stage contract: {cf}\nCorrect this failure and provide evidence of the required work. If a real pending user decision blocks work, report blockedOnDecision with its plan item id and question. Do not fabricate edits, weaken assertions, or repeat a noisy benchmark to satisfy a file count."));
+        }
+        if let Some(p) = &partial {
+            input = format!("{}\n\n{input}", incomplete_attempt_note(&p.text));
         }
 
         update_node(
@@ -2310,10 +2330,16 @@ impl<E: PipelineEffects> PipelineManager<E> {
         .await?;
         s.contract_feedback = None;
 
-        let verdict_text = raw.clone();
-        *previous_raw = raw;
+        // The gate reads the reply alone; a correction's report is re-joined
+        // for the record. Only a reply with a handoff block is handed on raw.
+        let verdict_text = strip_handoff_block(&raw);
+        *previous_raw = if parse_structured_handoff(&raw).is_some() {
+            raw
+        } else {
+            String::new()
+        };
         s.previous_output = match &report_under_correction {
-            Some(report) => format!("{report}\n\n{output}"),
+            Some(report) => strip_pipeline_control_blocks(&format!("{report}\n\n{output}")),
             None => output,
         };
         if report_under_correction.is_some() {
@@ -2339,7 +2365,56 @@ impl<E: PipelineEffects> PipelineManager<E> {
             return Ok(StepVisit::Done(NodeOutcome::Ok));
         }
 
-        let verdict = self.effects.gate_verdict(&verdict_text, &acceptance).await;
+        let names: Vec<String> = run.graph.nodes.iter().map(|n| n.name.clone()).collect();
+        let produces: Vec<bool> = run
+            .graph
+            .nodes
+            .iter()
+            .map(|n| run.spec(n).is_some_and(|sp| sp.produces_artifacts))
+            .collect();
+        let scope = audit_scope_before(
+            usize::try_from(node.ordinal).unwrap_or(0),
+            &names,
+            &produces,
+            &handoff_confidence_by_stage(&s.handoff_chain),
+        );
+        let at = GateScope {
+            check_scope: Some(format!(
+                "{}:node:{cur}",
+                in_loop.map_or_else(|| "run".to_owned(), |i| format!("item:{}", i.id))
+            )),
+            repair_attempt: correcting
+                .then(|| s.verdict_repairs.get(&retry_key).copied().unwrap_or(0)),
+        };
+        let gated = gate_qa_verdict(&verdict_text, &scope, &acceptance, &at, |report| {
+            self.effects.qa_decision(report)
+        })
+        .await;
+        record_evidence(
+            db,
+            &run.cfg.session_id,
+            &run.id,
+            &node.name,
+            &gated.evidence,
+        )
+        .await;
+        let qa = gated.verdict;
+        // A rejected REPORT says nothing about the work: only a verdict the
+        // gate let stand goes on the attempt ledger.
+        if qa.audit_gate_failed != Some(true) {
+            let mut ledger = qa_ledger(s, cur);
+            let head = self
+                .effects
+                .workspace_head(lane_env.map(|(cwd, _)| cwd))
+                .await;
+            let n = u32::try_from(ledger.len() + 1).unwrap_or(u32::MAX);
+            ledger.push(attempt_from_verdict(&qa, &acceptance, n, head));
+            s.qa_attempts.insert(
+                cur.to_owned(),
+                serde_json::to_value(ledger).unwrap_or(Value::Null),
+            );
+        }
+        let verdict = Verdict::from(&qa);
         if verdict.is_repair() {
             let used = s.verdict_repairs.get(&retry_key).copied().unwrap_or(0);
             if used < VERDICT_REPAIR_LIMIT {
@@ -2378,8 +2453,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 let attempts = retry
                     .and_then(|e| s.traversals.get(&e.id()).copied())
                     .unwrap_or(0);
+                let best = describe_best_attempt(&qa_ledger(s, cur));
                 if let Some(stopped) = self
-                    .escalate(&run.id, node, verdict, attempts, lane)
+                    .escalate(&run.id, node, verdict, attempts, &best, lane)
                     .await?
                 {
                     // A lane's abort fails its item only (R5).
@@ -3472,17 +3548,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 EdgeCondition::Always | EdgeCondition::QaPass
             ) && let Some(target) = nodes.get(&edge.to)
             {
-                let handoff = self
-                    .effects
-                    .handoff(
-                        &node,
-                        target,
-                        &run.cfg.description,
-                        &previous_raw,
-                        &s.previous_output,
-                    )
-                    .await;
-                s.handoff_chain.push(handoff);
+                s.handoff_chain.push(handoff_between(
+                    &node,
+                    target,
+                    &run.cfg.description,
+                    &previous_raw,
+                    &s.previous_output,
+                ));
             }
             cursor = edge.to.clone();
         }
@@ -3725,9 +3797,15 @@ impl<E: PipelineEffects> PipelineManager<E> {
         node: &NodeRow,
         verdict: Verdict,
         attempts: u32,
+        best_attempt: &str,
         lane: bool,
     ) -> Result<Option<String>> {
-        let issues = verdict.issues.join("\n");
+        let best = if best_attempt.is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{best_attempt}")
+        };
+        let issues = format!("{}{best}", verdict.issues.join("\n"));
         let answer = self
             .effects
             .ask(
@@ -3736,6 +3814,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     node: node.name.clone(),
                     attempts,
                     verdict,
+                    best_attempt: best_attempt.to_owned(),
                 },
             )
             .await;
@@ -4072,6 +4151,68 @@ fn head(s: &str, n: usize) -> String {
             units <= n
         })
         .collect()
+}
+
+/// `createHandoffContext` for a forward edge: the raw reply when it carried
+/// a handoff block, else the stage's stored output.
+fn handoff_between(
+    from: &NodeRow,
+    to: &NodeRow,
+    description: &str,
+    raw: &str,
+    output: &str,
+) -> Value {
+    let end = |n: &NodeRow| HandoffEnd {
+        role: n.role.clone(),
+        stage_name: Some(n.name.clone()),
+        stage_index: Some(i64::from(n.ordinal)),
+    };
+    create_handoff_context(
+        end(from),
+        end(to),
+        description,
+        if raw.is_empty() { output } else { raw },
+        uuid::Uuid::new_v4().simple().to_string(),
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    )
+    .to_json()
+}
+
+/// The attempt ledger of auditor `node` (`qaAttempts[node]`).
+fn qa_ledger(s: &WalkState, node: &str) -> Vec<QaAttempt> {
+    s.qa_attempts
+        .get(node)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// The gate's `verification_evidence` rows. The ledger is the record, not
+/// the decision: a row that cannot be written is logged, as in Node.
+async fn record_evidence(
+    db: &PgPool,
+    session_id: &str,
+    pipeline_id: &str,
+    stage: &str,
+    rows: &[EvidenceRow],
+) {
+    for row in rows {
+        let written = sqlx::query(
+            "INSERT INTO verification_evidence (session_id, pipeline_id, stage, kind, passed, confidence, detail)
+             VALUES ($1::uuid, $2::uuid, $3, $4::verification_kind, $5, $6, $7::jsonb)",
+        )
+        .bind(session_id)
+        .bind(pipeline_id)
+        .bind(stage)
+        .bind(row.kind)
+        .bind(row.passed)
+        .bind(row.confidence.as_deref())
+        .bind(row.detail.to_string())
+        .execute(db)
+        .await;
+        if let Err(err) = written {
+            tracing::warn!(%err, pipeline_id, stage, kind = row.kind, "Failed to record QA verification evidence");
+        }
+    }
 }
 
 /// Last `n` UTF-16 units, as `slice(-n)`.
