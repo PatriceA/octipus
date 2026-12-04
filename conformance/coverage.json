@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 797,
-  "covered": 226,
+  "covered": 231,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -30,8 +30,6 @@
    "DELETE /api/mail/accounts/{id}",
    "DELETE /api/mail/drafts/{id}",
    "DELETE /api/mcp/servers/{id}",
-   "DELETE /api/me/group-channels/{id}",
-   "DELETE /api/me/group-channels/{id}/bind",
    "DELETE /api/me/models/{slug}",
    "DELETE /api/me/workspaces/{id}",
    "DELETE /api/models/{name}",
@@ -179,7 +177,6 @@
    "GET /api/mcp/circuit",
    "GET /api/mcp/servers/{id}/config",
    "GET /api/mcp/servers/{id}/tools",
-   "GET /api/me/group-channels",
    "GET /api/me/models",
    "GET /api/me/orgs",
    "GET /api/me/workspaces",
@@ -325,7 +322,6 @@
    "PATCH /api/mail/accounts/{id}",
    "PATCH /api/mail/drafts/{id}",
    "PATCH /api/mail/messages/{id}",
-   "PATCH /api/me/group-channels/{id}",
    "PATCH /api/me/models/{slug}",
    "PATCH /api/me/workspaces/{id}",
    "PATCH /api/pipelines/{id}/checkpoints/{seq}",
@@ -446,7 +442,6 @@
    "POST /api/mcp/servers/{id}/connect",
    "POST /api/mcp/servers/{id}/disconnect",
    "POST /api/mcp/servers/{id}/toggle",
-   "POST /api/me/group-channels/{id}/bind",
    "POST /api/me/models",
    "POST /api/me/workspaces",
    "POST /api/me/workspaces/{id}/default",
@@ -580,6 +575,8 @@
    "DELETE /api/documents/{id}",
    "DELETE /api/hooks/{id}",
    "DELETE /api/knowledge/{id}",
+   "DELETE /api/me/group-channels/{id}",
+   "DELETE /api/me/group-channels/{id}/bind",
    "DELETE /api/memory/{id}",
    "DELETE /api/notes/{id}",
    "DELETE /api/persona/arms/{role}",
@@ -630,6 +627,7 @@
    "GET /api/knowledge/{id}",
    "GET /api/mcp/servers",
    "GET /api/mcp/tools",
+   "GET /api/me/group-channels",
    "GET /api/me/work",
    "GET /api/memory",
    "GET /api/memory/{id}",
@@ -701,6 +699,7 @@
    "GET /api/trajectories/{id}",
    "GET /api/vault",
    "PATCH /api/hooks/{id}",
+   "PATCH /api/me/group-channels/{id}",
    "PATCH /api/models/{name}",
    "PATCH /api/notes/{id}/pin",
    "PATCH /api/persona",
@@ -731,6 +730,7 @@
    "POST /api/knowledge/cleanup",
    "POST /api/knowledge/index",
    "POST /api/knowledge/search",
+   "POST /api/me/group-channels/{id}/bind",
    "POST /api/modules/enable",
    "POST /api/notes",
    "POST /api/notes/capture",
@@ -1006,7 +1006,7 @@
   },
   "channels": {
    "total": 8,
-   "covered": 3
+   "covered": 8
   },
   "chat": {
    "total": 4,
