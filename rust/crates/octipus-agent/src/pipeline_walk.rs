@@ -51,8 +51,9 @@ use crate::pipeline::{
 use crate::pipeline_lanes::{GitLanes, LaneSpec, Parallel, wait_reason};
 use crate::pipeline_stops::{
     StageCounters, apply_item_edits, coordinator_criterion, coordinator_criterion_satisfied,
-    decision_declined, js_round, pending_decision, pipeline_budget, read_work_plan_steps,
-    reply_answer, settle_user_decision, stage_environment_reason, stage_policy_repair_reason,
+    decision_declined, js_round, pending_decision, pipeline_budget, provider_reset_at,
+    read_work_plan_steps, reply_answer, settle_user_decision, stage_environment_reason,
+    stage_policy_repair_reason,
 };
 use crate::qa_gate::{
     EvidenceRow, GateScope, QaAttempt, attempt_from_verdict, audit_scope_before,
@@ -388,11 +389,36 @@ pub enum StageResult {
     /// The stage broke its declared contract (`StageContractError`): retried
     /// on the same node and item.
     ContractFailure { message: String, tokens: i64 },
-    /// The worker failed: the pipeline fails here.
-    Failed { message: String, tokens: i64 },
+    /// The worker failed: the pipeline fails here, unless `kind` names a
+    /// failure that pauses instead.
+    Failed {
+        message: String,
+        tokens: i64,
+        kind: FailureKind,
+    },
     /// The spawn was refused by the concurrency cap
     /// (`ConcurrencyLimitError`): wait for a slot and run the stage again.
     AtCapacity,
+}
+
+/// What kind of worker failure [`StageResult::Failed`] is: the error class
+/// Node's `runStepNode` tells apart. The effect classifies it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum FailureKind {
+    /// Any other failure: the stage fails.
+    #[default]
+    Other,
+    /// `UnknownRoleError`: the stage's role is gone. The run pauses; it is
+    /// never run as another role.
+    UnknownRole,
+    /// `WorkerInterruptedError`, with its `interruption` record.
+    Interrupted(Value),
+    /// `classifyError(...).reason === QUOTA_EXHAUSTED`: the provider's quota
+    /// is used up and configured alternatives did not complete the stage.
+    Quota,
+    /// `StageReadOnlyViolation`: a read-only stage changed files. `report`
+    /// is the stage's raw reply, kept for the coordinator.
+    ReadOnly { report: String },
 }
 
 /// A question for a person (`requestPipelineApproval`).
@@ -425,6 +451,13 @@ pub enum Ask {
     /// The token pool's projection exceeds it at an item boundary: Approve /
     /// Pause.
     Budget {
+        node: String,
+        summary: String,
+        question: String,
+    },
+    /// A stage's provider quota is exhausted: Approve (retry the saved
+    /// attempt after configuring a Backup model) / Pause.
+    Provider {
         node: String,
         summary: String,
         question: String,
@@ -505,6 +538,12 @@ pub trait PipelineEffects: Send + Sync {
                 verify_without_shell(&run.command)
             }
         }
+    }
+    /// `resolveStageModel` for the stage's role topic, as the
+    /// `stageProviders` entry records it: `model`, `modelName` and
+    /// `provider`, each left out when unknown. The default resolves nothing.
+    fn stage_model(&self, _run: &StageRun) -> impl Future<Output = Map<String, Value>> + Send {
+        async { Map::new() }
     }
     /// Deliver a notification; failures are the effect's to log.
     fn notify(&self, _notice: Notice) -> impl Future<Output = ()> + Send {
@@ -2567,6 +2606,30 @@ impl<E: PipelineEffects> PipelineManager<E> {
         // user decision and after one environment-report correction
         // (`runStepNode` calling itself).
         let (raw, output) = loop {
+            // What runs this attempt, recorded before it starts; its quota is
+            // unknown until it completes or runs out.
+            let mut provider = self.effects.stage_model(&stage).await;
+            provider.insert("quota".into(), json!("unknown"));
+            provider.insert(
+                "updatedAt".into(),
+                json!(
+                    chrono::Utc::now()
+                        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                        .to_string()
+                ),
+            );
+            // In SQL: parallel lanes write their own nodes' entries.
+            sqlx::query(
+                "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{stageProviders}',
+                    COALESCE(metadata->'stageProviders', '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)),
+                    updated_at = now()
+                  WHERE id = $1::uuid",
+            )
+            .bind(&run.id)
+            .bind(cur)
+            .bind(Value::Object(provider).to_string())
+            .execute(db)
+            .await?;
             let result = self.effects.run_stage(stage.clone()).await;
             let tokens = match &result {
                 StageResult::Reply { tokens, .. }
@@ -2695,11 +2758,39 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     }
                     After::Contract(message)
                 }
-                StageResult::Failed { message, .. } => {
+                StageResult::Failed { message, kind, .. } => {
                     let message = strip_worker_prefix(&message);
                     let halted = halted().await?;
                     if halted {
                         return self.fail_stage(run, node, &message, &halted, lane).await;
+                    }
+                    if let FailureKind::ReadOnly { report } = &kind {
+                        let summary = format!(
+                            "Read-only write flagged at \"{}\". Its report/verdict was retained for coordinator inspection; the item was not failed. {message}",
+                            node.name
+                        );
+                        let verdict = parse_qa_result(report).map_or(Value::Null, |v| {
+                            serde_json::to_value(v).unwrap_or(Value::Null)
+                        });
+                        update_node(
+                            db,
+                            &node.id,
+                            NodeUpdate {
+                                status: Some("pending"),
+                                output: Some(Some(&strip_pipeline_control_blocks(report))),
+                                error: Some(Some(&message)),
+                                ..NodeUpdate::default()
+                            },
+                        )
+                        .await?;
+                        update_pipeline(db, &run.id, PipelineUpdate {
+                            status: (!lane).then_some("paused"),
+                            summary: (!lane).then_some(summary.as_str()),
+                            merge: Some(json!({ "readOnlyViolation": { "nodeKey": node.node_key, "attemptId": attempt_id,
+                                "itemId": item_id, "reason": message, "report": report, "verdict": verdict } })),
+                            ..PipelineUpdate::default()
+                        }).await?;
+                        return Ok(StepVisit::Blocked("Read-only write flagged; verdict retained. Coordinator must inspect the write before resuming verification.".to_owned()));
                     }
                     if tool_unavailable(&message) {
                         After::Visit(
@@ -2716,8 +2807,52 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         )
                     } else if stage_environment_reason(&message).is_some() {
                         After::Environment(message)
-                    } else {
+                    } else if kind == FailureKind::Quota {
+                        match Box::pin(self.quota_paused(run, node, &message, attempt_id, lane))
+                            .await?
+                        {
+                            Some(visit) => After::Visit(visit),
+                            None => After::Rerun(String::new(), false),
+                        }
+                    } else if kind == FailureKind::Other {
                         return self.fail_stage(run, node, &message, &false, lane).await;
+                    } else {
+                        // The role is gone, or the worker was interrupted:
+                        // paused, never failed and never run as another role.
+                        let (summary, merge) = match kind {
+                            FailureKind::Interrupted(record) => {
+                                let mut record = record.as_object().cloned().unwrap_or_default();
+                                record.insert(
+                                    "checkpoint".into(),
+                                    json!({ "nodeKey": node.node_key,
+                                    "attemptId": attempt_id, "itemId": item_id }),
+                                );
+                                (message.clone(), Some(json!({ "interruption": record })))
+                            }
+                            _ => (format!("Paused at \"{}\": {message}", node.name), None),
+                        };
+                        update_node(
+                            db,
+                            &node.id,
+                            NodeUpdate {
+                                status: Some("pending"),
+                                error: Some(Some(&message)),
+                                ..NodeUpdate::default()
+                            },
+                        )
+                        .await?;
+                        update_pipeline(
+                            db,
+                            &run.id,
+                            PipelineUpdate {
+                                status: (!lane).then_some("paused"),
+                                summary: (!lane).then_some(summary.as_str()),
+                                merge,
+                                ..PipelineUpdate::default()
+                            },
+                        )
+                        .await?;
+                        After::Visit(StepVisit::Blocked(message))
                     }
                 }
             };
@@ -3285,6 +3420,106 @@ impl<E: PipelineEffects> PipelineManager<E> {
     /// `pauseForCoordinator` / `pauseForEnvironment`: the node goes back to
     /// pending with the reason, the run pauses (a lane only blocks itself,
     /// R5) and the request is recorded for whoever repairs it.
+    /// The provider-quota pause: the node waits with the error, the run
+    /// pauses with the reset time it reports, and an attended run is asked
+    /// once per attempt and reset whether to retry now. `None`: approved,
+    /// run the attempt again.
+    async fn quota_paused(
+        &self,
+        run: &Run<'_>,
+        node: &NodeRow,
+        message: &str,
+        attempt_id: &str,
+        lane: bool,
+    ) -> Result<Option<StepVisit>> {
+        let db = &self.db;
+        let resets_at = provider_reset_at(message);
+        let current = get_pipeline(db, &run.id).await?;
+        let mut provider = current
+            .as_ref()
+            .and_then(|p| {
+                p.metadata["stageProviders"][&node.node_key]
+                    .as_object()
+                    .cloned()
+            })
+            .unwrap_or_default();
+        provider.insert("quota".into(), json!("exhausted"));
+        provider.insert("resetsAt".into(), json!(resets_at));
+        provider.insert("error".into(), json!(message));
+        let summary = format!(
+            "Provider quota unavailable at \"{}\". Configure its topic Backup model or wait for reset, then resume this saved attempt. {message}",
+            node.name
+        );
+        update_node(
+            db,
+            &node.id,
+            NodeUpdate {
+                status: Some("pending"),
+                error: Some(Some(message)),
+                ..NodeUpdate::default()
+            },
+        )
+        .await?;
+        update_pipeline(db, &run.id, PipelineUpdate {
+            status: (!lane).then_some("paused"),
+            summary: (!lane).then_some(summary.as_str()),
+            merge: Some(json!({
+                "providerBlock": { "nodeKey": node.node_key, "attemptId": attempt_id, "resetsAt": resets_at, "error": message },
+                "stageProviders": merged(current.as_ref(), "stageProviders", &node.node_key, Value::Object(provider)),
+            })),
+            ..PipelineUpdate::default()
+        }).await?;
+        let prompt_key = format!(
+            "{}:{attempt_id}:{}",
+            node.node_key,
+            resets_at.as_deref().unwrap_or(message)
+        );
+        let prompted = current
+            .as_ref()
+            .is_some_and(|p| p.metadata["quotaPrompted"].as_str() == Some(prompt_key.as_str()));
+        if run.cfg.attended != Some(false) && !prompted {
+            update_pipeline(
+                db,
+                &run.id,
+                PipelineUpdate {
+                    merge: Some(json!({ "quotaPrompted": prompt_key })),
+                    ..PipelineUpdate::default()
+                },
+            )
+            .await?;
+            let answer = self.effects.ask(&run.id, Ask::Provider {
+                node: node.name.clone(),
+                summary: format!("Provider quota exhausted at \"{}\". {} Configured alternatives did not complete the stage.", node.name,
+                    resets_at.as_ref().map_or_else(|| message.to_owned(), |at| format!("Reported reset: {at}."))),
+                question: "Configure an alternate model in this topic’s Backup binding, then approve to retry this saved attempt. Pause leaves all previous outputs intact.".into(),
+            }).await;
+            if answer.approved
+                && reply_answer(answer.response.as_deref().unwrap_or_default()) == Some(true)
+            {
+                update_pipeline(
+                    db,
+                    &run.id,
+                    PipelineUpdate {
+                        status: Some("running"),
+                        summary: Some(&format!(
+                            "Retrying \"{}\" after provider configuration review.",
+                            node.name
+                        )),
+                        ..PipelineUpdate::default()
+                    },
+                )
+                .await?;
+                return Ok(None);
+            }
+            update_pipeline(db, &run.id, PipelineUpdate {
+                status: (!lane).then_some("paused"),
+                summary: (!lane).then_some(format!("Provider quota unavailable at \"{}\"; resume after configuring a Backup or quota reset.", node.name).as_str()),
+                ..PipelineUpdate::default()
+            }).await?;
+        }
+        Ok(Some(StepVisit::Blocked("Pipeline paused on provider quota; prior stage outputs and this attempt checkpoint are preserved.".to_owned())))
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn pause_for(
         &self,

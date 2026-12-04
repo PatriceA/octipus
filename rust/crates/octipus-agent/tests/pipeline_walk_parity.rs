@@ -20,8 +20,8 @@ use common::{Pg, node_command, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, HumanField, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
-    StageSpec, StopActor,
+    Answer, Ask, FailureKind, HumanField, PipelineEffects, PipelineManager, RunConfig, StageResult,
+    StageRun, StageSpec, StopActor,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
@@ -129,6 +129,9 @@ fn templates() -> Value {
         steps[2]["runsCommands"] = json!(false);
         result[name] = steps;
     }
+    let mut steps = result["walk-loop"].clone();
+    steps[2]["readOnly"] = json!(true);
+    result["walk-readonly"] = steps;
     result["walk-verify-flat"] = json!([
         { "name": "Draft", "topic": "coding", "promptTemplate": "draft {{description}}" },
         { "name": "QA", "topic": "qa", "stageType": "qa_validation", "maxRetries": 2, "toolIds": ["files"],
@@ -226,6 +229,8 @@ fn scenarios() -> Vec<Value> {
 /// scenarios switch the shared session to plan mode, which stops Node's
 /// work-plan projection (`syncWorkPlan`, not ported) from overwriting the
 /// visible plan they write.
+const QUOTA: &str = "You've hit your usage limit. Try again at 2099-01-01T00:00:00Z.";
+
 fn check_scenarios() -> Vec<Value> {
     let plan = |step: &str| {
         json!({
@@ -247,6 +252,23 @@ fn check_scenarios() -> Vec<Value> {
         json!({ "name": "verify_flat", "template": "walk-verify-flat", "replies": { "QA": [QA_PASS] }, "answers": [] }),
         json!({ "name": "coordinator_unmet", "template": "walk-loop", "sqlAt": plan("g02"), "replies": { "QA": [QA_PASS] },
                 "answers": [], "resumes": 1 }),
+        // Worker failures that pause instead of failing the item.
+        json!({ "name": "role_unknown", "template": "walk-loop", "failKind": { "Implement": "role" },
+                "fail": { "Implement": { "0": "Role 'ghost' is not registered. It may have been removed, or the plugin package that contributed it disabled or uninstalled; nothing was run as another role in its place." } },
+                "replies": { "QA": [QA_PASS] }, "answers": [], "resumes": 1 }),
+        json!({ "name": "worker_interrupted", "template": "walk-loop", "failKind": { "Implement": "interrupted" },
+                "fail": { "Implement": { "0": "Worker interrupted (shutdown); actor: system. Resume from the saved checkpoint." } },
+                "replies": { "QA": [QA_PASS] }, "answers": [], "resumes": 1 }),
+        json!({ "name": "quota_approved", "template": "walk-loop", "failKind": { "Implement": "quota" }, "fail": { "Implement": { "0": QUOTA } },
+                "replies": { "QA": [QA_PASS] }, "answers": [{ "approved": true, "response": "Approve" }] }),
+        json!({ "name": "quota_paused_resume", "template": "walk-loop", "failKind": { "Implement": "quota" }, "fail": { "Implement": { "0": QUOTA } },
+                "replies": { "QA": [QA_PASS] }, "answers": [{ "approved": true, "response": "Pause" }], "resumes": 1 }),
+        json!({ "name": "quota_unattended", "template": "walk-loop", "failKind": { "Implement": "quota" }, "fail": { "Implement": { "0": QUOTA } },
+                "attended": false, "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        // A read-only QA stage that wrote a file: its verdict is kept for
+        // the coordinator, the item is not failed, resume audits again.
+        json!({ "name": "readonly_write_resume", "template": "walk-readonly", "writeAt": { "QA": [0] },
+                "replies": { "QA": [QA_PASS] }, "answers": [], "resumes": 1 }),
         json!({ "name": "coordinator_met", "template": "walk-loop", "sqlAt": plan("g01"), "replies": { "QA": [QA_PASS] }, "answers": [] }),
     ]
 }
@@ -475,7 +497,7 @@ impl Fx {
 
 impl PipelineEffects for Fx {
     async fn run_stage(&self, run: StageRun) -> StageResult {
-        let (stop, pause, broken, sql, tokens, uncertain, failure, idle) = {
+        let (stop, pause, broken, sql, tokens, uncertain, failure, idle, wrote) = {
             let mut s = self.script.lock().unwrap();
             let n = *s.per_stage.get(&run.name).unwrap_or(&0);
             s.per_stage.insert(run.name.clone(), n + 1);
@@ -514,9 +536,21 @@ impl PipelineEffects for Fx {
                 .as_array()
                 .filter(|a| a[0].as_u64() == Some(n))
                 .map(|a| a[1].as_str().unwrap().to_owned());
+            let wrote = listed("writeAt");
             let failure = sc["fail"][&run.name][n.to_string()]
                 .as_str()
-                .map(str::to_owned);
+                .map(|m| {
+                    // The error class the peer throws (`failKind`).
+                    let kind = match sc["failKind"][&run.name].as_str() {
+                        Some("role") => FailureKind::UnknownRole,
+                        Some("quota") => FailureKind::Quota,
+                        Some("interrupted") => FailureKind::Interrupted(
+                            json!({ "reason": "shutdown", "actor": "system", "at": "2026-12-04T00:00:00.000Z" }),
+                        ),
+                        _ => FailureKind::Other,
+                    };
+                    (m.to_owned(), kind)
+                });
             (
                 at("stopAt").then_some(actor),
                 at("pauseAt"),
@@ -526,6 +560,7 @@ impl PipelineEffects for Fx {
                 listed("uncertain"),
                 failure,
                 idle,
+                wrote,
             )
         };
         if let Some(sql) = sql {
@@ -553,8 +588,12 @@ impl PipelineEffects for Fx {
                 tokens: 0,
             };
         }
-        if let Some(message) = failure {
-            return StageResult::Failed { message, tokens };
+        if let Some((message, kind)) = failure {
+            return StageResult::Failed {
+                message,
+                tokens,
+                kind,
+            };
         }
         let reply = if run.name == "Plan" {
             let count: i64 =
@@ -586,6 +625,14 @@ impl PipelineEffects for Fx {
             };
             self.fill(&run.pipeline_id, scripted).await
         };
+        if wrote {
+            // What Node's workspace snapshot reports for the peer's write.
+            return StageResult::Failed {
+                message: "changed 1 file(s) in a read-only stage — it was asked to inspect and report, and a validator that edits what it is validating has invalidated its own verdict".into(),
+                tokens,
+                kind: FailureKind::ReadOnly { report: reply },
+            };
+        }
         StageResult::Reply {
             output: reply.clone(),
             raw: reply,
@@ -631,6 +678,7 @@ impl PipelineEffects for Fx {
                 Ask::Human { .. } | Ask::Decision { .. } => "human",
                 Ask::QaEscalation { .. } => "qa_escalation",
                 Ask::Budget { .. } => "budget",
+                Ask::Provider { .. } => "quota",
             }
             .into(),
         );
@@ -903,6 +951,11 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
         "pendingItemEdits": meta.get("pendingItemEdits").is_some(),
         "budgetWarning": warning,
         "budgetAcknowledgedPool": meta["budgetAcknowledgedPool"],
+        "providerBlock": pick(&meta["providerBlock"], &["nodeKey", "resetsAt", "error"]),
+        "quotaPrompted": meta.get("quotaPrompted").is_some(),
+        "stageProviders": meta["stageProviders"].as_object().map(|o| o.values().map(|p| pick(p, &["quota", "resetsAt", "error"])).collect::<Vec<_>>()),
+        "readOnlyViolation": pick(&meta["readOnlyViolation"], &["nodeKey", "itemId", "reason", "report"]),
+        "readOnlyVerdict": meta["readOnlyViolation"]["verdict"]["passed"],
     });
     let node_errors: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT name, error FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",
@@ -941,7 +994,20 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
         "stops": stops,
         "nodeErrors": node_errors.iter().map(|(n, e)| json!([n, e.as_deref().map(|e| named(&json!(e)))])).collect::<Vec<_>>(),
         // `at` is a timestamp: compared only for presence.
-        "interruption": p.get::<Option<String>, _>(3).map(|j| serde_json::from_str::<Value>(&j).unwrap()),
+        "interruption": p.get::<Option<String>, _>(3).map(|j| {
+            let mut i: Value = serde_json::from_str(&j).unwrap();
+            // A worker interruption names its attempt: compared by item title.
+            if let Some(c) = i
+                .get_mut("checkpoint")
+                .and_then(Value::as_object_mut)
+                .filter(|c| c.contains_key("attemptId"))
+            {
+                let item = c.get("itemId").map_or(Value::Null, &named);
+                c.insert("itemId".into(), item);
+                c.insert("attemptId".into(), json!(c.get("attemptId").is_some_and(Value::is_string)));
+            }
+            i
+        }),
         "interruptionAt": p.get::<Option<bool>, _>(4),
         "items": items.iter().map(|(_, t, s, e)| json!([t, s, e])).collect::<Vec<_>>(),
         "nodes": nodes.iter().map(|(n, v, s)| json!([n, v, s])).collect::<Vec<_>>(),
@@ -1645,6 +1711,39 @@ async fn walker_matches_node() {
         unmet["snapshots"][1]["calls"],
         unmet["snapshots"][0]["calls"]
     );
+    // Failures that pause: the item is not failed, resume runs the attempt.
+    for name in ["role_unknown", "worker_interrupted", "quota_paused_resume"] {
+        let snaps = &t(name)["snapshots"];
+        assert_eq!(snaps[0]["status"], "paused", "{name}");
+        assert_eq!(snaps[0]["items"][0][1], "running", "{name}");
+        assert_eq!(snaps[1]["status"], "completed", "{name}");
+    }
+    assert!(
+        t("role_unknown")["snapshots"][0]["summaryHead"]
+            .as_str()
+            .unwrap()
+            .starts_with("Paused at \"Implement\": Role 'ghost'")
+    );
+    assert_eq!(
+        t("worker_interrupted")["interruption"]["checkpoint"],
+        json!({ "nodeKey": "n1", "itemId": "item one", "attemptId": true })
+    );
+    assert_eq!(t("quota_approved")["status"], "completed");
+    assert_eq!(t("quota_approved")["asks"], json!(["quota"]));
+    assert_eq!(t("quota_paused_resume")["asks"], json!(["quota"]));
+    assert_eq!(
+        t("quota_paused_resume")["stops"]["providerBlock"]["resetsAt"],
+        "2099-01-01T00:00:00.000Z"
+    );
+    assert_eq!(t("quota_unattended")["status"], "paused");
+    assert!(t("quota_unattended")["asks"].as_array().unwrap().is_empty());
+    let ro = t("readonly_write_resume");
+    assert_eq!(ro["snapshots"][0]["status"], "paused");
+    assert_eq!(ro["snapshots"][0]["items"][0][1], "running");
+    assert_eq!(ro["stops"]["readOnlyViolation"]["itemId"], "item one");
+    assert_eq!(ro["readOnlyVerdict"], Value::Null);
+    assert_eq!(ro["stops"]["readOnlyVerdict"], true);
+    assert_eq!(ro["snapshots"][1]["status"], "completed");
     assert_eq!(t("coordinator_met")["status"], "completed");
     let noted: Vec<&Value> = t("coordinator_met")["calls"]
         .as_array()

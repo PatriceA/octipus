@@ -537,7 +537,9 @@ impl PipelineEffects for Fx {
                     reason: None,
                 };
             }
-            Ask::QaEscalation { .. } | Ask::Decision { .. } => return Answer::default(),
+            Ask::QaEscalation { .. } | Ask::Decision { .. } | Ask::Provider { .. } => {
+                return Answer::default();
+            }
         };
         let title = title_in(&question);
         let asked = {

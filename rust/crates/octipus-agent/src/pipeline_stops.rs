@@ -532,6 +532,23 @@ pub async fn settle_user_decision(
     Ok(true)
 }
 
+/// `providerResetAt`: the reset time a quota message names, as an ISO
+/// timestamp.
+#[must_use]
+pub fn provider_reset_at(message: &str) -> Option<String> {
+    static AT: std::sync::LazyLock<JsRegex> = std::sync::LazyLock::new(|| {
+        JsRegex::new(r"(?:try again at|resets? at)\s+(.+?)(?:\n|$)", "i")
+    });
+    // ponytail: RFC 3339 only; Date.parse also reads free-form dates such as
+    // "Oct 27th, 2026 9:20 AM" (octipus-tools' copy has the same ceiling).
+    let text = AT.group(message, 1)?.trim_end_matches(['.', '!']);
+    chrono::DateTime::parse_from_rfc3339(text).ok().map(|d| {
+        d.with_timezone(&chrono::Utc)
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string()
+    })
+}
+
 /// `coordinatorCriterion`: an acceptance criterion about the visible work
 /// plan, which only the coordinator can satisfy.
 #[must_use]
