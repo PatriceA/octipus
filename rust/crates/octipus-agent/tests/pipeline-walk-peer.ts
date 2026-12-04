@@ -13,6 +13,9 @@
  *
  * Deleted with src/ in phase 6 (the parity it checks ends there).
  */
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { closeDb, executeRaw, initializeDb } from '@/db/postgres';
 
 interface Answer { approved: boolean; response?: string; reason?: string }
@@ -31,10 +34,26 @@ interface Scenario {
   pauseAt?: Record<string, number>;
   answers: Answer[];
   attended?: boolean;
+  /** Stage name → [call index, SQL run before that call; `$PIPELINE` = the quoted id]. */
+  sqlAt?: Record<string, [number, string]>;
+  /** Stage name → tokens each call reports. */
+  tokens?: Record<string, number>;
+  /** Stage name → call indexes that report an uncertain action (`act-1`). */
+  uncertain?: Record<string, number[]>;
+  /** Stage name → call indexes whose counters report no command run. */
+  noCommands?: Record<string, number[]>;
+  /** Stage name → call index → the error the worker throws. */
+  fail?: Record<string, Record<string, string>>;
+  /** Stage name → the class of that error: an unknown role, an interruption, or a quota message. */
+  failKind?: Record<string, 'role' | 'interrupted' | 'quota'>;
   /** Resume after the first run ends, this many times. */
   resumes?: number;
+  /** Stage name → call indexes that write a file into the session's project (a dev-mode temp dir). */
+  writeAt?: Record<string, number[]>;
+  /** `agent.evidenceHooks` for this scenario; `$PROJECT` is its dev-mode project directory. */
+  evidenceHooks?: Array<{ name: string; command: string; root: string }>;
 }
-interface Call { stage: string; item: string | null; feedback: boolean; contract: boolean; repair: boolean }
+interface Call { stage: string; item: string | null; feedback: boolean; contract: boolean; repair: boolean; decision: boolean; correction: boolean; recheck: boolean; verify: boolean; readOnly: boolean; coordinator: boolean; hooks: boolean; hookRepair: boolean }
 
 const input = JSON.parse(process.argv[2]) as { userId: string; sessionId: string; templates: Record<string, unknown[]>; scenarios: Scenario[] };
 await initializeDb();
@@ -47,11 +66,17 @@ try {
   const { getAgentService } = await import('@/core/agent/index');
   const { pipelineRepository } = await import('@/db/repositories/pipeline-repository');
   const { actionRecovery } = await import('@/core/action-recovery');
+  const { UnknownRoleError } = await import('@/core/agent/role-registry');
+  const { WorkerInterruptedError } = await import('@/core/interruption');
+  const { getConfig } = await import('@/config/index');
+  const agentConfig = getConfig().agent as { evidenceHooks?: unknown[] };
   const manager = new PipelineManager();
   const service = getAgentService() as unknown as Record<string, unknown>;
   (actionRecovery as unknown as Record<string, unknown>).reviewPipeline = async () => {};
 
   let scenario: Scenario;
+  /** The scenario's dev-mode project directory, when it writes files. */
+  let project: string | undefined;
   let calls: Call[];
   let asks: string[];
   let questions: unknown[];
@@ -67,12 +92,12 @@ try {
   };
   service.requestApproval = async (summary: string, question: string, _ctx: unknown, options?: string[], kind?: string) => {
     if (kind === 'question') questions.push({ title: summary, question, options: options ?? null, fields });
-    asks.push(kind === 'question' ? 'human' : options?.includes('Continue Anyway') ? 'qa_escalation'
-      : options?.includes('Skip') ? 'step' : 'plan');
+    asks.push(kind === 'question' ? 'human' : summary.startsWith('Provider quota') ? 'quota' : options?.includes('Continue Anyway') ? 'qa_escalation'
+      : options?.includes('Skip') ? 'step' : options?.includes('Pause') ? 'budget' : 'plan');
     return answers.shift() ?? { approved: false, response: 'Abort Pipeline' };
   };
   service.spawnWorker = async (_role: string, text: string, _stageContext: string, context: { stageName?: string; metadata?: Record<string, unknown> },
-    options?: { onCounters?: (c: unknown) => void }) => {
+    options?: { onCounters?: (c: unknown) => void; onTokens?: (t: number) => void }) => {
     const stage = context.stageName ?? '';
     const pipelineId = String(context.metadata?.pipelineId);
     const n = perStage.get(stage) ?? 0;
@@ -83,12 +108,32 @@ try {
       feedback: text.startsWith('Previous attempt had issues:'),
       contract: text.includes('Previous attempt failed its stage contract'),
       repair: text.includes('Your audit REPORT below was rejected'),
+      decision: text.includes('RECORDED USER DECISION'),
+      correction: text.includes('ENVIRONMENT REPORT NEEDS CORRECTION'),
+      recheck: text.includes('RECHECK: '),
+      verify: text.includes('VERIFY COMMAND'),
+      readOnly: text.startsWith('READ-ONLY STAGE: '),
+      coordinator: text.includes('Coordinator verified these visible-plan checks'),
+      hooks: text.includes('EVIDENCE HOOKS (run by the pipeline'),
+      hookRepair: text.includes("The project's evidence hooks failed against your work"),
     });
+    const sql = scenario.sqlAt?.[stage];
+    if (sql && sql[0] === n) await executeRaw(sql[1].replaceAll('$PIPELINE', `'${pipelineId}'`));
     if (scenario.stopAt?.[stage] === n) await manager.stop(pipelineId, scenario.stopActor);
     if (scenario.pauseAt?.[stage] === n) await manager.pause(pipelineId);
+    if (project && scenario.writeAt?.[stage]?.includes(n)) await writeFile(join(project, `probe-${n}.txt`), 'probe');
     const broken = scenario.contractFail?.[stage]?.includes(n);
-    options?.onCounters?.({ filesChanged: 0, commandsRun: broken ? 0 : 1, toolCalls: 1, toolErrors: 0, approvalsRequired: 0,
-      approvalsDenied: 0, autoApproved: 0, permissionDenials: 0, byName: {} });
+    options?.onCounters?.({ filesChanged: 0, commandsRun: broken || scenario.noCommands?.[stage]?.includes(n) ? 0 : 1, toolCalls: 1, toolErrors: 0, approvalsRequired: 0,
+      approvalsDenied: 0, autoApproved: 0, permissionDenials: 0, byName: {},
+      ...(scenario.uncertain?.[stage]?.includes(n) ? { uncertainActionIds: ['act-1'] } : {}) });
+    if (scenario.tokens?.[stage]) options?.onTokens?.(scenario.tokens[stage]);
+    const failure = scenario.fail?.[stage]?.[String(n)];
+    if (failure) {
+      const kind = scenario.failKind?.[stage];
+      if (kind === 'role') throw new UnknownRoleError('ghost');
+      if (kind === 'interrupted') throw new WorkerInterruptedError({ reason: 'shutdown', actor: 'system', at: '2026-12-04T00:00:00.000Z' });
+      throw new Error(failure);
+    }
     if (stage === 'Plan') {
       if ((await pipelineRepository.getPlanItems(pipelineId)).length) return 'retained existing plan';
       await pipelineRepository.addPlanItems([
@@ -99,7 +144,10 @@ try {
     }
     const scripted = scenario.replies[stage];
     if (!scripted?.length) return `${stage} ok`;
-    return scripted.length > 1 ? scripted.shift() : scripted[0];
+    const reply = (scripted.length > 1 ? scripted.shift() : scripted[0]) as string;
+    if (!reply.includes('{{item1}}')) return reply;
+    const second = (await pipelineRepository.getPlanItems(pipelineId)).find(item => item.ordinal === 1);
+    return reply.replaceAll('{{item1}}', second?.id ?? '');
   };
 
   const out = [];
@@ -109,7 +157,17 @@ try {
     asks = [];
     questions = [];
     answers = scenario.answers;
+    fields = undefined;
     perStage.clear();
+    project = undefined;
+    if (s.writeAt || s.evidenceHooks) {
+      project = await mkdtemp(join(tmpdir(), 'walk-peer-'));
+      await executeRaw(`UPDATE sessions SET context = COALESCE(context, '{}'::jsonb)
+        || jsonb_build_object('devMode', true, 'projectPath', '${project.replace(/'/g, "''")}') WHERE id = '${input.sessionId}'`);
+    }
+    const dir = project ?? '';
+    agentConfig.evidenceHooks = (s.evidenceHooks ?? []).map(hook => ({ name: hook.name,
+      command: hook.command.replaceAll('$PROJECT', dir), root: hook.root.replaceAll('$PROJECT', dir) }));
     const context = { userId: input.userId, sessionId: input.sessionId, agentId: 'orch-parity',
       ...(s.attended === undefined ? {} : { attended: s.attended }) };
     const { pipelineId } = await manager.createAndRun('orch-parity', input.sessionId, input.userId, s.name, s.template, `parity ${s.name}`,
@@ -129,6 +187,11 @@ try {
     for (let i = 0; i < (s.resumes ?? 0); i++) {
       await manager.resume(pipelineId);
       await snapshot();
+    }
+    agentConfig.evidenceHooks = [];
+    if (project) {
+      await executeRaw(`UPDATE sessions SET context = context - 'devMode' - 'projectPath' WHERE id = '${input.sessionId}'`);
+      await rm(project, { recursive: true, force: true });
     }
     out.push({ name: s.name, pipelineId, calls, asks, questions, snapshots });
   }
