@@ -400,6 +400,80 @@ async fn rust_matches_the_recorded_fixture() {
     assert_ops_equal(&run_rust(&ops).await, &recorded(), &ops, "the fixture");
 }
 
+/// Fresh adversarial boundaries, compared to the real Node functions without
+/// replacing the implementation stage's recorded regression fixture.
+#[tokio::test]
+async fn node_parity_for_criteria_and_handoff_boundaries() {
+    let mut ops = vec![];
+    let acceptance = json!(["Tests pass", "Coverage is 80 percent"]);
+    for criteria in [
+        json!([]),
+        json!([{"criterion": "#0", "met": true, "evidence": "checked"}]),
+        json!([{"criterion": "#3", "met": true, "evidence": "checked"}]),
+        json!([
+            {"criterion": "#1", "met": true, "evidence": "checked"},
+            {"criterion": "#1", "met": false, "evidence": "duplicate"}
+        ]),
+        json!([
+            {"criterion": "#2", "met": false, "evidence": "79 percent"},
+            {"criterion": "#1", "met": true, "evidence": "cargo test exit 0"}
+        ]),
+        json!([
+            {"criterion": "Tests pass", "met": true, "evidence": "\u{feff}\t "},
+            {"criterion": "Coverage is 80 percent", "met": true, "evidence": "80 percent"}
+        ]),
+    ] {
+        let report = json!({
+            "passed": true, "issues": [], "feedback": "Implementation checked",
+            "confidence": "high", "whatIDidNotCheck": ["load"], "criteria": criteria
+        });
+        ops.push(
+            json!({"fn": "gate", "output": report.to_string(), "scope": [],
+            "acceptance": acceptance, "repairAttempt": 2, "checkScope": "item:edge:node:qa"}),
+        );
+        ops.push(
+            json!({"fn": "attempt", "verdict": report, "acceptance": acceptance,
+            "attempt": 2, "head": "abc1234 plus uncommitted changes"}),
+        );
+    }
+    for length in [1999, 2000, 2001, 3999, 4000, 4001] {
+        let output = handoff_block(&json!({
+            "completedWork": "w".repeat(length), "stopped": "true",
+            "blockedOnPolicy": "p".repeat(length), "environmentBlocked": "e".repeat(length),
+            "blockedOnDecision": {"itemId": "12345678", "question": "q".repeat(length),
+                "options": ["a", "", 42, "b", "c", "d", "e", "f", "g", "h", "i"]}
+        }));
+        ops.push(json!({"fn": "structured", "output": output}));
+        ops.push(json!({"fn": "handoff", "from": end("coding", "Implementation", 1),
+            "to": end("qa", "QA", 2), "originalRequest": "Check boundaries", "stageOutput": output}));
+    }
+    for decision in [
+        json!({"itemId": "1234567", "question": "which?"}),
+        json!({"itemId": "12345678", "question": " \t "}),
+        json!({"itemId": "12345678", "question": "which?"}),
+        json!(null),
+    ] {
+        ops.push(json!({"fn": "structured", "output": handoff_block(&json!({
+            "blockedOnDecision": decision, "deferredUntil": "invalid-date", "stopped": true
+        }))}));
+    }
+    for report in [
+        "Report\n```handoff\nnot json\n```\nTail".to_owned(),
+        format!("Before\n{QA_PASS}\n```json\n{{\"value\": 42}}\n```\nAfter"),
+        format!(
+            "Report\n{}\n{QA_PASS}",
+            handoff_block(&json!({"stopped": true}))
+        ),
+    ] {
+        ops.push(json!({"fn": "strip", "output": report}));
+        ops.push(json!({"fn": "incomplete", "text": report}));
+    }
+    let rust = run_rust(&ops).await;
+    let peer = node(&ops);
+    assert_ops_equal(&rust, &peer, &ops, "Node boundary cases");
+    assert_eq!(ops.len(), 34);
+}
+
 /// The fixture exercises every tier and gate outcome it claims to.
 #[test]
 fn fixture_is_not_degenerate() {
