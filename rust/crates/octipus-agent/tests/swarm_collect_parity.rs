@@ -862,6 +862,45 @@ async fn request_wake_leaves_simultaneous_auto_collect_waiting() {
     assert!(det.take_notices().is_empty());
 }
 
+/// A request opened after the first child's wait registered but before the
+/// second's still ends the whole batch: the guidance probe runs inside each
+/// child's wait, so it opens the request deterministically in that gap.
+#[tokio::test]
+async fn request_between_batch_wait_registrations_pauses_every_child() {
+    let slot: Arc<std::sync::OnceLock<std::sync::Weak<DetachedChildren>>> = Arc::default();
+    let probe = Arc::clone(&slot);
+    let fired = std::sync::atomic::AtomicBool::new(false);
+    let root = SwarmNode::root("parent", "general", &SwarmConfig::default().level_defaults);
+    let det = Arc::new(DetachedChildren::with_guidance(root, move || {
+        if !fired.swap(true, std::sync::atomic::Ordering::SeqCst)
+            && let Some(det) = probe.get().and_then(std::sync::Weak::upgrade)
+        {
+            det.request_opened(&request("r1", json!({})));
+        }
+        false
+    }));
+    slot.set(Arc::downgrade(&det)).unwrap();
+    for (child, agent) in [("c1", "a1"), ("c2", "a2")] {
+        det.detach(child, PendingInfo::default(), 3, std::future::pending())
+            .unwrap();
+        det.worker_started(child, agent, Arc::new(|_| true));
+    }
+    let results = tokio::time::timeout(
+        Duration::from_secs(5),
+        det.collect_all_with(Duration::from_mins(1), true),
+    )
+    .await
+    .expect("batch returns promptly on the request");
+    assert_eq!(results.len(), 2);
+    for r in &results {
+        assert_eq!(r.notes.as_deref(), Some(PAUSED), "{}", r.node_id);
+    }
+    assert_eq!(results[0].user_requests[0].id, "r1");
+    assert!(results[1].user_requests.is_empty());
+    assert_eq!(det.count(), 2, "request wake never cancels the children");
+    assert!(det.take_notices().is_empty());
+}
+
 /// An unresolved request remains attached, but only a newly opened request
 /// ends a later wait. Resolving one request preserves the others.
 #[tokio::test]

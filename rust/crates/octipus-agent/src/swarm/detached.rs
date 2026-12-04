@@ -503,8 +503,21 @@ impl DetachedChildren {
         timeout: Duration,
         wake_on_user_request: bool,
     ) -> Option<ChildResult> {
-        let deadline = Instant::now() + timeout;
         let wait = WaitGuard::enter(self, wake_on_user_request);
+        self.wait_for(child_id, timeout, &wait).await
+    }
+
+    /// One child's wait under `wait`, which a batch shares: a request opened
+    /// after the batch began ends every child's wait, also those not yet
+    /// polled when it was opened.
+    async fn wait_for(
+        &self,
+        child_id: &str,
+        timeout: Duration,
+        wait: &WaitGuard<'_>,
+    ) -> Option<ChildResult> {
+        let wake_on_user_request = wait.wake;
+        let deadline = Instant::now() + timeout;
         loop {
             let (generation, started, mut rx) = {
                 let inner = self.lock();
@@ -588,6 +601,9 @@ impl DetachedChildren {
         timeout: Duration,
         wake_on_user_request: bool,
     ) -> Vec<ChildResult> {
+        // Before the snapshot: from here a request wakes the batch, never a
+        // notice, and the shared epoch covers waits not yet polled.
+        let wait = WaitGuard::enter(self, wake_on_user_request);
         let ids: Vec<(String, u64)> = {
             let mut inner = self.lock();
             let mut ids: Vec<_> = inner
@@ -607,8 +623,7 @@ impl DetachedChildren {
         let _pause = self.parent.clock().pause();
         let mut undelivered = Undelivered(Some(self));
         let results = futures_util::future::join_all(
-            ids.iter()
-                .map(|(id, _)| self.collect_with(id, timeout, wake_on_user_request)),
+            ids.iter().map(|(id, _)| self.wait_for(id, timeout, &wait)),
         )
         .await;
         undelivered.0 = None;
