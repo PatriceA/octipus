@@ -681,6 +681,136 @@ fn only_network_change_differences_are_retried() {
 const ATTEMPTS: u32 = 3;
 
 #[test]
+fn lost_engine_requests_preserves_multiplicity_and_exact_host_tls_boundaries() {
+    let google = json!({ "tls": true, "host": "www.google.com", "path": "/search?q=x" });
+    let ddg = json!({ "tls": true, "host": "html.duckduckgo.com", "path": "/html/?q=x" });
+    let page = json!({ "tls": false, "host": "site.test", "path": "/article" });
+    let cases = vec![
+        (
+            json!([page.clone(), google.clone()]),
+            json!([page.clone()]),
+            true,
+        ),
+        (
+            json!([page.clone(), ddg.clone()]),
+            json!([page.clone()]),
+            true,
+        ),
+        (json!([google.clone(), ddg.clone()]), json!([]), true),
+        (
+            json!([google.clone(), google.clone()]),
+            json!([google.clone()]),
+            true,
+        ),
+        (json!([]), json!([]), false),
+        (json!([google.clone()]), json!([google.clone()]), false),
+        (
+            json!([google.clone(), ddg.clone()]),
+            json!([ddg, google.clone()]),
+            false,
+        ),
+        (
+            json!([google.clone(), page.clone()]),
+            json!([page.clone(), page.clone()]),
+            false,
+        ),
+        (
+            json!([google.clone()]),
+            json!([{ "tls": true, "host": "www.google.com", "path": "/search?q=y" }]),
+            false,
+        ),
+        (json!([google, page.clone()]), json!([]), false),
+    ];
+    for (want, got, expected) in cases {
+        let before = (want.clone(), got.clone());
+        assert_eq!(
+            lost_engine_requests(&want, &got),
+            expected,
+            "{want} vs {got}"
+        );
+        assert_eq!(
+            lost_engine_requests(&got, &want),
+            expected,
+            "reverse: {got} vs {want}"
+        );
+        assert_eq!((want, got), before, "classification must not mutate logs");
+    }
+    for entry in [
+        json!({ "tls": false, "host": "www.google.com" }),
+        json!({ "tls": "true", "host": "www.google.com" }),
+        json!({ "host": "www.google.com" }),
+        json!({ "tls": true }),
+        json!({ "tls": true, "host": "www.google.com.evil.test" }),
+        json!({ "tls": true, "host": "google.com" }),
+        json!({ "tls": true, "host": "duckduckgo.com" }),
+        Value::Null,
+        json!(1),
+    ] {
+        assert!(!lost_engine_requests(&json!([entry]), &json!([])));
+    }
+    for malformed in [Value::Null, json!({}), json!(false), json!("log")] {
+        assert!(!lost_engine_requests(&malformed, &json!([])));
+        assert!(!lost_engine_requests(&json!([]), &malformed));
+    }
+}
+
+#[test]
+fn lost_request_retry_recovers_on_last_attempt_and_stops_when_exhausted() {
+    let ops = vec![json!({ "tool": "#log" })];
+    let full = json!([{ "log": [{ "tls": true, "host": "html.duckduckgo.com" }] }]);
+    let missing = json!([{ "log": [] }]);
+    for (want, got) in [(&full, &missing), (&missing, &full)] {
+        let mut runs = 0;
+        until_same(|| {
+            runs += 1;
+            differences(&ops, want, if runs == ATTEMPTS { want } else { got })
+        });
+        assert_eq!(runs, ATTEMPTS, "recovery on the final attempt must pass");
+        runs = 0;
+        let exhausted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            until_same(|| {
+                runs += 1;
+                differences(&ops, want, got)
+            });
+        }));
+        assert!(exhausted.is_err(), "persistent missing requests must fail");
+        assert_eq!(runs, ATTEMPTS, "retry count must remain bounded");
+    }
+    let mut runs = 0;
+    until_same(|| {
+        runs += 1;
+        differences(&ops, &missing, &missing)
+    });
+    assert_eq!(runs, 1, "equal logs must not cause retries");
+}
+
+#[test]
+fn lost_request_signature_does_not_retry_genuine_answer_or_count_differences() {
+    let ops = vec![json!({ "tool": "#log" }), json!({ "tool": "search" })];
+    let want = json!([
+        { "log": [{ "tls": true, "host": "www.google.com" }] },
+        { "result": { "method": "duckduckgo", "resultCount": 1 } }
+    ]);
+    for got in [
+        json!([{ "log": [] }, { "result": { "method": "duckduckgo", "resultCount": 2 } }]),
+        json!([{ "log": [] }]),
+    ] {
+        let mut runs = 0;
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            until_same(|| {
+                runs += 1;
+                differences(&ops, &want, &got)
+            });
+        }));
+        assert!(
+            failed.is_err(),
+            "genuine mismatch must fail even with a lost request"
+        );
+        assert_eq!(runs, 1, "genuine mismatch must fail immediately");
+    }
+}
+
+#[test]
 fn rust_matches_node() {
     let ops = ops();
     until_same(|| {
