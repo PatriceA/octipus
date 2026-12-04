@@ -309,6 +309,35 @@ fn detached_cases() -> Vec<Value> {
             {"op": "collect", "wake": true, "timeoutMs": 2000},
             {"op": "notices"},
         ]}),
+        // A directly matching child wins over its ancestor, even when the
+        // ancestor registered first. Resolution removes only that request.
+        json!({"descendants": {"a2": "a1", "g2": "a2"}, "ops": [
+            child("c1", "a1"), child("c2", "a2"),
+            open("direct", "a2", Q, "AskUserQuestion", json!({"questions": [{"question": "Direct?"}]})),
+            open("nested", "g2", "fs", "read", json!({"path": "/public"})),
+            {"op": "resolve", "requestId": "missing"},
+            {"op": "notices"},
+            {"op": "notices"},
+            {"op": "resolve", "requestId": "direct"},
+            {"op": "collect", "wake": true, "timeoutMs": 30},
+            {"op": "resolve", "requestId": "nested"},
+            {"op": "collect", "wake": true, "timeoutMs": 30},
+        ]}),
+        // Exact UTF-16 boundaries (without the documented half-surrogate
+        // deviation) and malformed first questions against the real peer.
+        json!({"ops": [
+            child("c1", "a1"),
+            open("159", "a1", Q, "AskUserQuestion", json!({"questions": [{"question": "x".repeat(159)}]})),
+            open("160", "a1", Q, "AskUserQuestion", json!({"questions": [{"question": "x".repeat(160)}]})),
+            open("161", "a1", Q, "AskUserQuestion", json!({"questions": [{"question": "x".repeat(161)}]})),
+            open("emoji160", "a1", Q, "AskUserQuestion", json!({"questions": [{"question": format!("{}😀", "x".repeat(158))}]})),
+            open("emoji161", "a1", Q, "AskUserQuestion", json!({"questions": [{"question": format!("{}😀", "x".repeat(159))}]})),
+            open("null", "a1", Q, "AskUserQuestion", json!({"questions": null})),
+            open("empty", "a1", Q, "AskUserQuestion", json!({"questions": []})),
+            open("number", "a1", Q, "AskUserQuestion", json!({"questions": [{"question": 42}]})),
+            open("indexed", "a1", Q, "AskUserQuestion", json!({"questions": {"0": {"question": "Indexed?"}}})),
+            {"op": "notices"},
+        ]}),
     ]
 }
 
@@ -729,5 +758,202 @@ async fn dropped_collect_wait_releases_its_count() {
             .map(|u| u.id.as_str())
             .collect::<Vec<_>>(),
         ["r2"]
+    );
+}
+
+fn request(id: &str, args: Value) -> ChildRequestOpened {
+    ChildRequestOpened {
+        request_id: id.into(),
+        agent_id: "a1".into(),
+        tool_id: "shell".into(),
+        tool_name: "shell__run".into(),
+        args,
+    }
+}
+
+fn pending_child() -> DetachedChildren {
+    let root = SwarmNode::root("parent", "general", &SwarmConfig::default().level_defaults);
+    let det = DetachedChildren::new(root);
+    det.detach("c1", PendingInfo::default(), 3, std::future::pending())
+        .unwrap();
+    det.worker_started("c1", "a1", Arc::new(|_| true));
+    det
+}
+
+#[test]
+fn summary_utf16_limit_is_inclusive_and_redaction_precedes_truncation() {
+    use octipus_agent::swarm::describe_user_request;
+
+    for (length, expected) in [
+        (159, "x".repeat(159)),
+        (160, "x".repeat(160)),
+        (161, format!("{}…", "x".repeat(159))),
+    ] {
+        let mut r = request(
+            "r",
+            json!({"questions": [{"question": "x".repeat(length)}]}),
+        );
+        r.tool_id = "cli-native:AskUserQuestion".into();
+        let got = describe_user_request(&r, false, &str::to_owned);
+        assert_eq!(got.summary, expected);
+        assert!(got.summary.encode_utf16().count() <= 160);
+        assert_eq!(got.kind, UserRequestKind::Question);
+    }
+    let r = request("r", json!({"command": "x".repeat(1000)}));
+    let got = describe_user_request(&r, false, &|command| {
+        assert_eq!(command.len(), 1000, "redactor sees the complete command");
+        "safe".into()
+    });
+    assert_eq!(got.summary, "shell__run: safe");
+}
+
+#[test]
+fn summary_omits_payloads_and_url_credentials_for_invalid_and_valid_args() {
+    use octipus_agent::swarm::describe_user_request;
+
+    for (args, expected) in [
+        (Value::Null, "shell__run"),
+        (json!([]), "shell__run"),
+        (
+            json!({"content": "payload", "env": "private"}),
+            "shell__run",
+        ),
+        (json!({"command": "", "path": "/ignored"}), "shell__run"),
+        (
+            json!({"command": 42, "file_path": "/first", "path": "/second"}),
+            "shell__run: /first",
+        ),
+        (
+            json!({"url": "https://user:password@example.com:8443/path?token=private#fragment"}),
+            "shell__run: https://example.com:8443/path",
+        ),
+        (
+            json!({"url": "not a URL", "query": "ignored"}),
+            "shell__run",
+        ),
+    ] {
+        let got = describe_user_request(&request("r", args), false, &str::to_owned);
+        assert_eq!(got.summary, expected);
+        assert_eq!(got.kind, UserRequestKind::Approval);
+    }
+}
+
+/// Manually poll each wait before opening requests: no scheduler sleeps or
+/// wall-clock assumptions. A request wakes only the explicit collect.
+#[tokio::test]
+async fn request_wake_leaves_simultaneous_auto_collect_waiting() {
+    let det = pending_child();
+    let mut auto = Box::pin(det.collect_all(Duration::from_mins(1)));
+    let mut explicit = Box::pin(det.collect_all_with(Duration::from_mins(1), true));
+    assert!(futures_util::poll!(auto.as_mut()).is_pending());
+    assert!(futures_util::poll!(explicit.as_mut()).is_pending());
+    det.request_opened(&request("r1", json!({})));
+    let results = explicit.await;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].notes.as_deref(), Some(PAUSED));
+    assert_eq!(results[0].user_requests[0].id, "r1");
+    assert!(det.take_notices().is_empty());
+    assert!(futures_util::poll!(auto.as_mut()).is_pending());
+    drop(auto);
+    det.request_opened(&request("r2", json!({})));
+    let notices = det.take_notices();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("approval r2:"));
+    assert!(det.take_notices().is_empty());
+}
+
+/// An unresolved request remains attached, but only a newly opened request
+/// ends a later wait. Resolving one request preserves the others.
+#[tokio::test]
+async fn later_collect_waits_for_a_new_request_and_resolution_is_scoped() {
+    let det = pending_child();
+    let mut first = Box::pin(det.collect_all_with(Duration::from_mins(1), true));
+    assert!(futures_util::poll!(first.as_mut()).is_pending());
+    det.request_opened(&request("r1", json!({})));
+    assert_eq!(first.await[0].user_requests.len(), 1);
+    let mut later = Box::pin(det.collect_all_with(Duration::from_mins(1), true));
+    assert!(futures_util::poll!(later.as_mut()).is_pending());
+    det.request_resolved("unknown");
+    det.request_opened(&request("r2", json!({})));
+    det.request_resolved("r1");
+    let results = later.await;
+    assert_eq!(results[0].user_requests.len(), 1);
+    assert_eq!(results[0].user_requests[0].id, "r2");
+    assert_eq!(results[0].notes.as_deref(), Some(PAUSED));
+    assert_eq!(det.count(), 1, "request wake never cancels the child");
+    assert!(det.take_notices().is_empty());
+}
+
+#[tokio::test]
+async fn notices_keep_opening_order_and_cancel_drops_undelivered_notices() {
+    let det = pending_child();
+    for id in ["r2", "r1", "r3", "r2"] {
+        det.request_opened(&request(id, json!({})));
+    }
+    det.request_resolved("r1");
+    let notices = det.take_notices();
+    assert_eq!(notices.len(), 2);
+    assert!(notices[0].contains("approval r2:"));
+    assert!(notices[1].contains("approval r3:"));
+    assert!(det.take_notices().is_empty());
+    det.request_opened(&request("r4", json!({})));
+    det.cancel_all("test ended");
+    assert_eq!(det.count(), 0);
+    assert!(det.take_notices().is_empty());
+    det.request_opened(&request("late", json!({})));
+    assert!(det.take_notices().is_empty());
+    assert!(
+        det.collect_with("missing", Duration::ZERO, true)
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn closed_kv_pool_reports_failure_and_spawn_policy_fails_open() {
+    use octipus_agent::swarm::{FanOutLimiter, KvFanOutLimiter, check_user_fan_out};
+
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+        .unwrap();
+    pool.close().await;
+    let limiter = KvFanOutLimiter::new(pool);
+    let error = limiter.check("user", 1).await.unwrap_err();
+    assert_eq!(error, sqlx::Error::PoolClosed.to_string());
+    assert!(
+        check_user_fan_out(&limiter, "user", 1, "p", "t")
+            .await
+            .is_none()
+    );
+    // Missing identity bypasses the closed pool altogether.
+    let anonymous = limiter.check("", 0).await.unwrap();
+    assert!(anonymous.allowed);
+    assert_eq!((anonymous.remaining, anonymous.retry_after_s), (0, 0));
+}
+
+#[test]
+fn benchmark_request_summary_and_waiting_result_has_no_timing_threshold() {
+    use std::hint::black_box;
+
+    use octipus_agent::swarm::describe_user_request;
+
+    let start = std::time::Instant::now();
+    for i in 0..1000 {
+        let request = request(
+            &format!("r{i}"),
+            json!({"url": "https://example.com/path?token=private"}),
+        );
+        let mut child = parse_result(&result("c1", "timeout", Some(PAUSED)));
+        child
+            .user_requests
+            .push(describe_user_request(&request, false, &str::to_owned));
+        let text = format_collected_results(&[child]);
+        assert!(text.contains("status=\"waiting\""));
+        assert!(!text.contains("private"));
+        black_box(text);
+    }
+    eprintln!(
+        "1000 isolated request summaries + waiting results: {:?} (observational)",
+        start.elapsed()
     );
 }

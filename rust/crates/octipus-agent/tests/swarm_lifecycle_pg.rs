@@ -343,6 +343,12 @@ async fn kv_fan_out_limiter_shares_nodes_window() {
         seen.push((d.allowed, d.remaining));
     }
     assert_eq!(seen, [(true, 2), (true, 1), (true, 0)]);
+    let original_expiry: String =
+        sqlx::query_scalar("SELECT expires_at::text FROM kv_store WHERE key = $1")
+            .bind(&key)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     let refused = limiter.check(U1, 3).await.unwrap();
     assert!(!refused.allowed);
     assert!((1..=60).contains(&refused.retry_after_s), "{refused:?}");
@@ -355,6 +361,16 @@ async fn kv_fan_out_limiter_shares_nodes_window() {
     .unwrap();
     assert_eq!(value, "4", "a refused hit still counts");
     assert!(ttl > 0.0 && ttl <= 60.0, "window not extended: {ttl}");
+    let refused_expiry: String =
+        sqlx::query_scalar("SELECT expires_at::text FROM kv_store WHERE key = $1")
+            .bind(&key)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        refused_expiry, original_expiry,
+        "refusal must not refresh TTL"
+    );
 
     // The parent's refusal carries Node's note.
     let r = check_user_fan_out(limiter.as_ref(), U1, 3, "p", "a/b")
@@ -399,6 +415,24 @@ async fn kv_fan_out_limiter_shares_nodes_window() {
         .filter(|r| *r.as_ref().unwrap())
         .count();
     assert_eq!(admitted, 5);
+
+    // Both numeric boundaries use the same persisted counter; a zero
+    // budget refuses its first hit, while the largest u32 never overflows.
+    let boundary_user = "qa-boundary-user";
+    let zero = limiter.check(boundary_user, 0).await.unwrap();
+    assert!(!zero.allowed);
+    assert_eq!(zero.remaining, 0);
+    assert!((1..=60).contains(&zero.retry_after_s));
+    let maximum = limiter.check(boundary_user, u32::MAX).await.unwrap();
+    assert!(maximum.allowed);
+    assert_eq!(maximum.remaining, u32::MAX - 2);
+    assert_eq!(maximum.retry_after_s, 0);
+    let count: String = sqlx::query_scalar("SELECT value FROM kv_store WHERE key = $1")
+        .bind(format!("ratecount:swarmFanOutBudget:{boundary_user}"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, "2");
 
     // No user: never limited, nothing written.
     let d = limiter.check("", 1).await.unwrap();

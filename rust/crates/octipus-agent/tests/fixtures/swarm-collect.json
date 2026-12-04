@@ -535,6 +535,28 @@
     [
       "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"c1\" status=\"ok\" tokens=\"3\" durationMs=\"N\">\n  <output>done</output>\n</ChildResult>\n</CollectChildren>",
       []
+    ],
+    [
+      [
+        "Subagent c2 is waiting on the user (question direct: Direct?). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (approval nested: from one of its own subagents: read: /public). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child."
+      ],
+      [],
+      "<CollectChildren count=\"2\">\n<ChildResult nodeId=\"c1\" status=\"waiting\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <pendingApproval id=\"nested\" kind=\"approval\" summary=\"from one of its own subagents: read: /public\" />\n  <notes>WAITING ON THE USER — this child asked the user in this session and is blocked until they answer. It was NOT cancelled. You cannot answer this request for them; do not retry or duplicate the child. Continue other work. A later collect_children waits for the child (it returns early only if another request opens).</notes>\n</ChildResult>\n<ChildResult nodeId=\"c2\" status=\"running\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>STILL RUNNING — did not finish within the wait window; it was NOT cancelled and is still working. Do NOT spawn a retry or duplicate child. Call collect_children again to keep waiting for it.</notes>\n</ChildResult>\n</CollectChildren>",
+      "<CollectChildren count=\"2\">\n<ChildResult nodeId=\"c1\" status=\"running\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>STILL RUNNING — did not finish within the wait window; it was NOT cancelled and is still working. Do NOT spawn a retry or duplicate child. Call collect_children again to keep waiting for it.</notes>\n</ChildResult>\n<ChildResult nodeId=\"c2\" status=\"running\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>STILL RUNNING — did not finish within the wait window; it was NOT cancelled and is still working. Do NOT spawn a retry or duplicate child. Call collect_children again to keep waiting for it.</notes>\n</ChildResult>\n</CollectChildren>"
+    ],
+    [
+      [
+        "Subagent c1 is waiting on the user (question 159: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (question 160: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (question 161: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (question emoji160: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (question emoji161: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (question null: a question). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (question empty: a question). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (question number: a question). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (question indexed: Indexed?). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child."
+      ]
     ]
   ]
 }
