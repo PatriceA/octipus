@@ -17,7 +17,7 @@ use octipus_agent::swarm::{
     Persist, Route, Routing, SPAWN_DROPPED, Scorer, SpawnBrief, SpawnMode, SpawnPolicy,
     SpawnReason, SpawnRequest, StoreError, SwarmConfig, SwarmEvent, SwarmEvents, SwarmLedger,
     SwarmNode, SwarmStore, Workers, WorktreeSweep, effective_scorers, reap_orphaned_swarm_nodes,
-    spawn_child, spawn_child_routed, spawn_child_with,
+    spawn_child, spawn_child_routed, spawn_child_with, start_at_boot,
 };
 use serde_json::{Value, json};
 
@@ -905,6 +905,39 @@ async fn reaper_sweeps_worktrees_only_with_isolation_on() {
         reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO, Some(&sweep(false))).await;
     assert_eq!(lanes.stale_worktrees.unwrap().pruned, ["lane-a1-1"]);
     assert!(m2.exists() && !lane.exists());
+}
+
+/// Node's boot order: the awaited reaper pass flips the dead child first
+/// (`orphaned_stale`); the ledger resume then only appends the replayable
+/// `reconcile` event. The reverse order would leave `orphaned_at_resume`.
+#[tokio::test]
+async fn boot_reaps_before_ledger_reconcile() {
+    let mem = Arc::new(Mem::default());
+    let ledger = SwarmLedger::new(&*mem, Duration::ZERO);
+    mem.create_node(&node("b", Some("root"), SpawnMode::Await))
+        .await
+        .unwrap();
+    ledger
+        .record_spawn(ROOT_SESSION, "b", Some("root"), "t", "research", 1)
+        .await
+        .unwrap();
+    let workers = Arc::new(FakeWorkers {
+        live: HashMap::new(),
+        stopped: Mutex::new(vec![]),
+    });
+    let (task, resumed) = start_at_boot(
+        Arc::clone(&mem),
+        Arc::clone(&workers),
+        || async { (Duration::ZERO, None) },
+        Duration::from_hours(1),
+        0,
+    )
+    .await;
+    task.abort();
+    assert_eq!(mem.row("b").error.as_deref(), Some("orphaned_stale"));
+    assert_eq!(resumed, (1, 1));
+    assert_eq!(mem.terminal_events("b"), [LedgerEvent::Reconcile]);
+    assert_eq!(*workers.stopped.lock().unwrap(), ["b"]);
 }
 
 #[tokio::test]

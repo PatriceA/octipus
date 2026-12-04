@@ -71,7 +71,7 @@ pub use policy::{
 };
 pub use reaper::{
     Activity, CHECK_INTERVAL, ReapResult, WEDGE_INACTIVITY, Workers, reap_orphaned_swarm_nodes,
-    start_periodic,
+    start_at_boot, start_periodic,
 };
 pub use receipt::{RECEIPT_NOT_CERTIFIED, SideEffectCounters, SwarmReceipt};
 pub use routing::{
