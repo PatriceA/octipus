@@ -50,9 +50,9 @@ use crate::pipeline::{
 };
 use crate::pipeline_lanes::{GitLanes, LaneSpec, Parallel, wait_reason};
 use crate::pipeline_stops::{
-    StageCounters, apply_item_edits, decision_declined, js_round, pending_decision,
-    pipeline_budget, reply_answer, settle_user_decision, stage_environment_reason,
-    stage_policy_repair_reason,
+    StageCounters, apply_item_edits, coordinator_criterion, coordinator_criterion_satisfied,
+    decision_declined, js_round, pending_decision, pipeline_budget, read_work_plan_steps,
+    reply_answer, settle_user_decision, stage_environment_reason, stage_policy_repair_reason,
 };
 use crate::qa_gate::{
     EvidenceRow, GateScope, QaAttempt, attempt_from_verdict, audit_scope_before,
@@ -93,6 +93,9 @@ pub struct StageSpec {
     pub max_parallel_items: Option<u32>,
     /// `producesArtifacts`: the stage is in its auditors' coverage scope.
     pub produces_artifacts: bool,
+    /// `verifyCommand`: a QA stage's ground-truth command, a prompt template
+    /// run by the pipeline before the auditor's turn.
+    pub verify_command: Option<String>,
 }
 
 /// One `StageTemplate.humanFields` entry. Advisory: the answer is text either
@@ -300,6 +303,7 @@ fn obj(v: Option<&Value>) -> impl Iterator<Item = (&String, &Value)> {
 
 /// One stage visit handed to [`PipelineEffects::run_stage`].
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // the visit's own flags
 pub struct StageRun {
     pub pipeline_id: String,
     pub node_key: String,
@@ -338,6 +342,28 @@ pub struct StageRun {
     /// work is valid, so the effect judges it as declaring `runsCommands`
     /// and not `producesArtifacts`.
     pub verification_only: bool,
+    /// The pipeline ran the stage's `verifyCommand` for this visit: the
+    /// effect judges the stage as not declaring `runsCommands`, since the
+    /// command it declares was executed for it.
+    pub framework_verified: bool,
+}
+
+/// A stage's `verifyCommand`, resolved, for [`PipelineEffects::verify_command`].
+#[derive(Debug, Clone)]
+pub struct VerifyRun {
+    pub pipeline_id: String,
+    pub node_key: String,
+    pub command: String,
+    pub role: String,
+    pub tool_ids: Vec<String>,
+}
+
+/// `runStageVerifyCommand`'s answer for a stage without the shell tool.
+#[must_use]
+pub fn verify_without_shell(command: &str) -> String {
+    format!(
+        "VERIFY COMMAND (from the pipeline, not the model): `{command}`\nENVIRONMENT BLOCKED: Not run — this stage does not hold the shell tool. Judge the work on what you can read."
+    )
 }
 
 #[derive(Debug, Clone, Default)]
@@ -463,6 +489,22 @@ pub trait PipelineEffects: Send + Sync {
     /// one at a time, whatever `maxParallelItems` says.
     fn lanes(&self) -> Option<GitLanes> {
         None
+    }
+    /// `runStageVerifyCommand`: run a QA stage's `verifyCommand` and render
+    /// the result as the auditor's ground truth. Never fails: a command that
+    /// cannot run is an `ENVIRONMENT BLOCKED:` text, which pauses the run.
+    /// The default holds no command runner.
+    fn verify_command(&self, run: VerifyRun) -> impl Future<Output = String> + Send {
+        async move {
+            if run.tool_ids.iter().any(|t| t == "shell") {
+                format!(
+                    "VERIFY COMMAND (from the pipeline): `{}`\nENVIRONMENT BLOCKED: Could not be run: no command runner is bound.",
+                    run.command
+                )
+            } else {
+                verify_without_shell(&run.command)
+            }
+        }
     }
     /// Deliver a notification; failures are the effect's to log.
     fn notify(&self, _notice: Notice) -> impl Future<Output = ()> + Send {
@@ -706,6 +748,13 @@ async fn set_node_status(db: &PgPool, id: &str, status: &str) -> Result<()> {
         },
     )
     .await
+}
+
+/// `isFinalPlanItem`: no later item is still open.
+fn is_final_plan_item(items: &[PlanItem], current: &PlanItem) -> bool {
+    !items
+        .iter()
+        .any(|i| i.ordinal > current.ordinal && i.status != "done" && i.status != "skipped")
 }
 
 /// `getPlanItems`.
@@ -2206,7 +2255,39 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let cur = gnode.key.as_str();
         let is_qa = spec.is_qa();
         let in_loop = item.filter(|_| gnode.parent_key.is_some());
-        let acceptance: Vec<String> = in_loop.map(|i| i.acceptance.clone()).unwrap_or_default();
+        // Criteria about the visible work plan are the coordinator's to meet
+        // (`coordinatorCriterion`); the stage is judged on the rest.
+        let (coordinator, acceptance): (Vec<String>, Vec<String>) = in_loop
+            .map(|i| i.acceptance.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .partition(|c| coordinator_criterion(c));
+        let mut coordinator_evidence = String::new();
+        if !coordinator.is_empty() {
+            let (revision, steps) = read_work_plan_steps(db, &run.cfg.session_id, &run.cfg.user_id)
+                .await
+                .map_err(invalid)?;
+            if let Some(unmet) = coordinator
+                .iter()
+                .find(|c| !coordinator_criterion_satisfied(c, &steps))
+            {
+                return self
+                    .pause_for(
+                        run,
+                        node,
+                        Pause::Coordinator(COORDINATOR_ACTION),
+                        &format!("Coordinator-owned criterion is unmet: {unmet}"),
+                        attempt_id,
+                        in_loop.map(|i| i.id.as_str()),
+                        lane,
+                    )
+                    .await;
+            }
+            coordinator_evidence = format!(
+                "Coordinator verified these visible-plan checks at revision {revision}: {}. Do not invoke coordinator-only plan tools; verify the product acceptance below.",
+                coordinator.join("; ")
+            );
+        }
         if is_qa
             && s.pending_rejection.is_some()
             && let Some(judged) = s.judged_context.get(cur)
@@ -2271,11 +2352,65 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 f.issues.join("\n")
             );
         }
+        if !coordinator_evidence.is_empty() {
+            input = format!("{coordinator_evidence}\n\n{input}");
+        }
         let emits_handoff = run.graph.edges.iter().any(|e| e.from == cur);
         if emits_handoff {
             input.push_str(HANDOFF_EMIT_INSTRUCTION);
         }
         let correcting = is_qa && s.pending_rejection.is_some() && s.rejected_report.is_some();
+        // The command that DEFINES success, run once before the auditor's
+        // turn, on the last plan item only (a project-wide check fails item
+        // 1 of N for the items nobody has written yet), never in a lane (the
+        // post-merge gate runs it on the merged tree) and not on a verdict
+        // correction. An unresolved `{{…}}` is no command at all.
+        let mut framework_verified = false;
+        if is_qa
+            && !correcting
+            && let Some(template) = spec.verify_command.as_deref().filter(|c| !c.is_empty())
+        {
+            let command = js_trim(&expand_prompt_template(template, &vars)).to_owned();
+            let unresolved = command.contains("{{");
+            if unresolved {
+                tracing::warn!(pipeline_id = %run.id, stage = %node.name, %command,
+                    "Stage verifyCommand still holds an unresolved template reference — not running it");
+            }
+            let last_item = !lane
+                && match in_loop {
+                    Some(i) => is_final_plan_item(&get_plan_items(db, &run.id).await?, i),
+                    None => true,
+                };
+            if !command.is_empty() && !unresolved && last_item {
+                let evidence = self
+                    .effects
+                    .verify_command(VerifyRun {
+                        pipeline_id: run.id.clone(),
+                        node_key: cur.to_owned(),
+                        command,
+                        role: spec.role.clone(),
+                        tool_ids: spec.tool_ids.clone(),
+                    })
+                    .await;
+                if evidence.starts_with("ENVIRONMENT BLOCKED:")
+                    || evidence.contains("\nENVIRONMENT BLOCKED:")
+                {
+                    return self
+                        .pause_for(
+                            run,
+                            node,
+                            Pause::Environment,
+                            &evidence,
+                            attempt_id,
+                            item.map(|i| i.id.as_str()),
+                            lane,
+                        )
+                        .await;
+                }
+                input = format!("{evidence}\n\n---\n\n{input}");
+                framework_verified = true;
+            }
+        }
         let report_under_correction = if correcting {
             s.rejected_report.clone()
         } else {
@@ -2425,6 +2560,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             heavy_gate: lane_env.map(|(_, heavy)| Arc::clone(heavy)),
             keep_free_slots: usize::from(lane),
             verification_only,
+            framework_verified,
         };
         let mut recheck_corrected = false;
         // One attempt may run the worker more than once: after a recorded

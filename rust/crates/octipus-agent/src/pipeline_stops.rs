@@ -532,10 +532,120 @@ pub async fn settle_user_decision(
     Ok(true)
 }
 
+/// `coordinatorCriterion`: an acceptance criterion about the visible work
+/// plan, which only the coordinator can satisfy.
+#[must_use]
+pub fn coordinator_criterion(criterion: &str) -> bool {
+    static PLAN: std::sync::LazyLock<JsRegex> = std::sync::LazyLock::new(|| {
+        JsRegex::new(r"(?:visible|work)[ -]?plan|update_work_plan", "i")
+    });
+    static STATUS: std::sync::LazyLock<JsRegex> = std::sync::LazyLock::new(|| {
+        JsRegex::new(r"\b(?:working|pending|done|blocked|skipped)\b", "i")
+    });
+    PLAN.test(criterion) && STATUS.test(criterion)
+}
+
+/// `coordinatorCriterionSatisfied`: the step the criterion names (by id, or
+/// by an unambiguous 8-character prefix) has the status it names.
+#[must_use]
+pub fn coordinator_criterion_satisfied(criterion: &str, steps: &[(String, String)]) -> bool {
+    static ID: std::sync::LazyLock<JsRegex> =
+        std::sync::LazyLock::new(|| JsRegex::new(r"\bg\d+\b|[a-f0-9]{8}(?:-[a-f0-9-]{27,})?", "i"));
+    static STATUS: std::sync::LazyLock<JsRegex> = std::sync::LazyLock::new(|| {
+        JsRegex::new(r"\b(working|pending|done|blocked|skipped)\b", "i")
+    });
+    static PREFIX: std::sync::LazyLock<JsRegex> =
+        std::sync::LazyLock::new(|| JsRegex::new(r"^[a-f0-9]{8}$", "i"));
+    let (Some(id), Some(status)) = (ID.group(criterion, 0), STATUS.group(criterion, 0)) else {
+        return false;
+    };
+    let status = status.to_lowercase();
+    let exact: Vec<_> = steps.iter().filter(|(s, _)| s == id).collect();
+    let matches = if !exact.is_empty() {
+        exact
+    } else if PREFIX.test(id) {
+        steps.iter().filter(|(s, _)| s.starts_with(id)).collect()
+    } else {
+        Vec::new()
+    };
+    matches.len() == 1 && matches[0].1 == status
+}
+
+/// `workPlanRepository.read`: the session's visible work plan, as
+/// `(revision, [(step id, status)])` of its current plan.
+///
+/// # Errors
+/// The session is not the user's (`Session not found`), the stored plan does
+/// not parse, or the database fails.
+pub async fn read_work_plan_steps(
+    db: &PgPool,
+    session_id: &str,
+    user_id: &str,
+) -> Result<(u64, Vec<(String, String)>), String> {
+    let row: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT (metadata->'workPlan')::text FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(session_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(stored) = row else {
+        return Err("Session not found".into());
+    };
+    let stored: Option<Value> = stored.and_then(|t| serde_json::from_str(&t).ok());
+    let state = crate::work_plan::WorkPlanState::from_stored(stored.as_ref())?;
+    let steps = state
+        .current
+        .map(|p| {
+            p.steps
+                .into_iter()
+                .map(|s| (s.id, s.status.as_str().to_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((state.revision, steps))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::handoff::HandoffDecision;
+
+    #[test]
+    fn coordinator_criteria_name_a_visible_plan_step_and_status() {
+        assert!(coordinator_criterion("Visible plan step g01 is done"));
+        assert!(coordinator_criterion("update_work_plan marks g3 working"));
+        assert!(!coordinator_criterion("the work plan is clear"));
+        assert!(!coordinator_criterion("tests are done"));
+        let steps = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+            v.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect()
+        };
+        let one = steps(&[("g01", "done"), ("g02", "pending")]);
+        assert!(coordinator_criterion_satisfied(
+            "visible plan g01 DONE",
+            &one
+        ));
+        assert!(!coordinator_criterion_satisfied(
+            "visible plan g02 done",
+            &one
+        ));
+        assert!(!coordinator_criterion_satisfied(
+            "visible plan g09 done",
+            &one
+        ));
+        assert!(!coordinator_criterion_satisfied("visible plan done", &one));
+        // An 8-hex prefix matches one step; two candidates match none.
+        let ids = steps(&[("abcdef12-0000", "done"), ("abcdef12-1111", "done")]);
+        assert!(!coordinator_criterion_satisfied(
+            "work plan abcdef12 done",
+            &ids
+        ));
+        assert!(coordinator_criterion_satisfied(
+            "work plan abcdef12 done",
+            &ids[..1]
+        ));
+    }
 
     fn item(id: &str, title: &str, status: &str) -> PlanItem {
         PlanItem {

@@ -111,6 +111,29 @@ fn templates() -> Value {
     let mut steps = result["walk-human"].clone();
     steps[0]["humanFields"] = json!([]);
     result["walk-human-no-fields"] = steps;
+    // Item 3c-5c: a QA stage's `verifyCommand`. Without the shell tool it
+    // cannot run, which pauses for the environment; an unresolved template
+    // reference is no command at all.
+    for (name, command, tools) in [
+        ("walk-verify", "cargo test --workspace", json!(["files"])),
+        (
+            "walk-verify-unresolved",
+            "{{param.verifyCommand}}",
+            json!(["shell"]),
+        ),
+    ] {
+        let mut steps = result["walk-loop"].clone();
+        steps[2]["verifyCommand"] = json!(command);
+        steps[2]["toolIds"] = tools;
+        // Node refuses `runsCommands` on a stage without the shell tool.
+        steps[2]["runsCommands"] = json!(false);
+        result[name] = steps;
+    }
+    result["walk-verify-flat"] = json!([
+        { "name": "Draft", "topic": "coding", "promptTemplate": "draft {{description}}" },
+        { "name": "QA", "topic": "qa", "stageType": "qa_validation", "maxRetries": 2, "toolIds": ["files"],
+          "verifyCommand": "npm test -- {{description}}", "promptTemplate": "qa: {{previousOutput}}" },
+    ]);
     result
 }
 
@@ -194,7 +217,38 @@ fn scenarios() -> Vec<Value> {
                              "QA": ["```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"looked fine\", \"whatIDidNotCheck\": [\"x\"], \"confidence\": \"high\"}\n```", QA_PASS] }, "answers": [] }),
     ];
     out.extend(stop_scenarios());
+    out.extend(check_scenarios());
     out
+}
+
+/// Item 3c-5c: the checks before a stage runs: `verifyCommand` and
+/// coordinator-owned acceptance criteria. Kept last: the coordinator
+/// scenarios switch the shared session to plan mode, which stops Node's
+/// work-plan projection (`syncWorkPlan`, not ported) from overwriting the
+/// visible plan they write.
+fn check_scenarios() -> Vec<Value> {
+    let plan = |step: &str| {
+        json!({
+            "Plan": [0, format!(
+                "UPDATE sessions SET context = COALESCE(context, '{{}}'::jsonb) || '{{\"planMode\": true}}'::jsonb,
+                   metadata = COALESCE(metadata, '{{}}'::jsonb) || jsonb_build_object('workPlan', jsonb_build_object('revision', 7, 'previous', '[]'::jsonb,
+                     'current', jsonb_build_object('id', 'wp-1', 'revision', 7, 'kind', 'execution', 'title', 'Visible', 'goal', 'Ship',
+                       'steps', '[{{\"id\": \"{step}\", \"title\": \"step\", \"status\": \"done\", \"evidence\": \"\"}}]'::jsonb,
+                       'updatedAt', '2026-12-04T00:00:00.000Z', 'feedback', '[]'::jsonb, 'history', '[]'::jsonb)))
+                 WHERE id = '{SESSION}'"
+            )],
+            "Implement": [0, "UPDATE plan_items SET acceptance = '[\"visible plan step g01 is done\"]'::jsonb WHERE pipeline_id = $PIPELINE AND ordinal = 1"],
+        })
+    };
+    vec![
+        json!({ "name": "verify_no_shell", "template": "walk-verify", "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "verify_no_shell_resume", "template": "walk-verify", "replies": { "QA": [QA_PASS] }, "answers": [], "resumes": 1 }),
+        json!({ "name": "verify_unresolved", "template": "walk-verify-unresolved", "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "verify_flat", "template": "walk-verify-flat", "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "coordinator_unmet", "template": "walk-loop", "sqlAt": plan("g02"), "replies": { "QA": [QA_PASS] },
+                "answers": [], "resumes": 1 }),
+        json!({ "name": "coordinator_met", "template": "walk-loop", "sqlAt": plan("g01"), "replies": { "QA": [QA_PASS] }, "answers": [] }),
+    ]
 }
 
 /// A reply carrying a `handoff` fence with these fields.
@@ -364,6 +418,16 @@ fn spec(step: &Value) -> StageSpec {
         )
         .unwrap(),
         produces_artifacts,
+        verify_command: s("verifyCommand"),
+        tool_ids: step
+            .get("toolIds")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|t| t.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default(),
         ..StageSpec::default()
     }
 }
@@ -430,6 +494,8 @@ impl PipelineEffects for Fx {
                 "decision": run.input.contains("RECORDED USER DECISION"),
                 "correction": run.input.contains("ENVIRONMENT REPORT NEEDS CORRECTION"),
                 "recheck": run.input.contains("RECHECK: "),
+                "verify": run.input.contains("VERIFY COMMAND"),
+                "coordinator": run.input.contains("Coordinator verified these visible-plan checks"),
             }));
             let sc = &s.scenario;
             let at = |k: &str| sc[k][&run.name].as_u64() == Some(n);
@@ -1516,6 +1582,80 @@ async fn walker_matches_node() {
     );
     // An approved plan is not asked again on later loop passes.
     assert_eq!(t("plan_approved")["asks"], json!(["plan"]));
+
+    // verifyCommand: run on the last item only; without the shell tool the
+    // run pauses for the environment before the auditor is asked, again on
+    // resume; an unresolved template never runs.
+    let qa_calls = |n: &str| -> Vec<Value> {
+        t(n)["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["stage"] == "QA")
+            .cloned()
+            .collect()
+    };
+    for name in ["verify_no_shell", "verify_flat"] {
+        assert_eq!(t(name)["status"], "paused", "{name}");
+        assert!(
+            t(name)["summaryHead"]
+                .as_str()
+                .unwrap()
+                .starts_with("Environment blocked at \"QA\""),
+            "{name}"
+        );
+        assert!(
+            qa_calls(name).iter().all(|c| c["verify"] == false),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        t("verify_no_shell")["stops"]["environmentBlock"]["itemId"],
+        "item two"
+    );
+    assert_eq!(qa_calls("verify_no_shell").len(), 1, "item one's QA ran");
+    assert_eq!(t("verify_no_shell")["items"][0][1], "done");
+    assert_eq!(
+        t("verify_flat")["stops"]["environmentBlock"]["itemId"],
+        Value::Null
+    );
+    assert_eq!(
+        t("verify_no_shell_resume")["snapshots"][1]["status"],
+        "paused"
+    );
+    assert_eq!(t("verify_unresolved")["status"], "completed");
+    assert!(
+        t("verify_unresolved")["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["verify"] == false)
+    );
+    // Coordinator-owned criteria: unmet pauses item two before its stage
+    // runs, again on resume; met puts the coordinator's note on its stages.
+    let unmet = t("coordinator_unmet");
+    assert_eq!(unmet["status"], "paused");
+    assert_eq!(
+        unmet["summaryHead"],
+        "Coordinator action required at \"Implement\": Coordinator-owned criterion is unmet: visible plan step g01 is done"
+    );
+    assert_eq!(unmet["stops"]["coordinatorRequest"]["itemId"], "item two");
+    assert_eq!(unmet["snapshots"][1]["status"], "paused");
+    assert_eq!(
+        unmet["snapshots"][1]["calls"],
+        unmet["snapshots"][0]["calls"]
+    );
+    assert_eq!(t("coordinator_met")["status"], "completed");
+    let noted: Vec<&Value> = t("coordinator_met")["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["coordinator"] == true)
+        .collect();
+    assert!(
+        noted.len() >= 2 && noted.iter().all(|c| c["item"] == "item two"),
+        "{noted:?}"
+    );
     drop(pool);
 }
 

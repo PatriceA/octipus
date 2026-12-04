@@ -44,7 +44,7 @@ interface Scenario {
   /** Resume after the first run ends, this many times. */
   resumes?: number;
 }
-interface Call { stage: string; item: string | null; feedback: boolean; contract: boolean; repair: boolean; decision: boolean; correction: boolean; recheck: boolean }
+interface Call { stage: string; item: string | null; feedback: boolean; contract: boolean; repair: boolean; decision: boolean; correction: boolean; recheck: boolean; verify: boolean; coordinator: boolean }
 
 const input = JSON.parse(process.argv[2]) as { userId: string; sessionId: string; templates: Record<string, unknown[]>; scenarios: Scenario[] };
 await initializeDb();
@@ -96,6 +96,8 @@ try {
       decision: text.includes('RECORDED USER DECISION'),
       correction: text.includes('ENVIRONMENT REPORT NEEDS CORRECTION'),
       recheck: text.includes('RECHECK: '),
+      verify: text.includes('VERIFY COMMAND'),
+      coordinator: text.includes('Coordinator verified these visible-plan checks'),
     });
     const sql = scenario.sqlAt?.[stage];
     if (sql && sql[0] === n) await executeRaw(sql[1].replaceAll('$PIPELINE', `'${pipelineId}'`));
