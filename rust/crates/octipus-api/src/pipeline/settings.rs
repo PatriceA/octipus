@@ -621,6 +621,20 @@ mod tests {
     }
 
     #[test]
+    fn malformed_swarm_events_preserve_other_depths_and_prior_snapshots() {
+        use octipus_core::swarm::SwarmConfig;
+        for value in [json!("54321"), Value::Null, json!(true), json!([])] {
+            let mut s = Settings::resolve(&[], &Env::new());
+            s.apply("swarm.levelDefaults.agent.tokens", &json!(54_321));
+            let before = SwarmConfig::from_settings(&s.service);
+            s.apply("swarm.levelDefaults.agent.tokens", &value);
+            let after = SwarmConfig::from_settings(&s.service);
+            assert_eq!(before.level_defaults.agent.tokens, 54_321);
+            assert_eq!(after, SwarmConfig::default(), "invalid event: {value}");
+        }
+    }
+
+    #[test]
     fn row_beats_env_and_env_beats_default() {
         let e = env(&[
             ("TRUSTED_PROXIES", " 10.0.0.1 , ,127.0.0.1"),
