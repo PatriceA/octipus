@@ -2827,6 +2827,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
             )
             .await?;
         }
+        if spec.read_only {
+            input = format!(
+                "READ-ONLY STAGE: Do not edit product files, the contract/plan document, or the visible work plan. Put all evidence and proposed plan updates in your report/handoff for the coordinator to record. A brief asking to update the plan does not authorize this stage to write it.\n\n{input}"
+            );
+        }
 
         update_node(
             db,

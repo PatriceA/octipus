@@ -53,7 +53,7 @@ interface Scenario {
   /** `agent.evidenceHooks` for this scenario; `$PROJECT` is its dev-mode project directory. */
   evidenceHooks?: Array<{ name: string; command: string; root: string }>;
 }
-interface Call { stage: string; item: string | null; feedback: boolean; contract: boolean; repair: boolean; decision: boolean; correction: boolean; recheck: boolean; verify: boolean; coordinator: boolean; hooks: boolean; hookRepair: boolean }
+interface Call { stage: string; item: string | null; feedback: boolean; contract: boolean; repair: boolean; decision: boolean; correction: boolean; recheck: boolean; verify: boolean; readOnly: boolean; coordinator: boolean; hooks: boolean; hookRepair: boolean }
 
 const input = JSON.parse(process.argv[2]) as { userId: string; sessionId: string; templates: Record<string, unknown[]>; scenarios: Scenario[] };
 await initializeDb();
@@ -112,6 +112,7 @@ try {
       correction: text.includes('ENVIRONMENT REPORT NEEDS CORRECTION'),
       recheck: text.includes('RECHECK: '),
       verify: text.includes('VERIFY COMMAND'),
+      readOnly: text.startsWith('READ-ONLY STAGE: '),
       coordinator: text.includes('Coordinator verified these visible-plan checks'),
       hooks: text.includes('EVIDENCE HOOKS (run by the pipeline'),
       hookRepair: text.includes("The project's evidence hooks failed against your work"),

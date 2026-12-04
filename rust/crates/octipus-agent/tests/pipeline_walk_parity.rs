@@ -560,6 +560,7 @@ impl PipelineEffects for Fx {
                 "correction": run.input.contains("ENVIRONMENT REPORT NEEDS CORRECTION"),
                 "recheck": run.input.contains("RECHECK: "),
                 "verify": run.input.contains("VERIFY COMMAND"),
+                "readOnly": run.input.starts_with("READ-ONLY STAGE: "),
                 "hooks": run.input.contains("EVIDENCE HOOKS (run by the pipeline"),
                 "hookRepair": run.input.contains("The project's evidence hooks failed against your work"),
                 "coordinator": run.input.contains("Coordinator verified these visible-plan checks"),
@@ -1871,6 +1872,13 @@ async fn walker_matches_node() {
     assert_eq!(ro["readOnlyVerdict"], Value::Null);
     assert_eq!(ro["stops"]["readOnlyVerdict"], true);
     assert_eq!(ro["snapshots"][1]["status"], "completed");
+    assert!(
+        ro["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["readOnly"] == (c["stage"] == "QA"))
+    );
     // Evidence hooks.
     let pre = |n: &str| -> Vec<(bool, String)> {
         t(n)["evidence"]
