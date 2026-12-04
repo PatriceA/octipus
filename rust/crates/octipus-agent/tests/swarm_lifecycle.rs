@@ -16,8 +16,8 @@ use octipus_agent::swarm::{
     DetachedChildren, LedgerEvent, LedgerRow, ModelChoice, NewNode, NodeUpdate, PendingInfo,
     Persist, Route, Routing, SPAWN_DROPPED, Scorer, SpawnBrief, SpawnMode, SpawnPolicy,
     SpawnReason, SpawnRequest, StoreError, SwarmConfig, SwarmEvent, SwarmEvents, SwarmLedger,
-    SwarmNode, SwarmStore, Workers, effective_scorers, reap_orphaned_swarm_nodes, spawn_child,
-    spawn_child_routed, spawn_child_with,
+    SwarmNode, SwarmStore, Workers, WorktreeSweep, effective_scorers, reap_orphaned_swarm_nodes,
+    spawn_child, spawn_child_routed, spawn_child_with,
 };
 use serde_json::{Value, json};
 
@@ -823,7 +823,7 @@ async fn reaper_spares_live_and_blocked_workers_and_stops_orphans() {
         .collect(),
         stopped: Mutex::new(Vec::new()),
     };
-    let r = reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO).await;
+    let r = reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO, None).await;
     assert_eq!((r.reaped, r.uncollected_detached), (2, 1));
     assert_eq!(mem.row("zombie").error.as_deref(), Some("orphaned_stale"));
     assert_eq!(mem.row("wedged").status, "cancelled");
@@ -838,8 +838,73 @@ async fn reaper_spares_live_and_blocked_workers_and_stops_orphans() {
         ["forgotten", "wedged", "zombie"]
     );
     // Idempotent.
-    let again = reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO).await;
+    let again = reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO, None).await;
     assert_eq!((again.reaped, again.uncollected_detached), (0, 0));
+}
+
+/// The worktree pass runs only with `swarm.worktreeIsolation` on; with it
+/// off, only pipeline-lane leftovers (`lane-*`) are swept.
+#[tokio::test]
+async fn reaper_sweeps_worktrees_only_with_isolation_on() {
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let (repo, root) = (base.join("repo"), base.join("wts"));
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let leftover = |id: &str| {
+        let path = root.join(id);
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &format!("octipus/{id}"),
+                path.to_str().unwrap(),
+            ],
+        );
+        path
+    };
+    let workers = FakeWorkers {
+        live: HashMap::new(),
+        stopped: Mutex::new(Vec::new()),
+    };
+    let sweep = |isolation| WorktreeSweep {
+        isolation,
+        root: root.clone(),
+        min_age: Duration::ZERO,
+    };
+    let mem = Mem::default();
+
+    let m1 = leftover("m1");
+    let off = reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO, Some(&sweep(false))).await;
+    assert_eq!(off.stale_worktrees, None);
+    assert!(m1.exists());
+    let none = reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO, None).await;
+    assert_eq!(none.stale_worktrees, None);
+
+    let on = reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO, Some(&sweep(true))).await;
+    assert_eq!(on.stale_worktrees.unwrap().pruned, ["m1"]);
+    assert!(!m1.exists());
+
+    let m2 = leftover("m2");
+    let lane = leftover("lane-a1-1");
+    let lanes =
+        reap_orphaned_swarm_nodes(&mem, &workers, Duration::ZERO, Some(&sweep(false))).await;
+    assert_eq!(lanes.stale_worktrees.unwrap().pruned, ["lane-a1-1"]);
+    assert!(m2.exists() && !lane.exists());
 }
 
 #[tokio::test]

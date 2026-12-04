@@ -26,6 +26,7 @@ mod receipt;
 mod routing;
 mod scorers;
 mod store;
+mod worktree;
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -87,6 +88,14 @@ pub use scorers::{
 pub use store::{
     LedgerEvent, LedgerRow, NewNode, NodeRow, NodeUpdate, PgSwarmStore, StoreError, SwarmStore,
     TASK_BRIEF_PREVIEW_MAX, brief_preview, child_result_from_json, child_result_json,
+};
+pub use worktree::{
+    MergeOutcome, Removal, SERVER_GIT_CONFIG, StaleReport, StaleWorktreeResult,
+    WORKTREE_BRANCH_PREFIX, WorktreeHandle, WorktreeReport, WorktreeSweep, create_worktree,
+    finish_worktree, git_top_level_of, has_lane_worktrees, has_tracked_changes,
+    inherited_tree_metadata, is_lane_worktree_id, is_valid_worktree_id, is_worktree_live,
+    prepare_worktree, reap_stale_worktrees, release_worktree, remove_worktree, settle_worktree,
+    worktree_cwd_override, worktrees_root,
 };
 
 use crate::{GuardAction, guard_input};
@@ -172,6 +181,11 @@ pub struct ChildResult {
     /// The scorer gate's verdict, when it ran.
     pub scorer_outcome: Option<ScorerOutcome>,
     pub applied_route_policy: Option<AppliedRoutePolicy>,
+    /// The child's own worktree, once settled (`swarm.worktreeIsolation`).
+    pub worktree: Option<WorktreeReport>,
+    /// `recordAttemptTree`: the worktree the attempt that produced this
+    /// result ran in. Only such an `ok` result may merge that worktree.
+    pub attempt_tree: Option<std::path::PathBuf>,
 }
 
 impl ChildResult {
@@ -197,6 +211,8 @@ impl ChildResult {
             receipt: None,
             scorer_outcome: None,
             applied_route_policy: None,
+            worktree: None,
+            attempt_tree: None,
         }
     }
 

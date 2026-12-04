@@ -7,6 +7,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::store::SwarmStore;
+use super::worktree::{
+    StaleWorktreeResult, WorktreeSweep, has_lane_worktrees, is_lane_worktree_id,
+    reap_stale_worktrees,
+};
 
 /// A non-blocked worker silent this long is wedged (`WEDGE_INACTIVITY_MS`).
 pub const WEDGE_INACTIVITY: Duration = Duration::from_mins(30);
@@ -32,20 +36,24 @@ pub trait Workers: Send + Sync {
     fn stop(&self, id: &str);
 }
 
-/// `ReapResult` (the worktree sweep belongs to the worktree item).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// `ReapResult`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReapResult {
     /// Age-based rows flipped to `cancelled` (`orphaned_stale`).
     pub reaped: usize,
     pub uncollected_detached: usize,
+    /// The worktree pass, when it ran.
+    pub stale_worktrees: Option<StaleWorktreeResult>,
 }
 
 /// `reapOrphanedSwarmNodes`: one pass. Errors are logged, never returned —
-/// a reaper must not take the server down.
+/// a reaper must not take the server down. `worktrees: None` skips the
+/// worktree pass (Node's `worktrees: false`).
 pub async fn reap_orphaned_swarm_nodes(
     store: &dyn SwarmStore,
     workers: &dyn Workers,
     older_than: Duration,
+    worktrees: Option<&WorktreeSweep>,
 ) -> ReapResult {
     let mut result = ReapResult::default();
     let mut orphans: Vec<String> = Vec::new();
@@ -118,31 +126,47 @@ pub async fn reap_orphaned_swarm_nodes(
             "Orphan reaper — stopped orphaned workers"
         );
     }
+
+    // Worktrees left by children that are gone. Only with
+    // `swarm.worktreeIsolation` on: an install that never opted in must not
+    // have git run against its projects by a timer. Pipeline-lane leftovers
+    // (`lane-*`) are swept whatever the flag says — and only theirs.
+    if let Some(sweep) = worktrees {
+        let lanes = !sweep.isolation && has_lane_worktrees(&sweep.root);
+        if sweep.isolation || lanes {
+            let only = lanes.then_some(is_lane_worktree_id as fn(&str) -> bool);
+            result.stale_worktrees =
+                Some(reap_stale_worktrees(&sweep.root, sweep.min_age, only).await);
+        }
+    }
     result
 }
 
 /// `startPeriodicOrphanReaper`: one pass now (awaited, so the boot reconcile
-/// runs after it), then every `every`, re-reading the threshold each tick.
-/// Abort the returned task on shutdown.
+/// runs after it), then every `every`, re-reading the threshold and the
+/// worktree sweep (`swarm.worktreeIsolation`) each tick. Abort the returned
+/// task on shutdown.
 pub async fn start_periodic<S, W, F, Fut>(
     store: Arc<S>,
     workers: Arc<W>,
-    older_than: F,
+    settings: F,
     every: Duration,
 ) -> tokio::task::JoinHandle<()>
 where
     S: SwarmStore + 'static,
     W: Workers + 'static,
     F: Fn() -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Duration> + Send,
+    Fut: Future<Output = (Duration, Option<WorktreeSweep>)> + Send,
 {
-    reap_orphaned_swarm_nodes(&*store, &*workers, older_than().await).await;
+    let (older_than, sweep) = settings().await;
+    reap_orphaned_swarm_nodes(&*store, &*workers, older_than, sweep.as_ref()).await;
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(every);
         tick.tick().await; // the first tick is immediate; the pass above was it
         loop {
             tick.tick().await;
-            reap_orphaned_swarm_nodes(&*store, &*workers, older_than().await).await;
+            let (older_than, sweep) = settings().await;
+            reap_orphaned_swarm_nodes(&*store, &*workers, older_than, sweep.as_ref()).await;
         }
     })
 }

@@ -269,7 +269,8 @@ async fn persistence_restart_and_isolation_on_postgres() {
 
     // The reaper: the forgotten detached child; an age pass with a young
     // threshold finds nothing else running.
-    let r = reap_orphaned_swarm_nodes(store.as_ref(), &NoWorkers, Duration::from_mins(10)).await;
+    let r =
+        reap_orphaned_swarm_nodes(store.as_ref(), &NoWorkers, Duration::from_mins(10), None).await;
     assert_eq!((r.reaped, r.uncollected_detached), (0, 1));
     let forgot = pg_store.find_node("a-forgot").await.unwrap().unwrap();
     assert_eq!(
@@ -287,7 +288,8 @@ async fn persistence_restart_and_isolation_on_postgres() {
     .execute(&pool)
     .await
     .unwrap();
-    let r = reap_orphaned_swarm_nodes(store.as_ref(), &NoWorkers, Duration::from_mins(10)).await;
+    let r =
+        reap_orphaned_swarm_nodes(store.as_ref(), &NoWorkers, Duration::from_mins(10), None).await;
     assert_eq!((r.reaped, r.uncollected_detached), (1, 0));
     assert_eq!(
         pg_store
