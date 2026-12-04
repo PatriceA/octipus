@@ -12,7 +12,7 @@
  * (rust/crates/octipus-tools/src/cli_agent/agent_run.rs); keep the two in
  * step. Deleted with src/ in phase 6 (the parity it checks ends there).
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, vi } from 'vitest';
 
@@ -27,6 +27,7 @@ const fx = vi.hoisted(() => ({
   bridge: undefined as any,
   waitCb: undefined as undefined | ((agentId: string, waiting: boolean, requestId?: string) => void),
   pending: [] as Array<{ childId: string; topic: string }>,
+  signal: undefined as AbortSignal | undefined,
 }));
 
 const SKILL_INDEX = 'Available skills (call `get_skill` with the id to load the full spec):\n- `s1` **Testing** — Write tests first.';
@@ -92,9 +93,9 @@ vi.mock('../../../../src/core/agent/service', () => ({
   getAgentService: () => ({ sendStatusUpdate: async (text: string, _c: unknown, kind: string, _x: unknown, generation: string) => { push('commentary', { text, kind, generation }); } }),
 }));
 vi.mock('../../../../src/core/prompt-dumps', () => ({ writePromptDump: (name: string, body: string) => { push('dumps', { name, body }); } }));
-vi.mock('../../../../src/core/cli-runtime-info', () => ({
+vi.mock('../../../../src/core/cli-runtime-info', async (orig) => ({
+  ...(await orig<typeof import('../../../../src/core/cli-runtime-info')>()),
   codexRuntimeInfo: async () => fx.s.codexInfo ?? {},
-  codexContextReader: () => async () => undefined,
 }));
 vi.mock('../../../../src/db/repositories/session-kind', async (orig) => ({ ...(await orig<typeof import('../../../../src/db/repositories/session-kind')>()), isRoomSession: async () => fx.s.room === true }));
 vi.mock('../../../../src/config', async (orig) => {
@@ -216,7 +217,7 @@ vi.mock('../../../../src/core/tool-executor', async (orig) => {
     tools = new Map<string, any>();
     toolsDisabled = false;
     remoteHarness = false;
-    constructor(_context: unknown, private readonly emit: (type: string, data: unknown) => void) {}
+    constructor(_context: unknown, private readonly emit: (type: string, data: unknown) => void, _hooks?: unknown, signal?: AbortSignal) { fx.signal = signal; }
     registerTool(tool: any) { this.tools.set(tool.name, tool); }
     registerTools(tools: any[]) { for (const tool of tools) this.registerTool(tool); }
     getTools() { return this.tools; }
@@ -256,6 +257,16 @@ async function act(worker: CLIAgentWorker, agentId: string, t: Record<string, an
   if (t.steer) worker.steer({ role: 'user', content: t.steer, timestamp: new Date() } as never);
   if (t.stop) worker.stop();
   if (t.approval) fx.waitCb?.(agentId, t.approval === 'wait', t.requestId);
+  if (t.resolveAfterMs !== undefined) {
+    await new Promise(resolve => setTimeout(resolve, t.resolveAfterMs));
+    fx.waitCb?.(agentId, false);
+  }
+  if (t.append) {
+    await new Promise(resolve => setTimeout(resolve, t.append.afterMs ?? 0));
+    appendFileSync(join(fx.root, t.append.path), `${t.append.line}\n`);
+  }
+  if (t.sleepMs !== undefined) await new Promise(resolve => setTimeout(resolve, t.sleepMs));
+  if (t.stopAfterMs !== undefined) setTimeout(() => worker.stop(), t.stopAfterMs);
   let last: any;
   for (const call of t.bridge ?? []) {
     const args = { ...call.args };
@@ -286,7 +297,20 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
   const worker = new CLIAgentWorker(context as never, {
     maxIterations: s.maxIterations ?? 10, maxTokenBudget: 0, timeout: s.timeoutMs ?? 600_000, contextWindowSize: 32_000,
   } as never);
-  for (const tool of s.tools ?? []) worker.registerTool({ ...tool, execute: async () => s.toolResults?.[tool.name] ?? 'ok' });
+  for (const tool of s.tools ?? []) worker.registerTool({ ...tool, execute: async () => {
+    // A slow tool honours the executor's abort signal, as real tools do.
+    const delay = s.toolDelays?.[tool.name];
+    if (delay !== undefined) {
+      await new Promise<void>((resolve, reject) => {
+        const signal = fx.signal!;
+        const cancel = () => { clearTimeout(timer); reject(new Error('Tool execution cancelled')); };
+        const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, delay);
+        if (signal.aborted) cancel(); else signal.addEventListener('abort', cancel, { once: true });
+      });
+      push('toolEffects', tool.name);
+    }
+    return s.toolResults?.[tool.name] ?? 'ok';
+  } });
   const w = worker as any;
   const events: unknown[] = [];
   const triggers = [...(s.triggers ?? [])];

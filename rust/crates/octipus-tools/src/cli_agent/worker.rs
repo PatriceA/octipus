@@ -31,9 +31,11 @@ use super::args::{
     BuildEnv, BuildRequest, CliConnection, CliImage, CliSettings, McpLaunch, Resume, build,
     stable_first, volatile_marker,
 };
+use super::codex_context::CodexContextReader;
 use super::parser::{CliOutputParser, CliSignal};
 use super::run::{
-    Before, Control, PermissionFn, RunHooks, RunIo, RunSpec, exit_failure, run_cli_hooked,
+    ActiveClock, Before, Control, PermissionFn, RunHooks, RunIo, RunSpec, exit_failure,
+    run_cli_hooked,
 };
 use super::session_store::{
     ResumeStyle, child_cli_session_key, claim_cli_session, cli_session_holder, fingerprint_run,
@@ -606,6 +608,16 @@ fn iso(at: chrono::DateTime<chrono::Utc>) -> String {
     at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
+/// The object without its undefined (null) members, as `JSON.stringify` writes it.
+fn defined(map: &Map<String, Value>) -> Value {
+    Value::Object(
+        map.iter()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    )
+}
+
 fn now_iso() -> String {
     iso(chrono::Utc::now())
 }
@@ -1089,6 +1101,10 @@ struct Invocation {
     vendor_session_started: bool,
     vendor_replied: bool,
     resume: Option<Resume>,
+    /// Codex runs: the run's environment, for the thread's context reader.
+    codex_env: Option<Env>,
+    /// `contextReader`: Codex's live context telemetry.
+    context_reader: Option<CodexContextReader>,
     previously_acknowledged: Option<Cursor>,
     store: Option<StoreKey>,
     fingerprint: String,
@@ -1207,16 +1223,26 @@ impl Invocation {
         }
         sh.metadata
             .insert("cliContext".into(), Value::Object(ctx.clone()));
-        sh.metadata
-            .insert("cliRun".into(), Value::Object(self.cli_run.clone()));
+        sh.metadata.insert("cliRun".into(), defined(&self.cli_run));
         drop(sh);
         let (host, agent) = (self.host.clone(), self.setup.agent_id.clone());
-        let patch = json!({ "cliContext": ctx, "cliRun": self.cli_run.clone() });
+        let patch = json!({ "cliContext": ctx, "cliRun": defined(&self.cli_run) });
         self.context_writes.push(Box::pin(async move {
             if let Err(err) = host.merge_agent_metadata(&agent, patch).await {
                 tracing::warn!(%err, "CLI context observation could not be saved");
             }
         }));
+    }
+
+    /// `refreshCliContext()`.
+    fn refresh_context(&mut self) {
+        if let Some(reading) = self
+            .context_reader
+            .as_mut()
+            .and_then(CodexContextReader::read)
+        {
+            self.observe_context(&reading);
+        }
     }
 
     fn turn_limit(sh: &mut Shared, io: &mut RunIo) {
@@ -1357,12 +1383,13 @@ impl Invocation {
             }
             CliSignal::SessionInit => self.vendor_session_started = true,
             CliSignal::VendorSession(id) => {
-                // ponytail: Codex's live context reading (codexContextReader,
-                // every 5 s) is not ported; its telemetry comes from the host's
-                // runtime info before launch.
                 let id = id
                     .map(|v| v.as_str().map_or_else(|| stringify(&v), str::to_owned))
                     .unwrap_or_default();
+                if let Some(env) = &self.codex_env {
+                    self.context_reader = Some(CodexContextReader::new(&id, env));
+                    self.refresh_context();
+                }
                 self.captured_vendor_id = Some(id.clone()).filter(|i| !i.is_empty());
                 let ack = self.previously_acknowledged.clone();
                 self.record_session(&id, ack.as_ref());
@@ -1582,6 +1609,10 @@ impl RunHooks for Invocation {
         self.flush();
     }
 
+    fn poll(&mut self, _io: &mut RunIo) {
+        self.refresh_context();
+    }
+
     fn owns_stdin(&self) -> bool {
         true
     }
@@ -1690,6 +1721,17 @@ pub struct CliWorker {
     host: Arc<dyn WorkerHost>,
     shared: Arc<Mutex<Shared>>,
     tools: Mutex<Vec<ToolDef>>,
+    /// The run layer around this worker, when there is one.
+    link: Mutex<Option<RunLink>>,
+}
+
+/// What the run layer lends its worker: the run's active-time clock (the
+/// timeout spans every invocation and excludes pauses) and its `stop()`, run
+/// when the runner stops the CLI itself (timeout, reported failure).
+#[derive(Clone)]
+pub struct RunLink {
+    pub active: ActiveClock,
+    pub stopped: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl CliWorker {
@@ -1711,7 +1753,20 @@ impl CliWorker {
             host,
             shared: Arc::new(Mutex::new(shared)),
             tools: Mutex::new(tools),
+            link: Mutex::new(None),
         }
+    }
+
+    /// Attaches the run layer.
+    pub fn link_run(&self, link: RunLink) {
+        *self.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(link);
+    }
+
+    fn run_link(&self) -> Option<RunLink> {
+        self.link
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn setup(&self) -> Arc<WorkerSetup> {
@@ -1753,6 +1808,12 @@ impl CliWorker {
         if let Some(tx) = &sh.control {
             let _ = tx.send(Control::Wake);
         }
+    }
+
+    /// Octipus tool calls in flight over the bridge.
+    #[must_use]
+    pub fn active_bridge_calls(&self) -> u32 {
+        self.lock().active_bridge_calls
     }
 
     /// An Octipus tool call over the bridge started (`true`) or ended. At its
@@ -2524,18 +2585,21 @@ impl CliWorker {
         if let Some(m) = &configured_model {
             cli_run.insert("model".into(), json!(m));
         }
-        if let Some(e) = configured_cli_effort(settings, adapter) {
-            cli_run.insert("effort".into(), json!(e));
-        }
+        // Node's literal holds `effort` (maybe undefined) before `resumed`:
+        // a later effort keeps that slot. Null stands for undefined.
+        cli_run.insert(
+            "effort".into(),
+            configured_cli_effort(settings, adapter).map_or(Value::Null, Value::String),
+        );
         cli_run.insert("resumed".into(), json!(resuming));
         self.lock()
             .metadata
-            .insert("cliRun".into(), Value::Object(cli_run.clone()));
+            .insert("cliRun".into(), defined(&cli_run));
         // ponytail: prompt-composition telemetry (measureCliPayload) is the
         // prompt-budget item's; only `cliRun` is saved here.
         if let Err(err) = self
             .host
-            .merge_agent_metadata(&setup.agent_id, json!({ "cliRun": cli_run }))
+            .merge_agent_metadata(&setup.agent_id, json!({ "cliRun": defined(&cli_run) }))
             .await
         {
             tracing::warn!(%err, "CLI prompt sizes could not be saved");
@@ -2653,6 +2717,8 @@ impl CliWorker {
             vendor_session_started: false,
             vendor_replied: false,
             resume: resume.clone(),
+            codex_env: (adapter == "Codex CLI").then(|| env.clone()),
+            context_reader: None,
             previously_acknowledged: previously_acknowledged.clone(),
             store: store.clone(),
             fingerprint: fingerprint.clone(),
@@ -2668,7 +2734,7 @@ impl CliWorker {
         if adapter == "Codex CLI" {
             let defaults = self.host.codex_runtime_info(&env, &cwd).await;
             let mut obs = Map::new();
-            let effort = inv.cli_run.get("effort").cloned();
+            let effort = inv.cli_run.get("effort").filter(|e| !e.is_null()).cloned();
             if let Some(m) = configured_model
                 .clone()
                 .map(Value::String)
@@ -2689,6 +2755,9 @@ impl CliWorker {
             }
             obs.insert("source".into(), json!("CLI configuration"));
             inv.observe_context(&obs);
+            if let Some(r) = resume.as_ref().filter(|r| !r.id.is_empty()) {
+                inv.context_reader = Some(CodexContextReader::new(&r.id, &env));
+            }
         }
 
         let (tx, rx) = mpsc::unbounded_channel();
@@ -2715,8 +2784,8 @@ impl CliWorker {
                 .as_ref()
                 .filter(|r| !r.is_first_run)
                 .map(|r| r.id.clone()),
-            // ponytail: wall-clock; Node's elapsed() excludes approval and delegation pauses (recorded deviation).
             timeout: (setup.timeout_ms > 0).then(|| Duration::from_millis(setup.timeout_ms)),
+            active: self.run_link().map(|l| l.active),
             mask: secrets.clone(),
             buffer_output: tool.name == "Mistral Vibe",
         };
@@ -2743,6 +2812,9 @@ impl CliWorker {
             release_cli_sessions(&setup.agent_id);
         }
         drop(scratch);
+        if outcome.is_ok() {
+            inv.refresh_context();
+        }
         let outcome = match outcome {
             Ok(o) => o,
             Err(e) => {
@@ -2766,6 +2838,7 @@ impl CliWorker {
         let code = outcome.exit_code;
         let signal = outcome.signal.clone();
         let mut stderr = outcome.stderr.clone();
+        let mut self_stopped = false;
         {
             let mut sh = self.lock();
             if let Some(d) = sh.diagnostics.as_mut() {
@@ -2790,11 +2863,15 @@ impl CliWorker {
             {
                 // The runner's own stop: its timeout, or a failure it reported as run_error.
                 sh.aborted = true;
+                self_stopped = true;
                 if outcome.run_error.is_none() {
                     sh.abort_reason.get_or_insert(reason.clone());
                 }
             }
             sh.counters.clone_from(&outcome.counters);
+        }
+        if self_stopped && let Some(link) = self.run_link() {
+            (link.stopped)();
         }
         context_writes.settle().await;
         let text = outcome.text.clone();

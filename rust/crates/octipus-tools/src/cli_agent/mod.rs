@@ -15,6 +15,7 @@
 pub mod agent_run;
 pub mod args;
 pub mod bridge;
+pub mod codex_context;
 pub mod command;
 pub mod parser;
 pub mod run;

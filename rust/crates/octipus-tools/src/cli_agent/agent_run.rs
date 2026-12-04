@@ -21,12 +21,13 @@ use octipus_agent::prompt::{UNTRUSTED_CONTENT_GUIDANCE, VAULT_USAGE_GUIDANCE};
 use octipus_agent::swarm::{ChildResult, ChildStatus, format_collected_results};
 use octipus_models::js::stringify;
 use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
 
 use super::args::CliConnection;
 use super::bridge::{self, BridgeOptions, BridgeTool, CliToolBridge};
 use super::session_store::session_generation;
 use super::worker::{
-    CliError, CliWorker, ExecOpts, Message, ToolDef, WorkerHost, WorkerSetup, cli_tool_for,
+    CliError, CliWorker, ExecOpts, Message, RunLink, ToolDef, WorkerHost, WorkerSetup, cli_tool_for,
 };
 use crate::codemode::CODEMODE_TOOL_NAME;
 use crate::shell::PIPELINE_SHELL_TIMEOUT_FLOOR_MS;
@@ -61,6 +62,10 @@ const DELEGATION_TOOLS: [&str; 5] = [
 const SKILL_MARKER: &str = "Available skills (call `get_skill`";
 const SKILL_INDEX_TTL: Duration = Duration::from_mins(1);
 const RUN_CONTEXT: &str = "Octipus run context: ";
+/// `stop()`'s default reason.
+const DEFAULT_STOP_REASON: &str = "worker_cleanup_or_disconnect";
+/// How long run cleanup waits for cancelled tool calls to unwind.
+const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
 /// Skill index per (user, role, CLI family) (`skillIndexCache`).
 static SKILL_INDEX: LazyLock<Mutex<HashMap<String, (Instant, String)>>> =
@@ -282,12 +287,15 @@ pub trait RunHost: WorkerHost {
     fn is_final_tool(&self, _name: &str) -> bool {
         false
     }
-    /// `toolExecutor.handleToolCalls([{ id, name, arguments }])`.
+    /// `toolExecutor.handleToolCalls([{ id, name, arguments }])`. `abort` is
+    /// the executor's signal (`abortController`): it fires on stop, failure
+    /// and run end, and the call must then stop its work and settle.
     fn execute_tool(
         &self,
         call_id: String,
         name: String,
         args: Map<String, Value>,
+        abort: CancellationToken,
     ) -> BoxFuture<'_, Result<ToolOutcome, ToolFault>>;
     /// `toolExecutor.getSideEffectCounters()`.
     fn native_counters(&self) -> Value {
@@ -364,6 +372,8 @@ struct RunState {
     pause_started: Option<Instant>,
     paused: Duration,
     run_started: Option<Instant>,
+    /// `metadata.interruption.reason` (`markStopped`): the first stop's reason.
+    stop_reason: Option<String>,
     awaited: Option<String>,
     approval_epoch: u64,
     bridge: Option<Arc<dyn RunBridge>>,
@@ -385,6 +395,8 @@ pub struct CliAgentRun {
     role: String,
     codex: bool,
     state: Mutex<RunState>,
+    /// `abortController`: cancels executor calls on stop, failure and run end.
+    abort: CancellationToken,
 }
 
 fn text(t: impl Into<String>) -> Value {
@@ -413,7 +425,7 @@ impl CliAgentRun {
         );
         let worker_host: Arc<dyn WorkerHost> = host.clone();
         let worker = CliWorker::new(worker_setup, worker_host, tools);
-        Arc::new_cyclic(|me| Self {
+        let run = Arc::new_cyclic(|me| Self {
             me: me.clone(),
             worker,
             host,
@@ -428,7 +440,31 @@ impl CliAgentRun {
                 status: "idle",
                 ..RunState::default()
             }),
-        })
+            abort: CancellationToken::new(),
+        });
+        let (clock, stop) = (Arc::downgrade(&run), Arc::downgrade(&run));
+        run.worker.link_run(RunLink {
+            active: Arc::new(move || clock.upgrade().map_or(Duration::ZERO, |run| run.elapsed())),
+            stopped: Arc::new(move || {
+                if let Some(run) = stop.upgrade() {
+                    run.stop_effects(DEFAULT_STOP_REASON);
+                }
+            }),
+        });
+        run
+    }
+
+    /// Waits until the aborted bridged tool calls have settled, so no
+    /// executor work outlives the run.
+    async fn settle_tool_calls(&self) {
+        let deadline = Instant::now() + SETTLE_LIMIT;
+        while self.worker.active_bridge_calls() > 0 {
+            if Instant::now() >= deadline {
+                tracing::warn!(agent = %self.agent_id, "Bridged tool calls still active after the run ended");
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// The worker under this run (conversation state, snapshot).
@@ -517,13 +553,30 @@ impl CliAgentRun {
         self.pending_guidance_count()
     }
 
-    /// `stop()`: also cancels detached children and pending approvals.
+    /// `stop()`: also cancels executor calls, detached children and pending approvals.
     pub fn stop(&self) {
+        self.stop_with(DEFAULT_STOP_REASON);
+    }
+
+    /// `stop(reason)`: the reason is the run's interruption (`markStopped`).
+    pub fn stop_with(&self, reason: &str) {
+        self.state()
+            .stop_reason
+            .get_or_insert_with(|| reason.to_owned());
         if self.worker.stop() {
             self.state().status = "stopped";
-            self.host.cancel_all("CLI agent stopped");
-            self.host.cancel_waits();
+            self.stop_effects(reason);
         }
+    }
+
+    /// What `stop()` does beyond stopping the CLI.
+    fn stop_effects(&self, reason: &str) {
+        self.state()
+            .stop_reason
+            .get_or_insert_with(|| reason.to_owned());
+        self.abort.cancel();
+        self.host.cancel_all("CLI agent stopped");
+        self.host.cancel_waits();
     }
 
     /// `getSideEffectCounters()`.
@@ -839,7 +892,11 @@ impl CliAgentRun {
             0
         };
         let id = uuid::Uuid::new_v4().to_string();
-        let result = match self.host.execute_tool(id, name.clone(), args).await {
+        let outcome = self
+            .host
+            .execute_tool(id, name.clone(), args, self.abort.clone())
+            .await;
+        let result = match outcome {
             Err(fault) => {
                 let mut out = Err(fault.message.clone());
                 if !self.aborted() {
@@ -1002,11 +1059,13 @@ impl CliAgentRun {
 
     fn aborted_error(&self) -> CliError {
         let snap = self.worker.snapshot();
-        CliError::plain(
-            snap.run_error
-                .or(snap.abort_reason)
-                .unwrap_or_else(|| "Agent aborted: unknown cause".into()),
-        )
+        let interruption = self.state().stop_reason.clone();
+        CliError::plain(snap.run_error.or(snap.abort_reason).unwrap_or_else(|| {
+            format!(
+                "Agent aborted: {}",
+                interruption.as_deref().unwrap_or("unknown cause")
+            )
+        }))
     }
 
     /// `checkLateFeedback`: pending plan feedback becomes guidance.
@@ -1163,7 +1222,9 @@ impl CliAgentRun {
             st.in_run = false;
             st.bridge.take()
         };
+        self.abort.cancel();
         self.host.cancel_waits();
+        self.settle_tool_calls().await;
         if let Some(b) = bridge {
             b.close().await;
         }
@@ -1178,6 +1239,7 @@ impl CliAgentRun {
             &error.message
         };
         // Mirror the native worker: abort the cascade, then clear the pending map.
+        self.abort.cancel();
         self.host.cancel_all(message);
         let snap = self.worker.snapshot();
         let stopped = snap.aborted

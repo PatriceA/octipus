@@ -14,7 +14,9 @@
 //! Scenarios: follow-up turns after late plan feedback, Codex guidance
 //! acknowledgement by id, unacknowledged Codex guidance and its follow-ups,
 //! the auto-collect merge turn, the approval-wait timeout and the inline-UI
-//! repair round, approval refusal delivery and terminal executor faults. The live comparison needs the repository's `node_modules`
+//! repair round, approval refusal delivery and terminal executor faults,
+//! executor cancellation on stop, the active-time budget (approval
+//! pauses excluded, exhaustion) and Codex's live context reading. The live comparison needs the repository's `node_modules`
 //! and a built `mcp-server/dist`; the recorded fixture
 //! (`fixtures/cli-agent-run.json`, `RECORD_CLI_AGENT_RUN_FIXTURE=1`) does not.
 #![cfg(unix)]
@@ -41,6 +43,7 @@ use octipus_tools::cli_agent::{
 };
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
 
 fn repo() -> PathBuf {
     fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")).unwrap()
@@ -79,12 +82,29 @@ fn ok_spawn(text: &str) -> Value {
     ])
 }
 
+/// A Claude turn that runs `echo <marker>` through Bash.
+fn bash_use(marker: &str) -> String {
+    json!({ "type": "assistant", "message": { "id": "u1", "content": [
+        { "type": "tool_use", "id": "t9", "name": "Bash", "input": { "command": format!("echo {marker}") } }] } })
+    .to_string()
+}
+
 fn codex_reply(text: &str) -> Vec<String> {
     vec![
         json!({ "type": "item.completed", "item": { "id": "a1", "type": "agent_message", "text": text } }).to_string(),
         r#"{"type":"turn.completed","usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":7}}"#.into(),
         "@exit 0".into(),
     ]
+}
+
+/// The live-context scenario's Codex thread and its rollout log, under the root.
+const CODEX_THREAD: &str = "6f1c2a1e-1111-4222-8333-444455556666";
+const CODEX_LOG: &str = "home/.codex/sessions/2026/12/04/rollout-2026-12-04T10-00-00-6f1c2a1e-1111-4222-8333-444455556666.jsonl";
+
+fn token_count(at: &str, input: u64, output: u64) -> String {
+    json!({ "type": "event_msg", "timestamp": at, "payload": { "type": "token_count", "info": {
+        "last_token_usage": { "input_tokens": input, "output_tokens": output }, "model_context_window": 200_000 } } })
+    .to_string()
 }
 
 fn scenarios() -> Vec<Value> {
@@ -122,6 +142,12 @@ fn scenarios() -> Vec<Value> {
         "@wait go".into(),
     ];
     unacked.extend(codex_reply("Done."));
+    let mut live_context = vec![
+        json!({ "type": "thread.started", "thread_id": CODEX_THREAD }).to_string(),
+        marker("ctx-marker"),
+        "@wait go".into(),
+    ];
+    live_context.extend(codex_reply("Context read."));
     vec![
         // Pending plan feedback after the CLI finished: two bounded follow-up
         // turns, then the item is reported unhandled.
@@ -194,6 +220,43 @@ fn scenarios() -> Vec<Value> {
                 { "name": "notes", "args": { "text": "must not execute" } }] }],
             "spawns": [["@read", INIT, json!({ "type": "assistant", "message": { "id": "u1", "content": [{ "type": "tool_use", "id": "t9", "name": "Bash", "input": { "command": "echo fault-marker" } }] } }).to_string(), "@hang"]] }),
         ),
+        // Stop while a slow tool runs: the executor's abort signal cancels
+        // it, so its effect never lands after the run returns.
+        claude(
+            "stop-cancels-active-tool",
+            json!({
+            "toolDelays": { "notes": 3000 },
+            "triggers": [{ "when": "slow-marker", "stopAfterMs": 200, "bridge": [
+                { "name": "notes", "args": { "text": "slow" } }] }],
+            "spawns": [["@read", INIT, bash_use("slow-marker"), "@hang"]] }),
+        ),
+        // An approval pause longer than the whole timeout: paused time is
+        // not active work, so the run survives it.
+        claude(
+            "approval-pause-keeps-active-budget",
+            json!({ "timeoutMs": 1000,
+            "triggers": [{ "when": "pause-marker", "approval": "wait", "requestId": "0b5c2a1e-1111-4222-8333-777788889999",
+                "resolveAfterMs": 1700, "touch": "go" }],
+            "spawns": [["@read", INIT, bash_use("pause-marker"), "@wait go",
+                ok_result("Survived approval pause."), "@exit 0"]] }),
+        ),
+        // Active work past the timeout ends the run.
+        claude(
+            "active-budget-exhausted",
+            json!({ "timeoutMs": 600, "spawns": [["@read", INIT, "@hang"]] }),
+        ),
+        // Codex live context: read when the thread starts, every 5 s while
+        // it runs (the log grows meanwhile) and once more at exit.
+        codex(
+            "codex-live-context",
+            json!({
+            "codexLog": [
+                json!({ "type": "turn_context", "payload": { "model": "gpt-5-codex", "effort": "high" } }).to_string(),
+                token_count("2026-12-04T10:00:00.000Z", 100, 10)],
+            "triggers": [{ "when": "ctx-marker", "touch": "go", "sleepMs": 4500, "append": { "afterMs": 1500,
+                "path": format!("../{CODEX_LOG}"), "line": token_count("2026-12-04T10:00:05.000Z", 400, 20) } }],
+            "spawns": [live_context] }),
+        ),
         // A root reply whose interactive answer cannot be shown: one repair
         // turn on the resumed session, then the blocks are stored.
         claude(
@@ -227,6 +290,18 @@ fn prepare(root: &Path, s: &Value) {
             lines.join("\n") + "\n",
         )
         .unwrap();
+    }
+    if let Some(lines) = s.get("codexLog") {
+        // The thread's rollout log under the run's HOME (shared by every scenario).
+        let log = root.join(CODEX_LOG);
+        fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let lines: Vec<&str> = lines
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l.as_str().unwrap())
+            .collect();
+        fs::write(log, lines.join("\n") + "\n").unwrap();
     }
     fs::write(
         dir.join("codex-mcp.json"),
@@ -419,6 +494,34 @@ async fn act(host: Arc<Host>, t: Value) {
     }
     if let Some(a) = t["approval"].as_str() {
         run.approval_wait_changed(a == "wait", t["requestId"].as_str().map(str::to_owned));
+    }
+    if let Some(ms) = t["resolveAfterMs"].as_u64() {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        run.approval_wait_changed(false, None);
+    }
+    if let Some(a) = t.get("append") {
+        tokio::time::sleep(Duration::from_millis(a["afterMs"].as_u64().unwrap_or(0))).await;
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(host.root.join(a["path"].as_str().unwrap()))
+            .unwrap();
+        std::io::Write::write_all(
+            &mut f,
+            format!("{}\n", a["line"].as_str().unwrap()).as_bytes(),
+        )
+        .unwrap();
+    }
+    if let Some(ms) = t["sleepMs"].as_u64() {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+    if let Some(ms) = t["stopAfterMs"].as_u64() {
+        let run = Arc::downgrade(&run);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            if let Some(run) = run.upgrade() {
+                run.stop();
+            }
+        });
     }
     let execute = host.execute.lock().unwrap().clone();
     let mut last = Value::Null;
@@ -686,6 +789,7 @@ impl RunHost for Host {
         call_id: String,
         name: String,
         args: Map<String, Value>,
+        abort: CancellationToken,
     ) -> BoxFuture<'_, Result<ToolOutcome, ToolFault>> {
         Box::pin(async move {
             push(
@@ -699,9 +803,21 @@ impl RunHost for Host {
                     approval_not_granted: fault["approval"] == json!(true),
                 });
             }
+            let delay = self.s["toolDelays"][&name].as_u64();
             let result = if name == "get_cli_run_context" {
                 self.run().unwrap().run_context_tool(&args).await
+            } else if let Some(ms) = delay
+                && tokio::select! {
+                    () = abort.cancelled() => true,
+                    () = tokio::time::sleep(Duration::from_millis(ms)) => false,
+                }
+            {
+                // A slow tool honours the executor's abort signal, as real tools do.
+                Err("Tool execution cancelled".to_owned())
             } else {
+                if delay.is_some() {
+                    push(&self.log, "toolEffects", json!(name));
+                }
                 Ok(self.s["toolResults"][&name]
                     .as_str()
                     .unwrap_or("ok")
@@ -881,7 +997,7 @@ async fn rust_trace(root: &Path, s: &Value, paths: &Paths) -> Value {
         space: false,
         max_iterations: 10,
         max_token_budget: 0,
-        timeout_ms: 600_000,
+        timeout_ms: s["timeoutMs"].as_u64().unwrap_or(600_000),
         context_window_size: 32_000,
         workspace_cwd: dir.join("work"),
         borrowed_project: true,
@@ -1229,6 +1345,32 @@ fn run_fixture_is_not_degenerate() {
         assert_eq!(t["log"]["audit"][0]["completed"], false);
         assert_eq!(t["spawns"].as_array().unwrap().len(), 1);
     }
+    // Initial read at thread start, then the 5 s poll sees the grown log.
+    let used: Vec<Value> = case("codex-live-context")["log"]["metadata"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["cliContext"].get("usedTokens").cloned())
+        .collect();
+    assert_eq!(used, [json!(110), json!(420)]);
+    let stopped = case("stop-cancels-active-tool");
+    assert_eq!(stopped["state"]["status"], "stopped");
+    assert_eq!(stopped["log"]["toolEffects"], Value::Null);
+    assert!(
+        stopped["log"]["bridgeCalls"]
+            .to_string()
+            .contains("Tool execution cancelled")
+    );
+    assert_eq!(
+        case("approval-pause-keeps-active-budget")["outcome"]["result"],
+        "Survived approval pause."
+    );
+    assert!(
+        case("active-budget-exhausted")["outcome"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("timed out after 600ms of active work")
+    );
     assert_eq!(
         case("inline-ui-repair")["outcome"]["result"],
         "Pick one: [[octi-ui:ui-1|View]]"

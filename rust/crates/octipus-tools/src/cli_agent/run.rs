@@ -36,11 +36,18 @@ use crate::credential_redaction::redact_credential_data;
 const STDERR_TAIL: usize = 8192;
 /// SIGTERM grace before SIGKILL.
 const KILL_GRACE: Duration = Duration::from_secs(5);
+/// Node's `hardTimeout` poll interval.
+const ACTIVE_CHECK: Duration = Duration::from_millis(250);
+/// [`RunHooks::poll`]'s interval (`contextTimer`).
+const POLL: Duration = Duration::from_secs(5);
 
 /// Answers one Claude `control_request` (the stdio permission tool) with the
 /// `control_response` line to write back.
 pub type PermissionFn =
     Arc<dyn Fn(Value) -> BoxFuture<'static, Result<Value, String>> + Send + Sync>;
+
+/// The run's active time so far.
+pub type ActiveClock = Arc<dyn Fn() -> Duration + Send + Sync>;
 
 /// One CLI invocation.
 pub struct RunSpec {
@@ -59,6 +66,10 @@ pub struct RunSpec {
     pub expected_conversation: Option<String>,
     /// `config.timeout`; `None` is unlimited.
     pub timeout: Option<Duration>,
+    /// The run's active time (`elapsed()`, approval and delegation pauses
+    /// excluded), checked against `timeout` every 250 ms as Node's
+    /// `hardTimeout` does; `None` measures this invocation's wall clock.
+    pub active: Option<ActiveClock>,
     /// Runtime credential values (`environmentCredentialOptions().mask`):
     /// masked in every event, the non-JSON sample, the trailing text and stderr.
     pub mask: Vec<String>,
@@ -177,6 +188,8 @@ pub trait RunHooks {
     fn settle(&mut self, _io: &mut RunIo) {}
     /// The timer set through [`RunIo::set_timer`] fired.
     fn timer(&mut self, _io: &mut RunIo) {}
+    /// Every 5 s while the CLI runs (Codex's live context reading).
+    fn poll(&mut self, _io: &mut RunIo) {}
     /// Whether the hooks close stdin at the end of a turn themselves; the
     /// runner otherwise ends it on a stream-json `result`.
     fn owns_stdin(&self) -> bool {
@@ -570,7 +583,12 @@ pub async fn run_cli_hooked<H: RunHooks>(
     st.with_hooks(H::spawned);
     let mut pending: FuturesUnordered<BoxFuture<'static, Result<Value, String>>> =
         FuturesUnordered::new();
-    let deadline = spec.timeout.map(|t| Instant::now() + t);
+    let deadline = spec
+        .timeout
+        .filter(|_| spec.active.is_none())
+        .map(|t| Instant::now() + t);
+    let mut active_check = tokio::time::interval(ACTIVE_CHECK);
+    let mut poll = tokio::time::interval_at(Instant::now() + POLL, POLL);
     let mut kill_at: Option<Instant> = None;
     let (mut stdout_done, mut stderr_done, mut terminated) = (false, false, false);
     let mut status = None;
@@ -735,6 +753,16 @@ pub async fn run_cli_hooked<H: RunHooks>(
             () = async { if let Some(d) = deadline { sleep_until(d).await } else { std::future::pending().await } }, if !stopped_now => {
                 let ms = spec.timeout.unwrap_or_default().as_millis();
                 st.stop(format!("CLI agent {} timed out after {ms}ms of active work", spec.display_name));
+            }
+            _ = poll.tick(), if !stopped_now => {
+                st.with_hooks(|h, io| { h.poll(io); h.settle(io); });
+            }
+            _ = active_check.tick(), if !stopped_now && spec.active.is_some() && spec.timeout.is_some() => {
+                if let (Some(active), Some(limit)) = (&spec.active, spec.timeout)
+                    && active() >= limit
+                {
+                    st.stop(format!("CLI agent {} timed out after {}ms of active work", spec.display_name, limit.as_millis()));
+                }
             }
             () = async { if let Some(k) = kill_at { sleep_until(k).await } else { std::future::pending().await } } => {
                 kill_at = None;
