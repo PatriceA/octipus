@@ -14,7 +14,7 @@
 //! Scenarios: follow-up turns after late plan feedback, Codex guidance
 //! acknowledgement by id, unacknowledged Codex guidance and its follow-ups,
 //! the auto-collect merge turn, the approval-wait timeout and the inline-UI
-//! repair round. The live comparison needs the repository's `node_modules`
+//! repair round, approval refusal delivery and terminal executor faults. The live comparison needs the repository's `node_modules`
 //! and a built `mcp-server/dist`; the recorded fixture
 //! (`fixtures/cli-agent-run.json`, `RECORD_CLI_AGENT_RUN_FIXTURE=1`) does not.
 #![cfg(unix)]
@@ -172,6 +172,27 @@ fn scenarios() -> Vec<Value> {
             "spawns": [["@read", INIT, json!({ "type": "assistant", "message": { "id": "u1", "content": [
                     { "type": "tool_use", "id": "t9", "name": "Bash", "input": { "command": "echo approval-marker" } }] } }).to_string(),
                 "@hang"]] }),
+        ),
+        // Approval refusals must reach the CLI as an explicit isError result,
+        // even though the executor fault makes the whole run fail.
+        claude(
+            "approval-refusal-flushed",
+            json!({
+            "toolFaults": { "notes": { "approval": true, "message": "Owner refused this action." } },
+            "triggers": [{ "when": "refusal-marker", "touch": "go", "bridge": [
+                { "name": "notes", "args": { "text": "must not execute" } }] }],
+            "spawns": [["@read", INIT, json!({ "type": "assistant", "message": { "id": "u1", "content": [{ "type": "tool_use", "id": "t9", "name": "Bash", "input": { "command": "echo refusal-marker" } }] } }).to_string(), "@wait go",
+                ok_result("CLI received refusal."), "@exit 0"]] }),
+        ),
+        // An ordinary executor fault takes the terminal error path instead
+        // of masquerading as a delivered approval refusal.
+        claude(
+            "executor-fault-stops-run",
+            json!({
+            "toolFaults": { "notes": { "approval": false, "message": "Executor unavailable." } },
+            "triggers": [{ "when": "fault-marker", "bridge": [
+                { "name": "notes", "args": { "text": "must not execute" } }] }],
+            "spawns": [["@read", INIT, json!({ "type": "assistant", "message": { "id": "u1", "content": [{ "type": "tool_use", "id": "t9", "name": "Bash", "input": { "command": "echo fault-marker" } }] } }).to_string(), "@hang"]] }),
         ),
         // A root reply whose interactive answer cannot be shown: one repair
         // turn on the resumed session, then the blocks are stored.
@@ -672,6 +693,12 @@ impl RunHost for Host {
                 "toolCalls",
                 json!({ "name": name, "arguments": args }),
             );
+            if let Some(fault) = self.s["toolFaults"].get(&name) {
+                return Err(ToolFault {
+                    message: fault["message"].as_str().unwrap().to_owned(),
+                    approval_not_granted: fault["approval"] == json!(true),
+                });
+            }
             let result = if name == "get_cli_run_context" {
                 self.run().unwrap().run_context_tool(&args).await
             } else {
@@ -1060,12 +1087,21 @@ async fn rust_run_matches_node() {
     for s in scenarios() {
         prepare(&root, &s);
     }
+    let started = Instant::now();
     let (from_node, node_paths) = node_traces(&root);
+    let node_elapsed = started.elapsed();
     assert_eq!(
         (&node_paths.node, &node_paths.entry, &node_paths.helper),
         (&paths.node, &paths.entry, &paths.helper)
     );
+    let started = Instant::now();
     let from_rust = rust_traces(&root, &paths).await;
+    println!(
+        "worker-run harness benchmark ({} scenarios; Node includes Vitest startup): Node {:?}, Rust {:?}",
+        from_node.len(),
+        node_elapsed,
+        started.elapsed()
+    );
     let node: Vec<Value> = from_node
         .iter()
         .map(|t| normalise(t, &root, &paths, false))
@@ -1166,6 +1202,33 @@ fn run_fixture_is_not_degenerate() {
     );
     assert_eq!(case("auto-collect-merge")["counters"]["byName"]["notes"], 2);
     assert_eq!(case("approval-timeout")["state"]["status"], "failed");
+    let refusal = case("approval-refusal-flushed");
+    assert_eq!(refusal["outcome"]["error"], "Owner refused this action.");
+    assert_eq!(
+        refusal["log"]["bridgeCalls"],
+        json!([{
+            "name": "notes",
+            "result": { "isError": true, "content": [{ "type": "text", "text": "Owner refused this action." }] }
+        }])
+    );
+    // Refusal must be flushed before transport stop; the ordinary fault
+    // instead aborts immediately and rejects its bridge call.
+    assert_eq!(refusal["state"]["aborted"], false);
+    let fault = case("executor-fault-stops-run");
+    assert_eq!(fault["outcome"]["error"], "Executor unavailable.");
+    assert_eq!(fault["state"]["aborted"], true);
+    assert_eq!(
+        fault["log"]["bridgeCalls"],
+        json!([{"name": "notes", "error": "Executor unavailable."}])
+    );
+    for t in [refusal, fault] {
+        assert_eq!(t["state"]["status"], "failed");
+        assert_eq!(t["log"]["bridge"], json!(["started", "closed"]));
+        assert_eq!(t["log"]["toolCalls"].as_array().unwrap().len(), 1);
+        assert_eq!(t["log"]["status"].as_array().unwrap().len(), 1);
+        assert_eq!(t["log"]["audit"][0]["completed"], false);
+        assert_eq!(t["spawns"].as_array().unwrap().len(), 1);
+    }
     assert_eq!(
         case("inline-ui-repair")["outcome"]["result"],
         "Pick one: [[octi-ui:ui-1|View]]"
