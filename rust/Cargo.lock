@@ -2375,6 +2375,7 @@ dependencies = [
  "octipus-db",
  "octipus-models",
  "octipus-rag",
+ "octipus-security",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",

@@ -462,7 +462,7 @@ impl MailHost for FakeHost {
                         Some(m.subject.as_str()),
                         Some(m.snippet.as_str()),
                         from.map(|a| a.address.as_str()),
-                        from.and_then(|a| a.name.as_deref()),
+                        from.and_then(|a| a.name.as_ref().and_then(|n| n.as_deref())),
                     ]
                     .into_iter()
                     .flatten()
@@ -508,7 +508,11 @@ impl MailHost for FakeHost {
             account_id: account.id.clone(),
             status: "draft".into(),
             from_address: Some(octipus_tools::mail::MailAddress {
-                name: account.display_name.clone().filter(|n| !n.is_empty()),
+                name: account
+                    .display_name
+                    .clone()
+                    .filter(|n| !n.is_empty())
+                    .map(Some),
                 address: account.address.clone(),
             }),
             to_addresses: data.to_addresses,
@@ -920,7 +924,10 @@ fn recipient_and_text_boundaries() {
     ])))
     .unwrap();
     assert_eq!(recipients.len(), 1);
-    assert_eq!(recipients[0].name.as_deref(), Some("A B  C"));
+    assert_eq!(
+        recipients[0].name.as_ref().and_then(|n| n.as_deref()),
+        Some("A B  C")
+    );
 
     let subject = format!("{}😀z", "s".repeat(498));
     assert_eq!(
