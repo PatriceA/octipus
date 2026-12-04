@@ -14,10 +14,14 @@
 //! `pushurl`/`pushInsteadOf`), and repository settings that reroute a
 //! network run are refused.
 //!
-//! Not here yet: execution environments (SSH/sandbox runtimes with their
-//! credential masking) and a space's tool home; the policy evaluator itself
-//! (rules, CIDRs, roles, DNS) is the caller's [`EgressJudge`].
+//! In a selected execution environment every git run goes through its
+//! runtime ([`crate::environment`]: host, bubblewrap sandbox or SSH, vault
+//! bindings, credential masking, the environment's tool home).
+//!
+//! Not here yet: a space's tool home; the policy evaluator itself (rules,
+//! CIDRs, roles, DNS) is the caller's [`EgressJudge`].
 
+use std::cell::RefCell;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
 
@@ -1033,6 +1037,7 @@ impl ToolGroup for Git {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
+        let _caller = CallerScope::enter(ctx);
         let call = Call {
             args,
             ctx,
@@ -1068,8 +1073,86 @@ struct Call<'a> {
     cwd: Option<&'a str>,
 }
 
+thread_local! {
+    /// The context of the handler running on this thread when it selected an
+    /// execution environment (Node's `caller` `AsyncLocalStorage`).
+    static CALLER: RefCell<Option<ToolContext>> = const { RefCell::new(None) };
+}
+
+/// Holds [`CALLER`] for one handler call.
+struct CallerScope;
+
+impl CallerScope {
+    fn enter(ctx: &ToolContext) -> Self {
+        let caller = ctx.environment.is_some().then(|| ctx.clone());
+        CALLER.with(|c| *c.borrow_mut() = caller);
+        Self
+    }
+}
+
+impl Drop for CallerScope {
+    fn drop(&mut self) {
+        CALLER.with(|c| *c.borrow_mut() = None);
+    }
+}
+
+/// `runGit` in the caller's execution environment: its cwd, its tool home's
+/// git options and identity, its vault bindings, masked output.
+fn run_git_in_environment(
+    ctx: &ToolContext,
+    environment: &crate::environment::ExecutionEnvironment,
+    args: &[String],
+    cwd: Option<&str>,
+) -> Result<String, ToolError> {
+    use crate::environment as env;
+    let home = env::environment_tool_home(environment)?;
+    let requested = cwd.map(|c| Value::String(c.to_owned()));
+    let directory = env::resolve_environment_cwd(requested.as_ref(), ctx)?.unwrap_or_default();
+    let command: Vec<String> = std::iter::once("git".to_owned())
+        .chain(home.iter().flat_map(|h| h.git_args.iter().cloned()))
+        .chain(args.iter().cloned())
+        .collect();
+    let mut options = env::environment_shell_options(environment);
+    options.timeout = Some(std::time::Duration::from_mins(2));
+    if let Some(h) = &home {
+        options.env.clone_from(&h.env);
+        options.unset_env = env::HOST_IDENTITY_ENV
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        options
+            .extra_read_write
+            .push(h.dir.to_string_lossy().into_owned());
+    }
+    let run = env::exec_in_environment(
+        environment,
+        "git",
+        &env::runtime_command(&command),
+        &directory,
+        options,
+        ctx.account_authority,
+    )?;
+    if run.exit_code != Some(0) || run.killed {
+        return Err(ToolError::Failed(if run.stderr.is_empty() {
+            "Git did not complete".into()
+        } else {
+            run.stderr
+        }));
+    }
+    Ok(js::trim(&run.stdout).to_owned())
+}
+
 /// Spawn `git` with `args` in `cwd`; stdout trimmed, or stderr as the error.
 fn run_git(args: &[String], cwd: Option<&str>) -> Result<String, ToolError> {
+    let in_environment = CALLER.with(|c| {
+        c.borrow().as_ref().and_then(|ctx| {
+            let environment = ctx.environment.as_ref()?;
+            Some(run_git_in_environment(ctx, environment, args, cwd))
+        })
+    });
+    if let Some(result) = in_environment {
+        return result;
+    }
     let mut cmd = Command::new("git");
     cmd.args(args)
         .env_clear()

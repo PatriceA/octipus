@@ -491,9 +491,10 @@ struct Difference {
     log: bool,
 }
 
-/// `net::ERR_NETWORK_CHANGED` in either answer, or a search one side
+/// `net::ERR_NETWORK_CHANGED` in either answer, a search one side
 /// answered from Google and the other from `DuckDuckGo` (the fallback such an
-/// abort causes).
+/// abort causes), or a fixture log that only lacks browser search requests
+/// ([`lost_engine_requests`]).
 fn network_changed(op: &Value, want: &Value, got: &Value) -> bool {
     const ABORT: &str = "ERR_NETWORK_CHANGED";
     let method = |v: &Value| v["result"]["method"].as_str().map(str::to_owned);
@@ -504,6 +505,37 @@ fn network_changed(op: &Value, want: &Value, got: &Value) -> bool {
                 (method(want).as_deref(), method(got).as_deref()),
                 (Some("google"), Some("duckduckgo")) | (Some("duckduckgo"), Some("google"))
             ))
+        || (op["tool"] == "#log" && lost_engine_requests(&want["log"], &got["log"]))
+}
+
+/// One fixture log equals the other minus browser search requests (Google or
+/// `DuckDuckGo` over TLS). An aborted Google navigation never reaches the
+/// fixture, and when Google had nothing anyway (`nogoogle`) the search still
+/// ends at `DuckDuckGo` with the same answer: the log is the only trace. A
+/// deterministic defect still fails, as every retry shows it.
+fn lost_engine_requests(want: &Value, got: &Value) -> bool {
+    let (Some(want), Some(got)) = (want.as_array(), got.as_array()) else {
+        return false;
+    };
+    let (mut extra, fewer) = if want.len() > got.len() {
+        (want.clone(), got)
+    } else {
+        (got.clone(), want)
+    };
+    for entry in fewer {
+        let Some(i) = extra.iter().position(|e| e == entry) else {
+            return false;
+        };
+        extra.remove(i);
+    }
+    !extra.is_empty()
+        && extra.iter().all(|e| {
+            e["tls"] == true
+                && matches!(
+                    e["host"].as_str(),
+                    Some("www.google.com" | "html.duckduckgo.com")
+                )
+        })
 }
 
 /// A fixture log that differs only in `www.google.com` requests. Node's
@@ -602,8 +634,38 @@ fn only_network_change_differences_are_retried() {
         &google,
         &ddg
     ));
-
+    // A Google request lost on one side is retried; any other log
+    // difference is not.
     let log = json!({ "tool": "#log" });
+    let searx = json!({ "tls": false, "path": "/search?q=boom" });
+    let lost = json!({ "tls": true, "host": "www.google.com", "path": "/search?q=boom" });
+    let page = json!({ "tls": false, "path": "/article" });
+    assert!(network_changed(
+        &log,
+        &json!({ "log": [searx.clone(), lost.clone()] }),
+        &json!({ "log": [searx.clone()] })
+    ));
+    assert!(network_changed(
+        &log,
+        &json!({ "log": [searx.clone()] }),
+        &json!({ "log": [searx.clone(), lost.clone()] })
+    ));
+    assert!(!network_changed(
+        &log,
+        &json!({ "log": [searx.clone(), page.clone()] }),
+        &json!({ "log": [searx.clone()] })
+    ));
+    assert!(!network_changed(
+        &log,
+        &json!({ "log": [searx.clone(), lost.clone()] }),
+        &json!({ "log": [page, lost] })
+    ));
+    assert!(!network_changed(
+        &json!({ "tool": "search" }),
+        &json!({ "log": [searx.clone(), json!({ "tls": true, "host": "www.google.com" })] }),
+        &json!({ "log": [searx] })
+    ));
+
     let g = json!({ "host": "www.google.com", "path": "/search?q=nogoogle" });
     let d = json!({ "host": "html.duckduckgo.com", "path": "/html/?q=nogoogle" });
     assert!(google_dropped(
@@ -654,6 +716,136 @@ fn only_network_change_differences_are_retried() {
 }
 
 const ATTEMPTS: u32 = 3;
+
+#[test]
+fn lost_engine_requests_preserves_multiplicity_and_exact_host_tls_boundaries() {
+    let google = json!({ "tls": true, "host": "www.google.com", "path": "/search?q=x" });
+    let ddg = json!({ "tls": true, "host": "html.duckduckgo.com", "path": "/html/?q=x" });
+    let page = json!({ "tls": false, "host": "site.test", "path": "/article" });
+    let cases = vec![
+        (
+            json!([page.clone(), google.clone()]),
+            json!([page.clone()]),
+            true,
+        ),
+        (
+            json!([page.clone(), ddg.clone()]),
+            json!([page.clone()]),
+            true,
+        ),
+        (json!([google.clone(), ddg.clone()]), json!([]), true),
+        (
+            json!([google.clone(), google.clone()]),
+            json!([google.clone()]),
+            true,
+        ),
+        (json!([]), json!([]), false),
+        (json!([google.clone()]), json!([google.clone()]), false),
+        (
+            json!([google.clone(), ddg.clone()]),
+            json!([ddg, google.clone()]),
+            false,
+        ),
+        (
+            json!([google.clone(), page.clone()]),
+            json!([page.clone(), page.clone()]),
+            false,
+        ),
+        (
+            json!([google.clone()]),
+            json!([{ "tls": true, "host": "www.google.com", "path": "/search?q=y" }]),
+            false,
+        ),
+        (json!([google, page.clone()]), json!([]), false),
+    ];
+    for (want, got, expected) in cases {
+        let before = (want.clone(), got.clone());
+        assert_eq!(
+            lost_engine_requests(&want, &got),
+            expected,
+            "{want} vs {got}"
+        );
+        assert_eq!(
+            lost_engine_requests(&got, &want),
+            expected,
+            "reverse: {got} vs {want}"
+        );
+        assert_eq!((want, got), before, "classification must not mutate logs");
+    }
+    for entry in [
+        json!({ "tls": false, "host": "www.google.com" }),
+        json!({ "tls": "true", "host": "www.google.com" }),
+        json!({ "host": "www.google.com" }),
+        json!({ "tls": true }),
+        json!({ "tls": true, "host": "www.google.com.evil.test" }),
+        json!({ "tls": true, "host": "google.com" }),
+        json!({ "tls": true, "host": "duckduckgo.com" }),
+        Value::Null,
+        json!(1),
+    ] {
+        assert!(!lost_engine_requests(&json!([entry]), &json!([])));
+    }
+    for malformed in [Value::Null, json!({}), json!(false), json!("log")] {
+        assert!(!lost_engine_requests(&malformed, &json!([])));
+        assert!(!lost_engine_requests(&json!([]), &malformed));
+    }
+}
+
+#[test]
+fn lost_request_retry_recovers_on_last_attempt_and_stops_when_exhausted() {
+    let ops = vec![json!({ "tool": "#log" })];
+    let full = json!([{ "log": [{ "tls": true, "host": "html.duckduckgo.com" }] }]);
+    let missing = json!([{ "log": [] }]);
+    for (want, got) in [(&full, &missing), (&missing, &full)] {
+        let mut runs = 0;
+        until_same(|| {
+            runs += 1;
+            differences(&ops, want, if runs == ATTEMPTS { want } else { got })
+        });
+        assert_eq!(runs, ATTEMPTS, "recovery on the final attempt must pass");
+        runs = 0;
+        let exhausted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            until_same(|| {
+                runs += 1;
+                differences(&ops, want, got)
+            });
+        }));
+        assert!(exhausted.is_err(), "persistent missing requests must fail");
+        assert_eq!(runs, ATTEMPTS, "retry count must remain bounded");
+    }
+    let mut runs = 0;
+    until_same(|| {
+        runs += 1;
+        differences(&ops, &missing, &missing)
+    });
+    assert_eq!(runs, 1, "equal logs must not cause retries");
+}
+
+#[test]
+fn lost_request_signature_does_not_retry_genuine_answer_or_count_differences() {
+    let ops = vec![json!({ "tool": "#log" }), json!({ "tool": "search" })];
+    let want = json!([
+        { "log": [{ "tls": true, "host": "www.google.com" }] },
+        { "result": { "method": "duckduckgo", "resultCount": 1 } }
+    ]);
+    for got in [
+        json!([{ "log": [] }, { "result": { "method": "duckduckgo", "resultCount": 2 } }]),
+        json!([{ "log": [] }]),
+    ] {
+        let mut runs = 0;
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            until_same(|| {
+                runs += 1;
+                differences(&ops, &want, &got)
+            });
+        }));
+        assert!(
+            failed.is_err(),
+            "genuine mismatch must fail even with a lost request"
+        );
+        assert_eq!(runs, 1, "genuine mismatch must fail immediately");
+    }
+}
 
 #[test]
 fn google_log_retry_accepts_recovery_on_the_final_attempt() {

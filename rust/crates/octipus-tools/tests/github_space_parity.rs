@@ -343,6 +343,10 @@ fn context(op: &Value) -> ToolContext {
                     }
                 })
                 .collect(),
+            network: e["network"] == true,
+            host_services: e["hostServices"] == true,
+            all_installed_programs: e["installedPrograms"] == "all",
+            ssh: None,
         });
     }
     ctx
@@ -548,30 +552,22 @@ fn rust_matches_the_recorded_fixture() {
     }
 }
 
-/// A space turn the caller did not resolve, and the backends whose runtimes
-/// are not ported, are refused before gh runs (Node would run them).
+/// A space turn the caller did not resolve is refused before gh runs (SSH
+/// and sandbox environments: `tests/environment_runtime_parity.rs`).
 #[test]
-fn unresolved_spaces_and_remote_backends_never_run_gh() {
+fn unresolved_spaces_never_run_gh() {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let world = World::new();
     let w = &world.d;
     let ops = [
-        json!({ "tool": "repo_view", "args": { "repo": "o/r" }, "environment": environment(w, "ssh", false), "secrets": {} }),
-        json!({ "tool": "repo_view", "args": { "repo": "o/r" }, "environment": environment(w, "sandbox", false), "secrets": {} }),
         json!({ "tool": "repo_view", "args": { "repo": "o/r" }, "inSpace": true, "environment": environment(w, "host", true), "secrets": { "deploy": "test-binding" } }),
         json!({ "tool": "repo_view", "args": { "repo": "o/r" }, "ownTurnsOnly": true, "environment": environment(w, "host", true), "secrets": { "deploy": "test-binding" } }),
     ];
     let (answers, log) = rust(&world, &ops);
     assert!(log.is_empty(), "{log:?}");
-    for a in &answers[..2] {
-        assert!(
-            a["notExecuted"].as_str().unwrap().contains("not supported"),
-            "{a}"
-        );
-    }
-    for answer in &answers[2..] {
+    for answer in &answers {
         assert_eq!(
             answer["notExecuted"],
             "GitHub is unavailable in this space turn"
