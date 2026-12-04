@@ -338,11 +338,15 @@ fn normalise_text(s: &str) -> String {
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
             // A digit spares English words (`defaced`); a short hash of
             // letters only (~0.1% of commits) is still one in a hash
-            // position: after `[main ` or at the start of a line.
-            && (word.bytes().any(|b| b.is_ascii_digit())
-                || out.is_empty()
-                || out.ends_with('\n')
-                || out.ends_with("[main "));
+            // position: at a line start (also indented, as in fetch's
+            // `   a..b`), or after a prefix git puts before a hash.
+            && (word.bytes().any(|b| b.is_ascii_digit()) || {
+                let line = out.rsplit('\n').next().unwrap_or_default();
+                line.trim_start().is_empty()
+                    || ["[main ", "..", "index ", "(", "main: ", "is now at "]
+                        .iter()
+                        .any(|p| line.ends_with(p))
+            });
         out.push_str(if hex { "<hash>" } else { word });
         word.clear();
     };
@@ -781,6 +785,21 @@ fn hash_mask_handles_letter_only_hashes_without_hiding_prose() {
         ("[main abcdef] short", "[main abcdef] short"),
         ("[main EFBC AEB] uppercase", "[main EFBC AEB] uppercase"),
         ("commit 123abcd", "commit <hash>"),
+        (
+            "From x\n   fecafec..abcdefa  main",
+            "From x\n   <hash>..<hash>  main",
+        ),
+        (
+            "index fecafec..abcdefa 100644",
+            "index <hash>..<hash> 100644",
+        ),
+        (
+            "Dropped refs/stash@{0} (fecafec)",
+            "Dropped refs/stash@{0} (<hash>)",
+        ),
+        ("WIP on main: fecafec msg", "WIP on main: <hash> msg"),
+        ("HEAD is now at fecafec msg", "HEAD is now at <hash> msg"),
+        ("x  defaced", "x  defaced"),
     ] {
         assert_eq!(normalise_text(input), expected, "{input}");
     }
