@@ -1,0 +1,186 @@
+diff --git a/src/channels/channels-switch.test.ts b/src/channels/channels-switch.test.ts
+new file mode 100644
+index 00000000..cc318298
+--- /dev/null
++++ b/src/channels/channels-switch.test.ts
+@@ -0,0 +1,100 @@
++/**
++ * `OCTIPUS_CHANNELS=off` (./interface.ts): no outside chat adapter connects,
++ * at boot or on reload, and the delivery retry loop never reads its table.
++ * Webchat still runs. Discovery, config and the boot-time relays are mocked.
++ */
++import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
++
++const made = vi.hoisted(() => {
++  const channel = (type: string) => ({
++    type,
++    interactive: true,
++    isEnabled: () => true,
++    connect: vi.fn(async () => {}),
++    disconnect: vi.fn(async () => {}),
++    isConnected: () => false,
++    on: vi.fn(),
++    removeAllListeners: vi.fn(),
++  });
++  return { telegram: channel('telegram'), email: channel('email'), webchat: channel('webchat'), getDb: vi.fn() };
++});
++
++vi.mock('./discovery', () => ({
++  discoverChannels: async () => [made.telegram, made.email, made.webchat].map((channel) => ({ folder: channel.type, channel })),
++}));
++vi.mock('@/core/modules/registry', async (importOriginal) => ({
++  ...(await importOriginal<typeof import('@/core/modules/registry')>()),
++  isModuleOn: () => true,
++}));
++vi.mock('@/config', async (importOriginal) => ({
++  ...(await importOriginal<typeof import('@/config')>()),
++  getConfig: () => ({ media: {} }),
++}));
++vi.mock('@/security/permissions', async (importOriginal) => ({
++  ...(await importOriginal<typeof import('@/security/permissions')>()),
++  getPermissionManager: () => ({ onRequest: vi.fn(), onResolved: vi.fn() }),
++}));
++vi.mock('./approval-prompts', async (importOriginal) => ({
++  ...(await importOriginal<typeof import('./approval-prompts')>()),
++  startApprovalPrompts: async () => {},
++}));
++vi.mock('./taken-task-notices', () => ({ startTakenTaskNotices: () => {} }));
++vi.mock('./group-bridge', () => ({ startGroupBridgeRelay: () => {} }));
++vi.mock('@/db/postgres', async (importOriginal) => ({
++  ...(await importOriginal<typeof import('@/db/postgres')>()),
++  getDb: made.getDb,
++}));
++
++const { initializeChannels, reinitializeChannel } = await import('./index');
++const { startDeliveryQueue } = await import('./delivery-queue');
++const { getUMI } = await import('./interface');
++
++function reset(): void {
++  for (const type of ['telegram', 'email', 'webchat'] as const) {
++    if (getUMI().getChannel(type)) getUMI().unregister(type);
++    made[type].connect.mockClear();
++  }
++  made.getDb.mockReset();
++}
++
++describe('OCTIPUS_CHANNELS switch', () => {
++  beforeEach(reset);
++  afterEach(() => {
++    vi.unstubAllEnvs();
++    reset();
++  });
++
++  test('off: boot connects webchat only', async () => {
++    vi.stubEnv('OCTIPUS_CHANNELS', ' OFF ');
++    await initializeChannels();
++    expect(made.telegram.connect).not.toHaveBeenCalled();
++    expect(made.email.connect).not.toHaveBeenCalled();
++    expect(made.webchat.connect).toHaveBeenCalledOnce();
++    expect(getUMI().getChannel('telegram')).toBeUndefined();
++  });
++
++  test('off: a settings reload connects no outside chat', async () => {
++    vi.stubEnv('OCTIPUS_CHANNELS', 'off');
++    await reinitializeChannel('telegram');
++    await reinitializeChannel('email');
++    expect(made.telegram.connect).not.toHaveBeenCalled();
++    expect(made.email.connect).not.toHaveBeenCalled();
++  });
++
++  test('off: the delivery retry loop never touches the database', async () => {
++    vi.stubEnv('OCTIPUS_CHANNELS', 'off');
++    const stop = startDeliveryQueue(5);
++    await new Promise((resolve) => setTimeout(resolve, 30));
++    stop();
++    expect(made.getDb).not.toHaveBeenCalled();
++  });
++
++  test('unset or any other value: outside chats connect as before', async () => {
++    await reinitializeChannel('telegram');
++    expect(made.telegram.connect).toHaveBeenCalledOnce();
++    reset();
++    vi.stubEnv('OCTIPUS_CHANNELS', 'on');
++    await reinitializeChannel('email');
++    expect(made.email.connect).toHaveBeenCalledOnce();
++  });
++});
+diff --git a/src/channels/delivery-queue.ts b/src/channels/delivery-queue.ts
+index e97b1655..bec10a92 100644
+--- a/src/channels/delivery-queue.ts
++++ b/src/channels/delivery-queue.ts
+@@ -28,7 +28,7 @@ import { getDb } from '@/db/postgres';
+ import { type ChannelDelivery, channelDeliveries } from '@/db/schema/channel-deliveries';
+ import { channelLogger } from '@/utils/logger';
+ import type { ChannelType } from '@/core/types';
+-import { getUMI } from './interface';
++import { externalChannelsEnabled, getUMI } from './interface';
+ import { deliver, type DeliveryResult, EXTERNAL_CHANNELS, loadNotifyScope, type NotifyScope, sendResolved, type TargetResolution } from './ownership';
+ 
+ /** Delay before each retry, by attempt already made (1-based). The last entry repeats. */
+@@ -289,6 +289,10 @@ export async function requeueStaleSending(olderThanMs = STALE_SENDING_MS): Promi
+ 
+ /** Start the retry loop. Returns its stop function. */
+ export function startDeliveryQueue(intervalMs = DEFAULT_FLUSH_INTERVAL_MS): () => void {
++  if (!externalChannelsEnabled()) {
++    channelLogger.warn('OCTIPUS_CHANNELS=off: the channel delivery retry loop is not started in this process');
++    return () => {};
++  }
+   let running = false;
+   const tick = async () => {
+     if (running) return; // a slow pass must not overlap the next
+diff --git a/src/channels/index.ts b/src/channels/index.ts
+index 9338159a..e8031e55 100644
+--- a/src/channels/index.ts
++++ b/src/channels/index.ts
+@@ -28,7 +28,7 @@ import { processChannelAttachments } from './attachment-handler';
+ import { startTakenWork, type TakenWork, takeRequestOf } from './take-work';
+ import { startTakenTaskNotices } from './taken-task-notices';
+ import { answerHow } from './group-handler';
+-import { getUMI } from './interface';
++import { externalChannelsEnabled, getUMI } from './interface';
+ import { fileAt, writeFileAt } from '@/utils/fs-file';
+ import { whichSync } from '@/utils/proc';
+ import { execFileSync } from 'node:child_process';
+@@ -649,7 +649,7 @@ export async function tryResolvePermissionFromChannel(message: UnifiedMessage):
+  * (docs/MODULES.md). The in-app web chat always runs.
+  */
+ function channelRuns(channel: { type: string; isEnabled: (config: ReturnType<typeof getConfig>) => boolean }, config: ReturnType<typeof getConfig>): boolean {
+-  if ((MESSAGING_CHANNELS.has(channel.type) || channel.type === 'email') && !isModuleOn('channels')) return false;
++  if ((MESSAGING_CHANNELS.has(channel.type) || channel.type === 'email') && (!isModuleOn('channels') || !externalChannelsEnabled())) return false;
+   return channel.isEnabled(config);
+ }
+ 
+@@ -921,6 +921,9 @@ export async function initializeChannels(): Promise<void> {
+   const discovered = await discoverChannels();
+   const enabled = discovered.filter((d) => channelRuns(d.channel, config));
+   const skipped = discovered.filter((d) => !channelRuns(d.channel, config));
++  if (!externalChannelsEnabled()) {
++    channelLogger.warn('OCTIPUS_CHANNELS=off: outside chat adapters (Telegram, Slack, Teams, WhatsApp, email) are not started in this process');
++  }
+   for (const { folder, channel } of enabled) {
+     umi.register(channel);
+     channelLogger.debug({ folder, type: channel.type }, 'Channel registered (auto-discovered)');
+diff --git a/src/channels/interface.ts b/src/channels/interface.ts
+index 68156163..a3fea291 100644
+--- a/src/channels/interface.ts
++++ b/src/channels/interface.ts
+@@ -385,6 +385,19 @@ export class UnifiedMessageInterface extends EventEmitter {
+   }
+ }
+ 
++/**
++ * `OCTIPUS_CHANNELS=off` keeps this process off the outside chats: no
++ * Telegram, Slack, Teams, WhatsApp or email adapter connects (at boot or on
++ * a settings reload) and the `channel_deliveries` retry loop does not run.
++ * Webchat stays: it only bridges this process's own WebSocket gateway. Used
++ * when another backend on the same database owns the channels, e.g. a second
++ * backend during a migration; two processes polling one bot would split its
++ * messages and send each queued delivery twice.
++ */
++export function externalChannelsEnabled(): boolean {
++  return process.env.OCTIPUS_CHANNELS?.trim().toLowerCase() !== 'off';
++}
++
+ // Singleton instance
+ let umiInstance: UnifiedMessageInterface | null = null;
+ 
