@@ -292,6 +292,9 @@ struct Span {
     name: String,
     start: f64,
     end: Option<f64>,
+    /// A tool call's supplied duration, kept as given: `end - start` over
+    /// epoch milliseconds would round a fractional one.
+    duration: Option<f64>,
     status: &'static str,
     open: bool,
     cost: f64,
@@ -310,7 +313,7 @@ impl Span {
             "name": self.name,
             "startMs": js::number(self.start),
             "endMs": num(self.end),
-            "durationMs": num(self.end.map(|e| e - self.start)),
+            "durationMs": num(self.duration.or(self.end.map(|e| e - self.start))),
             "status": self.status,
             "open": self.open,
             "costUsd": js::number(self.cost),
@@ -368,6 +371,7 @@ fn build_trace(run: &str, events: &[TraceEvent], costs: &[Cost]) -> Value {
                     name: e.subject_id.clone(),
                     start: e.at - duration,
                     end: Some(e.at),
+                    duration: Some(duration),
                     status: if ok { "completed" } else { "failed" },
                     open: false,
                     cost: 0.0,
@@ -393,6 +397,7 @@ fn build_trace(run: &str, events: &[TraceEvent], costs: &[Cost]) -> Value {
                     name: name.to_owned(),
                     start: e.at,
                     end: None,
+                    duration: None,
                     status: "running",
                     open: true,
                     cost: 0.0,
@@ -703,6 +708,27 @@ mod qa_tests {
             assert_eq!(got["spans"][0]["durationMs"], 0.0);
             assert_eq!(got["spans"][0]["status"], "completed");
         }
+    }
+
+    /// Node reports the supplied duration as is; recomputing it from the
+    /// epoch-millisecond start and end rounds 12.345 to 12.34521484375.
+    #[test]
+    fn tool_duration_keeps_fractional_value() {
+        let at = 4_070_908_800_000.0;
+        let got = build_trace(
+            "frac",
+            &[event(
+                "tool",
+                "read",
+                "tool_call",
+                at,
+                json!({"durationMs": 12.345, "status": "success"}),
+            )],
+            &[],
+        );
+        assert_eq!(got["spans"][0]["durationMs"], 12.345);
+        assert_eq!(got["spans"][0]["startMs"], at - 12.345);
+        assert_eq!(got["spans"][0]["endMs"], at);
     }
 
     #[test]

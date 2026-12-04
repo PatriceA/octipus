@@ -119,7 +119,7 @@ export async function testHistoryNative(runner: TestRunner, _client: APIClient):
         (900000007, '${RUN}', 'swarm_node', 'c1', 'n1', 'cancel', '[1, 2]', ${t('5 s')}),
         (900000008, '${RUN}', 'plan_item', 'p1', NULL, 'item_started', '"text"', ${t('5.5 s')}),
         (900000009, '${RUN}', 'plan_item', 'p1', NULL, 'item_finished', '{"status": "done"}', ${t('6 s')}),
-        (900000010, '${RUN}', 'tool', 'shell.exec', NULL, 'tool_call', '{"durationMs": 12.5, "status": "error"}', ${t('6.5 s')}),
+        (900000010, '${RUN}', 'tool', 'shell.exec', NULL, 'tool_call', '{"durationMs": 12.345, "status": "error"}', ${t('6.5 s')}),
         (900000011, '${RUN}', 'tool', 'web.fetch', NULL, 'tool_call', NULL, ${t('6.6 s')}),
         (900000012, '${RUN}', 'pipeline_node', 'n2', NULL, 'node_failed', '{"error": "never opened"}', ${t('7 s')}),
         (900000013, '${RUN}', 'pipeline', 'p', NULL, 'edge_traversed', '{"from": "n1", "to": "n2"}', ${t('7.1 s')}),
@@ -208,7 +208,12 @@ export async function testHistoryNative(runner: TestRunner, _client: APIClient):
   await step('runs: not a number (Node)', `/runs/${RUN}/events?limit=abc`);
   await step('runs: fraction (Node)', `/runs/${RUN}/events?limit=1.5`);
   await step('runs: repeated key (Node)', `/runs/${RUN}/events?subject=tool&subject=tool`);
-  await step('runs: trace', `/runs/${RUN}/trace`, (s, d) => s === 200 && (d.spans as unknown[]).length === 8);
+  // The normaliser masks every `*Ms` value, so the supplied fractional tool duration is checked here: recomputed
+  // from epoch milliseconds it would come back as 12.34521484375.
+  await step('runs: trace', `/runs/${RUN}/trace`, (s, d) => {
+    const spans = d.spans as Body[];
+    return s === 200 && spans.length === 8 && spans.find((x) => x.name === 'shell.exec')?.durationMs === 12.345;
+  });
   await step('runs: trace of an empty run', `/runs/${EMPTY_RUN}/trace`, (s, d) => s === 200 && d.startMs === null);
   await step('runs: trace, anonymous', `/runs/${RUN}/trace`, is(401), { token: null });
   await step('runs: trace, not a uuid', '/runs/nope/trace', is(404));
