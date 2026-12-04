@@ -2,7 +2,8 @@
 //! SQL migrations (Docker; the container is labelled `octipus-rust-test=1`
 //! and removed on drop): spawn rows and ledger, detach collect marks,
 //! the result cache, crash restart (ledger reconcile + orphan reaper) and
-//! isolation between root sessions and workspaces.
+//! isolation between root sessions and workspaces, and the per-user fan-out
+//! window over the shared `kv_store` rate counter.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -13,9 +14,10 @@ use std::time::Duration;
 
 use common::{Pg, repo_root};
 use octipus_agent::swarm::{
-    Activity, CallGraph, ChildKind, ChildStatus, DetachedChildren, NewNode, PendingInfo, Persist,
-    PgSwarmStore, SpawnBrief, SpawnMode, SpawnPolicy, SpawnRequest, SwarmConfig, SwarmLedger,
-    SwarmNode, SwarmStore, Workers, reap_orphaned_swarm_nodes, spawn_child_with,
+    Activity, CallGraph, ChildKind, ChildStatus, DetachedChildren, FanOutLimiter, KvFanOutLimiter,
+    NewNode, PendingInfo, Persist, PgSwarmStore, SpawnBrief, SpawnMode, SpawnPolicy, SpawnRequest,
+    SwarmConfig, SwarmLedger, SwarmNode, SwarmStore, Workers, check_user_fan_out,
+    reap_orphaned_swarm_nodes, spawn_child_with,
 };
 use sqlx::PgPool;
 
@@ -322,4 +324,124 @@ async fn persistence_restart_and_isolation_on_postgres() {
             ("b1".to_owned(), W_B.to_owned())
         ]
     );
+}
+
+/// `checkSwarmFanOutBudget` over `kv_store`: Node's key
+/// (`ratecount:swarmFanOutBudget:<user>`, 60 s window opened by the first
+/// hit), exact admission under concurrency, refused hits counted without
+/// extending the window, a lost expiry repaired, users independent and an
+/// unidentified user never counted.
+#[tokio::test]
+async fn kv_fan_out_limiter_shares_nodes_window() {
+    let (_pg, pool) = migrated().await;
+    let limiter = Arc::new(KvFanOutLimiter::new(pool.clone()));
+    let key = format!("ratecount:swarmFanOutBudget:{U1}");
+
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let d = limiter.check(U1, 3).await.unwrap();
+        seen.push((d.allowed, d.remaining));
+    }
+    assert_eq!(seen, [(true, 2), (true, 1), (true, 0)]);
+    let original_expiry: String =
+        sqlx::query_scalar("SELECT expires_at::text FROM kv_store WHERE key = $1")
+            .bind(&key)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let refused = limiter.check(U1, 3).await.unwrap();
+    assert!(!refused.allowed);
+    assert!((1..=60).contains(&refused.retry_after_s), "{refused:?}");
+    let (value, ttl): (String, f64) = sqlx::query_as(
+        "SELECT value, EXTRACT(EPOCH FROM expires_at - now())::float8 FROM kv_store WHERE key = $1",
+    )
+    .bind(&key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(value, "4", "a refused hit still counts");
+    assert!(ttl > 0.0 && ttl <= 60.0, "window not extended: {ttl}");
+    let refused_expiry: String =
+        sqlx::query_scalar("SELECT expires_at::text FROM kv_store WHERE key = $1")
+            .bind(&key)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        refused_expiry, original_expiry,
+        "refusal must not refresh TTL"
+    );
+
+    // The parent's refusal carries Node's note.
+    let r = check_user_fan_out(limiter.as_ref(), U1, 3, "p", "a/b")
+        .await
+        .unwrap();
+    assert_eq!(r.status, ChildStatus::ConcurrencyLimit);
+    assert!(
+        r.notes
+            .as_deref()
+            .unwrap()
+            .starts_with("user_rate_limit: max 3 spawns/minute per user (retry in "),
+        "{r:?}"
+    );
+
+    // A counter that lost its expiry gets one instead of refusing for good.
+    sqlx::query("UPDATE kv_store SET expires_at = NULL WHERE key = $1")
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let d = limiter.check(U1, 3).await.unwrap();
+    assert!(!d.allowed);
+    assert_eq!(d.retry_after_s, 60);
+
+    // An expired window restarts.
+    sqlx::query("UPDATE kv_store SET expires_at = now() - interval '1 second' WHERE key = $1")
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(limiter.check(U1, 3).await.unwrap().allowed);
+
+    // Concurrent spawns of another user: exactly `limit` admitted.
+    let other = "00000000-0000-4000-8000-0000000000a2";
+    let checks = (0..20).map(|_| {
+        let l = Arc::clone(&limiter);
+        tokio::spawn(async move { l.check(other, 5).await.unwrap().allowed })
+    });
+    let admitted = futures_util::future::join_all(checks)
+        .await
+        .into_iter()
+        .filter(|r| *r.as_ref().unwrap())
+        .count();
+    assert_eq!(admitted, 5);
+
+    // Both numeric boundaries use the same persisted counter; a zero
+    // budget refuses its first hit, while the largest u32 never overflows.
+    let boundary_user = "qa-boundary-user";
+    let zero = limiter.check(boundary_user, 0).await.unwrap();
+    assert!(!zero.allowed);
+    assert_eq!(zero.remaining, 0);
+    assert!((1..=60).contains(&zero.retry_after_s));
+    let maximum = limiter.check(boundary_user, u32::MAX).await.unwrap();
+    assert!(maximum.allowed);
+    assert_eq!(maximum.remaining, u32::MAX - 2);
+    assert_eq!(maximum.retry_after_s, 0);
+    let count: String = sqlx::query_scalar("SELECT value FROM kv_store WHERE key = $1")
+        .bind(format!("ratecount:swarmFanOutBudget:{boundary_user}"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, "2");
+
+    // No user: never limited, nothing written.
+    let d = limiter.check("", 1).await.unwrap();
+    assert!(d.allowed);
+    let blank: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM kv_store WHERE key = 'ratecount:swarmFanOutBudget:'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(blank, 0);
 }

@@ -11,6 +11,8 @@ publish.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 octipus-core.workspace = true
+# The per-user swarm fan-out window is a `kv_store` rate counter.
+octipus-db.workspace = true
 octipus-models.workspace = true
 regex = "1"
 # Scorer `regex` gates are JavaScript RegExps (UTF-16 code units, ECMAScript syntax).
@@ -28,10 +30,11 @@ tokio = { workspace = true, features = ["process"] }
 tokio-util.workspace = true
 uuid.workspace = true
 tracing.workspace = true
+# describeUserRequest names a URL argument by origin and path only (WHATWG URL).
+url = "2"
 
 [dev-dependencies]
 insta = "1"
-octipus-db.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }
 
