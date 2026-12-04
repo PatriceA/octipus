@@ -412,24 +412,36 @@ struct Fake {
 
 impl Fake {
     fn start(d: &Path, side: &str) -> Self {
+        let mut cmd = Command::new("python3");
+        cmd.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-mail.py"));
+        Self::launch(cmd, d, side, 200)
+    }
+
+    /// Runs `cmd <port-file> <log>` and waits `tries` × 25 ms for the ports.
+    /// The guard owns the child from spawn on, so a startup timeout or a
+    /// panic while waiting still kills and reaps it.
+    fn launch(mut cmd: Command, d: &Path, side: &str, tries: u32) -> Self {
         let port_file = d.join(format!("{side}-ports"));
         let log = d.join(format!("{side}-mail.jsonl"));
-        let child = Command::new("python3")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-mail.py"))
+        let child = cmd
             .arg(&port_file)
             .arg(&log)
             .spawn()
             .expect("python3 is required for the fake mail servers");
-        for _ in 0..200 {
+        let mut fake = Self {
+            child,
+            smtp: 0,
+            imap: 0,
+            log,
+        };
+        for _ in 0..tries {
+            // A half-written file does not parse yet: poll again.
             if let Ok(ports) = std::fs::read_to_string(&port_file)
                 && let Some((s, i)) = ports.split_once(' ')
+                && let (Ok(s), Ok(i)) = (s.trim().parse(), i.trim().parse())
             {
-                return Self {
-                    child,
-                    smtp: s.parse().unwrap(),
-                    imap: i.parse().unwrap(),
-                    log,
-                };
+                (fake.smtp, fake.imap) = (s, i);
+                return fake;
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
@@ -1000,4 +1012,27 @@ async fn list_boundaries_literal_backslash_and_query_benchmark() {
     drop(fake);
     db.close().await;
     admin.close().await;
+}
+
+/// Startup that never reports ports must not leave its child running.
+#[test]
+fn fake_startup_timeout_kills_the_child() {
+    let d = tempfile::tempdir().unwrap();
+    let pid_file = d.path().join("pid");
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg("echo $$ > \"$0\"; exec sleep 300")
+        .arg(&pid_file);
+    let dir = d.path().to_owned();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        Fake::launch(cmd, &dir, "stall", 40)
+    }));
+    assert!(panicked.is_err(), "startup must time out");
+    let pid = std::fs::read_to_string(&pid_file).expect("child wrote its pid");
+    let proc_dir = PathBuf::from(format!("/proc/{}", pid.trim()));
+    assert!(
+        !proc_dir.exists(),
+        "stalled child {} still alive",
+        pid.trim()
+    );
 }
