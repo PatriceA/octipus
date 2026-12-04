@@ -11,12 +11,13 @@
 //! plan-item / pipeline status transitions and the retry / repair / loop
 //! counters, written to the same tables Node writes.
 //!
-//! Not ported here (each owned by a later plan item, see the plan's item #72
-//! handoff): evidence hooks and `verifyCommand`, coordinator-owned criteria,
-//! structured-handoff stops (`deferredUntil`, `blockedOnDecision`,
-//! `stopped`), environment / policy rechecks, permission profiles and
-//! environment auto-approval, queued plan edits, replay review on resume,
-//! run events, gateway events, chat messages and notifications.
+//! Not ported here (owned by later plan items, see
+//! `docs/handoffs/16953043.md`): run events, gateway events, chat messages,
+//! notification delivery and the work-plan projection, replay review on
+//! resume, the resume watchdog, partial-output persistence, approval-wait
+//! resume and the workspace-snapshot ledger of `assertStageEvidence`
+//! (`c9764a53`); permission profiles, environment auto-approval, overnight
+//! escalation and companion budgets (`baab996b`).
 
 // Prompts are assembled the way Node concatenates them; `Option<Option<_>>`
 // in the row updates is "leave / clear / set", as drizzle's partial `set`.
