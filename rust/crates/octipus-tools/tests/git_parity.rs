@@ -834,6 +834,30 @@ fn hash_mask_preserves_length_and_character_boundaries() {
 }
 
 #[test]
+fn hash_mask_covers_stash_and_fetch_regression_boundaries() {
+    for len in [6, 7, 40, 41] {
+        let hash = "e".repeat(len);
+        let masked = if (7..=40).contains(&len) {
+            "<hash>"
+        } else {
+            hash.as_str()
+        };
+        for prefix in [
+            "Saved working directory and index state WIP on main: ",
+            "index on main: ",
+        ] {
+            let input = format!("{prefix}{hash} change");
+            assert_eq!(normalise_text(&input), format!("{prefix}{masked} change"));
+        }
+        for indent in ["   ", "\t"] {
+            let input = format!("From local\n{indent}{hash}..{hash}  main -> origin/main");
+            let expected = format!("From local\n{indent}{masked}..{masked}  main -> origin/main");
+            assert_eq!(normalise_text(&input), expected, "{input}");
+        }
+    }
+}
+
+#[test]
 fn hash_mask_is_stable_across_multiline_fetch_and_diff_output() {
     let input = "From local\n\t fecafec..abcdefa  main -> origin/main\nindex abcdefa..fedcbaa 100644\ntext defaced remains\n";
     let expected = "From local\n\t <hash>..<hash>  main -> origin/main\nindex <hash>..<hash> 100644\ntext defaced remains\n";
