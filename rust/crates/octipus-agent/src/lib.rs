@@ -7,12 +7,14 @@
 mod compaction;
 mod envelope;
 mod guards;
+pub mod handoff;
 mod model;
 pub mod pipeline;
 pub mod pipeline_lanes;
 pub mod pipeline_walk;
 pub mod prompt;
 mod prompt_consts;
+pub mod qa_gate;
 mod runner;
 mod steering;
 pub mod swarm;

@@ -24,15 +24,15 @@ use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, HumanField, NodeRow, PipelineEffects, PipelineManager, RunConfig, StageResult,
-    StageRun, StageSpec, Verdict, load_item_lanes,
+    Answer, Ask, HumanField, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
+    StageSpec, load_item_lanes,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 const USER: &str = "00000000-0000-4000-8000-0000000000b7";
 const SESSION: &str = "00000000-0000-4000-8000-0000000000d7";
-const QA_PASS: &str = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"ok\"}\n```";
+const QA_PASS: &str = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"ok\", \"whatIDidNotCheck\": [\"load\"], \"confidence\": \"high\"}\n```";
 const QA_FAIL: &str =
     "```json\n{\"passed\": false, \"issues\": [\"broken\"], \"feedback\": \"no\"}\n```";
 
@@ -403,14 +403,6 @@ impl PipelineEffects for Fx {
         self.slot(run).await
     }
 
-    async fn gate_verdict(&self, reply: &str, _acceptance: &[String]) -> Verdict {
-        Verdict {
-            passed: reply.contains("\"passed\": true"),
-            feedback: "scripted".into(),
-            ..Verdict::default()
-        }
-    }
-
     async fn ask(&self, _pipeline_id: &str, ask: Ask) -> Answer {
         let title_in = |text: &str| {
             self.items
@@ -552,25 +544,6 @@ impl PipelineEffects for Fx {
             return Err("cargo test: 1 failed".into());
         }
         Ok(())
-    }
-
-    async fn handoff(
-        &self,
-        from: &NodeRow,
-        to: &NodeRow,
-        _d: &str,
-        _r: &str,
-        output: &str,
-    ) -> Value {
-        json!({ "timestamp": "2026-11-30T10:00:00.000Z", "from": from.name, "to": to.name, "completedWork": output })
-    }
-
-    fn format_handoffs(&self, chain: &[Value]) -> String {
-        chain
-            .iter()
-            .map(|h| h["completedWork"].as_str().unwrap_or_default().to_owned())
-            .collect::<Vec<_>>()
-            .join("\n\n")
     }
 
     fn lanes(&self) -> Option<GitLanes> {
@@ -1563,6 +1536,74 @@ async fn lane_error_and_qa_abort_do_not_stop_sibling_lanes() {
     assert!(repo_dir.join("a.txt").exists() && repo_dir.join("b.txt").exists());
     let worktrees = sh(&repo_dir, &["worktree", "list"]);
     assert_eq!(worktrees.lines().count(), 1, "{worktrees}");
+}
+
+/// Real QA gate failures stay scoped to their lane; `PostgreSQL` evidence
+/// retains each retry while a passing sibling merges independently.
+#[tokio::test]
+async fn qa_gate_evidence_is_isolated_across_failed_and_passing_lanes() {
+    let (pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let repo_dir = git.repo.clone();
+    let items = vec![
+        Item {
+            file: Some("failed.txt"),
+            qa_fail: true,
+            ..item("Rejected", lane(&["failed.txt"]))
+        },
+        Item {
+            file: Some("passed.txt"),
+            ..item("Accepted", lane(&["passed.txt"]))
+        },
+    ];
+    let (manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({"maxParallelItems": 2}),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "failed", "{}", o.summary);
+    assert_eq!(o.items["Rejected"], "failed");
+    assert_eq!(o.items["Accepted"], "done");
+    assert!(!repo_dir.join("failed.txt").exists());
+    assert!(repo_dir.join("passed.txt").exists());
+    let rows: Vec<(String, bool, String)> = sqlx::query_as(
+        "SELECT kind::text, passed, detail::text FROM verification_evidence
+         WHERE pipeline_id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut rejected = 0;
+    let mut accepted = 0;
+    let mut coverage = 0;
+    for (kind, passed, detail) in rows {
+        let detail: Value = serde_json::from_str(&detail).unwrap();
+        let check_scope = detail["checkScope"].as_str().unwrap();
+        if check_scope.starts_with(&format!("item:{}:node:", item_id(&o, "Rejected"))) {
+            assert_eq!(kind, "qa_verdict");
+            assert!(!passed);
+            assert_eq!(detail["issues"], json!(["broken"]));
+            rejected += 1;
+        } else {
+            assert!(check_scope.starts_with(&format!("item:{}:node:", item_id(&o, "Accepted"))));
+            assert!(passed);
+            match kind.as_str() {
+                "qa_verdict" => accepted += 1,
+                "audit_coverage" => coverage += 1,
+                other => panic!("unexpected evidence {other}"),
+            }
+        }
+    }
+    assert_eq!((rejected, accepted, coverage), (3, 1, 1));
+    assert_eq!(sh(&repo_dir, &["worktree", "list"]).lines().count(), 1);
+    drop(manager);
+    pool.close().await;
+    common::docker(&["rm", "-f", "-v", &pg.name]);
 }
 
 /// N1, findings 8 and 12: B waits for the merge lane while A's post-merge
