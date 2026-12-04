@@ -312,6 +312,7 @@ async fn stale_reaper_prunes_merged_only() {
 #[tokio::test]
 async fn concurrent_children_on_one_repo_merge_one_at_a_time() {
     let (_t, repo, root) = setup();
+    let started = std::time::Instant::now();
     let mut handles = Vec::new();
     for i in 0..4 {
         let h = create_worktree(&repo, &format!("p{i}"), Some(&root), false, None)
@@ -332,6 +333,10 @@ async fn concurrent_children_on_one_repo_merge_one_at_a_time() {
     }
     let merges = git(&repo, &["rev-list", "--merges", "--count", "HEAD"]);
     assert_eq!(merges, "4");
+    eprintln!(
+        "four isolated children, create/commit/merge: {:?}",
+        started.elapsed()
+    );
     for h in &handles {
         assert!(
             remove_worktree(&h.id, &h.repo_root, &h.path, &h.branch, true)
@@ -339,6 +344,215 @@ async fn concurrent_children_on_one_repo_merge_one_at_a_time() {
                 .removed
         );
     }
+}
+
+#[tokio::test]
+async fn merge_guards_preserve_project_head_and_child_commit() {
+    for (id, expected) in [
+        ("dirty", MergeOutcome::SkippedDirty),
+        ("detached", MergeOutcome::SkippedDetached),
+        ("moved", MergeOutcome::SkippedMoved),
+    ] {
+        let (_t, repo, root) = setup();
+        let h = create_worktree(&repo, id, Some(&root), false, None)
+            .await
+            .unwrap();
+        std::fs::write(h.path.join("child.txt"), "child\n").unwrap();
+        match id {
+            "dirty" => std::fs::write(repo.join("a.txt"), "user wip\n").unwrap(),
+            "detached" => {
+                git(&repo, &["checkout", "-q", "--detach"]);
+            }
+            "moved" => {
+                git(&repo, &["checkout", "-q", "--orphan", "replacement"]);
+                git(&repo, &["commit", "-qm", "independent history"]);
+            }
+            _ => unreachable!(),
+        }
+        let before = git(&repo, &["rev-parse", "HEAD"]);
+        let report = finish_worktree(&h, true, None, None).await.unwrap();
+        assert_eq!(report.merge, expected, "{id}: {report:?}");
+        assert_eq!(git(&repo, &["rev-parse", "HEAD"]), before);
+        assert!(!repo.join("child.txt").exists());
+        assert_eq!(
+            git(&repo, &["show", &format!("{}:child.txt", h.branch)]),
+            "child"
+        );
+        if id == "dirty" {
+            assert_eq!(
+                std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+                "user wip\n"
+            );
+        }
+        let removed = remove_worktree(&h.id, &repo, &h.path, &h.branch, false).await;
+        assert!(removed.removed && !removed.branch_deleted, "{removed:?}");
+    }
+}
+
+#[tokio::test]
+async fn existing_project_merge_is_left_for_its_owner() {
+    let (_t, repo, root) = setup();
+    let h = create_worktree(&repo, "existingmerge", Some(&root), false, None)
+        .await
+        .unwrap();
+    std::fs::write(h.path.join("child.txt"), "child\n").unwrap();
+    git(&repo, &["checkout", "-qb", "other"]);
+    std::fs::write(repo.join("a.txt"), "other\n").unwrap();
+    git(&repo, &["commit", "-qam", "other"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(repo.join("a.txt"), "main\n").unwrap();
+    git(&repo, &["commit", "-qam", "main"]);
+    let output = Command::new("git")
+        .args(["merge", "other"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let merge_head = std::fs::read(repo.join(".git/MERGE_HEAD")).unwrap();
+    let conflicted = std::fs::read(repo.join("a.txt")).unwrap();
+    let report = finish_worktree(&h, true, None, None).await.unwrap();
+    assert_eq!(report.merge, MergeOutcome::SkippedDirty);
+    assert_eq!(
+        std::fs::read(repo.join(".git/MERGE_HEAD")).unwrap(),
+        merge_head
+    );
+    assert_eq!(std::fs::read(repo.join("a.txt")).unwrap(), conflicted);
+    git(&repo, &["merge", "--abort"]);
+    assert!(
+        remove_worktree(&h.id, &repo, &h.path, &h.branch, false)
+            .await
+            .removed
+    );
+}
+
+#[tokio::test]
+async fn creation_boundaries_and_failures_leave_no_owner() {
+    let (_t, repo, root) = setup();
+    let boundary_id = "x".repeat(64);
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("later.txt"), "later\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "later"]);
+    let h = create_worktree(&repo, &boundary_id, Some(&root), false, Some(&base))
+        .await
+        .unwrap();
+    assert_eq!(h.base_sha, base);
+    assert!(!h.path.join("later.txt").exists());
+    assert_eq!(
+        finish_worktree(&h, true, None, None).await.unwrap().merge,
+        MergeOutcome::NoChanges
+    );
+    assert!(
+        remove_worktree(&h.id, &repo, &h.path, &h.branch, true)
+            .await
+            .removed
+    );
+
+    for (id, base_ref) in [("badbase", Some("missing-ref")), ("collision", None)] {
+        if id == "collision" {
+            git(&repo, &["branch", "octipus/collision"]);
+        }
+        assert!(
+            create_worktree(&repo, id, Some(&root), false, base_ref)
+                .await
+                .is_err()
+        );
+        assert!(!is_worktree_live(id));
+        assert!(!root.join(format!("{id}.pid")).exists());
+        assert!(!root.join(id).exists());
+    }
+    assert!(
+        create_worktree(&repo, "relative", Some(Path::new("relative")), false, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        git(&repo, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn detached_divergence_is_pinned_without_overwriting_branch() {
+    let (_t, repo, root) = setup();
+    let h = create_worktree(&repo, "diverged", Some(&root), false, None)
+        .await
+        .unwrap();
+    std::fs::write(h.path.join("branch.txt"), "branch\n").unwrap();
+    git(&h.path, &["add", "."]);
+    git(&h.path, &["commit", "-qm", "branch work"]);
+    let branch_head = git(&h.path, &["rev-parse", "HEAD"]);
+    git(&h.path, &["checkout", "-q", "--detach", &h.base_sha]);
+    std::fs::write(h.path.join("detached.txt"), "detached\n").unwrap();
+    git(&h.path, &["add", "."]);
+    git(&h.path, &["commit", "-qm", "detached work"]);
+    let detached_head = git(&h.path, &["rev-parse", "HEAD"]);
+    let r = remove_worktree(&h.id, &repo, &h.path, &h.branch, false).await;
+    assert!(r.removed && !r.branch_deleted, "{r:?}");
+    assert_eq!(r.kept_ref.as_deref(), Some("octipus/diverged-detached"));
+    assert_eq!(git(&repo, &["rev-parse", &h.branch]), branch_head);
+    assert_eq!(
+        git(&repo, &["rev-parse", "octipus/diverged-detached"]),
+        detached_head
+    );
+}
+
+#[tokio::test]
+async fn failed_child_keeps_committed_work_and_receipt_explains_skip() {
+    let (_t, repo, root) = setup();
+    let h = create_worktree(&repo, "failedchild", Some(&root), false, None)
+        .await
+        .unwrap();
+    std::fs::write(h.path.join("partial.txt"), "partial\n").unwrap();
+    let mut result = ChildResult::new(
+        "failed".into(),
+        ChildKind::Agent,
+        ChildStatus::ToolError,
+        None,
+        0,
+        None,
+    );
+    result.attempt_tree = Some(h.path.clone());
+    result.notes = Some("original note".into());
+    result.receipt = Some(SwarmReceipt::build(
+        "failed",
+        ChildKind::Agent,
+        ChildStatus::ToolError,
+        None,
+        (1, 10),
+        5,
+    ));
+    settle_worktree(&h, Some(&mut result)).await;
+    let report = result.worktree.as_ref().unwrap();
+    assert_eq!(report.merge, MergeOutcome::SkippedStatus);
+    assert!(report.branch_kept);
+    assert_eq!(
+        result.receipt.as_ref().unwrap().worktree.as_ref(),
+        Some(report)
+    );
+    assert!(
+        result
+            .notes
+            .as_deref()
+            .unwrap()
+            .starts_with("original note\n")
+    );
+    assert!(
+        result
+            .notes
+            .as_deref()
+            .unwrap()
+            .contains("NOT merged: skipped_status")
+    );
+    assert_eq!(
+        git(&repo, &["show", "octipus/failedchild:partial.txt"]),
+        "partial"
+    );
+    assert!(!repo.join("partial.txt").exists());
+    assert!(!h.path.exists() && !root.join("failedchild.pid").exists());
+    assert!(!is_worktree_live(&h.id));
 }
 
 #[test]
