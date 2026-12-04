@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use common::{Pg, node_command, repo_root};
 use octipus_agent::pipeline::Stage;
+use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
     Answer, Ask, HumanField, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
     StageSpec, StopActor,
@@ -119,7 +120,7 @@ fn scenarios() -> Vec<Value> {
     let yes = json!({ "approved": true, "response": "Approve" });
     let timed_out = json!({ "approved": false, "reason": "Approval timed out" });
     let go_on = json!({ "approved": true, "response": "Continue Anyway" });
-    vec![
+    let mut out = vec![
         json!({ "name": "success", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "answers": [] }),
         json!({ "name": "qa_retry", "template": "walk-loop", "replies": { "QA": [fail, QA_PASS] }, "answers": [] }),
         json!({ "name": "qa_exhausted_abort", "template": "walk-loop", "replies": { "QA": [stuck] }, "answers": [] }),
@@ -191,6 +192,105 @@ fn scenarios() -> Vec<Value> {
         json!({ "name": "doubt_reaudit", "template": "walk-loop",
                 "replies": { "Implement": ["done\n```handoff\n{\"completedWork\": \"did it\", \"confidence\": \"low\"}\n```"],
                              "QA": ["```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"looked fine\", \"whatIDidNotCheck\": [\"x\"], \"confidence\": \"high\"}\n```", QA_PASS] }, "answers": [] }),
+    ];
+    out.extend(stop_scenarios());
+    out
+}
+
+/// A reply carrying a `handoff` fence with these fields.
+fn handoff(fields: &Value) -> String {
+    let mut h = json!({ "completedWork": "see report" });
+    for (k, v) in fields.as_object().unwrap() {
+        h[k] = v.clone();
+    }
+    format!("report\n```handoff\n{h}\n```")
+}
+
+const DECISION_ITEM: &str = "UPDATE plan_items SET title = 'user decision: colour' WHERE pipeline_id = $PIPELINE AND ordinal = 1";
+
+fn budget(pool: u64) -> Value {
+    json!({ "Plan": [0, format!("UPDATE pipelines SET metadata = metadata || '{{\"tokenBudget\": {pool}}}'::jsonb WHERE id = $PIPELINE")] })
+}
+
+/// Item 3c-5c: the walker's stop paths after a stage reply, queued plan
+/// edits and the token-pool warning and acknowledgement.
+fn stop_scenarios() -> Vec<Value> {
+    let ok = "Implement ok";
+    let timed_out = json!({ "approved": false, "reason": "Approval timed out" });
+    let env = handoff(&json!({ "environmentBlocked": "cargo test: docker: command not found" }));
+    let decide = handoff(
+        &json!({ "blockedOnDecision": { "itemId": "{{item1}}", "question": "Which colour?" } }),
+    );
+    let edit = |skip_ordinal: u8| {
+        format!(
+            "UPDATE pipelines SET metadata = metadata || jsonb_build_object('pendingItemEdits', jsonb_build_array(jsonb_build_object(
+               'skip', jsonb_build_array((SELECT id::text FROM plan_items WHERE pipeline_id = $PIPELINE AND ordinal = {skip_ordinal})),
+               'add', '[{{\"title\": \"item three\", \"acceptance\": [\"it works\"]}}]'::jsonb, 'evidence', 'user edit')))
+             WHERE id = $PIPELINE"
+        )
+    };
+    vec![
+        json!({ "name": "deferred", "template": "walk-loop", "answers": [],
+                "replies": { "Implement": [handoff(&json!({ "deferredUntil": "2099-01-01T00:00:00Z", "deferredReason": "not before the freeze" }))] } }),
+        json!({ "name": "deferred_past", "template": "walk-loop", "answers": [],
+                "replies": { "Implement": [handoff(&json!({ "deferredUntil": "2001-01-01T00:00:00Z" })), ok], "QA": [QA_PASS] } }),
+        json!({ "name": "decision_answered", "template": "walk-loop", "sqlAt": { "Implement": [0, DECISION_ITEM] },
+                "replies": { "Implement": [decide.clone(), ok], "QA": [QA_PASS] }, "answers": [{ "approved": true, "response": "blue" }] }),
+        json!({ "name": "decision_declined", "template": "walk-loop", "sqlAt": { "Implement": [0, DECISION_ITEM] },
+                "replies": { "Implement": [decide.clone(), ok], "QA": [QA_PASS] }, "answers": [timed_out.clone()] }),
+        json!({ "name": "decision_settled", "template": "walk-loop", "answers": [],
+                "replies": { "Implement": [handoff(&json!({ "blockedOnDecision": { "itemId": "00000000", "question": "Which colour?" } }))] } }),
+        json!({ "name": "env_blocked", "template": "walk-loop", "replies": { "Implement": [env.clone()] }, "answers": [] }),
+        json!({ "name": "env_corrected", "template": "walk-loop", "replies": { "Implement": [env.clone(), ok], "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "env_qa_verdict", "template": "walk-loop", "answers": [],
+                "replies": { "QA": [qa_fail("ENVIRONMENT BLOCKED: docker: command not found")] } }),
+        json!({ "name": "worker_env_failure", "template": "walk-loop", "fail": { "Implement": { "0": "docker: command not found" } },
+                "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "tool_unavailable", "template": "walk-loop", "fail": { "Implement": { "0": "Tool is not available to this agent: get_work_plan" } },
+                "replies": {}, "answers": [] }),
+        json!({ "name": "stopped_retry", "template": "walk-loop", "answers": [],
+                "replies": { "Implement": [handoff(&json!({ "stopped": true })), ok], "QA": [QA_PASS] } }),
+        json!({ "name": "policy_repair", "template": "walk-loop", "answers": [],
+                "replies": { "Implement": [handoff(&json!({ "blockedOnPolicy": "docker run was refused by the sandbox policy" }))] } }),
+        json!({ "name": "uncertain_actions", "template": "walk-loop", "uncertain": { "Implement": [0] }, "replies": {}, "answers": [] }),
+        json!({ "name": "edit_skip_add", "template": "walk-loop", "sqlAt": { "Implement": [0, edit(1)] },
+                "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "edit_skip_current", "template": "walk-loop", "sqlAt": { "Implement": [0, edit(0)] },
+                "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "budget_warning", "template": "walk-loop", "sqlAt": budget(1000), "tokens": { "Implement": 450 },
+                "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "budget_acknowledged", "template": "walk-loop", "sqlAt": budget(1000), "tokens": { "Implement": 600 },
+                "replies": { "QA": [QA_PASS] }, "answers": [{ "approved": true, "response": "Approve" }] }),
+        json!({ "name": "budget_paused", "template": "walk-loop", "sqlAt": budget(1000), "tokens": { "Implement": 600 },
+                "replies": { "QA": [QA_PASS] }, "answers": [{ "approved": true, "response": "Pause" }] }),
+        json!({ "name": "budget_unattended", "template": "walk-loop", "sqlAt": budget(1000), "tokens": { "Implement": 600 },
+                "attended": false, "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "budget_exhausted_boundary", "template": "walk-loop", "sqlAt": budget(1000), "tokens": { "Implement": 1000 },
+                "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        // Resuming each pause: the saved attempt runs again (afresh after an
+        // environment block or an approved policy repair, with its recheck).
+        json!({ "name": "decision_declined_resume", "template": "walk-loop", "sqlAt": { "Implement": [0, DECISION_ITEM] },
+                "replies": { "Implement": [decide, ok], "QA": [QA_PASS] }, "answers": [timed_out], "resumes": 1 }),
+        json!({ "name": "decision_settled_resume", "template": "walk-loop", "answers": [], "resumes": 1,
+                "replies": { "Implement": [handoff(&json!({ "blockedOnDecision": { "itemId": "00000000", "question": "Which colour?" } }))] } }),
+        json!({ "name": "env_blocked_resume", "template": "walk-loop", "replies": { "Implement": [env.clone()] }, "answers": [], "resumes": 1 }),
+        json!({ "name": "env_recheck_idle", "template": "walk-loop", "replies": { "Implement": [env.clone()] }, "answers": [], "resumes": 1,
+                "noCommands": { "Implement": [2, 3] } }),
+        json!({ "name": "env_recheck_passes", "template": "walk-loop", "replies": { "Implement": [env.clone(), env.clone(), ok], "QA": [QA_PASS] },
+                "answers": [], "resumes": 1 }),
+        json!({ "name": "tool_unavailable_resume", "template": "walk-loop", "fail": { "Implement": { "0": "Tool is not available to this agent: get_work_plan" } },
+                "replies": { "QA": [QA_PASS] }, "answers": [], "resumes": 1 }),
+        json!({ "name": "policy_repair_resume", "template": "walk-loop", "answers": [], "resumes": 1,
+                "replies": { "Implement": [handoff(&json!({ "blockedOnPolicy": "docker run was refused by the sandbox policy" })), ok], "QA": [QA_PASS] } }),
+        json!({ "name": "policy_recheck", "template": "walk-loop", "answers": [], "resumes": 1,
+                "sqlAt": { "Implement": [0, format!("UPDATE pipelines SET metadata = metadata || '{{\"permissionProfile\": {{\"approvedBy\": \"{USER}\", \"profile\": {{\"executionScope\": \"run\"}}}}}}'::jsonb WHERE id = $PIPELINE")] },
+                "replies": { "Implement": [handoff(&json!({ "blockedOnPolicy": "docker run was refused by the sandbox policy" })), ok], "QA": [QA_PASS] } }),
+        json!({ "name": "uncertain_resume", "template": "walk-loop", "uncertain": { "Implement": [0] }, "replies": { "QA": [QA_PASS] },
+                "answers": [], "resumes": 1 }),
+        json!({ "name": "budget_paused_resume", "template": "walk-loop", "sqlAt": budget(1000), "tokens": { "Implement": 600 },
+                "replies": { "QA": [QA_PASS] }, "answers": [{ "approved": true, "response": "Pause" }, { "approved": true, "response": "Approve" }], "resumes": 1 }),
+        json!({ "name": "budget_exhausted_resume", "template": "walk-loop", "sqlAt": budget(1000), "tokens": { "Implement": 1000 },
+                "replies": { "QA": [QA_PASS] }, "answers": [], "resumes": 1 }),
     ]
 }
 
@@ -277,9 +377,26 @@ impl Fx {
     }
 }
 
+impl Fx {
+    /// `{{item1}}` → the id of the plan item at ordinal 1 (the peer does the same).
+    async fn fill(&self, pipeline: &str, text: String) -> String {
+        if !text.contains("{{item1}}") {
+            return text;
+        }
+        let id: String = sqlx::query_scalar(
+            "SELECT id::text FROM plan_items WHERE pipeline_id = $1::uuid AND ordinal = 1",
+        )
+        .bind(pipeline)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        text.replace("{{item1}}", &id)
+    }
+}
+
 impl PipelineEffects for Fx {
     async fn run_stage(&self, run: StageRun) -> StageResult {
-        let (n, stop, pause, broken) = {
+        let (stop, pause, broken, sql, tokens, uncertain, failure, idle) = {
             let mut s = self.script.lock().unwrap();
             let n = *s.per_stage.get(&run.name).unwrap_or(&0);
             s.per_stage.insert(run.name.clone(), n + 1);
@@ -295,18 +412,48 @@ impl PipelineEffects for Fx {
                 "feedback": run.input.starts_with("Previous attempt had issues:"),
                 "contract": run.input.contains("Previous attempt failed its stage contract"),
                 "repair": run.input.contains("Your audit REPORT below was rejected"),
+                "decision": run.input.contains("RECORDED USER DECISION"),
+                "correction": run.input.contains("ENVIRONMENT REPORT NEEDS CORRECTION"),
+                "recheck": run.input.contains("RECHECK: "),
             }));
-            let at = |k: &str| s.scenario[k][&run.name].as_u64() == Some(n);
-            let broken = s.scenario["contractFail"][&run.name]
-                .as_array()
-                .is_some_and(|a| a.contains(&json!(n)));
-            let actor = s.scenario["stopActor"].as_object().map(|a| StopActor {
+            let sc = &s.scenario;
+            let at = |k: &str| sc[k][&run.name].as_u64() == Some(n);
+            let listed = |k: &str| {
+                sc[k][&run.name]
+                    .as_array()
+                    .is_some_and(|a| a.contains(&json!(n)))
+            };
+            let broken = listed("contractFail");
+            let idle = listed("noCommands");
+            let actor = sc["stopActor"].as_object().map(|a| StopActor {
                 user_id: a["userId"].as_str().unwrap().into(),
                 event: a["event"].as_str().unwrap().into(),
             });
-            (n, at("stopAt").then_some(actor), at("pauseAt"), broken)
+            let sql = sc["sqlAt"][&run.name]
+                .as_array()
+                .filter(|a| a[0].as_u64() == Some(n))
+                .map(|a| a[1].as_str().unwrap().to_owned());
+            let failure = sc["fail"][&run.name][n.to_string()]
+                .as_str()
+                .map(str::to_owned);
+            (
+                at("stopAt").then_some(actor),
+                at("pauseAt"),
+                broken,
+                sql,
+                sc["tokens"][&run.name].as_i64().unwrap_or(0),
+                listed("uncertain"),
+                failure,
+                idle,
+            )
         };
-        let _ = n;
+        if let Some(sql) = sql {
+            let sql = sql.replace("$PIPELINE", &format!("'{}'", run.pipeline_id));
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
         if let Some(actor) = stop {
             self.manager()
                 .stop(&run.pipeline_id, actor.as_ref())
@@ -324,6 +471,9 @@ impl PipelineEffects for Fx {
                 ),
                 tokens: 0,
             };
+        }
+        if let Some(message) = failure {
+            return StageResult::Failed { message, tokens };
         }
         let reply = if run.name == "Plan" {
             let count: i64 =
@@ -345,38 +495,61 @@ impl PipelineEffects for Fx {
                 "planned 2 items".to_owned()
             }
         } else {
-            let mut s = self.script.lock().unwrap();
-            match s.replies.get_mut(&run.name) {
-                Some(r) if r.len() > 1 => r.remove(0),
-                Some(r) if !r.is_empty() => r[0].clone(),
-                _ => format!("{} ok", run.name),
-            }
+            let scripted = {
+                let mut s = self.script.lock().unwrap();
+                match s.replies.get_mut(&run.name) {
+                    Some(r) if r.len() > 1 => r.remove(0),
+                    Some(r) if !r.is_empty() => r[0].clone(),
+                    _ => format!("{} ok", run.name),
+                }
+            };
+            self.fill(&run.pipeline_id, scripted).await
         };
         StageResult::Reply {
             output: reply.clone(),
             raw: reply,
-            tokens: 0,
+            tokens,
+            counters: StageCounters {
+                uncertain_action_ids: if uncertain {
+                    vec!["act-1".into()]
+                } else {
+                    Vec::new()
+                },
+                commands_run: u32::from(!idle),
+                ..StageCounters::default()
+            },
         }
     }
 
     async fn ask(&self, _pipeline_id: &str, ask: Ask) -> Answer {
         let mut s = self.script.lock().unwrap();
-        if let Ask::Human {
-            title,
-            question,
-            options,
-            fields,
-            ..
-        } = &ask
-        {
-            s.questions.push(json!({ "title": title, "question": question, "options": options, "fields": fields }));
+        match &ask {
+            Ask::Human {
+                title,
+                question,
+                options,
+                fields,
+                ..
+            } => s.questions.push(
+                json!({ "title": title, "question": question, "options": options, "fields": fields }),
+            ),
+            Ask::Decision {
+                title,
+                question,
+                options,
+                ..
+            } => s
+                .questions
+                .push(json!({ "title": title, "question": question, "options": options })),
+            _ => {}
         }
         s.asks.push(
             match ask {
                 Ask::Step { .. } => "step",
                 Ask::Plan { .. } => "plan",
-                Ask::Human { .. } => "human",
+                Ask::Human { .. } | Ask::Decision { .. } => "human",
                 Ask::QaEscalation { .. } => "qa_escalation",
+                Ask::Budget { .. } => "budget",
             }
             .into(),
         );
@@ -523,7 +696,8 @@ async fn snapshot(pool: &PgPool, manager: &Arc<PipelineManager<Fx>>, id: &str) -
 /// Everything one run persisted, with ids replaced by what they name.
 async fn persisted(pool: &PgPool, id: &str) -> Value {
     let p = sqlx::query("SELECT status::text, COALESCE(summary, ''), completed_at IS NOT NULL,
-            ((metadata->'interruption') - 'at')::text, metadata->'interruption' ? 'at' FROM pipelines WHERE id = $1::uuid")
+            ((metadata->'interruption') - 'at')::text, metadata->'interruption' ? 'at', COALESCE(metadata, '{}'::jsonb)::text
+            FROM pipelines WHERE id = $1::uuid")
         .bind(id)
         .fetch_one(pool)
         .await
@@ -607,6 +781,55 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
             })
         })
         .collect();
+    let meta: Value = serde_json::from_str(&p.get::<String, _>(5)).unwrap();
+    let named = |v: &Value| -> Value {
+        // Ids in strings (summaries, reasons, edit history) → titles.
+        match v {
+            Value::String(t) => json!(
+                titles
+                    .iter()
+                    .fold(t.clone(), |t, (id, title)| t.replace(id, title))
+            ),
+            Value::Null => Value::Null,
+            other => other.clone(),
+        }
+    };
+    let pick = |v: &Value, keys: &[&str]| -> Value {
+        if v.is_null() {
+            return Value::Null;
+        }
+        keys.iter()
+            .map(|k| ((*k).to_owned(), named(&v[*k])))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let mut warning = meta["budgetWarning"].clone();
+    if warning.is_object() {
+        warning["byItem"] = rename(&warning["byItem"]);
+    }
+    let stops = json!({
+        "resumeAfter": meta["resumeAfter"],
+        "deferredReason": meta["deferredReason"],
+        "deferredItem": named(&meta["deferredItemId"]),
+        "coordinatorRequest": pick(&meta["coordinatorRequest"], &["nodeKey", "itemId", "reason", "action"]),
+        "environmentBlock": pick(&meta["environmentBlock"], &["nodeKey", "itemId", "reason"]),
+        "environmentCorrections": meta["environmentCorrections"].as_object().map(serde_json::Map::len),
+        "pendingDecision": pick(&meta["pendingDecision"], &["itemId", "blockedItemId", "nodeKey", "question", "options", "report"]),
+        "userDecisions": meta["userDecisions"].as_array().map(|a| a.iter()
+            .map(|d| pick(d, &["itemId", "blockedItemId", "nodeKey", "question", "response", "decidedBy"]))
+            .collect::<Vec<_>>()),
+        "itemEdits": meta["itemEditHistory"].as_array().map(|a| a.iter().map(|e| e["evidence"].clone()).collect::<Vec<_>>()),
+        "pendingItemEdits": meta.get("pendingItemEdits").is_some(),
+        "budgetWarning": warning,
+        "budgetAcknowledgedPool": meta["budgetAcknowledgedPool"],
+    });
+    let node_errors: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT name, error FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
     let evidence: Vec<(String, String, bool, Option<String>, String)> = sqlx::query_as(
         "SELECT stage, kind::text, passed, confidence, detail::text FROM verification_evidence
           WHERE pipeline_id = $1::uuid AND kind IN ('qa_verdict', 'audit_coverage') ORDER BY kind, created_at, id",
@@ -633,7 +856,9 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
         "bestAttempt": summary.lines().find(|l| l.starts_with("Best attempt so far")),
         "status": p.get::<String, _>(0),
         "completedAt": p.get::<bool, _>(2),
-        "summaryHead": summary.lines().next().unwrap_or_default(),
+        "summaryHead": named(&json!(summary.lines().next().unwrap_or_default())),
+        "stops": stops,
+        "nodeErrors": node_errors.iter().map(|(n, e)| json!([n, e.as_deref().map(|e| named(&json!(e)))])).collect::<Vec<_>>(),
         // `at` is a timestamp: compared only for presence.
         "interruption": p.get::<Option<String>, _>(3).map(|j| serde_json::from_str::<Value>(&j).unwrap()),
         "interruptionAt": p.get::<Option<bool>, _>(4),
@@ -651,7 +876,23 @@ async fn trace(pool: &PgPool, run: &Value) -> Value {
     t["calls"] = run["calls"].clone();
     t["asks"] = run["asks"].clone();
     t["questions"] = run["questions"].clone();
-    t["snapshots"] = run["snapshots"].clone();
+    // Snapshot summaries name item ids: compared by title.
+    let titles: Vec<(String, String)> =
+        sqlx::query_as("SELECT id::text, title FROM plan_items WHERE pipeline_id = $1::uuid")
+            .bind(run["pipelineId"].as_str().unwrap())
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let mut snapshots = run["snapshots"].clone();
+    for snap in snapshots.as_array_mut().into_iter().flatten() {
+        if let Some(head) = snap["summaryHead"].as_str() {
+            let named = titles
+                .iter()
+                .fold(head.to_owned(), |h, (id, t)| h.replace(id, t));
+            snap["summaryHead"] = json!(named);
+        }
+    }
+    t["snapshots"] = snapshots;
     t
 }
 
@@ -756,6 +997,192 @@ async fn walker_matches_node() {
     assert_eq!(t("human_wait_resume")["status"], "completed");
     assert_eq!(t("step_skip")["nodes"][1], json!(["Publish", 1, "skipped"]));
     assert_eq!(t("step_unanswered")["status"], "paused");
+    // Item 3c-5c stop paths.
+    let stop = |n: &str| t(n)["stops"].clone();
+    let flags = |n: &str, k: &str| -> Vec<bool> {
+        t(n)["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c[k].as_bool().unwrap())
+            .collect()
+    };
+    assert_eq!(t("deferred")["status"], "paused");
+    assert_eq!(
+        t("deferred")["summaryHead"],
+        "Item item one deferred until 2099-01-01T00:00:00.000Z: not before the freeze"
+    );
+    assert_eq!(
+        (
+            stop("deferred")["deferredItem"].clone(),
+            stop("deferred")["resumeAfter"].clone()
+        ),
+        (json!("item one"), json!("2099-01-01T00:00:00.000Z"))
+    );
+    assert_eq!(
+        t("deferred")["nodes"][2],
+        json!(["Implement", 1, "pending"])
+    );
+    assert_eq!(t("deferred_past")["status"], "completed");
+    assert_eq!(t("decision_answered")["status"], "completed");
+    assert_eq!(t("decision_answered")["asks"], json!(["human"]));
+    assert_eq!(
+        t("decision_answered")["questions"][0]["title"],
+        "User decision required before this item can proceed: user decision: colour"
+    );
+    assert_eq!(
+        flags("decision_answered", "decision")[..3],
+        [false, false, true]
+    );
+    assert_eq!(
+        stop("decision_answered")["userDecisions"],
+        json!([{ "itemId": "user decision: colour", "blockedItemId": "item one", "nodeKey": "n1",
+                 "question": "Which colour?", "response": "blue", "decidedBy": USER }])
+    );
+    assert_eq!(stop("decision_answered")["pendingDecision"], Value::Null);
+    assert_eq!(t("decision_declined")["status"], "paused");
+    assert_eq!(
+        t("decision_declined")["summaryHead"],
+        "Blocked on user decision user decision: colour: Which colour?"
+    );
+    assert_eq!(
+        stop("decision_declined")["pendingDecision"]["question"],
+        "Which colour?"
+    );
+    assert_eq!(t("decision_settled")["status"], "paused");
+    assert!(
+        t("decision_settled")["summaryHead"]
+            .as_str()
+            .unwrap()
+            .starts_with(
+                "Coordinator action required at \"Implement\": Decision reference is unavailable"
+            )
+    );
+    for (n, calls, status) in [
+        ("env_blocked", 3, "paused"),
+        ("env_qa_verdict", 4, "paused"),
+        ("env_corrected", 6, "completed"),
+        ("worker_env_failure", 6, "completed"),
+    ] {
+        assert_eq!(t(n)["status"], status, "{n}");
+        assert_eq!(t(n)["calls"].as_array().unwrap().len(), calls, "{n}");
+        assert_eq!(stop(n)["environmentCorrections"], 1, "{n}");
+    }
+    assert!(flags("env_blocked", "correction")[2]);
+    assert!(
+        t("env_blocked")["summaryHead"]
+            .as_str()
+            .unwrap()
+            .starts_with("Environment blocked at \"Implement\".")
+    );
+    assert_eq!(
+        stop("env_blocked")["environmentBlock"]["itemId"],
+        "item one"
+    );
+    assert_eq!(stop("env_corrected")["environmentBlock"], Value::Null);
+    assert_eq!(
+        stop("tool_unavailable")["coordinatorRequest"]["nodeKey"],
+        "n1"
+    );
+    assert_eq!(t("tool_unavailable")["status"], "paused");
+    assert_eq!(t("stopped_retry")["status"], "completed");
+    assert_eq!(
+        flags("stopped_retry", "contract")[..3],
+        [false, false, true]
+    );
+    for n in ["policy_repair", "uncertain_actions"] {
+        assert_eq!(t(n)["status"], "paused", "{n}");
+        assert_eq!(stop(n)["coordinatorRequest"]["nodeKey"], "n1", "{n}");
+    }
+    assert!(
+        stop("policy_repair")["coordinatorRequest"]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Policy enforcement requires repair: docker run")
+    );
+    assert_eq!(
+        t("edit_skip_add")["items"],
+        json!([
+            ["item one", "done", ""],
+            ["item two", "skipped", ""],
+            ["item three", "failed", ""]
+        ])
+    );
+    assert_eq!(stop("edit_skip_add")["itemEdits"], json!(["user edit"]));
+    assert_eq!(stop("edit_skip_add")["pendingItemEdits"], false);
+    assert_eq!(
+        t("edit_skip_current")["items"],
+        json!([
+            ["item one", "skipped", ""],
+            ["item two", "done", ""],
+            ["item three", "failed", ""]
+        ])
+    );
+    assert_eq!(
+        stages("edit_skip_current")[..4],
+        ["Plan", "Implement", "Implement", "QA"]
+    );
+    assert_eq!(t("budget_warning")["status"], "completed");
+    assert_eq!(stop("budget_warning")["budgetWarning"]["spent"], 900);
+    assert_eq!(stop("budget_warning")["budgetWarning"]["warning"], true);
+    assert_eq!(t("budget_acknowledged")["asks"], json!(["budget"]));
+    assert_eq!(t("budget_acknowledged")["status"], "completed");
+    assert_eq!(stop("budget_acknowledged")["budgetAcknowledgedPool"], 1000);
+    assert_eq!(
+        (
+            t("budget_paused")["status"].clone(),
+            t("budget_paused")["summaryHead"].clone()
+        ),
+        (
+            json!("paused"),
+            json!(
+                "Token pool warning: paused at item boundary; raise tokenBudget on resume_pipeline."
+            )
+        )
+    );
+    assert_eq!(t("budget_unattended")["asks"], json!([]));
+    assert_eq!(t("budget_unattended")["status"], "paused");
+    // Resumes of the new pauses.
+    assert_eq!(t("decision_declined_resume")["status"], "completed");
+    assert_eq!(t("decision_settled_resume")["status"], "paused");
+    assert_eq!(t("env_blocked_resume")["status"], "paused");
+    assert_eq!(stop("env_blocked_resume")["environmentCorrections"], 2);
+    assert_eq!(flags("env_blocked_resume", "recheck")[3..], [true, true]);
+    assert_eq!(t("env_recheck_idle")["status"], "paused");
+    assert_eq!(stop("env_recheck_idle")["environmentBlock"], Value::Null);
+    assert!(
+        stop("env_recheck_idle")["coordinatorRequest"]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("The environment recheck did not execute the required command.")
+    );
+    assert_eq!(t("env_recheck_passes")["status"], "completed");
+    assert_eq!(stop("env_recheck_passes")["environmentBlock"], Value::Null);
+    for n in [
+        "tool_unavailable_resume",
+        "policy_repair_resume",
+        "uncertain_resume",
+        "policy_recheck",
+    ] {
+        assert_eq!(t(n)["status"], "completed", "{n}");
+        assert_eq!(stop(n)["coordinatorRequest"], Value::Null, "{n}");
+    }
+    assert_eq!(flags("policy_repair_resume", "recheck"), vec![false; 6]);
+    assert!(flags("policy_recheck", "recheck")[2]);
+    assert_eq!(
+        t("budget_paused_resume")["asks"],
+        json!(["budget", "budget"])
+    );
+    assert_eq!(t("budget_paused_resume")["status"], "completed");
+    assert_eq!(t("budget_exhausted_resume")["status"], "paused");
+    assert!(
+        t("budget_exhausted_boundary")["summaryHead"]
+            .as_str()
+            .unwrap()
+            .starts_with(
+                "Pipeline token pool exhausted (1000/1000) after finishing the current item."
+            )
+    );
     // Resume never repeats a completed stage: the stopped QA visit re-runs,
     // then only the remaining item; Plan and item one's Implement stay at one.
     assert_eq!(
@@ -1093,7 +1520,10 @@ async fn reconcile_then_resume_reruns_only_the_interrupted_node() {
             .to_string()
             .contains("Pipeline deferred until 2100-01-01")
     );
-    assert_eq!(persisted(&pool, id).await, stopped);
+    // Only the deferral the test wrote differs.
+    let mut deferred = stopped.clone();
+    deferred["stops"]["resumeAfter"] = json!("2100-01-01T00:00:00Z");
+    assert_eq!(persisted(&pool, id).await, deferred);
     sqlx::query("UPDATE pipelines SET metadata = metadata - 'resumeAfter' WHERE id = $1::uuid")
         .bind(id)
         .execute(&pool)

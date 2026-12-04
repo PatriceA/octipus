@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
+use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
     Answer, Ask, HumanField, PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun,
     StageSpec, load_item_lanes,
@@ -126,6 +127,8 @@ struct Item {
     /// That gate then fails and the rollback cannot rewrite its file
     /// (its directory is made read-only).
     rollback_fails: bool,
+    /// Implement replies this instead (a structured stop, item 3c-5c).
+    implement_reply: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -138,6 +141,8 @@ struct Log {
     asks: HashMap<String, usize>,
     /// Plan sign-off asks so far; the first `planExpires` (meta) expire.
     plan_asks: usize,
+    /// Token-pool acknowledgements asked at the item boundary.
+    budget_asks: usize,
     implement_inputs: HashMap<String, Vec<String>>,
     capacity_refused: HashSet<String>,
     /// `Stage:title` for every stage that ran.
@@ -285,6 +290,7 @@ fn reply(text: String) -> StageResult {
         output: text.clone(),
         raw: text,
         tokens: 0,
+        counters: StageCounters::default(),
     }
 }
 
@@ -296,6 +302,7 @@ impl Fx {
                 output: "planned".into(),
                 raw: "planned".into(),
                 tokens: self.meta["planTokens"].as_i64().unwrap_or(0),
+                counters: StageCounters::default(),
             };
         }
         let title = run.item.as_ref().unwrap().1.clone();
@@ -358,6 +365,9 @@ impl Fx {
                         .unwrap();
                 }
                 tokio::time::sleep(Duration::from_millis(item.implement_ms.max(30))).await;
+                if let Some(text) = item.implement_reply {
+                    return reply(text.to_owned());
+                }
                 reply(format!("implemented {title}"))
             }
             "Testing" => {
@@ -456,7 +466,16 @@ impl PipelineEffects for Fx {
                     reason: None,
                 };
             }
-            Ask::QaEscalation { .. } => return Answer::default(),
+            // Node's lane fixture approves what it is not scripted for.
+            Ask::Budget { .. } => {
+                self.log.lock().unwrap().budget_asks += 1;
+                return Answer {
+                    approved: true,
+                    response: Some("Approve".into()),
+                    reason: None,
+                };
+            }
+            Ask::QaEscalation { .. } | Ask::Decision { .. } => return Answer::default(),
         };
         let title = title_in(&question);
         let asked = {
@@ -1010,6 +1029,81 @@ async fn r5_a_decision_blocks_only_its_lane() {
     );
 }
 
+/// Item 3c-5c, R5: a stage's own stop (an environment block after its one
+/// correction, a deferral) blocks only its lane: the run is not paused by
+/// it, the sibling lane merges, and the block is recorded on the run.
+#[tokio::test]
+async fn structured_stops_block_only_their_lane() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = vec![
+        Item {
+            implement_reply: Some(
+                "no toolchain\n```handoff\n{\"completedWork\": \"nothing\", \"environmentBlocked\": \"cargo test: docker: command not found\"}\n```",
+            ),
+            ..item("A", lane(&["a"]))
+        },
+        Item {
+            implement_reply: Some(
+                "later\n```handoff\n{\"completedWork\": \"waiting\", \"deferredUntil\": \"2099-01-01T00:00:00Z\", \"deferredReason\": \"not yet\"}\n```",
+            ),
+            ..item("B", lane(&["b"]))
+        },
+        item("C", lane(&["c"])),
+    ];
+    let (manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 3 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.items["C"], "done");
+    assert_eq!(
+        (o.items["A"].as_str(), o.items["B"].as_str()),
+        ("pending", "pending")
+    );
+    assert!(
+        o.history.contains(&"blocked:A".to_owned()),
+        "{:?}",
+        o.history
+    );
+    assert!(
+        o.history.contains(&"blocked:B".to_owned()),
+        "{:?}",
+        o.history
+    );
+    assert!(
+        o.history.contains(&"merged:C".to_owned()),
+        "{:?}",
+        o.history
+    );
+    assert_ne!(o.status, "failed", "{}", o.summary);
+    let a = item_id(&o, "A");
+    assert_eq!(o.meta["environmentBlock"]["itemId"], json!(a));
+    assert_eq!(
+        o.meta["environmentCorrections"]
+            .as_object()
+            .map(serde_json::Map::len),
+        Some(1)
+    );
+    assert_eq!(o.meta["resumeAfter"], "2099-01-01T00:00:00.000Z");
+    assert_eq!(o.meta["deferredItemId"], json!(item_id(&o, "B")));
+    let log = manager.effects().log.lock().unwrap();
+    let runs = |t: &str| {
+        log.runs
+            .iter()
+            .filter(|r| *r == &format!("Implement:{t}"))
+            .count()
+    };
+    // A: the report and its one correction; B: once; neither reached QA.
+    assert_eq!((runs("A"), runs("B")), (2, 1));
+    assert!(!log.runs.contains(&"QA:A".to_owned()) && !log.runs.contains(&"QA:B".to_owned()));
+    assert!(log.implement_inputs["A"][1].contains("ENVIRONMENT REPORT NEEDS CORRECTION"));
+}
+
 /// R6: a pool that fits two more items with three lanes free starts
 /// exactly two; the third waits for budget and starts once the forecast
 /// allows it.
@@ -1049,6 +1143,10 @@ async fn r6_budget_reserves_running_items() {
             e["item"] == "P3" && e["reason"].as_str().is_some_and(|r| r.contains("budget"))
         });
     assert!(budget_wait);
+    // The projection (3 × 100 after 100 spent) exceeds 350: acknowledged once
+    // at the item boundary before the lanes start (`budgetAcknowledgedPool`).
+    assert_eq!(manager.effects().log.lock().unwrap().budget_asks, 1);
+    assert_eq!(o.meta["budgetAcknowledgedPool"], 350);
     assert_eq!(lane_peak(h), 2, "{h:?}");
     assert!(manager.effects().log.lock().unwrap().peak <= 2);
     for k in [

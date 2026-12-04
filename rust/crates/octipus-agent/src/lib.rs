@@ -11,6 +11,7 @@ pub mod handoff;
 mod model;
 pub mod pipeline;
 pub mod pipeline_lanes;
+pub mod pipeline_stops;
 pub mod pipeline_walk;
 pub mod prompt;
 mod prompt_consts;
