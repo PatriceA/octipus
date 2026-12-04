@@ -21,7 +21,7 @@ type Log = Record<string, unknown[]>;
 const fx = vi.hoisted(() => ({
   s: {} as Record<string, any>,
   root: '',
-  sessions: new Map<string, { id: string; userId: string; context: Record<string, any> }>(),
+  sessions: new Map<string, { id: string; userId: string; workspaceId?: string; context: Record<string, any> }>(),
   log: {} as Record<string, unknown[]>,
   quotaExhausted: false,
 }));
@@ -70,6 +70,13 @@ vi.mock('../../../../src/security/environment-identity', async (orig) => ({
   ...(await orig<typeof import('../../../../src/security/environment-identity')>()),
   nativeCliEnvironment: (_c: unknown, env: Record<string, string>) => env,
 }));
+// openSpaceToolHome's principal, token and member lookups are the caller's on
+// the Rust side (SpaceRun); the tool home itself is the real one.
+vi.mock('../../../../src/security/space-tool-env', async (orig) => {
+  const real = await orig<typeof import('../../../../src/security/space-tool-env')>();
+  return { ...real, openSpaceToolHome: async (c: { space: { workspaceId: string } }) =>
+    real.createSpaceToolHome(c.space.workspaceId, { githubToken: fx.s.space.mayWrite ? fx.s.space.token ?? null : null, ...(fx.s.space.author ? { author: fx.s.space.author } : {}) }) };
+});
 vi.mock('../../../../src/security/build-caches', () => ({ personalBuildCaches: () => ({ paths: [], env: {} }) }));
 vi.mock('../../../../src/security/flow-guard', async (orig) => ({
   ...(await orig<typeof import('../../../../src/security/flow-guard')>()),
@@ -151,9 +158,10 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
   process.env.PATH = `${join(fx.root, 'bin')}:${basePath}`;
   const work = join(fx.root, 'work');
   const sessionId = `session-${s.name}`;
-  fx.sessions.set(sessionId, { id: sessionId, userId: 'u', context: { devMode: true, projectPath: work, ...(s.sessionContext ?? {}) } });
+  // A space session belongs to the space's workspace (WorkspaceFS.forSession).
+  fx.sessions.set(sessionId, { id: sessionId, userId: 'u', ...(s.space ? { workspaceId: s.space.workspaceId } : {}), context: { devMode: true, projectPath: work, ...(s.sessionContext ?? {}) } });
   const context = {
-    space: null, trigger: 'user', funding: 'own', id: `agent-${s.name}`, sessionId, userId: 'u', workspaceId: 'w',
+    space: s.space ? { workspaceId: s.space.workspaceId, role: 'member', scope: null } : null, trigger: 'user', funding: 'own', id: `agent-${s.name}`, sessionId, userId: 'u', workspaceId: 'w',
     root: s.root !== false, model: s.model, role: s.role ?? 'general', topic: 'general', status: 'running',
     createdAt: new Date(), updatedAt: new Date(), metadata: { ...(s.resumeKey ? { resumeKey: s.resumeKey } : {}) },
   };
@@ -177,6 +185,15 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
   w.messages = (s.systemMessages ?? []).map((content: string) => ({ role: 'system', content, timestamp: new Date() }));
   w.generation = sessionGeneration(fx.sessions.get(sessionId)?.context);
   if (s.connection) w.connection = { url: 'http://127.0.0.1:4555', key: 'cap-key', conversationId: sessionId, planMode: false, maxIterations: s.maxIterations ?? 10 };
+  // Node's steering-interrupt acknowledgement timeout is a fixed 30 s; the
+  // scenario shortens it (Rust: WorkerSetup.interrupt_ack).
+  const realSetTimeout = globalThis.setTimeout;
+  if (s.interruptAckMs) {
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
+      realSetTimeout(fn, ms === 30_000 ? s.interruptAckMs : ms, ...rest)) as typeof setTimeout;
+  }
+  // run() starts the active clock; without it the hard timeout reads 0 as the start.
+  w.runStartedAt = Date.now();
   const turns: unknown[] = [];
   for (const turn of s.turns) {
     w.turnStart = w.messages.length;
@@ -193,6 +210,7 @@ async function runScenario(s: Scenario): Promise<Record<string, unknown>> {
         ...(e.cliDiagnostics ? { diagnostics: e.cliDiagnostics } : {}) } });
     }
   }
+  globalThis.setTimeout = realSetTimeout;
   releaseCliSessions(context.id);
   const counters = w.parser?.getSideEffectCounters() ?? null;
   return {
