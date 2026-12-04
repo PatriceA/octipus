@@ -1040,6 +1040,40 @@ async fn boot_leaves_a_young_node_running_and_unreconciled() {
     assert!(workers.stopped.lock().unwrap().is_empty());
 }
 
+/// Review regression: a boot dropped while the ledger reconcile stalls must
+/// abort the periodic reaper it already spawned, not leave it reaping.
+#[tokio::test]
+async fn a_boot_dropped_mid_reconcile_stops_the_periodic_reaper() {
+    let mem = Arc::new(Mem::hanging("terminal_event"));
+    mem.create_node(&node("b", Some("root"), SpawnMode::Await))
+        .await
+        .unwrap();
+    SwarmLedger::new(&*mem, Duration::ZERO)
+        .record_spawn(ROOT_SESSION, "b", Some("root"), "t", "research", 1)
+        .await
+        .unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let r2 = Arc::clone(&reads);
+    let boot = start_at_boot(
+        Arc::clone(&mem),
+        no_workers(),
+        move || {
+            r2.fetch_add(1, Ordering::SeqCst);
+            async { (Duration::ZERO, None) }
+        },
+        Duration::from_millis(5),
+        0,
+    );
+    tokio::select! {
+        _ = boot => panic!("the hung reconcile write cannot complete"),
+        () = mem.reached.notified() => {}
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let after_drop = reads.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(reads.load(Ordering::SeqCst), after_drop);
+}
+
 #[tokio::test]
 async fn restart_reconcile_cancels_in_flight_nodes_once() {
     let mem = Mem::default();

@@ -167,9 +167,12 @@ where
 {
     let (older_than, _) = settings().await;
     let task = start_periodic(Arc::clone(&store), workers, settings, every).await;
+    // A boot dropped mid-reconcile must not leave the detached loop reaping.
+    let mut guard = AbortOnDrop(Some(task.abort_handle()));
     let resumed = super::ledger::SwarmLedger::new(&*store, older_than)
         .reconcile_all_incomplete(now_ms)
         .await;
+    guard.0 = None;
     if resumed.1 > 0 {
         tracing::warn!(
             roots = resumed.0,
@@ -178,6 +181,17 @@ where
         );
     }
     (task, resumed)
+}
+
+/// Aborts the periodic reaper unless the boot that started it completes.
+struct AbortOnDrop(Option<tokio::task::AbortHandle>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.take() {
+            h.abort();
+        }
+    }
 }
 
 /// `startPeriodicOrphanReaper`: one pass now (awaited, so the boot reconcile
