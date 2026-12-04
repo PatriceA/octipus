@@ -583,3 +583,56 @@ fn cwd_override_accepts_only_direct_children_of_root() {
         None
     );
 }
+
+/// Drive `create_worktree` until git has created the tree, then drop the
+/// future without polling it again (a cancelled child spawn).
+async fn cancel_after_git_add(repo: &Path, root: &Path, id: &str) -> PathBuf {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    let path = root.join(id);
+    let mut fut = Box::pin(create_worktree(repo, id, Some(root), false, None));
+    let mut cx = Context::from_waker(Waker::noop());
+    let added = || {
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&path)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    for _ in 0..1000 {
+        if path.join(".git").exists() && added() {
+            break;
+        }
+        assert!(
+            matches!(fut.as_mut().poll(&mut cx), Poll::Pending),
+            "create finished before cancel"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(added(), "git never created {}", path.display());
+    assert!(is_worktree_live(id));
+    drop(fut);
+    path
+}
+
+#[tokio::test]
+async fn cancelled_create_releases_ownership_and_tree_is_recoverable() {
+    let (_t, repo, root) = setup();
+    let clean = cancel_after_git_add(&repo, &root, "cancel1").await;
+    let worked = cancel_after_git_add(&repo, &root, "cancel2").await;
+    for id in ["cancel1", "cancel2"] {
+        assert!(!is_worktree_live(id), "{id} still owned");
+        assert!(!root.join(format!("{id}.pid")).exists(), "{id} pid kept");
+    }
+    // Child work in an abandoned tree is never pruned.
+    std::fs::write(worked.join("w.txt"), "w\n").unwrap();
+    git(&worked, &["add", "."]);
+    git(&worked, &["commit", "-qm", "child work"]);
+
+    let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
+    assert_eq!(out.pruned, ["cancel1"]);
+    assert_eq!(out.reported.len(), 1, "{:?}", out.reported);
+    assert_eq!(out.reported[0].id, "cancel2");
+    assert!(!clean.exists() && !branch_exists(&repo, "octipus/cancel1"));
+    assert!(worked.join("w.txt").exists() && branch_exists(&repo, "octipus/cancel2"));
+}

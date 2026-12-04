@@ -363,6 +363,18 @@ pub fn release_worktree(id: &str) {
     }
 }
 
+/// Releases ownership unless disarmed: a failed or cancelled (dropped)
+/// `create_worktree` must not leave a LIVE entry the reaper skips forever.
+struct OwnerGuard<'a>(Option<&'a str>);
+
+impl Drop for OwnerGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.0 {
+            release_worktree(id);
+        }
+    }
+}
+
 /// One merge at a time per repo: two children finishing together share one
 /// index.
 // ponytail: one lock per repo, never evicted; a handful of repos per server.
@@ -419,11 +431,10 @@ pub async fn create_worktree(
         })?;
     // Owned before git creates it, so no reaper sees a half-born worktree.
     live().insert(id.to_owned(), root.clone());
-    if let Err(e) = fs::write(pid_file(&root, id), std::process::id().to_string()) {
-        release_worktree(id);
-        return Err(format!("cannot write owner pid: {e}"));
-    }
-    let added = must(
+    let mut owner = OwnerGuard(Some(id));
+    fs::write(pid_file(&root, id), std::process::id().to_string())
+        .map_err(|e| format!("cannot write owner pid: {e}"))?;
+    must(
         &top,
         &[
             "worktree",
@@ -435,14 +446,11 @@ pub async fn create_worktree(
         ],
         Mode::Mutate,
     )
-    .await;
-    if let Err(e) = added {
-        release_worktree(id);
-        return Err(e);
-    }
+    .await?;
     if link_node_modules {
         link_shim(&top, &path).await;
     }
+    owner.0 = None;
     tracing::info!(id, repo_root = %top.display(), path = %path.display(), branch, "Swarm worktree created");
     Ok(WorktreeHandle {
         id: id.to_owned(),
