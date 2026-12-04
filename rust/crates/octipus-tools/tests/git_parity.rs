@@ -805,6 +805,45 @@ fn hash_mask_handles_letter_only_hashes_without_hiding_prose() {
     }
 }
 
+#[test]
+fn hash_mask_preserves_length_and_character_boundaries() {
+    for len in [6, 7, 40, 41] {
+        for digit in [false, true] {
+            let mut hash = "a".repeat(len);
+            if digit {
+                hash.replace_range(..1, "1");
+            }
+            let input = format!("index {hash}..{hash} 100644");
+            let expected = if (7..=40).contains(&len) {
+                "index <hash>..<hash> 100644".to_owned()
+            } else {
+                input.clone()
+            };
+            assert_eq!(normalise_text(&input), expected, "{input}");
+        }
+    }
+    for input in [
+        "index ABCDEFA..abcdefg 100644",
+        "HEAD is now at ab_cd_ef msg",
+        "[main abc-def] msg",
+        "text fecafec remains",
+        "text indexx fecafec remains",
+    ] {
+        assert_eq!(normalise_text(input), input, "{input}");
+    }
+}
+
+#[test]
+fn hash_mask_is_stable_across_multiline_fetch_and_diff_output() {
+    let input = "From local\n\t fecafec..abcdefa  main -> origin/main\nindex abcdefa..fedcbaa 100644\ntext defaced remains\n";
+    let expected = "From local\n\t <hash>..<hash>  main -> origin/main\nindex <hash>..<hash> 100644\ntext defaced remains\n";
+    let once = normalise_text(input);
+    assert_eq!(once, expected);
+    assert_eq!(normalise_text(&once), once);
+    assert_eq!(normalise_text(""), "");
+    assert_eq!(normalise_text(" \t\n"), " \t\n");
+}
+
 /// Node and Rust give equal answers and leave equal repositories; Node's
 /// answers are still the fixture.
 #[test]
