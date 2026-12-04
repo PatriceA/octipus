@@ -6455,3 +6455,72 @@ async fn qa_memory_chain_cap_cycle_and_tenant_boundary() {
     );
     pool.close().await;
 }
+
+/// Item 74afb27c: a `swarm.levelDefaults` change written the way Node's
+/// `SettingsService.set` writes it (row, then `settings:changed`) reaches the
+/// next native spawn through the front's live listener, without a restart.
+#[tokio::test]
+async fn settings_changed_level_defaults_reach_the_next_native_spawn() {
+    use octipus_agent::swarm::{ChildStatus, SpawnRequest, SwarmNode, spawn_child};
+
+    async fn spawn_budget(native: &Native) -> octipus_agent::swarm::NodeBudget {
+        let d = native
+            .swarm_config()
+            .await
+            .expect("snapshot")
+            .level_defaults;
+        let root = SwarmNode::root("r", "general", &d);
+        let req = SpawnRequest {
+            id: "c".into(),
+            role: "research".into(),
+            task_brief: "work".into(),
+        };
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let s = Arc::clone(&seen);
+        let r = spawn_child(&root, req, &d, move |n| {
+            let s = Arc::clone(&s);
+            async move {
+                *s.lock().unwrap() = Some(n.budget());
+                Ok("done".to_owned())
+            }
+        })
+        .await;
+        assert_eq!(r.status, ChildStatus::Ok);
+        seen.lock().unwrap().clone().expect("child ran")
+    }
+
+    let (_pg, pool) = start().await;
+    let native = Native::new(pool.clone(), Env::new());
+    let w = World::new(pool.clone(), &[]);
+
+    // First spawn: the listener is up and serves the registry defaults.
+    let before = spawn_budget(&native).await;
+    assert_ne!(before.tokens_cap, 54_321);
+    assert_ne!(before.fan_out_cap, 2);
+
+    w.set_setting(
+        "swarm.levelDefaults.agent.tokens",
+        "54321",
+        "number",
+        json!(54_321),
+    )
+    .await;
+    w.set_setting("swarm.levelDefaults.agent.fanOut", "2", "number", json!(2))
+        .await;
+
+    // Delivery is asynchronous; the next spawn after it carries the change.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let d = native.swarm_config().await.unwrap().level_defaults.agent;
+        if d.tokens == 54_321 && d.fan_out == 2 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "settings:changed not applied");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let after = spawn_budget(&native).await;
+    assert_eq!(after.tokens_cap, 54_321);
+    assert_eq!(after.fan_out_cap, 2);
+    assert_eq!(after.wall_cap, before.wall_cap);
+    pool.close().await;
+}

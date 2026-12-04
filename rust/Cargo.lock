@@ -2176,6 +2176,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "ipnet",
+ "octipus-agent",
  "octipus-core",
  "octipus-db",
  "octipus-models",

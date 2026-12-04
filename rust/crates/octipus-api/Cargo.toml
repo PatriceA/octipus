@@ -42,6 +42,7 @@ whoami = "2"
 yaml-rust2 = "0.13"
 
 [dev-dependencies]
+octipus-agent = { path = "../octipus-agent" }
 axum = { workspace = true, features = ["ws"] }
 futures-util.workspace = true
 tempfile.workspace = true
