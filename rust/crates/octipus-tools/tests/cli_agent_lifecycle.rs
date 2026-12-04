@@ -28,6 +28,7 @@ fn spec(root: &std::path::Path, script: &str) -> RunSpec {
         octipus_tools_only: false,
         expected_conversation: None,
         timeout: Some(Duration::from_millis(100)),
+        active: None,
         mask: Vec::new(),
         buffer_output: false,
     }

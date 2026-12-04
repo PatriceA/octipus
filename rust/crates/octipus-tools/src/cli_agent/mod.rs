@@ -12,8 +12,10 @@
 //! events. [`worker::CliWorker`] is the worker layer around one invocation;
 //! wiring it into the gateway's agent manager belongs to the gateway item.
 
+pub mod agent_run;
 pub mod args;
 pub mod bridge;
+pub mod codex_context;
 pub mod command;
 pub mod parser;
 pub mod run;
@@ -23,6 +25,7 @@ mod toml_js;
 pub mod vendors;
 pub mod worker;
 
+pub use agent_run::{CliAgentRun, RunBridge, RunHost, RunSetup};
 pub use args::{
     BuildEnv, BuildRequest, BuiltCommand, CliConnection, CliImage, CliSettings, McpLaunch,
     NamedServer, Resume, build,

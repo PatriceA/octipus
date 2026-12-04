@@ -683,6 +683,7 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             .get("timeoutMs")
             .and_then(Value::as_u64)
             .map(Duration::from_millis),
+        active: None,
         mask: Vec::new(),
         buffer_output: s.get("bufferOutput") == Some(&json!(true)),
     };

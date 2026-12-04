@@ -12,6 +12,7 @@
 #   @hang            sleep until killed     __CWD__       replaced by $PWD
 #   @quit <code>     exit without draining stdin (the worker may keep it open)
 #   @burst <count>   emit the next count protocol lines in one stdout write
+#   @wait <name>     wait until <root>/<name> exists (the test's actions are done)
 root="$(cd "$(dirname "$0")/.." && pwd)"
 if [ "$1 $2 $3" = "mcp list --json" ]; then cat "$root/codex-mcp.json"; exit 0; fi
 n=$(( $(cat "$root/count" 2>/dev/null || echo 0) + 1 ))
@@ -40,6 +41,7 @@ while IFS= read -r line <&3 || [ -n "$line" ]; do
     '@exit '*) cat >> "$out/stdin"; exit "${line#@exit }" ;;
     '@hang') exec sleep 600 ;;
     '@quit '*) exit "${line#@quit }" ;;
+    '@wait '*) while [ ! -e "$root/${line#@wait }" ]; do sleep 0.02; done ;;
     *) printf '%s\n' "${line//__CWD__/$PWD}" ;;
   esac
 done 3< "$root/spawns/$n.txt"
