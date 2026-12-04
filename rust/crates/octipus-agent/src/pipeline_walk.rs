@@ -48,6 +48,10 @@ use crate::pipeline::{
     EdgeCondition, GraphNode, NodeKind, NodeOutcome, PipelineGraph, Stage,
     compile_template_to_graph, is_retry_exhausted, route_exhausted, select_edge, validate_graph,
 };
+use crate::pipeline_evidence::{
+    EVIDENCE_REPAIR_LIMIT, EvidenceHookResult, EvidenceRun, evidence_ground_truth,
+    evidence_repair_feedback, evidence_summary, pre_verify_detail, refused_reason,
+};
 use crate::pipeline_lanes::{GitLanes, LaneSpec, Parallel, wait_reason};
 use crate::pipeline_stops::{
     StageCounters, apply_item_edits, coordinator_criterion, coordinator_criterion_satisfied,
@@ -97,6 +101,9 @@ pub struct StageSpec {
     /// `verifyCommand`: a QA stage's ground-truth command, a prompt template
     /// run by the pipeline before the auditor's turn.
     pub verify_command: Option<String>,
+    /// `readOnly`: the stage may not change files, so passing evidence still
+    /// holds after it (while its snapshot could see the workspace).
+    pub read_only: bool,
 }
 
 /// One `StageTemplate.humanFields` entry. Advisory: the answer is text either
@@ -349,6 +356,40 @@ pub struct StageRun {
     pub framework_verified: bool,
 }
 
+/// One evidence-hook visit, for [`PipelineEffects::run_evidence_hooks`].
+#[derive(Debug, Clone)]
+pub struct EvidenceRequest {
+    pub pipeline_id: String,
+    pub node_key: String,
+    /// The role whose command scope the hooks run in.
+    pub role: String,
+    /// `item:<id>:node:<key>`, `run:node:<key>` or `run:final`.
+    pub check_scope: String,
+}
+
+/// The walk's evidence-hook state (`evidenceState`, `lastEvidence`,
+/// `evidenceNote`): not checkpointed, so a resume starts stale.
+#[derive(Debug, Default)]
+struct Evidence {
+    /// Hooks are configured (`agent.evidenceHooks` is not empty).
+    hooks: bool,
+    /// Some stage declares `producesArtifacts`: the hooks have work to judge.
+    produces: bool,
+    /// The work as it stands has passing results (`passed`, else `stale`).
+    passed: bool,
+    last: Vec<EvidenceHookResult>,
+    note: Option<String>,
+}
+
+/// What `runStageEvidence` concluded.
+enum EvidenceOutcome {
+    Passed(Vec<EvidenceHookResult>),
+    Failed(Vec<EvidenceHookResult>),
+    Unmatched(String),
+    Blocked(String),
+    Stopped,
+}
+
 /// A stage's `verifyCommand`, resolved, for [`PipelineEffects::verify_command`].
 #[derive(Debug, Clone)]
 pub struct VerifyRun {
@@ -538,6 +579,20 @@ pub trait PipelineEffects: Send + Sync {
                 verify_without_shell(&run.command)
             }
         }
+    }
+    /// Whether `agent.evidenceHooks` holds any entry (valid or not). The
+    /// default configures none, and nothing below runs.
+    fn evidence_hooks_configured(&self) -> bool {
+        false
+    }
+    /// `runStageEvidence` before the ledger: validate the configured hooks,
+    /// place them against the stage's command folder (with the root pins
+    /// taken when the walk started) and run the ones that apply.
+    fn run_evidence_hooks(
+        &self,
+        _req: EvidenceRequest,
+    ) -> impl Future<Output = EvidenceRun> + Send {
+        async { EvidenceRun::default() }
     }
     /// `resolveStageModel` for the stage's role topic, as the
     /// `stageProviders` entry records it: `model`, `modelName` and
@@ -1059,6 +1114,9 @@ fn compile(
 struct StoppedShort {
     node: String,
     outcome: &'static str,
+    /// An `evidence_failed` stop: the hooks' summary, and the repairs spent
+    /// (`None` at the end-of-run check, where none can be).
+    evidence: Option<(String, Option<u32>)>,
 }
 
 impl<E: PipelineEffects> PipelineManager<E> {
@@ -1611,6 +1669,19 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut current_item: Option<PlanItem> = None;
         let mut resumed_attempt: Option<String> = None;
         let mut resumed_partial: Option<StagePartial> = None;
+        let mut ev = Evidence {
+            hooks: self.effects.evidence_hooks_configured(),
+            produces: run
+                .graph
+                .nodes
+                .iter()
+                .filter_map(|n| run.spec(n))
+                .any(|s| s.produces_artifacts),
+            ..Evidence::default()
+        };
+        // The last node visited: the end-of-run evidence check records
+        // itself there.
+        let mut last_node: Option<NodeRow> = None;
 
         if let Some(r) = resume {
             resumed_attempt.clone_from(&r.attempt_id);
@@ -1637,14 +1708,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 "running".clone_into(&mut item.status);
             }
             if let Some(f) = final_evidence {
-                // ponytail: evidence hooks are not ported; the end-of-run check
-                // they would re-run has nothing to run, so the walk just ends.
-                if !nodes.contains_key(&f.node_key) {
+                // Paused at the end-of-run evidence check: run only that check again.
+                let Some(last) = nodes.get(&f.node_key) else {
                     return Err(invalid(format!(
                         "Checkpoint names an unknown node \"{}\" for the end-of-run evidence check.",
                         f.node_key
                     )));
-                }
+                };
+                last_node = Some(last.clone());
                 cursor = None;
             }
         }
@@ -1848,6 +1919,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 set_status(db, id, "failed", &format!("Unknown node '{cur}'.")).await?;
                 return Ok(format!("Pipeline failed: unknown node '{cur}'."));
             };
+            last_node = Some(node.clone());
             let running = format!(
                 "Running \"{}\"{}.",
                 node.name,
@@ -1907,6 +1979,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 .then(|| StoppedShort {
                                     node: node.name.clone(),
                                     outcome: outcome_str(skipped),
+                                    evidence: None,
                                 });
                             break;
                         };
@@ -2000,6 +2073,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                     .map(|n| (n.node_key.clone(), n))
                                     .collect();
                                 current_item = None;
+                                // The lanes changed the merged tree: the
+                                // end-of-run hooks judge it.
+                                ev.passed = false;
                                 cursor = Some(cur);
                                 continue;
                             }
@@ -2075,22 +2151,22 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     let Some(spec) = spec.as_ref() else {
                         return Err(invalid(format!("Node '{cur}' has no template stage.")));
                     };
-                    match self
-                        .visit_step(
-                            run,
-                            &mut s,
-                            &gnode,
-                            &node,
-                            spec,
-                            current_item.as_ref(),
-                            &attempt_id,
-                            is_resumed_attempt,
-                            partial,
-                            &mut previous_raw,
-                            &mut nodes,
-                            None,
-                        )
-                        .await?
+                    match Box::pin(self.visit_step(
+                        run,
+                        &mut s,
+                        &gnode,
+                        &node,
+                        spec,
+                        current_item.as_ref(),
+                        &attempt_id,
+                        is_resumed_attempt,
+                        partial,
+                        &mut previous_raw,
+                        &mut nodes,
+                        None,
+                        &mut ev,
+                    ))
+                    .await?
                     {
                         StepVisit::Stopped(r) | StepVisit::Failed(r) | StepVisit::Blocked(r) => {
                             return Ok(r);
@@ -2109,6 +2185,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             stopped_short = Some(short);
                             break;
                         }
+                        StepVisit::Goto(to) => {
+                            cursor = Some(to);
+                            continue;
+                        }
                         StepVisit::Unescalated(o, short) => {
                             unescalated = Some(short);
                             outcome = o;
@@ -2123,6 +2203,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     route_exhausted(&run.graph, &cur, outcome, &trav(&s)).then(|| StoppedShort {
                         node: node.name.clone(),
                         outcome: outcome_str(outcome),
+                        evidence: None,
                     })
                 });
                 break;
@@ -2154,7 +2235,91 @@ impl<E: PipelineEffects> PipelineManager<E> {
             cursor = Some(edge.to.clone());
         }
 
+        // The backstop: every route to `completed` passes here. If hooks
+        // apply and the work as it stands has no passing result, they run
+        // now, and a failure blocks completion (no stage is left to repair).
+        if stopped_short.is_none()
+            && ev.hooks
+            && ev.produces
+            && !ev.passed
+            && let Some(last) = &last_node
+        {
+            let producer = run
+                .graph
+                .nodes
+                .iter()
+                .rev()
+                .filter_map(|n| run.spec(n))
+                .find(|s| s.produces_artifacts);
+            let role = producer.map_or(last.role.as_str(), |p| p.role.as_str());
+            match Box::pin(self.stage_evidence(run, last, role, "run:final".into(), 0)).await {
+                EvidenceOutcome::Stopped => {
+                    return Ok("Pipeline stopped while its evidence hooks ran.".to_owned());
+                }
+                EvidenceOutcome::Blocked(reason) => {
+                    // A checkpoint AFTER the walk: a resume runs this check
+                    // again and replays no stage.
+                    let at_end = WalkState {
+                        cursor: last.node_key.clone(),
+                        previous_output: s.previous_output.clone(),
+                        handoff_chain: s.handoff_chain.clone(),
+                        pipeline_sources: s.pipeline_sources.clone(),
+                        traversals: s.traversals.clone(),
+                        loop_marks: s.loop_marks.clone(),
+                        steps: s.steps,
+                        evidence_repairs: s.evidence_repairs.clone(),
+                        final_evidence: Some(FinalEvidence {
+                            node_key: last.node_key.clone(),
+                        }),
+                        ..WalkState::default()
+                    };
+                    save_checkpoint(db, id, &last.node_key, &at_end.to_json()).await?;
+                    let attempt = uuid::Uuid::new_v4().to_string();
+                    return Ok(
+                        match Box::pin(self.pause_for(
+                            run,
+                            last,
+                            Pause::Environment,
+                            &format!("End-of-run evidence check: {reason}"),
+                            &attempt,
+                            None,
+                            false,
+                        ))
+                        .await?
+                        {
+                            StepVisit::Blocked(summary) => summary,
+                            _ => String::new(),
+                        },
+                    );
+                }
+                EvidenceOutcome::Unmatched(unmatched) => ev.note = Some(unmatched),
+                EvidenceOutcome::Failed(results) => {
+                    stopped_short = Some(StoppedShort {
+                        node: last.name.clone(),
+                        outcome: "evidence_failed",
+                        evidence: Some((evidence_summary(&results), None)),
+                    });
+                }
+                EvidenceOutcome::Passed(_) => {}
+            }
+        } else if stopped_short.is_none() && !ev.produces && ev.hooks {
+            ev.note = Some("Evidence hooks are configured, but this run declares no artifact-producing stage, so none ran.".to_owned());
+        }
+
         let summary = match &stopped_short {
+            Some(StoppedShort {
+                node,
+                evidence: Some((detail, repairs)),
+                ..
+            }) => format!(
+                "Pipeline \"{}\" FAILED at \"{node}\": {}so the deliverable was not accepted.\n\n{detail}\n\nLast output:\n\n{}",
+                cfg.title,
+                repairs.map_or_else(
+                    || "the project's evidence hooks failed when the run was about to complete, with no stage left to repair the work, ".to_owned(),
+                    |n| format!("the project's evidence hooks still fail after {n} repair attempt(s) (limit {EVIDENCE_REPAIR_LIMIT}), "),
+                ),
+                s.previous_output
+            ),
             Some(short) => format!(
                 "Pipeline \"{}\" STOPPED at \"{}\" ({}) — no route out of that stage was left to take, so the remaining stages never ran. Last output:\n\n{}",
                 cfg.title, short.node, short.outcome, s.previous_output
@@ -2163,6 +2328,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 "Pipeline \"{}\" completed successfully. Final output:\n\n{}",
                 cfg.title, s.previous_output
             ),
+        };
+        let summary = match ev.note.as_deref().filter(|_| stopped_short.is_none()) {
+            Some(note) => format!("{summary}\n\n_{note}_"),
+            None => summary,
         };
         let summary = append_sources(summary, &s.pipeline_sources);
         update_pipeline(
@@ -2288,6 +2457,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         previous_raw: &mut String,
         nodes: &mut HashMap<String, NodeRow>,
         lane_env: Option<(&str, &Arc<tokio::sync::Semaphore>)>,
+        ev: &mut Evidence,
     ) -> Result<StepVisit> {
         let db = &self.db;
         let lane = lane_env.is_some();
@@ -2399,12 +2569,113 @@ impl<E: PipelineEffects> PipelineManager<E> {
             input.push_str(HANDOFF_EMIT_INSTRUCTION);
         }
         let correcting = is_qa && s.pending_rejection.is_some() && s.rejected_report.is_some();
+        // A project-wide check (hooks, `verifyCommand`) runs on the LAST plan
+        // item only: item 1 of N legitimately fails it for the items nobody
+        // has written yet. Never in a lane: its worktree lacks the siblings
+        // merged meanwhile; the run's end judges the merged tree.
+        let hooks_declared = is_qa && !lane && ev.hooks;
+        let has_verify = spec
+            .verify_command
+            .as_deref()
+            .is_some_and(|c| !c.is_empty());
+        let last_item = !lane
+            && match in_loop {
+                Some(i) if is_qa && ((!correcting && has_verify) || hooks_declared) => {
+                    is_final_plan_item(&get_plan_items(db, &run.id).await?, i)
+                }
+                _ => true,
+            };
+        // Evidence hooks, before anything is asked of the auditor, while the
+        // work as it stands has no passing result.
+        let evidence_key = format!("{}:{cur}", item.map_or("run", |i| i.id.as_str()));
+        if hooks_declared && !ev.passed && ev.produces && last_item {
+            let scope = match in_loop {
+                Some(i) => format!("item:{}:node:{cur}", i.id),
+                None => format!("run:node:{cur}"),
+            };
+            let used = s.evidence_repairs.get(&evidence_key).copied().unwrap_or(0);
+            match self
+                .stage_evidence(run, node, &spec.role, scope, used)
+                .await
+            {
+                EvidenceOutcome::Stopped => {
+                    return Ok(StepVisit::Stopped(
+                        "Pipeline stopped while its evidence hooks ran.".to_owned(),
+                    ));
+                }
+                EvidenceOutcome::Blocked(reason) => {
+                    return self
+                        .pause_for(
+                            run,
+                            node,
+                            Pause::Environment,
+                            &reason,
+                            attempt_id,
+                            item.map(|i| i.id.as_str()),
+                            lane,
+                        )
+                        .await;
+                }
+                EvidenceOutcome::Unmatched(unmatched) => ev.note = Some(unmatched),
+                EvidenceOutcome::Failed(results) => {
+                    // Not accepted, whatever an auditor would say: the failure
+                    // goes back to the auditor's `qa_fail` target on its own
+                    // budget; an exhausted budget stops the run.
+                    let detail = evidence_summary(&results);
+                    let error = head(&format!("Evidence hooks failed:\n{detail}"), 8000);
+                    update_node(
+                        db,
+                        &node.id,
+                        NodeUpdate {
+                            status: Some("failed"),
+                            error: Some(Some(&error)),
+                            ..NodeUpdate::default()
+                        },
+                    )
+                    .await?;
+                    let retry = run
+                        .graph
+                        .edges
+                        .iter()
+                        .find(|e| e.from == cur && e.condition == EdgeCondition::QaFail);
+                    let Some(retry) = retry.filter(|_| used < EVIDENCE_REPAIR_LIMIT) else {
+                        tracing::warn!(pipeline_id = %run.id, stage = %node.name, repairs = used,
+                            "Evidence hooks still fail and no repair is left — stopping the pipeline");
+                        return Ok(StepVisit::Exhausted(StoppedShort {
+                            node: node.name.clone(),
+                            outcome: "evidence_failed",
+                            evidence: Some((detail, Some(used))),
+                        }));
+                    };
+                    s.evidence_repairs.insert(evidence_key.clone(), used + 1);
+                    s.pending_rejection = None;
+                    s.rejected_report = None;
+                    s.verdict_repairs.remove(&evidence_key);
+                    s.pending_feedback.insert(
+                        retry.to.clone(),
+                        evidence_repair_feedback(&results, used + 1),
+                    );
+                    return Ok(StepVisit::Goto(retry.to.clone()));
+                }
+                EvidenceOutcome::Passed(results) => {
+                    if !results.is_empty() {
+                        ev.passed = true;
+                        ev.last = results;
+                    }
+                }
+            }
+        }
+        // Passing hooks for the work as it stands are the auditor's ground
+        // truth, on a re-audit or contract retry of the same work too.
+        if is_qa && ev.passed && !correcting {
+            input = format!("{}\n\n---\n\n{input}", evidence_ground_truth(&ev.last));
+        }
         // The command that DEFINES success, run once before the auditor's
-        // turn, on the last plan item only (a project-wide check fails item
-        // 1 of N for the items nobody has written yet), never in a lane (the
-        // post-merge gate runs it on the merged tree) and not on a verdict
-        // correction. An unresolved `{{…}}` is no command at all.
-        let mut framework_verified = false;
+        // turn, on the last plan item only, never in a lane and not on a
+        // verdict correction. An unresolved `{{…}}` is no command at all.
+        // The hooks executed what the auditor would have: it is judged as
+        // not running commands, as with a `verifyCommand`.
+        let mut framework_verified = is_qa && ev.passed;
         if is_qa
             && !correcting
             && let Some(template) = spec.verify_command.as_deref().filter(|c| !c.is_empty())
@@ -2415,11 +2686,6 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 tracing::warn!(pipeline_id = %run.id, stage = %node.name, %command,
                     "Stage verifyCommand still holds an unresolved template reference — not running it");
             }
-            let last_item = !lane
-                && match in_loop {
-                    Some(i) => is_final_plan_item(&get_plan_items(db, &run.id).await?, i),
-                    None => true,
-                };
             if !command.is_empty() && !unresolved && last_item {
                 let evidence = self
                     .effects
@@ -2605,6 +2871,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
         // One attempt may run the worker more than once: after a recorded
         // user decision and after one environment-report correction
         // (`runStepNode` calling itself).
+        // A stage that may change files makes passing evidence stale; a
+        // read-only one keeps it while its snapshot could see the workspace
+        // (`evidenceAfterStage`, below on its reply).
+        if !spec.read_only {
+            ev.passed = false;
+        }
         let (raw, output) = loop {
             // What runs this attempt, recorded before it starts; its quota is
             // unknown until it completes or runs out.
@@ -2702,6 +2974,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     counters,
                     ..
                 } => {
+                    if !counters.workspace_observed {
+                        ev.passed = false;
+                    }
                     if matches!(status_now.as_str(), "paused" | "stopped")
                         || run.cancel.is_cancelled()
                     {
@@ -3039,6 +3314,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             return Ok(StepVisit::Exhausted(StoppedShort {
                 node: node.name.clone(),
                 outcome: "audit_gate_failed",
+                evidence: None,
             }));
         }
         s.verdict_repairs.remove(&retry_key);
@@ -3082,6 +3358,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     StoppedShort {
                         node: node.name.clone(),
                         outcome: "qa_fail",
+                        evidence: None,
                     },
                 ));
             }
@@ -3420,6 +3697,59 @@ impl<E: PipelineEffects> PipelineManager<E> {
     /// `pauseForCoordinator` / `pauseForEnvironment`: the node goes back to
     /// pending with the reason, the run pauses (a lane only blocks itself,
     /// R5) and the request is recorded for whoever repairs it.
+    /// `runStageEvidence`: run the hooks for one visit and record each
+    /// result in the ledger (`pre_verify`). The ledger is the record, not
+    /// the decision: a failed write does not change the outcome.
+    async fn stage_evidence(
+        &self,
+        run: &Run<'_>,
+        node: &NodeRow,
+        role: &str,
+        check_scope: String,
+        repair: u32,
+    ) -> EvidenceOutcome {
+        let EvidenceRun {
+            results,
+            unmatched,
+            blocked,
+        } = self
+            .effects
+            .run_evidence_hooks(EvidenceRequest {
+                pipeline_id: run.id.clone(),
+                node_key: node.node_key.clone(),
+                role: role.to_owned(),
+                check_scope: check_scope.clone(),
+            })
+            .await;
+        if let Some(blocked) = blocked {
+            return EvidenceOutcome::Blocked(blocked);
+        }
+        if let Some(unmatched) = unmatched {
+            return EvidenceOutcome::Unmatched(unmatched);
+        }
+        if run.cancel.is_cancelled() {
+            return EvidenceOutcome::Stopped;
+        }
+        let rows: Vec<EvidenceRow> = results
+            .iter()
+            .map(|r| EvidenceRow {
+                kind: "pre_verify",
+                passed: r.passed,
+                confidence: None,
+                detail: pre_verify_detail(r, &check_scope, repair),
+            })
+            .collect();
+        record_evidence(&self.db, &run.cfg.session_id, &run.id, &node.name, &rows).await;
+        if let Some(reason) = refused_reason(&results) {
+            return EvidenceOutcome::Blocked(reason);
+        }
+        if results.iter().any(|r| !r.passed) {
+            EvidenceOutcome::Failed(results)
+        } else {
+            EvidenceOutcome::Passed(results)
+        }
+    }
+
     /// The provider-quota pause: the node waits with the error, the run
     /// pauses with the reset time it reports, and an attended run is asked
     /// once per attempt and reset whether to retry now. `None`: approved,
@@ -4661,6 +4991,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 &mut previous_raw,
                                 &mut nodes,
                                 Some((cwd, &ctx.heavy)),
+                                // Hooks never run in a lane: the run's end
+                                // judges the merged tree.
+                                &mut Evidence::default(),
                             )
                             .await?;
                         if !matches!(v, StepVisit::AtCapacity) {
@@ -4693,7 +5026,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 short.node, short.outcome
                             ))));
                         }
-                        StepVisit::Again | StepVisit::AtCapacity => continue,
+                        StepVisit::Again | StepVisit::AtCapacity | StepVisit::Goto(_) => continue,
                         StepVisit::Unescalated(o, short) => {
                             *unescalated = Some(short);
                             o
@@ -5308,6 +5641,9 @@ enum StepVisit {
     Again,
     Stopped(String),
     Exhausted(StoppedShort),
+    /// Go to this node without traversing an edge: failing evidence hooks
+    /// send the work back to the auditor's `qa_fail` target.
+    Goto(String),
     /// Retries exhausted and the user chose to continue: route on the
     /// outcome, but report the run as stopped short if nothing follows.
     Unescalated(NodeOutcome, StoppedShort),

@@ -18,10 +18,11 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use common::{Pg, node_command, repo_root};
 use octipus_agent::pipeline::Stage;
+use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, FailureKind, HumanField, PipelineEffects, PipelineManager, RunConfig, StageResult,
-    StageRun, StageSpec, StopActor,
+    Answer, Ask, EvidenceRequest, FailureKind, HumanField, PipelineEffects, PipelineManager,
+    RunConfig, StageResult, StageRun, StageSpec, StopActor,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
@@ -132,6 +133,12 @@ fn templates() -> Value {
     let mut steps = result["walk-loop"].clone();
     steps[2]["readOnly"] = json!(true);
     result["walk-readonly"] = steps;
+    let mut steps = result["walk-loop"].clone();
+    steps[1]["producesArtifacts"] = json!(true);
+    result["walk-produce"] = steps;
+    result["walk-produce-flat"] = json!([
+        { "name": "Implement", "topic": "coding", "producesArtifacts": true, "promptTemplate": "implement {{description}}" },
+    ]);
     result["walk-verify-flat"] = json!([
         { "name": "Draft", "topic": "coding", "promptTemplate": "draft {{description}}" },
         { "name": "QA", "topic": "qa", "stageType": "qa_validation", "maxRetries": 2, "toolIds": ["files"],
@@ -229,6 +236,10 @@ fn scenarios() -> Vec<Value> {
 /// scenarios switch the shared session to plan mode, which stops Node's
 /// work-plan projection (`syncWorkPlan`, not ported) from overwriting the
 /// visible plan they write.
+/// What Node's `runStageEvidence` reports for the peer's invalid hook name
+/// (zod's message, verbatim).
+const HOOKS_INVALID: &str = "The agent.evidenceHooks setting is invalid: [\n  {\n    \"origin\": \"string\",\n    \"code\": \"invalid_format\",\n    \"format\": \"regex\",\n    \"pattern\": \"/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,39}$/\",\n    \"path\": [\n      0,\n      \"name\"\n    ],\n    \"message\": \"Use a short name such as \\\"test\\\" or \\\"build\\\"\"\n  }\n]";
+
 const QUOTA: &str = "You've hit your usage limit. Try again at 2099-01-01T00:00:00Z.";
 
 fn check_scenarios() -> Vec<Value> {
@@ -269,6 +280,28 @@ fn check_scenarios() -> Vec<Value> {
         // the coordinator, the item is not failed, resume audits again.
         json!({ "name": "readonly_write_resume", "template": "walk-readonly", "writeAt": { "QA": [0] },
                 "replies": { "QA": [QA_PASS] }, "answers": [], "resumes": 1 }),
+        // Evidence hooks: run on the last item before its auditor, sent
+        // back for repair while they fail, stopped after two repairs, and
+        // again at the end of the run; an invalid setting pauses there and
+        // a resume runs only that check again.
+        json!({ "name": "hooks_pass", "template": "walk-produce", "writeAt": { "Implement": [0, 1, 2, 3, 4, 5] },
+                "evidenceHooks": [{ "name": "unit", "command": "true", "root": "$PROJECT" }],
+                "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "hooks_repair", "template": "walk-produce", "writeAt": { "Implement": [0, 1, 2, 3, 4, 5] },
+                "evidenceHooks": [{ "name": "unit", "command": "test -e $PROJECT/probe-2.txt", "root": "$PROJECT" }],
+                "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "hooks_exhausted", "template": "walk-produce", "writeAt": { "Implement": [0, 1, 2, 3, 4, 5] },
+                "evidenceHooks": [{ "name": "unit", "command": "false", "root": "$PROJECT" }],
+                "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "hooks_final_fail", "template": "walk-produce-flat", "writeAt": { "Implement": [0] },
+                "evidenceHooks": [{ "name": "unit", "command": "false", "root": "$PROJECT" }],
+                "replies": {}, "answers": [] }),
+        json!({ "name": "hooks_no_producer", "template": "walk-loop",
+                "evidenceHooks": [{ "name": "unit", "command": "true", "root": "$PROJECT" }],
+                "replies": { "QA": [QA_PASS] }, "answers": [] }),
+        json!({ "name": "hooks_invalid_final_resume", "template": "walk-produce-flat", "writeAt": { "Implement": [0, 1] },
+                "evidenceHooks": [{ "name": "bad name!", "command": "true", "root": "$PROJECT" }],
+                "hooksInvalid": HOOKS_INVALID, "replies": {}, "answers": [], "resumes": 1 }),
         json!({ "name": "coordinator_met", "template": "walk-loop", "sqlAt": plan("g01"), "replies": { "QA": [QA_PASS] }, "answers": [] }),
     ]
 }
@@ -441,6 +474,7 @@ fn spec(step: &Value) -> StageSpec {
         .unwrap(),
         produces_artifacts,
         verify_command: s("verifyCommand"),
+        read_only: b("readOnly"),
         tool_ids: step
             .get("toolIds")
             .and_then(Value::as_array)
@@ -464,6 +498,8 @@ struct Script {
     questions: Vec<Value>,
     answers: VecDeque<Value>,
     per_stage: HashMap<String, u64>,
+    /// Files the peer's worker would have written into the project.
+    written: std::collections::HashSet<String>,
 }
 
 struct Fx {
@@ -479,6 +515,13 @@ impl Fx {
 }
 
 impl Fx {
+    fn scenario_template(&self) -> String {
+        self.script.lock().unwrap().scenario["template"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
     /// `{{item1}}` → the id of the plan item at ordinal 1 (the peer does the same).
     async fn fill(&self, pipeline: &str, text: String) -> String {
         if !text.contains("{{item1}}") {
@@ -517,6 +560,8 @@ impl PipelineEffects for Fx {
                 "correction": run.input.contains("ENVIRONMENT REPORT NEEDS CORRECTION"),
                 "recheck": run.input.contains("RECHECK: "),
                 "verify": run.input.contains("VERIFY COMMAND"),
+                "hooks": run.input.contains("EVIDENCE HOOKS (run by the pipeline"),
+                "hookRepair": run.input.contains("The project's evidence hooks failed against your work"),
                 "coordinator": run.input.contains("Coordinator verified these visible-plan checks"),
             }));
             let sc = &s.scenario;
@@ -625,7 +670,21 @@ impl PipelineEffects for Fx {
             };
             self.fill(&run.pipeline_id, scripted).await
         };
-        if wrote {
+        let read_only = templates()[self.scenario_template()]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|st| st["name"] == run.name.as_str() && st["readOnly"] == true);
+        if wrote && !read_only {
+            // The peer writes `probe-<n>.txt` into the project the hooks check.
+            let n = self.script.lock().unwrap().per_stage[&run.name] - 1;
+            self.script
+                .lock()
+                .unwrap()
+                .written
+                .insert(format!("probe-{n}.txt"));
+        }
+        if wrote && read_only {
             // What Node's workspace snapshot reports for the peer's write.
             return StageResult::Failed {
                 message: "changed 1 file(s) in a read-only stage — it was asked to inspect and report, and a validator that edits what it is validating has invalidated its own verdict".into(),
@@ -646,6 +705,50 @@ impl PipelineEffects for Fx {
                 commands_run: u32::from(!idle),
                 ..StageCounters::default()
             },
+        }
+    }
+
+    fn evidence_hooks_configured(&self) -> bool {
+        self.script.lock().unwrap().scenario["evidenceHooks"]
+            .as_array()
+            .is_some_and(|h| !h.is_empty())
+    }
+
+    /// What Node's `runEvidenceHooks` reports for the peer's hooks: `true`
+    /// passes, `false` exits 1, `test -e $PROJECT/<file>` passes once the
+    /// worker wrote that file.
+    async fn run_evidence_hooks(&self, _req: EvidenceRequest) -> EvidenceRun {
+        let s = self.script.lock().unwrap();
+        if let Some(invalid) = s.scenario["hooksInvalid"].as_str() {
+            return EvidenceRun {
+                blocked: Some(invalid.to_owned()),
+                ..EvidenceRun::default()
+            };
+        }
+        let results = s.scenario["evidenceHooks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| {
+                let command = h["command"].as_str().unwrap().to_owned();
+                let passed = match command.strip_prefix("test -e $PROJECT/") {
+                    Some(file) => s.written.contains(file),
+                    None => command == "true",
+                };
+                EvidenceHookResult {
+                    name: h["name"].as_str().unwrap().into(),
+                    command,
+                    root: Some("$PROJECT".into()),
+                    passed,
+                    exit_code: Some(i64::from(!passed)),
+                    reason: (!passed).then(|| "exited 1".to_owned()),
+                    ..EvidenceHookResult::default()
+                }
+            })
+            .collect();
+        EvidenceRun {
+            results,
+            ..EvidenceRun::default()
         }
     }
 
@@ -707,6 +810,10 @@ async fn migrated() -> (Pg, PgPool) {
         ),
         format!(
             "INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ('{SESSION}', '{USER}', 'webchat', 'walk-1')"
+        ),
+        // The peer's evidence hooks run through Node's shell permission check.
+        format!(
+            "INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES ('{USER}', 'shell', 'execute', 'ALLOW')"
         ),
     ] {
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
@@ -820,6 +927,18 @@ async fn snapshot(pool: &PgPool, manager: &Arc<PipelineManager<Fx>>, id: &str) -
         "nodes": nodes.iter().map(|(n, v, st)| json!([n, v, st])).collect::<Vec<_>>(),
         "items": items.iter().map(|(t, st)| json!([t, st])).collect::<Vec<_>>(),
     })
+}
+
+/// Text with the peer's project folder as `$PROJECT` and measured
+/// durations as `Nms`.
+fn normalized(text: &str) -> String {
+    static PROJECT: OnceLock<regex::Regex> = OnceLock::new();
+    static MS: OnceLock<regex::Regex> = OnceLock::new();
+    let project =
+        PROJECT.get_or_init(|| regex::Regex::new(r"/tmp/walk-peer-[A-Za-z0-9]+").unwrap());
+    let ms = MS.get_or_init(|| regex::Regex::new(r"\b\d+ms\b").unwrap());
+    ms.replace_all(&project.replace_all(text, "$$PROJECT"), "Nms")
+        .into_owned()
 }
 
 /// Everything one run persisted, with ids replaced by what they name.
@@ -966,7 +1085,7 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
     .unwrap();
     let evidence: Vec<(String, String, bool, Option<String>, String)> = sqlx::query_as(
         "SELECT stage, kind::text, passed, confidence, detail::text FROM verification_evidence
-          WHERE pipeline_id = $1::uuid AND kind IN ('qa_verdict', 'audit_coverage') ORDER BY kind, created_at, id",
+          WHERE pipeline_id = $1::uuid AND kind IN ('qa_verdict', 'audit_coverage', 'pre_verify') ORDER BY kind, created_at, id",
     )
     .bind(id)
     .fetch_all(pool)
@@ -976,6 +1095,14 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
         .into_iter()
         .map(|(stage, kind, passed, confidence, detail)| {
             let mut detail: Value = serde_json::from_str(&detail).unwrap();
+            if let Some(d) = detail.as_object_mut() {
+                // Durations are measured; the project folder is the peer's.
+                d.remove("durationMs");
+                if let Some(c) = d.get("command").and_then(Value::as_str) {
+                    let c = normalized(c);
+                    d.insert("command".into(), json!(c));
+                }
+            }
             if let Some(scope) = detail.get("checkScope").and_then(Value::as_str) {
                 let renamed = titles
                     .iter()
@@ -992,7 +1119,7 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
         "completedAt": p.get::<bool, _>(2),
         "summaryHead": named(&json!(summary.lines().next().unwrap_or_default())),
         "stops": stops,
-        "nodeErrors": node_errors.iter().map(|(n, e)| json!([n, e.as_deref().map(|e| named(&json!(e)))])).collect::<Vec<_>>(),
+        "nodeErrors": node_errors.iter().map(|(n, e)| json!([n, e.as_deref().map(|e| named(&json!(normalized(e))))])).collect::<Vec<_>>(),
         // `at` is a timestamp: compared only for presence.
         "interruption": p.get::<Option<String>, _>(3).map(|j| {
             let mut i: Value = serde_json::from_str(&j).unwrap();
@@ -1744,6 +1871,79 @@ async fn walker_matches_node() {
     assert_eq!(ro["readOnlyVerdict"], Value::Null);
     assert_eq!(ro["stops"]["readOnlyVerdict"], true);
     assert_eq!(ro["snapshots"][1]["status"], "completed");
+    // Evidence hooks.
+    let pre = |n: &str| -> Vec<(bool, String)> {
+        t(n)["evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e[1] == "pre_verify")
+            .map(|e| {
+                (
+                    e[2].as_bool().unwrap(),
+                    e[4]["checkScope"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let head_of = |n: &str| t(n)["summaryHead"].as_str().unwrap().to_owned();
+    assert_eq!(t("hooks_pass")["status"], "completed");
+    assert_eq!(
+        pre("hooks_pass"),
+        [
+            (true, "item:item two:node:n2".to_owned()),
+            (true, "run:final".to_owned())
+        ]
+    );
+    assert!(
+        qa_calls("hooks_pass")
+            .iter()
+            .any(|c| c["hooks"] == true && c["item"] == "item two")
+    );
+    assert!(
+        qa_calls("hooks_pass")
+            .iter()
+            .all(|c| c["hooks"] == false || c["item"] == "item two")
+    );
+    assert_eq!(t("hooks_repair")["status"], "completed");
+    assert_eq!(
+        pre("hooks_repair")
+            .iter()
+            .map(|(p, _)| *p)
+            .collect::<Vec<_>>(),
+        [false, true, true]
+    );
+    assert!(
+        t("hooks_repair")["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["stage"] == "Implement" && c["hookRepair"] == true)
+    );
+    assert_eq!(t("hooks_exhausted")["status"], "failed");
+    assert!(head_of("hooks_exhausted").starts_with(
+        "Pipeline \"hooks_exhausted\" FAILED at \"QA\": the project's evidence hooks still fail after 2 repair attempt(s) (limit 2)"
+    ));
+    assert_eq!(pre("hooks_exhausted").len(), 3);
+    assert_eq!(t("hooks_final_fail")["status"], "failed");
+    assert!(head_of("hooks_final_fail").contains("failed when the run was about to complete"));
+    assert_eq!(pre("hooks_final_fail"), [(false, "run:final".to_owned())]);
+    assert_eq!(t("hooks_no_producer")["status"], "completed");
+    assert!(pre("hooks_no_producer").is_empty());
+    let invalid = &t("hooks_invalid_final_resume")["snapshots"];
+    for snap in invalid.as_array().unwrap() {
+        assert_eq!(snap["status"], "paused");
+        assert!(
+            snap["summaryHead"]
+                .as_str()
+                .unwrap()
+                .contains("End-of-run evidence check: The agent.evidenceHooks setting is invalid")
+        );
+    }
+    assert_eq!(
+        invalid[1]["calls"], invalid[0]["calls"],
+        "a resume replays no stage"
+    );
     assert_eq!(t("coordinator_met")["status"], "completed");
     let noted: Vec<&Value> = t("coordinator_met")["calls"]
         .as_array()

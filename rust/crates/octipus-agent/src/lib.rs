@@ -10,6 +10,7 @@ mod guards;
 pub mod handoff;
 mod model;
 pub mod pipeline;
+pub mod pipeline_evidence;
 pub mod pipeline_lanes;
 pub mod pipeline_stops;
 pub mod pipeline_walk;

@@ -50,8 +50,10 @@ interface Scenario {
   resumes?: number;
   /** Stage name → call indexes that write a file into the session's project (a dev-mode temp dir). */
   writeAt?: Record<string, number[]>;
+  /** `agent.evidenceHooks` for this scenario; `$PROJECT` is its dev-mode project directory. */
+  evidenceHooks?: Array<{ name: string; command: string; root: string }>;
 }
-interface Call { stage: string; item: string | null; feedback: boolean; contract: boolean; repair: boolean; decision: boolean; correction: boolean; recheck: boolean; verify: boolean; coordinator: boolean }
+interface Call { stage: string; item: string | null; feedback: boolean; contract: boolean; repair: boolean; decision: boolean; correction: boolean; recheck: boolean; verify: boolean; coordinator: boolean; hooks: boolean; hookRepair: boolean }
 
 const input = JSON.parse(process.argv[2]) as { userId: string; sessionId: string; templates: Record<string, unknown[]>; scenarios: Scenario[] };
 await initializeDb();
@@ -66,6 +68,8 @@ try {
   const { actionRecovery } = await import('@/core/action-recovery');
   const { UnknownRoleError } = await import('@/core/agent/role-registry');
   const { WorkerInterruptedError } = await import('@/core/interruption');
+  const { getConfig } = await import('@/config/index');
+  const agentConfig = getConfig().agent as { evidenceHooks?: unknown[] };
   const manager = new PipelineManager();
   const service = getAgentService() as unknown as Record<string, unknown>;
   (actionRecovery as unknown as Record<string, unknown>).reviewPipeline = async () => {};
@@ -109,6 +113,8 @@ try {
       recheck: text.includes('RECHECK: '),
       verify: text.includes('VERIFY COMMAND'),
       coordinator: text.includes('Coordinator verified these visible-plan checks'),
+      hooks: text.includes('EVIDENCE HOOKS (run by the pipeline'),
+      hookRepair: text.includes("The project's evidence hooks failed against your work"),
     });
     const sql = scenario.sqlAt?.[stage];
     if (sql && sql[0] === n) await executeRaw(sql[1].replaceAll('$PIPELINE', `'${pipelineId}'`));
@@ -153,11 +159,14 @@ try {
     fields = undefined;
     perStage.clear();
     project = undefined;
-    if (s.writeAt) {
+    if (s.writeAt || s.evidenceHooks) {
       project = await mkdtemp(join(tmpdir(), 'walk-peer-'));
       await executeRaw(`UPDATE sessions SET context = COALESCE(context, '{}'::jsonb)
         || jsonb_build_object('devMode', true, 'projectPath', '${project.replace(/'/g, "''")}') WHERE id = '${input.sessionId}'`);
     }
+    const dir = project ?? '';
+    agentConfig.evidenceHooks = (s.evidenceHooks ?? []).map(hook => ({ name: hook.name,
+      command: hook.command.replaceAll('$PROJECT', dir), root: hook.root.replaceAll('$PROJECT', dir) }));
     const context = { userId: input.userId, sessionId: input.sessionId, agentId: 'orch-parity',
       ...(s.attended === undefined ? {} : { attended: s.attended }) };
     const { pipelineId } = await manager.createAndRun('orch-parity', input.sessionId, input.userId, s.name, s.template, `parity ${s.name}`,
@@ -178,6 +187,7 @@ try {
       await manager.resume(pipelineId);
       await snapshot();
     }
+    agentConfig.evidenceHooks = [];
     if (project) {
       await executeRaw(`UPDATE sessions SET context = context - 'devMode' - 'projectPath' WHERE id = '${input.sessionId}'`);
       await rm(project, { recursive: true, force: true });

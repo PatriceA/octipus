@@ -22,6 +22,9 @@ pub struct StageCounters {
     pub policy_refusals: Vec<String>,
     pub permission_denials: u32,
     pub commands_run: u32,
+    /// The stage's workspace snapshot could see its files (`onObserved`):
+    /// passing evidence survives a read-only stage only then.
+    pub workspace_observed: bool,
 }
 
 /// `stageEnvironmentReason`: the reply's last 4,000 UTF-16 units when it
