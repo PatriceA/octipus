@@ -491,9 +491,10 @@ struct Difference {
     log: bool,
 }
 
-/// `net::ERR_NETWORK_CHANGED` in either answer, or a search one side
+/// `net::ERR_NETWORK_CHANGED` in either answer, a search one side
 /// answered from Google and the other from `DuckDuckGo` (the fallback such an
-/// abort causes).
+/// abort causes), or a fixture log that only lacks browser search requests
+/// ([`lost_engine_requests`]).
 fn network_changed(op: &Value, want: &Value, got: &Value) -> bool {
     const ABORT: &str = "ERR_NETWORK_CHANGED";
     let method = |v: &Value| v["result"]["method"].as_str().map(str::to_owned);
@@ -504,6 +505,37 @@ fn network_changed(op: &Value, want: &Value, got: &Value) -> bool {
                 (method(want).as_deref(), method(got).as_deref()),
                 (Some("google"), Some("duckduckgo")) | (Some("duckduckgo"), Some("google"))
             ))
+        || (op["tool"] == "#log" && lost_engine_requests(&want["log"], &got["log"]))
+}
+
+/// One fixture log equals the other minus browser search requests (Google or
+/// `DuckDuckGo` over TLS). An aborted Google navigation never reaches the
+/// fixture, and when Google had nothing anyway (`nogoogle`) the search still
+/// ends at `DuckDuckGo` with the same answer: the log is the only trace. A
+/// deterministic defect still fails, as every retry shows it.
+fn lost_engine_requests(want: &Value, got: &Value) -> bool {
+    let (Some(want), Some(got)) = (want.as_array(), got.as_array()) else {
+        return false;
+    };
+    let (mut extra, fewer) = if want.len() > got.len() {
+        (want.clone(), got)
+    } else {
+        (got.clone(), want)
+    };
+    for entry in fewer {
+        let Some(i) = extra.iter().position(|e| e == entry) else {
+            return false;
+        };
+        extra.remove(i);
+    }
+    !extra.is_empty()
+        && extra.iter().all(|e| {
+            e["tls"] == true
+                && matches!(
+                    e["host"].as_str(),
+                    Some("www.google.com" | "html.duckduckgo.com")
+                )
+        })
 }
 
 /// The differences between two runs.
@@ -582,6 +614,37 @@ fn only_network_change_differences_are_retried() {
         &json!({ "tool": "fetch_page" }),
         &google,
         &ddg
+    ));
+    // A Google request lost on one side is retried; any other log
+    // difference is not.
+    let log = json!({ "tool": "#log" });
+    let searx = json!({ "tls": false, "path": "/search?q=boom" });
+    let lost = json!({ "tls": true, "host": "www.google.com", "path": "/search?q=boom" });
+    let page = json!({ "tls": false, "path": "/article" });
+    assert!(network_changed(
+        &log,
+        &json!({ "log": [searx.clone(), lost.clone()] }),
+        &json!({ "log": [searx.clone()] })
+    ));
+    assert!(network_changed(
+        &log,
+        &json!({ "log": [searx.clone()] }),
+        &json!({ "log": [searx.clone(), lost.clone()] })
+    ));
+    assert!(!network_changed(
+        &log,
+        &json!({ "log": [searx.clone(), page.clone()] }),
+        &json!({ "log": [searx.clone()] })
+    ));
+    assert!(!network_changed(
+        &log,
+        &json!({ "log": [searx.clone(), lost.clone()] }),
+        &json!({ "log": [page, lost] })
+    ));
+    assert!(!network_changed(
+        &json!({ "tool": "search" }),
+        &json!({ "log": [searx.clone(), json!({ "tls": true, "host": "www.google.com" })] }),
+        &json!({ "log": [searx] })
     ));
 
     let ops = vec![search.clone(), json!({ "tool": "#log" })];
