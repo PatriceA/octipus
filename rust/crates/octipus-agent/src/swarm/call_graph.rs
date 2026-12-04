@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 /// JS `\s` and `String.prototype.trim`'s set (`WhiteSpace` + `LineTerminator`).
 /// Not `char::is_whitespace`: that adds U+0085 and drops U+FEFF.
-fn js_space(c: char) -> bool {
+pub(super) fn js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'

@@ -83,13 +83,14 @@ pub fn replay_events(events: &[LedgerRow]) -> ReplayState {
             });
             n.last_seq = e.seq;
             n.last_event_at_ms = e.created_at_ms;
-            n.status = Some(payload_str(p, "status").unwrap_or_else(|| {
-                if e.event == LedgerEvent::Result {
-                    "completed".to_owned()
-                } else {
-                    "cancelled".to_owned()
-                }
-            }));
+            // A payload status of `in_flight` leaves the node in flight (Node
+            // compares the status string, not the event).
+            n.status = match payload_str(p, "status") {
+                Some(s) if s == "in_flight" => None,
+                Some(s) => Some(s),
+                None if e.event == LedgerEvent::Result => Some("completed".to_owned()),
+                None => Some("cancelled".to_owned()),
+            };
             n
         };
         nodes.insert(e.node_id.clone(), node);

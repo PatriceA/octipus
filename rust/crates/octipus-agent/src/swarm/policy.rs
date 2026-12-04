@@ -204,6 +204,79 @@ pub async fn check_user_fan_out(
     }
 }
 
+/// [`FanOutLimiter`] over the `kv_store` rate counter Node's `RateLimiter`
+/// shares (`checkSwarmFanOutBudget` → `check('swarmFanOutBudget:<user>',
+/// limit, 60)`), so a user's spawns in either process draw on one window.
+#[derive(Clone)]
+pub struct KvFanOutLimiter {
+    db: sqlx::PgPool,
+}
+
+impl KvFanOutLimiter {
+    /// Fixed window opened by a key's first hit (`RateLimiter.check`).
+    const WINDOW_SECS: i64 = 60;
+
+    #[must_use]
+    pub const fn new(db: sqlx::PgPool) -> Self {
+        Self { db }
+    }
+
+    /// `RateLimiter.check`: one atomic increment; a refused hit still counts
+    /// and does not extend the window. A counter left without an expiry gets
+    /// one, so it cannot refuse the user for good.
+    async fn check_window(&self, user_id: &str, limit: u32) -> Result<RateDecision, sqlx::Error> {
+        use octipus_db::kv;
+        let key = format!("ratecount:swarmFanOutBudget:{user_id}");
+        let count = kv::increment(&self.db, &key, 1).await?;
+        if count == 1 {
+            kv::expire(&self.db, &key, Self::WINDOW_SECS).await?;
+        }
+        if count <= i64::from(limit) {
+            return Ok(RateDecision {
+                allowed: true,
+                remaining: u32::try_from(i64::from(limit) - count).unwrap_or(0),
+                retry_after_s: 0,
+            });
+        }
+        let mut ttl = kv::ttl(&self.db, &key).await?;
+        if ttl == -1 {
+            tracing::warn!(
+                key,
+                "Rate-limit counter had no expiry; restarting its window"
+            );
+            kv::expire(&self.db, &key, Self::WINDOW_SECS).await?;
+            ttl = Self::WINDOW_SECS;
+        }
+        Ok(RateDecision {
+            allowed: false,
+            remaining: 0,
+            retry_after_s: u64::try_from(ttl.max(1)).unwrap_or(1),
+        })
+    }
+}
+
+impl FanOutLimiter for KvFanOutLimiter {
+    fn check<'a>(
+        &'a self,
+        user_id: &'a str,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<RateDecision, String>> {
+        Box::pin(async move {
+            // `checkSwarmFanOutBudget`: never limit an unidentified user.
+            if user_id.is_empty() {
+                return Ok(RateDecision {
+                    allowed: true,
+                    remaining: limit,
+                    retry_after_s: 0,
+                });
+            }
+            self.check_window(user_id, limit)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+}
+
 // ── Result cache ───────────────────────────────────────────────────────
 
 /// `lookupCacheHit`'s store: the latest `completed` node of the same root

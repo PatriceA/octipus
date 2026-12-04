@@ -1,0 +1,540 @@
+{
+  "format": [
+    {
+      "collected": "<CollectChildren count=\"0\" />",
+      "single": []
+    },
+    {
+      "collected": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"a\" status=\"waiting\" tokens=\"0\" durationMs=\"N\">\n<delegationHistory>{\"dispatchId\":\"d1\",\"appliedRoutePolicy\":{\"primaryModel\":\"m-1\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"executionId\":\"e1\",\"sequence\":1,\"dispatchId\":\"d1\",\"route\":\"primary\",\"status\":\"failed\",\"error\":\"line\\n\\\"quoted\\\" <tag> é \\u0001 / \\\\\",\"exitCode\":null},{\"executionId\":\"e2\",\"sequence\":2,\"route\":\"backup\",\"status\":\"completed\",\"fallbackReason\":\"boom\",\"exitCode\":0,\"nested\":{\"z\":1,\"a\":[true,1.5]}}]}</delegationHistory>\n  <output>null</output>\n  <pendingApproval id=\"r1\" kind=\"approval\" summary=\"shell__run: ls -la\" />\n  <notes>WAITING ON THE USER — this child asked the user in this session and is blocked until they answer. It was NOT cancelled. You cannot answer this request for them; do not retry or duplicate the child. Continue other work. A later collect_children waits for the child (it returns early only if another request opens).</notes>\n</ChildResult>\n</CollectChildren>",
+      "single": [
+        "<ChildResult nodeId=\"a\" status=\"timeout\" tokens=\"0\" durationMs=\"N\">\n<delegationHistory>{\"dispatchId\":\"d1\",\"appliedRoutePolicy\":{\"primaryModel\":\"m-1\",\"backup\":\"configured_topic_backup\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"executionId\":\"e1\",\"sequence\":1,\"dispatchId\":\"d1\",\"route\":\"primary\",\"status\":\"failed\",\"error\":\"line\\n\\\"quoted\\\" <tag> é \\u0001 / \\\\\",\"exitCode\":null},{\"executionId\":\"e2\",\"sequence\":2,\"route\":\"backup\",\"status\":\"completed\",\"fallbackReason\":\"boom\",\"exitCode\":0,\"nested\":{\"z\":1,\"a\":[true,1.5]}}]}</delegationHistory>\n<output>null</output>\n<notes>collect_children paused: a child is waiting on the user; this one is still running.</notes>\n</ChildResult>"
+      ]
+    },
+    {
+      "collected": "<CollectChildren count=\"4\">\n<ChildResult nodeId=\"b\" status=\"waiting\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>STILL RUNNING — collection was interrupted by new user guidance. The child was not cancelled or automatically steered. Review the guidance; use steer_child only if this child needs to change course, or handle the change after collecting its result.</notes>\n  <pendingApproval id=\"r1\" kind=\"approval\" summary=\"shell__run: ls -la\" />\n  <pendingQuestion id=\"q&lt;2&gt;&amp;&quot;&#39;\" kind=\"question\" summary=\"Use &quot;main&quot; or &lt;dev&gt; &amp; &#39;x&#39;?\" />\n  <notes>WAITING ON THE USER — this child asked the user in this session and is blocked until they answer. It was NOT cancelled. You cannot answer this request for them; do not retry or duplicate the child. Continue other work. A later collect_children waits for the child (it returns early only if another request opens).</notes>\n</ChildResult>\n<ChildResult nodeId=\"c\" status=\"running\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>STILL RUNNING — did not finish within the wait window; it was NOT cancelled and is still working. Do NOT spawn a retry or duplicate child. Call collect_children again to keep waiting for it.</notes>\n</ChildResult>\n<ChildResult nodeId=\"d\" status=\"running\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>STILL RUNNING — collection returned early because another child is waiting on the user. This one was NOT cancelled and is still working. Call collect_children again to keep waiting for it.</notes>\n</ChildResult>\n<ChildResult nodeId=\"e\" status=\"timeout\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>Child exceeded its wall clock</notes>\n</ChildResult>\n</CollectChildren>",
+      "single": [
+        "<ChildResult nodeId=\"b\" status=\"timeout\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>collect_children interrupted by new guidance; child is still running. Review guidance and decide whether to steer_child or handle it after collection.</notes>\n</ChildResult>",
+        "<ChildResult nodeId=\"c\" status=\"timeout\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>collect_children timeout after 15000ms</notes>\n</ChildResult>",
+        "<ChildResult nodeId=\"d\" status=\"timeout\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>collect_children paused: a child is waiting on the user; this one is still running.</notes>\n</ChildResult>",
+        "<ChildResult nodeId=\"e\" status=\"timeout\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>Child exceeded its wall clock</notes>\n</ChildResult>"
+      ]
+    },
+    {
+      "collected": "<CollectChildren count=\"4\">\n<ChildResult nodeId=\"f\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n  <output>done</output>\n  <notes>STILL RUNNING — collection was interrupted by new user guidance. The child was not cancelled or automatically steered. Review the guidance; use steer_child only if this child needs to change course, or handle the change after collecting its result.</notes>\n</ChildResult>\n<ChildResult nodeId=\"g\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>STILL RUNNING — collection returned early because another child is waiting on the user. This one was NOT cancelled and is still working. Call collect_children again to keep waiting for it.</notes>\n</ChildResult>\n<ChildResult nodeId=\"h\" status=\"tool_error\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n</ChildResult>\n<ChildResult nodeId=\"i\" status=\"cancelled\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n</ChildResult>\n</CollectChildren>",
+      "single": [
+        "<ChildResult nodeId=\"f\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>done</output>\n<notes>Collect_Children Interrupted</notes>\n</ChildResult>",
+        "<ChildResult nodeId=\"g\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>collect_children paused: a child is waiting on the user; this one is still running.</notes>\n</ChildResult>",
+        "<ChildResult nodeId=\"h\" status=\"tool_error\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n</ChildResult>",
+        "<ChildResult nodeId=\"i\" status=\"cancelled\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n</ChildResult>"
+      ]
+    },
+    {
+      "collected": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"j\" status=\"contract_failed\" tokens=\"0\" durationMs=\"N\">\n<delegationHistory>{\"appliedRoutePolicy\":{\"primaryModel\":\"m-2\",\"backup\":\"disabled\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"executionId\":\"e1\",\"sequence\":1,\"dispatchId\":\"d1\",\"route\":\"primary\",\"status\":\"failed\",\"error\":\"line\\n\\\"quoted\\\" <tag> é \\u0001 / \\\\\",\"exitCode\":null},{\"executionId\":\"e2\",\"sequence\":2,\"route\":\"backup\",\"status\":\"completed\",\"fallbackReason\":\"boom\",\"exitCode\":0,\"nested\":{\"z\":1,\"a\":[true,1.5]}}]}</delegationHistory>\n  <output>null</output>\n  <notes>gate</notes>\n  <scorers passed=\"false\">regex: no match; schema: missing <k></scorers>\n</ChildResult>\n</CollectChildren>",
+      "single": [
+        "<ChildResult nodeId=\"j\" status=\"contract_failed\" tokens=\"0\" durationMs=\"N\">\n<delegationHistory>{\"appliedRoutePolicy\":{\"primaryModel\":\"m-2\",\"backup\":\"disabled\",\"proseConstraintsControlRouting\":false},\"attempts\":[{\"executionId\":\"e1\",\"sequence\":1,\"dispatchId\":\"d1\",\"route\":\"primary\",\"status\":\"failed\",\"error\":\"line\\n\\\"quoted\\\" <tag> é \\u0001 / \\\\\",\"exitCode\":null},{\"executionId\":\"e2\",\"sequence\":2,\"route\":\"backup\",\"status\":\"completed\",\"fallbackReason\":\"boom\",\"exitCode\":0,\"nested\":{\"z\":1,\"a\":[true,1.5]}}]}</delegationHistory>\n<output>null</output>\n<notes>gate</notes>\n<scorers passed=\"false\">regex: no match; schema: missing <k></scorers>\n</ChildResult>"
+      ]
+    },
+    {
+      "collected": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"k\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n  <output>x</output>\n</ChildResult>\n</CollectChildren>",
+      "single": [
+        "<ChildResult nodeId=\"k\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>x</output>\n</ChildResult>"
+      ]
+    }
+  ],
+  "ledger": [
+    {
+      "nodes": [],
+      "incomplete": [],
+      "actions": []
+    },
+    {
+      "nodes": [
+        {
+          "nodeId": "n1",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 1,
+          "lastSeq": 1,
+          "lastEventAtMs": 1000,
+          "topicPath": "a",
+          "role": "general",
+          "depth": 1
+        },
+        {
+          "nodeId": "n2",
+          "parentNodeId": "n1",
+          "status": "failed",
+          "spawnSeq": 2,
+          "lastSeq": 4,
+          "lastEventAtMs": 1300,
+          "topicPath": "a/b",
+          "depth": 2
+        },
+        {
+          "nodeId": "n3",
+          "parentNodeId": "n1",
+          "status": "in_flight",
+          "spawnSeq": 3,
+          "lastSeq": 10,
+          "lastEventAtMs": 9300,
+          "role": "again"
+        },
+        {
+          "nodeId": "n4",
+          "parentNodeId": "n1",
+          "status": "cancelled",
+          "spawnSeq": 5,
+          "lastSeq": 9,
+          "lastEventAtMs": 9200,
+          "topicPath": "late",
+          "depth": 3
+        },
+        {
+          "nodeId": "n5",
+          "parentNodeId": null,
+          "status": "completed",
+          "spawnSeq": 6,
+          "lastSeq": 6,
+          "lastEventAtMs": 1500
+        },
+        {
+          "nodeId": "n6",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 7,
+          "lastSeq": 7,
+          "lastEventAtMs": 9000,
+          "role": "x"
+        },
+        {
+          "nodeId": "n7",
+          "parentNodeId": null,
+          "status": "cancelled",
+          "spawnSeq": 8,
+          "lastSeq": 8,
+          "lastEventAtMs": 9100
+        },
+        {
+          "nodeId": "n8",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 11,
+          "lastSeq": 12,
+          "lastEventAtMs": 9500
+        },
+        {
+          "nodeId": "n9",
+          "parentNodeId": "n8",
+          "status": "in_flight",
+          "spawnSeq": 13,
+          "lastSeq": 13,
+          "lastEventAtMs": 9600,
+          "topicPath": "t",
+          "role": "r",
+          "depth": 0
+        }
+      ],
+      "incomplete": [
+        "n1",
+        "n3",
+        "n6",
+        "n8",
+        "n9"
+      ],
+      "actions": [
+        {
+          "nodeId": "n1",
+          "parentNodeId": null,
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        },
+        {
+          "nodeId": "n3",
+          "parentNodeId": "n1",
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        },
+        {
+          "nodeId": "n6",
+          "parentNodeId": null,
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        },
+        {
+          "nodeId": "n8",
+          "parentNodeId": null,
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        },
+        {
+          "nodeId": "n9",
+          "parentNodeId": "n8",
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "nodeId": "n1",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 1,
+          "lastSeq": 1,
+          "lastEventAtMs": 1000,
+          "topicPath": "a",
+          "role": "general",
+          "depth": 1
+        },
+        {
+          "nodeId": "n2",
+          "parentNodeId": "n1",
+          "status": "failed",
+          "spawnSeq": 2,
+          "lastSeq": 4,
+          "lastEventAtMs": 1300,
+          "topicPath": "a/b",
+          "depth": 2
+        },
+        {
+          "nodeId": "n3",
+          "parentNodeId": "n1",
+          "status": "in_flight",
+          "spawnSeq": 3,
+          "lastSeq": 10,
+          "lastEventAtMs": 9300,
+          "role": "again"
+        },
+        {
+          "nodeId": "n4",
+          "parentNodeId": "n1",
+          "status": "cancelled",
+          "spawnSeq": 5,
+          "lastSeq": 9,
+          "lastEventAtMs": 9200,
+          "topicPath": "late",
+          "depth": 3
+        },
+        {
+          "nodeId": "n5",
+          "parentNodeId": null,
+          "status": "completed",
+          "spawnSeq": 6,
+          "lastSeq": 6,
+          "lastEventAtMs": 1500
+        },
+        {
+          "nodeId": "n6",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 7,
+          "lastSeq": 7,
+          "lastEventAtMs": 9000,
+          "role": "x"
+        },
+        {
+          "nodeId": "n7",
+          "parentNodeId": null,
+          "status": "cancelled",
+          "spawnSeq": 8,
+          "lastSeq": 8,
+          "lastEventAtMs": 9100
+        },
+        {
+          "nodeId": "n8",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 11,
+          "lastSeq": 12,
+          "lastEventAtMs": 9500
+        },
+        {
+          "nodeId": "n9",
+          "parentNodeId": "n8",
+          "status": "in_flight",
+          "spawnSeq": 13,
+          "lastSeq": 13,
+          "lastEventAtMs": 9600,
+          "topicPath": "t",
+          "role": "r",
+          "depth": 0
+        }
+      ],
+      "incomplete": [
+        "n1",
+        "n3",
+        "n6",
+        "n8",
+        "n9"
+      ],
+      "actions": [
+        {
+          "nodeId": "n1",
+          "parentNodeId": null,
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        },
+        {
+          "nodeId": "n6",
+          "parentNodeId": null,
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "nodeId": "n1",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 1,
+          "lastSeq": 1,
+          "lastEventAtMs": 1000,
+          "topicPath": "a",
+          "role": "general",
+          "depth": 1
+        },
+        {
+          "nodeId": "n2",
+          "parentNodeId": "n1",
+          "status": "failed",
+          "spawnSeq": 2,
+          "lastSeq": 4,
+          "lastEventAtMs": 1300,
+          "topicPath": "a/b",
+          "depth": 2
+        },
+        {
+          "nodeId": "n3",
+          "parentNodeId": "n1",
+          "status": "in_flight",
+          "spawnSeq": 3,
+          "lastSeq": 10,
+          "lastEventAtMs": 9300,
+          "role": "again"
+        },
+        {
+          "nodeId": "n4",
+          "parentNodeId": "n1",
+          "status": "cancelled",
+          "spawnSeq": 5,
+          "lastSeq": 9,
+          "lastEventAtMs": 9200,
+          "topicPath": "late",
+          "depth": 3
+        },
+        {
+          "nodeId": "n5",
+          "parentNodeId": null,
+          "status": "completed",
+          "spawnSeq": 6,
+          "lastSeq": 6,
+          "lastEventAtMs": 1500
+        },
+        {
+          "nodeId": "n6",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 7,
+          "lastSeq": 7,
+          "lastEventAtMs": 9000,
+          "role": "x"
+        },
+        {
+          "nodeId": "n7",
+          "parentNodeId": null,
+          "status": "cancelled",
+          "spawnSeq": 8,
+          "lastSeq": 8,
+          "lastEventAtMs": 9100
+        },
+        {
+          "nodeId": "n8",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 11,
+          "lastSeq": 12,
+          "lastEventAtMs": 9500
+        },
+        {
+          "nodeId": "n9",
+          "parentNodeId": "n8",
+          "status": "in_flight",
+          "spawnSeq": 13,
+          "lastSeq": 13,
+          "lastEventAtMs": 9600,
+          "topicPath": "t",
+          "role": "r",
+          "depth": 0
+        }
+      ],
+      "incomplete": [
+        "n1",
+        "n3",
+        "n6",
+        "n8",
+        "n9"
+      ],
+      "actions": [
+        {
+          "nodeId": "n1",
+          "parentNodeId": null,
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        },
+        {
+          "nodeId": "n3",
+          "parentNodeId": "n1",
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        },
+        {
+          "nodeId": "n6",
+          "parentNodeId": null,
+          "newStatus": "cancelled",
+          "reason": "orphaned_at_resume"
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "nodeId": "n1",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 1,
+          "lastSeq": 1,
+          "lastEventAtMs": 1000,
+          "topicPath": "a",
+          "role": "general",
+          "depth": 1
+        },
+        {
+          "nodeId": "n2",
+          "parentNodeId": "n1",
+          "status": "failed",
+          "spawnSeq": 2,
+          "lastSeq": 4,
+          "lastEventAtMs": 1300,
+          "topicPath": "a/b",
+          "depth": 2
+        },
+        {
+          "nodeId": "n3",
+          "parentNodeId": "n1",
+          "status": "in_flight",
+          "spawnSeq": 3,
+          "lastSeq": 10,
+          "lastEventAtMs": 9300,
+          "role": "again"
+        },
+        {
+          "nodeId": "n4",
+          "parentNodeId": "n1",
+          "status": "cancelled",
+          "spawnSeq": 5,
+          "lastSeq": 9,
+          "lastEventAtMs": 9200,
+          "topicPath": "late",
+          "depth": 3
+        },
+        {
+          "nodeId": "n5",
+          "parentNodeId": null,
+          "status": "completed",
+          "spawnSeq": 6,
+          "lastSeq": 6,
+          "lastEventAtMs": 1500
+        },
+        {
+          "nodeId": "n6",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 7,
+          "lastSeq": 7,
+          "lastEventAtMs": 9000,
+          "role": "x"
+        },
+        {
+          "nodeId": "n7",
+          "parentNodeId": null,
+          "status": "cancelled",
+          "spawnSeq": 8,
+          "lastSeq": 8,
+          "lastEventAtMs": 9100
+        },
+        {
+          "nodeId": "n8",
+          "parentNodeId": null,
+          "status": "in_flight",
+          "spawnSeq": 11,
+          "lastSeq": 12,
+          "lastEventAtMs": 9500
+        },
+        {
+          "nodeId": "n9",
+          "parentNodeId": "n8",
+          "status": "in_flight",
+          "spawnSeq": 13,
+          "lastSeq": 13,
+          "lastEventAtMs": 9600,
+          "topicPath": "t",
+          "role": "r",
+          "depth": 0
+        }
+      ],
+      "incomplete": [
+        "n1",
+        "n3",
+        "n6",
+        "n8",
+        "n9"
+      ],
+      "actions": []
+    }
+  ],
+  "detached": [
+    [
+      "<CollectChildren count=\"2\">\n<ChildResult nodeId=\"c1\" status=\"waiting\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <pendingApproval id=\"r1\" kind=\"approval\" summary=\"from one of its own subagents: shell__run: ls -la /tmp\" />\n  <notes>WAITING ON THE USER — this child asked the user in this session and is blocked until they answer. It was NOT cancelled. You cannot answer this request for them; do not retry or duplicate the child. Continue other work. A later collect_children waits for the child (it returns early only if another request opens).</notes>\n</ChildResult>\n<ChildResult nodeId=\"c2\" status=\"running\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>STILL RUNNING — collection returned early because another child is waiting on the user. This one was NOT cancelled and is still working. Call collect_children again to keep waiting for it.</notes>\n</ChildResult>\n</CollectChildren>",
+      [],
+      [
+        "Subagent c2 is waiting on the user (question r2: Which one?). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child."
+      ],
+      []
+    ],
+    [
+      [],
+      [
+        "Subagent c1 is waiting on the user (approval r2: web__fetch: https://example.com/a/b). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child."
+      ],
+      "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"c1\" status=\"waiting\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <pendingApproval id=\"r2\" kind=\"approval\" summary=\"web__fetch: https://example.com/a/b\" />\n  <notes>WAITING ON THE USER — this child asked the user in this session and is blocked until they answer. It was NOT cancelled. You cannot answer this request for them; do not retry or duplicate the child. Continue other work. A later collect_children waits for the child (it returns early only if another request opens).</notes>\n</ChildResult>\n</CollectChildren>",
+      "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"c1\" status=\"ok\" tokens=\"3\" durationMs=\"N\">\n  <output>answer</output>\n</ChildResult>\n</CollectChildren>",
+      []
+    ],
+    [
+      [],
+      "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"c1\" status=\"running\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>STILL RUNNING — did not finish within the wait window; it was NOT cancelled and is still working. Do NOT spawn a retry or duplicate child. Call collect_children again to keep waiting for it.</notes>\n</ChildResult>\n</CollectChildren>",
+      [],
+      "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"c1\" status=\"waiting\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <pendingApproval id=\"r1\" kind=\"approval\" summary=\"shell__run: npm test\" />\n  <notes>WAITING ON THE USER — this child asked the user in this session and is blocked until they answer. It was NOT cancelled. You cannot answer this request for them; do not retry or duplicate the child. Continue other work. A later collect_children waits for the child (it returns early only if another request opens).</notes>\n</ChildResult>\n</CollectChildren>"
+    ],
+    [
+      [
+        "Subagent c1 is waiting on the user (question s1: a question). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (question s2: Pick one please). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (approval s3: replaced_tool). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (approval s4: web__search: qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq…). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (approval s5: filesystem__read: /a). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (approval s6: plain_tool). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (approval s7: web__fetch). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (approval s8: web__fetch: nullx@y.com). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child.",
+        "Subagent c1 is waiting on the user (approval s9: web__fetch: http://example.com/). The user is being asked in this session; the child was not cancelled and continues once they answer. You cannot answer it for them. Carry on with other work; collect_children will wait for the child."
+      ]
+    ],
+    [
+      "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"c1\" status=\"ok\" tokens=\"3\" durationMs=\"N\">\n  <output>done</output>\n</ChildResult>\n</CollectChildren>",
+      []
+    ]
+  ]
+}

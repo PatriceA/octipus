@@ -50,7 +50,9 @@ pub use call_graph::{
 };
 pub use clock::{ActiveClock, PauseGuard};
 pub use detached::{
-    DetachedChildren, PendingInfo, PendingSummary, SteerFn, format_collected_results,
+    CLI_QUESTION_TOOL, ChildRequestOpened, ChildUserRequest, DetachedChildren, PendingInfo,
+    PendingSummary, RequestHooks, SteerFn, UserRequestKind, describe_user_request,
+    format_attempt_history, format_child_result, format_collected_results,
 };
 pub use errors::{
     ChildError, classify_child_error, is_cancellation_error, is_provider_quota_error,
@@ -61,11 +63,11 @@ pub use ledger::{
 };
 pub use octipus_core::swarm::SwarmConfig;
 pub use policy::{
-    AgentPermit, FILE_CHANGE_TOOLS, FanOutLimiter, RateDecision, RoleRegistry, RoleRule,
-    RunningAgents, ScopeContext, SpaceRole, SpaceToolCall, SpawnCache, ToolAction, ToolScope,
-    check_user_fan_out, child_tools, clamp_to_role_limits, commenter_may_run, concurrency_refusal,
-    is_read_call, personal_only_reason, resolve_child_tools, spawn_refusal, strip_mutating_tools,
-    unknown_role_message, without_personal_only_tools, writes_withheld,
+    AgentPermit, FILE_CHANGE_TOOLS, FanOutLimiter, KvFanOutLimiter, RateDecision, RoleRegistry,
+    RoleRule, RunningAgents, ScopeContext, SpaceRole, SpaceToolCall, SpawnCache, ToolAction,
+    ToolScope, check_user_fan_out, child_tools, clamp_to_role_limits, commenter_may_run,
+    concurrency_refusal, is_read_call, personal_only_reason, resolve_child_tools, spawn_refusal,
+    strip_mutating_tools, unknown_role_message, without_personal_only_tools, writes_withheld,
 };
 pub use reaper::{
     Activity, CHECK_INTERVAL, ReapResult, WEDGE_INACTIVITY, Workers, reap_orphaned_swarm_nodes,
@@ -186,6 +188,15 @@ pub struct ChildResult {
     /// `recordAttemptTree`: the worktree the attempt that produced this
     /// result ran in. Only such an `ok` result may merge that worktree.
     pub attempt_tree: Option<std::path::PathBuf>,
+    /// `dispatchId`: the handle every attempt of this spawn shares.
+    pub dispatch_id: Option<String>,
+    /// `attempts`: the `DelegationAttempt` records of this spawn, each a
+    /// JSON object in the key order its producer built it (the trail is
+    /// shown to the parent as `JSON.stringify` wrote it).
+    pub attempts: Vec<serde_json::Value>,
+    /// Requests to the user the child had open when a `collect_children`
+    /// wait returned before it settled.
+    pub user_requests: Vec<ChildUserRequest>,
 }
 
 impl ChildResult {
@@ -213,6 +224,9 @@ impl ChildResult {
             applied_route_policy: None,
             worktree: None,
             attempt_tree: None,
+            dispatch_id: None,
+            attempts: Vec::new(),
+            user_requests: Vec::new(),
         }
     }
 
