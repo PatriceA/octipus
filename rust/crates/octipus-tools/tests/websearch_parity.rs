@@ -656,6 +656,102 @@ fn only_network_change_differences_are_retried() {
 const ATTEMPTS: u32 = 3;
 
 #[test]
+fn google_log_retry_accepts_recovery_on_the_final_attempt() {
+    let ops = vec![json!({ "tool": "#log" })];
+    let want = json!([{ "log": [{ "host": "www.google.com", "path": "/search?q=nogoogle" }] }]);
+    let missing = json!([{ "log": [] }]);
+    let mut runs = 0;
+    until_same(|| {
+        runs += 1;
+        differences(&ops, &want, if runs == ATTEMPTS { &want } else { &missing })
+    });
+    assert_eq!(runs, ATTEMPTS);
+}
+
+#[test]
+fn persistent_google_log_difference_fails_at_the_retry_bound() {
+    let ops = vec![json!({ "tool": "#log" })];
+    let want = json!([{ "log": [{ "host": "www.google.com", "path": "/search?q=nogoogle" }] }]);
+    let got = json!([{ "log": [] }]);
+    let mut runs = 0;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        until_same(|| {
+            runs += 1;
+            differences(&ops, &want, &got)
+        });
+    }));
+    assert_eq!(
+        runs, ATTEMPTS,
+        "missing Google requests must never be accepted"
+    );
+    let panic = result.expect_err("persistent parity differences must fail");
+    assert!(
+        panic
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("1 differences:")
+    );
+}
+
+#[test]
+fn google_log_retry_does_not_hide_a_genuine_answer_difference() {
+    let ops = vec![json!({ "tool": "#log" }), json!({ "tool": "search" })];
+    let want = json!([
+        { "log": [{ "host": "www.google.com", "path": "/search?q=nogoogle" }] },
+        { "result": { "method": "google", "resultCount": 1 } }
+    ]);
+    let got = json!([
+        { "log": [] },
+        { "result": { "method": "google", "resultCount": 2 } }
+    ]);
+    let mut runs = 0;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        until_same(|| {
+            runs += 1;
+            differences(&ops, &want, &got)
+        });
+    }));
+    assert_eq!(runs, 1, "genuine answer changes must fail immediately");
+    let panic = result.expect_err("transient log differences cannot hide answer changes");
+    assert!(
+        panic
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("not a network change")
+    );
+}
+
+#[test]
+fn google_log_retry_rejects_malformed_logs_and_non_google_changes() {
+    let op = json!({ "tool": "#log" });
+    let empty = json!({ "log": [] });
+    for malformed in [
+        json!(null),
+        json!({}),
+        json!({ "log": null }),
+        json!({ "log": {} }),
+    ] {
+        assert!(!google_dropped(&op, &malformed, &empty));
+        assert!(!google_dropped(&op, &empty, &malformed));
+    }
+    for host in [
+        "google.com",
+        "www.google.com.example",
+        "html.duckduckgo.com",
+    ] {
+        let changed = json!({ "log": [{ "host": host, "path": "/search" }] });
+        assert!(!google_dropped(&op, &empty, &changed));
+        assert!(!google_dropped(&op, &changed, &empty));
+    }
+    let changed = json!({ "log": [
+        { "host": "www.google.com", "path": "/search" },
+        { "host": "html.duckduckgo.com", "path": "/html" }
+    ] });
+    assert!(!google_dropped(&op, &empty, &changed));
+    assert!(!google_dropped(&op, &changed, &empty));
+}
+
+#[test]
 fn rust_matches_node() {
     let ops = ops();
     until_same(|| {
