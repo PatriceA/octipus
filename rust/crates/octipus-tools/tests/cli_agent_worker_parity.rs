@@ -494,10 +494,14 @@ fn process_env(root: &Path, scenario: &str) -> Vec<(String, String)> {
 }
 
 fn node_traces(root: &Path) -> Vec<Value> {
+    node_traces_for(root, &scenarios())
+}
+
+fn node_traces_for(root: &Path, cases: &[Value]) -> Vec<Value> {
     let repo = repo();
     let input = root.join("input.json");
     let output = root.join("output.json");
-    fs::write(&input, Value::Array(scenarios()).to_string()).unwrap();
+    fs::write(&input, serde_json::to_string(cases).unwrap()).unwrap();
     let mut cmd = Command::new(repo.join("node_modules/.bin/vitest"));
     cmd.args([
         "run",
@@ -536,12 +540,13 @@ fn node_traces(root: &Path) -> Vec<Value> {
         String::from_utf8_lossy(&out.stderr)
     );
     let report: Value = serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+    assert_eq!(report["traces"].as_array().unwrap().len(), cases.len());
     // The Rust side launches the bridge as `<NODE> <ENTRY>`.
     let subs = [
         (report["entry"].as_str().unwrap(), "<ENTRY>"),
         (report["node"].as_str().unwrap(), "<NODE>"),
     ];
-    scenarios()
+    cases
         .iter()
         .zip(report["traces"].as_array().unwrap())
         .map(|(s, t)| {
@@ -1057,7 +1062,16 @@ fn temp_root() -> (tempfile::TempDir, PathBuf) {
         .prefix("cli-worker-")
         .tempdir()
         .unwrap();
-    let root = fs::canonicalize(guard.path()).unwrap();
+    let parent = fs::canonicalize(guard.path()).unwrap();
+    // Muse's prompt includes the workspace path, even when usage is estimated.
+    // Keep its UTF-16 length fixed across checkout and TMPDIR locations so the
+    // fixture pins actual token counts without normalising away accounting bugs.
+    let padding = 256_usize
+        .checked_sub(parent.to_string_lossy().encode_utf16().count() + 1)
+        .expect("test temporary directory must leave room for a 256-character root");
+    assert!(padding > 0);
+    let root = parent.join("x".repeat(padding));
+    fs::create_dir(&root).unwrap();
     for d in ["home", "tmp", "workspace", "runtime/bin"] {
         fs::create_dir_all(root.join(d)).unwrap();
     }
@@ -1293,6 +1307,86 @@ fn vendor_scenarios_pin_worker_outcomes() {
         assert_eq!(t["turns"][0]["error"]["name"], "ClassifiedError", "{name}");
     }
     assert_eq!(case("grok-run")["turns"][0]["result"], "Grok done.");
+}
+
+/// A failed Muse turn is a quota error only for a numeric allowance >= 100.
+/// Exercise the parser, worker classification, quota host and cleanup together,
+/// with the same inputs sent through Node's real worker.
+#[tokio::test(flavor = "multi_thread")]
+async fn muse_allowance_boundaries_match_node() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    assert_eq!(root.to_string_lossy().encode_utf16().count(), 256);
+    let template = vendor_scenarios()
+        .into_iter()
+        .find(|s| s["name"] == "muse-allowance-spent")
+        .unwrap();
+    let cases: Vec<Value> = [
+        ("below", json!(99.999)),
+        ("exact", json!(100)),
+        ("above", json!(100.001)),
+        ("negative", json!(-1)),
+        ("null", Value::Null),
+        ("string", json!("100")),
+    ]
+    .into_iter()
+    .map(|(name, used)| {
+        let mut s = template.clone();
+        s["name"] = json!(format!("muse-boundary-{name}"));
+        s["spawns"][0][7] = json!(
+            json!({ "jsonrpc": "2.0", "method": "usage/changed",
+                "params": { "window": { "usedPercent": used, "resetsAtMs": 1_922_313_600_000_i64 } } })
+            .to_string()
+        );
+        // Avoid quota keywords: only the allowance can classify this failure.
+        s["spawns"][0][8] = json!(
+            json!({ "jsonrpc": "2.0", "method": "turn/completed",
+                "params": { "terminal": "failed", "error": { "message": "turn failed" } } })
+            .to_string()
+        );
+        s
+    })
+    .collect();
+    for s in &cases {
+        prepare(&root, s);
+    }
+    let node = node_traces_for(&root, &cases);
+    for (s, expected) in cases.iter().zip(node) {
+        prepare(&root, s);
+        let actual = rust_trace(&root, s).await;
+        assert_same(
+            &[normalise(&expected, &root, false)],
+            &[normalise(&actual, &root, false)],
+            "Muse allowance boundary vs live Node",
+        );
+        let exhausted = matches!(
+            s["name"].as_str().unwrap(),
+            "muse-boundary-exact" | "muse-boundary-above"
+        );
+        assert_eq!(
+            actual["log"]["quota"]
+                .as_array()
+                .is_some_and(|q| !q.is_empty()),
+            exhausted,
+            "{}",
+            s["name"]
+        );
+        assert_eq!(
+            actual["turns"][0]["error"]["name"] == "ClassifiedError",
+            exhausted,
+            "{}",
+            s["name"]
+        );
+        if exhausted {
+            assert_eq!(
+                actual["turns"][0]["error"]["resetsAt"],
+                "2030-12-01T00:00:00.000Z"
+            );
+        }
+        assert!(actual["turns"][0].get("error").is_some());
+        assert_eq!(actual["tmpLeft"], json!([]));
+        assert_eq!(actual["spawns"].as_array().unwrap().len(), 1);
+    }
 }
 
 #[test]

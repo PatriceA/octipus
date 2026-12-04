@@ -6309,9 +6309,9 @@
           "record": {
             "model": "cli/muse",
             "usage": {
-              "inputTokens": 123,
+              "inputTokens": 172,
               "outputTokens": 3,
-              "totalTokens": 126,
+              "totalTokens": 175,
               "available": true,
               "estimated": true
             },
@@ -6371,8 +6371,8 @@
       "steeringQueue": [],
       "iteration": 0,
       "maxIterations": 10,
-      "totalTokens": 220,
-      "billableTokens": 220,
+      "totalTokens": 269,
+      "billableTokens": 269,
       "aborted": false,
       "budgetExceeded": false,
       "abortReason": null,
@@ -6572,9 +6572,9 @@
           "record": {
             "model": "cli/muse",
             "usage": {
-              "inputTokens": 123,
+              "inputTokens": 172,
               "outputTokens": 3,
-              "totalTokens": 126,
+              "totalTokens": 175,
               "available": true,
               "estimated": true
             },
@@ -6586,9 +6586,9 @@
           "record": {
             "model": "cli/muse",
             "usage": {
-              "inputTokens": 130,
+              "inputTokens": 179,
               "outputTokens": 3,
-              "totalTokens": 133,
+              "totalTokens": 182,
               "available": true,
               "estimated": true
             },
@@ -6634,8 +6634,8 @@
       "steeringQueue": [],
       "iteration": 0,
       "maxIterations": 10,
-      "totalTokens": 259,
-      "billableTokens": 259,
+      "totalTokens": 357,
+      "billableTokens": 357,
       "aborted": false,
       "budgetExceeded": false,
       "abortReason": null,
@@ -6776,9 +6776,9 @@
           "record": {
             "model": "cli/muse",
             "usage": {
-              "inputTokens": 122,
+              "inputTokens": 171,
               "outputTokens": 0,
-              "totalTokens": 122,
+              "totalTokens": 171,
               "available": true,
               "estimated": true
             },
@@ -6799,8 +6799,8 @@
       "steeringQueue": [],
       "iteration": 0,
       "maxIterations": 10,
-      "totalTokens": 122,
-      "billableTokens": 122,
+      "totalTokens": 171,
+      "billableTokens": 171,
       "aborted": false,
       "budgetExceeded": false,
       "abortReason": null,
@@ -6912,9 +6912,9 @@
           "record": {
             "model": "cli/muse",
             "usage": {
-              "inputTokens": 122,
+              "inputTokens": 171,
               "outputTokens": 0,
-              "totalTokens": 122,
+              "totalTokens": 171,
               "available": true,
               "estimated": true
             },
@@ -6935,8 +6935,8 @@
       "steeringQueue": [],
       "iteration": 0,
       "maxIterations": 10,
-      "totalTokens": 122,
-      "billableTokens": 122,
+      "totalTokens": 171,
+      "billableTokens": 171,
       "aborted": false,
       "budgetExceeded": false,
       "abortReason": null,
