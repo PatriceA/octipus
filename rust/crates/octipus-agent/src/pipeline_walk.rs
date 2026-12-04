@@ -2641,6 +2641,21 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     return self.fail_stage(run, node, &message, &false, lane).await;
                 }
             }
+            // A rerun is `runStepNode` calling itself, which starts by
+            // persisting the node as running with its new input.
+            update_node(
+                db,
+                &node.id,
+                NodeUpdate {
+                    input: Some(&stage.input),
+                    status: Some("running"),
+                    error: Some(None),
+                    completed_at: Some(false),
+                    output: Some(None),
+                    ..NodeUpdate::default()
+                },
+            )
+            .await?;
         };
         self.settle_blocks(run, node, item_id, attempt_id).await?;
         update_node(
@@ -3768,7 +3783,16 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .await?;
                 }
                 let halting = ctx.halt.load(Ordering::Relaxed);
-                let meta = p.map(|p| p.metadata).unwrap_or_default();
+                let mut meta = p.map(|p| p.metadata).unwrap_or_default();
+                // Plan edits queued while lanes run are applied before the
+                // next dispatch, as each Node lane walk does at its boundary.
+                if truthy(meta.get("pendingItemEdits").unwrap_or(&Value::Null)) {
+                    Box::pin(apply_item_edits(db, id)).await.map_err(invalid)?;
+                    meta = get_pipeline(db, id)
+                        .await?
+                        .map(|p| p.metadata)
+                        .unwrap_or_default();
+                }
                 let items = get_plan_items(db, id).await?;
                 let lanes = Box::pin(load_item_lanes(db, id)).await?;
                 let settled: HashSet<String> = items
@@ -4123,6 +4147,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 json!({ "checkpoint": s.to_json() }),
             )
             .await?;
+            if get_pipeline(db, id)
+                .await?
+                .is_some_and(|p| truthy(p.metadata.get("pendingItemEdits").unwrap_or(&Value::Null)))
+            {
+                // `walk` applies queued edits at every node boundary, lanes too.
+                Box::pin(apply_item_edits(db, id)).await.map_err(invalid)?;
+            }
             if item_status(db, &item.id).await? == "skipped" {
                 return Ok(Some(LaneEnd::Skipped));
             }

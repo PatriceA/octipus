@@ -129,6 +129,14 @@ struct Item {
     rollback_fails: bool,
     /// Implement replies this instead (a structured stop, item 3c-5c).
     implement_reply: Option<&'static str>,
+    /// Not in the plan the Plan stage makes; a queued edit adds it.
+    queued: bool,
+    /// Implement queues a plan edit adding this item (touching its title).
+    queue_add: Option<&'static str>,
+    /// Implement holds until `laneHistory` has this `event:title` entry.
+    await_history: Option<&'static str>,
+    /// The first Implement asks for a user decision on this item.
+    decide: bool,
 }
 
 #[derive(Default)]
@@ -162,6 +170,8 @@ struct Log {
     /// First item-stage spawn: the `busyMs` outside load starts here, not at
     /// fixture creation, so a slow Plan stage under host load cannot use it up.
     busy_from: Option<Instant>,
+    /// The Implement node row (status, input, output) as the decision rerun saw it.
+    rerun_node: Option<(String, Option<String>, Option<String>)>,
 }
 
 struct Fx {
@@ -197,7 +207,7 @@ impl Fx {
 
     async fn plan(&self, pipeline: &str) {
         let mut ids = HashMap::new();
-        for (n, i) in self.items.iter().enumerate() {
+        for (n, i) in self.items.iter().filter(|i| !i.queued).enumerate() {
             let done = i.done_tokens.is_some();
             let id: String = sqlx::query_scalar(
                 "INSERT INTO plan_items (pipeline_id, ordinal, title, status, completed_at)
@@ -214,7 +224,7 @@ impl Fx {
             ids.insert(i.title, id);
         }
         let mut tokens = serde_json::Map::new();
-        for i in &self.items {
+        for i in self.items.iter().filter(|i| !i.queued) {
             if let Some(mut lane) = i.lane.clone() {
                 if let Some(deps) = lane.get_mut("dependsOn").and_then(Value::as_array_mut) {
                     for d in deps {
@@ -364,6 +374,51 @@ impl Fx {
                         .await
                         .unwrap();
                 }
+                if let Some(add) = item.queue_add {
+                    let edit = json!([{ "add": [{ "title": add, "touches": [add.to_lowercase()] }],
+                        "evidence": "queued while lanes run" }]);
+                    sqlx::query(
+                        "UPDATE pipelines SET metadata = jsonb_set(metadata, '{pendingItemEdits}',
+                            COALESCE(metadata->'pendingItemEdits', '[]'::jsonb) || $2::jsonb) WHERE id = $1::uuid",
+                    )
+                    .bind(&run.pipeline_id)
+                    .bind(edit.to_string())
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+                }
+                if let Some(entry) = item.await_history {
+                    tokio::time::timeout(Duration::from_secs(20), async {
+                        while !outcome(&self.pool, &run.pipeline_id)
+                            .await
+                            .history
+                            .iter()
+                            .any(|h| h == entry)
+                        {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|_| panic!("{entry} never happened"));
+                }
+                if item.decide {
+                    let asked = self.log.lock().unwrap().implement_inputs[&title].len();
+                    if asked == 1 {
+                        let item_id = &run.item.as_ref().unwrap().0;
+                        return reply(format!(
+                            "need a choice\n```handoff\n{{\"completedWork\": \"nothing\", \"blockedOnDecision\": {{\"itemId\": \"{item_id}\", \"question\": \"Which way?\", \"options\": [\"left\", \"right\"]}}}}\n```"
+                        ));
+                    }
+                    let row: (String, Option<String>, Option<String>) = sqlx::query_as(
+                        "SELECT status::text, input, output FROM pipeline_nodes
+                          WHERE pipeline_id = $1::uuid AND name = 'Implement'",
+                    )
+                    .bind(&run.pipeline_id)
+                    .fetch_one(&self.pool)
+                    .await
+                    .unwrap();
+                    self.log.lock().unwrap().rerun_node = Some(row);
+                }
                 tokio::time::sleep(Duration::from_millis(item.implement_ms.max(30))).await;
                 if let Some(text) = item.implement_reply {
                     return reply(text.to_owned());
@@ -472,6 +527,13 @@ impl PipelineEffects for Fx {
                 return Answer {
                     approved: true,
                     response: Some("Approve".into()),
+                    reason: None,
+                };
+            }
+            Ask::Decision { .. } if self.items.iter().any(|i| i.decide) => {
+                return Answer {
+                    approved: true,
+                    response: Some("left".into()),
                     reason: None,
                 };
             }
@@ -1102,6 +1164,77 @@ async fn structured_stops_block_only_their_lane() {
     assert_eq!((runs("A"), runs("B")), (2, 1));
     assert!(!log.runs.contains(&"QA:A".to_owned()) && !log.runs.contains(&"QA:B".to_owned()));
     assert!(log.implement_inputs["A"][1].contains("ENVIRONMENT REPORT NEEDS CORRECTION"));
+}
+
+/// Review of 3c-5c: a plan edit queued while lanes run is applied at a
+/// lane's node boundary (Node's `walk` does so in lanes too), so the added
+/// item starts in its own lane while a sibling lane is still working.
+#[tokio::test]
+async fn queued_edit_while_lanes_run_starts_the_added_item() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = vec![
+        Item {
+            queue_add: Some("D"),
+            ..item("A", lane(&["a"]))
+        },
+        Item {
+            await_history: Some("started:D"),
+            ..item("B", lane(&["b"]))
+        },
+        Item {
+            queued: true,
+            ..item("D", None)
+        },
+    ];
+    let (_manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 3 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(
+        (
+            o.items["A"].as_str(),
+            o.items["B"].as_str(),
+            o.items["D"].as_str()
+        ),
+        ("done", "done", "done")
+    );
+    assert!(at(&o.history, "started:D") < at(&o.history, "merged:B"));
+    assert!(o.meta.get("pendingItemEdits").is_none(), "{}", o.meta);
+    assert_eq!(o.meta["itemEditHistory"].as_array().map(Vec::len), Some(1));
+}
+
+/// Review of 3c-5c: the rerun after a recorded decision is `runStepNode`
+/// again, so the worker sees its node persisted as running with the
+/// decision in its input and no stale output.
+#[tokio::test]
+async fn decision_rerun_persists_the_node_as_running_with_the_decision() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = vec![Item {
+        decide: true,
+        ..item("A", None)
+    }];
+    let (manager, id) = walk(&pool, git, items, json!({}), &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(o.meta["userDecisions"][0]["response"], "left");
+    let log = manager.effects().log.lock().unwrap();
+    let (status, input, output) = log.rerun_node.clone().expect("decision rerun ran");
+    assert_eq!(status, "running");
+    assert!(
+        input
+            .as_deref()
+            .is_some_and(|i| i.contains("RECORDED USER DECISION")),
+        "{input:?}"
+    );
+    assert_eq!(output, None);
 }
 
 /// R6: a pool that fits two more items with three lanes free starts
