@@ -2,14 +2,17 @@
   "groups": [
     "admin:/api/admin/audit",
     "knowledge",
+    "memory",
     "notes",
     "notifications",
     "persona",
     "recurring-tasks",
+    "runs",
     "settings",
     "skills",
     "tasks",
     "tools:/api/tools/{toolId}/tools/{toolName}/execute",
+    "trajectories",
     "vault"
   ],
   "routes": [
@@ -482,6 +485,46 @@
       "method": "POST",
       "path": "/api/tools/shell/tools/{name}/execute",
       "group": "tools:/api/tools/{toolId}/tools/{toolName}/execute"
+    },
+    {
+      "method": "GET",
+      "path": "/api/memory",
+      "group": "memory"
+    },
+    {
+      "method": "GET",
+      "path": "/api/memory/{id}",
+      "group": "memory"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/memory/{id}",
+      "group": "memory"
+    },
+    {
+      "method": "GET",
+      "path": "/api/memory/{id}/chain",
+      "group": "memory"
+    },
+    {
+      "method": "GET",
+      "path": "/api/runs/{sessionId}/events",
+      "group": "runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/runs/{sessionId}/trace",
+      "group": "runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trajectories",
+      "group": "trajectories"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trajectories/{id}",
+      "group": "trajectories"
     }
   ]
 }

@@ -128,4 +128,7 @@ export const SCENARIOS: Scenario[] = [
   // The shell group of the tools execute route served natively (src/shell-scenario.ts). After remote-link; last,
   // so no earlier recording changes.
   { name: 'shell-native', load: async () => [(await import('./shell-scenario.ts')).testShellNative] },
+  // Conformance-owned: the memory, runs and trajectories groups with seeded rows (src/history-scenario.ts). After
+  // shell-native; last, so no earlier recording changes.
+  { name: 'history-native', load: async () => [(await import('./history-scenario.ts')).testHistoryNative] },
 ];

@@ -1841,12 +1841,17 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
     for r in native_route_table() {
         // A built-in role: the arm routes hand any other role to Node.
         // A credential id Postgres takes: the vault routes hand any other to Node.
+        // Likewise a memory id (a non-uuid is Node's uuid input error).
         let path = r
             .path
             .replace("{role}", "review")
             .replace(
                 "/api/vault/{id}",
                 "/api/vault/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
+            )
+            .replace(
+                "/api/memory/{id}",
+                "/api/memory/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
             )
             .replace(['{', '}'], "");
         // `actionConfig`: a recurring task created without one is Node's.
@@ -6387,4 +6392,66 @@ async fn skill_patch_embedding_exponents_match_node_driver_json() {
     assert_eq!(expected.as_array().unwrap().len(), 768);
     assert_eq!(got["descriptionEmbedding"], expected);
     assert_eq!(got["descriptionHash"], "exponent-hash");
+}
+
+#[tokio::test]
+async fn qa_memory_chain_cap_cycle_and_tenant_boundary() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    w.session("history-qa", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer history-qa")];
+    // Unique deterministic ids, strictly ordered timestamps, isolated database.
+    w.exec(&format!(
+        "INSERT INTO memories (id, user_id, fact_type, content, embedding, embedding_version, updated_at)
+         SELECT md5('history-qa-' || i)::uuid, '{ALICE}', 'profile', i::text, '[1,0,0]', 'qa',
+                timestamptz '2000-01-01' + i * interval '1 second'
+         FROM generate_series(1, 502) i;
+         UPDATE memories SET superseded_by = md5('history-qa-' || (content::int + 1))::uuid
+         WHERE content::int < 66;"
+    )).await;
+    let id = w
+        .scalar("SELECT id::text FROM memories WHERE content = '66'")
+        .await
+        .unwrap();
+    let path = format!("/api/memory/{id}/chain");
+    let (status, body, kind, _) = w.call("GET", &path, &auth).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let chain = body["chain"].as_array().unwrap();
+    assert_eq!(chain.len(), 64);
+    assert_eq!(chain.first().unwrap()["content"], "66");
+    assert_eq!(chain.last().unwrap()["content"], "3");
+
+    // Corrupt cycle must remain bounded, even when no end can be reached.
+    w.exec("UPDATE memories SET superseded_by = (SELECT id FROM memories WHERE content = '1') WHERE content = '66'").await;
+    let (status, body, ..) = w.call("GET", &path, &auth).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["chain"].as_array().unwrap().len(), 64);
+
+    // Foreign-owner predecessor must not be followed or exposed.
+    w.exec(&format!(
+        "UPDATE memories SET user_id = '{BOB}' WHERE content = '65'"
+    ))
+    .await;
+    let (status, body, ..) = w.call("GET", &path, &auth).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["chain"].as_array().unwrap().len(), 1);
+
+    // Actual row count proves cap and lower bound, rather than tiny fixtures.
+    w.exec("UPDATE memories SET superseded_by = NULL").await;
+    let (status, body, ..) = w.call("GET", "/api/memory?limit=501", &auth).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 500);
+    let (status, body, ..) = w.call("GET", "/api/memory?limit=0", &auth).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["memories"][0]["content"], "502");
+
+    // Invalid input must delegate; port 1 has no Node upstream.
+    let (status, _, kind, _) = w.call("GET", "/api/memory?limit=abc", &auth).await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    pool.close().await;
 }

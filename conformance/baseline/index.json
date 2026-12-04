@@ -252,6 +252,12 @@
    "tests": 67,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "history-native",
+   "tests": 93,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }
