@@ -7,6 +7,15 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Added
+
+- **`OCTIPUS_CHANNELS=off` keeps outside chat channels disconnected.** With the
+  variable set (trimmed, case-insensitive), Telegram, Slack, Teams, WhatsApp and
+  email adapters never connect, neither at startup nor on a settings reload, and
+  the `channel_deliveries` retry loop does not start. Webchat keeps working.
+  Unset or any other value keeps the current behaviour. This lets a second
+  process (the Rust port) own channel delivery without both sending.
+
 ### Fixed
 
 - **Pipeline lanes clean up after themselves.** Processes and containers that a

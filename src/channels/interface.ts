@@ -385,6 +385,19 @@ export class UnifiedMessageInterface extends EventEmitter {
   }
 }
 
+/**
+ * `OCTIPUS_CHANNELS=off` keeps this process off the outside chats: no
+ * Telegram, Slack, Teams, WhatsApp or email adapter connects (at boot or on
+ * a settings reload) and the `channel_deliveries` retry loop does not run.
+ * Webchat stays: it only bridges this process's own WebSocket gateway. Used
+ * when another backend on the same database owns the channels, e.g. a second
+ * backend during a migration; two processes polling one bot would split its
+ * messages and send each queued delivery twice.
+ */
+export function externalChannelsEnabled(): boolean {
+  return process.env.OCTIPUS_CHANNELS?.trim().toLowerCase() !== 'off';
+}
+
 // Singleton instance
 let umiInstance: UnifiedMessageInterface | null = null;
 
