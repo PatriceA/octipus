@@ -1713,5 +1713,138 @@
         "proseConstraintsControlRouting": false
       }
     }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORDINARY TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600,
+        "fork": false
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 2.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORDINARY TASK BODY",
+        "tokensCap": 79990,
+        "wallS": 600,
+        "fork": false
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n2",
+      "status": "ok",
+      "usedTokens": 5,
+      "discardedTokens": 10,
+      "notes": "Recovered after 1 failed attempt(s): contract_failed: Scorer gate failed: file_exists: missing",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600,
+        "fork": true
+      },
+      {
+        "model": "b1",
+        "name": "b1-row",
+        "route": "backup",
+        "reason": "retry",
+        "newNode": true,
+        "message": "ORDINARY TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600,
+        "fork": false
+      },
+      {
+        "model": "b1",
+        "name": "b1-row",
+        "route": "backup",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 2.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORDINARY TASK BODY",
+        "tokensCap": 79970,
+        "wallS": 600,
+        "fork": false
+      }
+    ],
+    "lanes": [
+      "agents"
+    ],
+    "final": {
+      "nodeId": "n3",
+      "status": "ok",
+      "usedTokens": 5,
+      "discardedTokens": 30,
+      "notes": "Recovered after 2 failed attempt(s): provider_error | contract_failed: Scorer gate failed: file_exists: missing",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
+  },
+  {
+    "calls": [
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "normal",
+        "newNode": false,
+        "message": "ORIGINAL TASK BODY",
+        "tokensCap": 80000,
+        "wallS": 600,
+        "fork": true
+      },
+      {
+        "model": "m1",
+        "name": "m1-row",
+        "route": "primary",
+        "reason": "retry",
+        "newNode": true,
+        "message": "PREVIOUS ATTEMPT REJECTED. This is attempt 2 of 2.\nYour last answer was produced but FAILED these deterministic checks:\n- file_exists: missing\n\nRedo the task so every check above passes. The checks are mechanical and will run again on this attempt — they inspect what you actually produced (and, where they read the execution record, what you actually did), not how you describe it. Fix the specific defect named; do not restate the previous answer with different wording.\n\nORIGINAL TASK BODY",
+        "tokensCap": 79990,
+        "wallS": 600,
+        "fork": true
+      }
+    ],
+    "lanes": [],
+    "final": {
+      "nodeId": "n2",
+      "status": "ok",
+      "usedTokens": 5,
+      "discardedTokens": 10,
+      "notes": "Recovered after 1 failed attempt(s): contract_failed: Scorer gate failed: file_exists: missing",
+      "failures": null,
+      "policy": {
+        "primaryModel": "m1",
+        "backup": "configured_topic_backup",
+        "proseConstraintsControlRouting": false
+      }
+    }
   }
 ]
