@@ -230,6 +230,21 @@ fn stop_scenarios() -> Vec<Value> {
         )
     };
     vec![
+        // QA: ambiguous reports must obey stop precedence; an approval
+        // without an answer must not settle a free-text decision.
+        json!({ "name": "qa_uncertain_precedes_policy_and_deferral", "template": "walk-loop",
+                "uncertain": { "Implement": [0] }, "answers": [],
+                "replies": { "Implement": [handoff(&json!({ "blockedOnPolicy": "binding requires repair", "deferredUntil": "2099-01-01T00:00:00Z" }))] } }),
+        json!({ "name": "qa_policy_precedes_deferral", "template": "walk-loop", "answers": [],
+                "replies": { "Implement": [handoff(&json!({ "blockedOnPolicy": "binding requires repair", "deferredUntil": "2099-01-01T00:00:00Z" }))] } }),
+        json!({ "name": "qa_decision_bare_approval", "template": "walk-loop", "sqlAt": { "Implement": [0, DECISION_ITEM] },
+                "replies": { "Implement": [decide.clone(), ok], "QA": [QA_PASS] },
+                "answers": [{ "approved": true, "response": " approve " }] }),
+        json!({ "name": "qa_decision_blank_answer", "template": "walk-loop", "sqlAt": { "Implement": [0, DECISION_ITEM] },
+                "replies": { "Implement": [decide.clone(), ok], "QA": [QA_PASS] },
+                "answers": [{ "approved": true, "response": " \t\n" }] }),
+        json!({ "name": "qa_invalid_deferral", "template": "walk-loop", "answers": [],
+                "replies": { "Implement": [handoff(&json!({ "deferredUntil": "not-a-date" })), ok], "QA": [QA_PASS] } }),
         json!({ "name": "deferred", "template": "walk-loop", "answers": [],
                 "replies": { "Implement": [handoff(&json!({ "deferredUntil": "2099-01-01T00:00:00Z", "deferredReason": "not before the freeze" }))] } }),
         json!({ "name": "deferred_past", "template": "walk-loop", "answers": [],
@@ -936,6 +951,32 @@ async fn walker_matches_node() {
 
     // What the traces must say, so a shared regression cannot pass as parity.
     let t = |n: &str| &by_name[n];
+    for name in [
+        "qa_uncertain_precedes_policy_and_deferral",
+        "qa_policy_precedes_deferral",
+    ] {
+        assert_eq!(t(name)["status"], "paused", "{name}");
+        assert!(t(name)["asks"].as_array().unwrap().is_empty(), "{name}");
+        assert_eq!(t(name)["stops"]["resumeAfter"], Value::Null, "{name}");
+    }
+    assert!(
+        t("qa_uncertain_precedes_policy_and_deferral")["summaryHead"]
+            .as_str()
+            .unwrap()
+            .contains("uncertain"),
+        "uncertain actions must win over the other handoff fields"
+    );
+    for name in ["qa_decision_bare_approval", "qa_decision_blank_answer"] {
+        assert_eq!(t(name)["status"], "paused", "{name}");
+        assert_eq!(t(name)["asks"], json!(["human"]), "{name}");
+        assert_eq!(t(name)["items"][0][1], "running", "{name}");
+        assert_eq!(t(name)["stops"]["userDecisions"], Value::Null, "{name}");
+        assert_eq!(
+            t(name)["stops"]["pendingDecision"]["question"],
+            "Which colour?"
+        );
+    }
+    assert_eq!(t("qa_invalid_deferral")["status"], "completed");
     let visits = |n: &str| -> Vec<i64> {
         t(n)["nodes"]
             .as_array()
