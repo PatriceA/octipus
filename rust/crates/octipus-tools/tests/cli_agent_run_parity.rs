@@ -1,0 +1,1173 @@
+//! CLI agent run-layer parity: each scenario runs through Node's own
+//! `CLIAgentWorker.run` (`tests/cli-agent-run-peer.test.ts`, the real worker
+//! under vitest with its repositories, tool executor, detached-child manager
+//! and bridge server mocked) and through
+//! [`octipus_tools::cli_agent::CliAgentRun`] with a host that mirrors those
+//! mocks, both against the fake vendor CLI (`tests/fake-cli-worker.sh`).
+//! The traces must be equal: the run's outcome, every agent event in order,
+//! what each spawned CLI saw (argv with the bridge guidance and run-context
+//! block, environment, stdin), bridged tool calls and their responses, the
+//! stored vendor sessions, the terminal records (audit, agent status, task
+//! recording), detached-child and inline-UI calls, the worker's final state
+//! and the worker-level side-effect counters.
+//!
+//! Scenarios: follow-up turns after late plan feedback, Codex guidance
+//! acknowledgement by id, unacknowledged Codex guidance and its follow-ups,
+//! the auto-collect merge turn, the approval-wait timeout and the inline-UI
+//! repair round. The live comparison needs the repository's `node_modules`
+//! and a built `mcp-server/dist`; the recorded fixture
+//! (`fixtures/cli-agent-run.json`, `RECORD_CLI_AGENT_RUN_FIXTURE=1`) does not.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use futures_util::future::BoxFuture;
+use octipus_agent::swarm::{ChildKind, ChildResult, ChildStatus};
+use octipus_tools::cli_agent::agent_run::{
+    HistoryLoad, PendingDetached, PermissionRun, ToolFault, ToolOutcome,
+};
+use octipus_tools::cli_agent::args::{CliSettings, McpLaunch};
+use octipus_tools::cli_agent::bridge::{BridgeOptions, ExecuteFn};
+use octipus_tools::cli_agent::worker::{
+    ContextRow, Cursor, Message, QuotaStatus, ResolvedSettings, ToolDef, empty_counters,
+};
+use octipus_tools::cli_agent::{
+    CliAgentRun, PermissionFn, RunBridge, RunHost, RunSetup, WorkerHost, WorkerSetup,
+};
+use regex::Regex;
+use serde_json::{Map, Value, json};
+
+fn repo() -> PathBuf {
+    fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")).unwrap()
+}
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-agent-run.json")
+}
+
+/// Rust scenario runs share the process-wide session claims and skill cache.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const INIT: &str =
+    r#"{"type":"system","subtype":"init","session_id":"vendor-1","model":"claude-x"}"#;
+const TEST_PATH: &str = "/usr/bin:/bin";
+const SKILL_INDEX: &str = "Available skills (call `get_skill` with the id to load the full spec):\n- `s1` **Testing** — Write tests first.";
+
+fn ok_result(text: &str) -> String {
+    json!({ "type": "result", "subtype": "success", "result": text, "num_turns": 1,
+        "usage": { "input_tokens": 12, "output_tokens": 5, "cache_read_input_tokens": 3 } })
+    .to_string()
+}
+
+fn assistant(id: &str, text: &str) -> String {
+    json!({ "type": "assistant", "message": { "id": id, "content": [{ "type": "text", "text": text }],
+        "usage": { "input_tokens": 12, "output_tokens": 5, "cache_read_input_tokens": 3 } } }).to_string()
+}
+
+fn ok_spawn(text: &str) -> Value {
+    json!([
+        "@read",
+        INIT,
+        assistant("m1", text),
+        ok_result(text),
+        "@exit 0"
+    ])
+}
+
+fn codex_reply(text: &str) -> Vec<String> {
+    vec![
+        json!({ "type": "item.completed", "item": { "id": "a1", "type": "agent_message", "text": text } }).to_string(),
+        r#"{"type":"turn.completed","usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":7}}"#.into(),
+        "@exit 0".into(),
+    ]
+}
+
+fn scenarios() -> Vec<Value> {
+    let notes = json!({ "name": "notes", "description": "Take notes.", "parameters": { "type": "object", "properties": { "text": { "type": "string" } } } });
+    let claude = |name: &str, extra: Value| {
+        let mut base = json!({ "name": name, "model": "cli/claude-code", "root": false, "settings": {},
+            "systemMessages": ["You are a test agent."], "tools": [notes], "userMessage": "Do the task." });
+        for (k, v) in extra.as_object().unwrap() {
+            base[k] = v.clone();
+        }
+        base
+    };
+    let codex = |name: &str, extra: Value| {
+        let mut base = json!({ "name": name, "model": "cli/codex", "root": false, "settings": {},
+            "systemMessages": ["Codex agent."], "tools": [notes], "userMessage": "Do the task.",
+            "codexMcp": [], "codexInfo": {} });
+        for (k, v) in extra.as_object().unwrap() {
+            base[k] = v.clone();
+        }
+        base
+    };
+    let marker = |text: &str| {
+        json!({ "type": "item.completed", "item": { "id": "r1", "type": "reasoning", "text": text } })
+            .to_string()
+    };
+    let mut ack_spawn = vec![
+        r#"{"type":"thread.started","thread_id":"th-1"}"#.to_owned(),
+        marker("ack-marker"),
+        "@wait go".into(),
+    ];
+    ack_spawn.extend(codex_reply("Done with the v2 API."));
+    let mut unacked = vec![
+        r#"{"type":"thread.started","thread_id":"th-2"}"#.to_owned(),
+        marker("steer-marker"),
+        "@wait go".into(),
+    ];
+    unacked.extend(codex_reply("Done."));
+    vec![
+        // Pending plan feedback after the CLI finished: two bounded follow-up
+        // turns, then the item is reported unhandled.
+        claude(
+            "late-feedback-followups",
+            json!({
+            "tools": [notes, { "name": "update_work_plan", "description": "Update the plan.", "parameters": { "type": "object", "properties": {} } }],
+            "workPlan": { "revision": 2, "current": { "id": "plan-1", "kind": "execution", "title": "Plan", "goal": "Ship",
+                "steps": [{ "id": "s1", "title": "Step", "status": "working", "evidence": "x" }],
+                "feedback": [{ "id": "f1", "status": "pending", "text": "Please add tests." }, { "id": "f0", "status": "applied", "text": "Old." }] } },
+            "spawns": [ok_spawn("First pass."), ok_spawn("Handled feedback."), ok_spawn("Handled again.")] }),
+        ),
+        // Codex reads guidance with ids from get_cli_run_context and
+        // acknowledges it by id; an unknown id is refused.
+        codex(
+            "codex-guidance-ack",
+            json!({
+            "triggers": [{ "when": "ack-marker", "steer": "Use the v2 API.", "touch": "go", "bridge": [
+                { "name": "get_cli_run_context", "args": {} },
+                { "name": "get_cli_run_context", "args": {}, "ackLast": true },
+                { "name": "get_cli_run_context", "args": { "acknowledgeGuidanceIds": ["nope"] } },
+                { "name": "notes", "args": { "text": "v2" } }] }],
+            "spawns": [ack_spawn] }),
+        ),
+        // Guidance Codex never acknowledges: two follow-up turns that carry
+        // its id, then reported unhandled.
+        codex(
+            "codex-guidance-unacked",
+            json!({
+            "triggers": [{ "when": "steer-marker", "steer": "Also cover the edge case.", "touch": "go" }],
+            "spawns": [unacked, codex_reply("Follow-up one."), codex_reply("Follow-up two.")] }),
+        ),
+        // A detached child the CLI never collected: auto-collected, one merge turn.
+        claude(
+            "auto-collect-merge",
+            json!({
+            "detached": [{ "childId": "c-1", "topic": "research" }],
+            "collected": [{ "nodeId": "node-1", "kind": "subagent", "status": "ok", "output": "Child found X.", "usedTokens": 12, "durationMs": 0 }],
+            "nativeCounters": { "toolCalls": 2, "filesChanged": 0, "commandsRun": 0, "approvalsRequired": 1, "approvalsDenied": 0,
+                "autoApproved": 0, "permissionDenials": 0, "toolErrors": 0, "byName": { "notes": 2 } },
+            "spawns": [ok_spawn("Parent answer."), ok_spawn("Merged answer.")] }),
+        ),
+        // A tool call waits on a human past the approval timeout: the run fails, naming the request.
+        claude(
+            "approval-timeout",
+            json!({ "approvalTimeoutMs": 300,
+            "triggers": [{ "when": "approval-marker", "approval": "wait", "requestId": "0b5c2a1e-1111-4222-8333-444455556666" }],
+            "spawns": [["@read", INIT, json!({ "type": "assistant", "message": { "id": "u1", "content": [
+                    { "type": "tool_use", "id": "t9", "name": "Bash", "input": { "command": "echo approval-marker" } }] } }).to_string(),
+                "@hang"]] }),
+        ),
+        // A root reply whose interactive answer cannot be shown: one repair
+        // turn on the resumed session, then the blocks are stored.
+        claude(
+            "inline-ui-repair",
+            json!({ "root": true, "inlineUiOffered": true, "userMessage": "Show the options.",
+            "spawns": [ok_spawn("Pick one: ```octi-ui broken```"), ok_spawn("Pick one: [ui-ok]")] }),
+        ),
+    ]
+}
+
+/// Lays out one scenario's fake CLI: bin/, spawns/N.txt, codex-mcp.json, work/.
+fn prepare(root: &Path, s: &Value) {
+    let dir = root.join(s["name"].as_str().unwrap());
+    let _ = fs::remove_dir_all(&dir);
+    for d in ["bin", "spawns", "out", "work"] {
+        fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-cli-worker.sh");
+    for b in ["claude", "codex"] {
+        std::os::unix::fs::symlink(&fake, dir.join("bin").join(b)).unwrap();
+    }
+    for (i, spawn) in s["spawns"].as_array().unwrap().iter().enumerate() {
+        let lines: Vec<&str> = spawn
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l.as_str().unwrap())
+            .collect();
+        fs::write(
+            dir.join("spawns").join(format!("{}.txt", i + 1)),
+            lines.join("\n") + "\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("codex-mcp.json"),
+        s.get("codexMcp").cloned().unwrap_or(json!([])).to_string(),
+    )
+    .unwrap();
+}
+
+/// What each spawn of the fake saw.
+fn spawns(dir: &Path) -> Value {
+    let count: usize =
+        fs::read_to_string(dir.join("count")).map_or(0, |c| c.trim().parse().unwrap());
+    Value::Array(
+        (1..=count)
+            .map(|n| {
+                let out = dir.join("out").join(n.to_string());
+                let read = |f: &str| fs::read_to_string(out.join(f)).unwrap_or_else(|_| "<missing>".into());
+                let argv: Vec<String> = read("argv").split('\0').filter(|a| !a.is_empty()).map(str::to_owned).collect();
+                json!({ "argv": argv, "cwd": read("cwd").trim_end(), "env": read("env").lines().collect::<Vec<_>>(), "stdin": read("stdin") })
+            })
+            .collect(),
+    )
+}
+
+fn process_env(root: &Path, scenario: &str) -> Vec<(String, String)> {
+    vec![
+        (
+            "PATH".into(),
+            format!(
+                "{}:{}:{TEST_PATH}",
+                root.join(scenario).join("bin").display(),
+                root.join("runtime/bin").display()
+            ),
+        ),
+        (
+            "HOME".into(),
+            root.join("home").to_string_lossy().into_owned(),
+        ),
+        (
+            "TMPDIR".into(),
+            root.join("tmp").to_string_lossy().into_owned(),
+        ),
+        ("NODE_ENV".into(), "test".into()),
+        ("LOG_LEVEL".into(), "fatal".into()),
+    ]
+}
+
+/// The paths both sides print: Node's binary, the bridge entry and its helper.
+struct Paths {
+    node: String,
+    entry: String,
+    helper: String,
+}
+
+fn node_traces(root: &Path) -> (Vec<Value>, Paths) {
+    let repo = repo();
+    let input = root.join("input.json");
+    let output = root.join("output.json");
+    fs::write(&input, Value::Array(scenarios()).to_string()).unwrap();
+    let mut cmd = Command::new(repo.join("node_modules/.bin/vitest"));
+    cmd.args([
+        "run",
+        "-c",
+        "rust/crates/octipus-tools/tests/cli-agent-run.vitest.config.ts",
+    ])
+    .current_dir(&repo)
+    .env_clear()
+    .env("RUN_INPUT", &input)
+    .env("RUN_OUT", &output)
+    .env("RUN_ROOT", root)
+    .env(
+        "DATABASE_URL",
+        "postgres://none:none@no-database-in-this-test-lane.invalid:5432/none",
+    )
+    .env("MASTER_KEY", "test-master-cli-run-parity-0000000000")
+    .env("JWT_SECRET", "test-jwt-cli-run-parity-000000000000")
+    .env("SESSION_SECRET", "test-session-cli-run-parity-00000000")
+    .env("LITELLM_URL", "http://localhost:4000");
+    for (k, v) in process_env(root, "") {
+        if k != "PATH" {
+            cmd.env(k, v);
+        }
+    }
+    cmd.env(
+        "PATH",
+        format!("{}:{TEST_PATH}", root.join("runtime/bin").display()),
+    );
+    let out = cmd
+        .output()
+        .expect("the repository's node_modules (vitest) is required");
+    assert!(
+        out.status.success(),
+        "peer failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+    assert_eq!(report["helperBuilt"], true, "mcp-server/dist is not built");
+    let paths = Paths {
+        node: report["node"].as_str().unwrap().into(),
+        entry: report["entry"].as_str().unwrap().into(),
+        helper: report["helper"].as_str().unwrap().into(),
+    };
+    let traces = scenarios()
+        .iter()
+        .zip(report["traces"].as_array().unwrap())
+        .map(|(s, t)| {
+            let mut t = t.clone();
+            t["spawns"] = spawns(&root.join(s["name"].as_str().unwrap()));
+            t
+        })
+        .collect();
+    (traces, paths)
+}
+
+type Log = Arc<Mutex<Map<String, Value>>>;
+
+fn push(log: &Log, key: &str, value: Value) {
+    log.lock()
+        .unwrap()
+        .entry(key.to_owned())
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .unwrap()
+        .push(value);
+}
+
+fn without_duration(mut v: Value) -> Value {
+    v.as_object_mut().unwrap().shift_remove("durationMs");
+    v
+}
+
+struct FakeBridge {
+    s: Value,
+    log: Log,
+}
+
+impl RunBridge for FakeBridge {
+    fn url(&self) -> String {
+        "http://127.0.0.1:4555".into()
+    }
+    fn key(&self) -> String {
+        "cap-key".into()
+    }
+    fn tool_names(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn set_approval_waiting(&self, waiting: bool) {
+        push(&self.log, "bridge", json!({ "approvalWaiting": waiting }));
+    }
+    fn end_approval_wait(&self, reason: &str) -> bool {
+        push(&self.log, "bridge", json!({ "endApprovalWait": reason }));
+        self.s["bridgeEndsWait"] == json!(true)
+    }
+    fn close(&self) -> BoxFuture<'_, ()> {
+        push(&self.log, "bridge", json!("closed"));
+        Box::pin(async {})
+    }
+}
+
+/// The Rust host: the same behaviour as the peer's mocks.
+struct Host {
+    me: Weak<Host>,
+    s: Value,
+    root: PathBuf,
+    sessions: Mutex<Value>,
+    log: Log,
+    events: Mutex<Vec<Value>>,
+    triggers: Mutex<Vec<Value>>,
+    actions: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    run: Mutex<Weak<CliAgentRun>>,
+    execute: Mutex<Option<ExecuteFn>>,
+    pending: Mutex<Vec<Value>>,
+    notices: Mutex<Vec<String>>,
+}
+
+impl Host {
+    fn run(&self) -> Option<Arc<CliAgentRun>> {
+        self.run.lock().unwrap().upgrade()
+    }
+}
+
+async fn act(host: Arc<Host>, t: Value) {
+    let Some(run) = host.run() else { return };
+    if let Some(m) = t["steer"].as_str() {
+        let _ = run.steer(Message::user(m));
+    }
+    if t["stop"] == json!(true) {
+        run.stop();
+    }
+    if let Some(a) = t["approval"].as_str() {
+        run.approval_wait_changed(a == "wait", t["requestId"].as_str().map(str::to_owned));
+    }
+    let execute = host.execute.lock().unwrap().clone();
+    let mut last = Value::Null;
+    for call in t["bridge"].as_array().into_iter().flatten() {
+        let name = call["name"].as_str().unwrap().to_owned();
+        let mut args = call["args"].as_object().cloned().unwrap_or_default();
+        if call["ackLast"] == json!(true) {
+            let body = last["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|c| c["text"].as_str())
+                .find(|t| t.starts_with('{'))
+                .unwrap();
+            let ids: Vec<Value> = serde_json::from_str::<Value>(body).unwrap()["guidanceItems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["id"].clone())
+                .collect();
+            args.insert("acknowledgeGuidanceIds".into(), Value::Array(ids));
+        }
+        match (execute.as_ref().unwrap())(name.clone(), args).await {
+            Ok(result) => {
+                push(
+                    &host.log,
+                    "bridgeCalls",
+                    json!({ "name": name, "result": result }),
+                );
+                last = result;
+            }
+            Err(e) => push(
+                &host.log,
+                "bridgeCalls",
+                json!({ "name": name, "error": e }),
+            ),
+        }
+    }
+    if let Some(f) = t["touch"].as_str() {
+        fs::write(host.root.join(f), "").unwrap();
+    }
+}
+
+impl WorkerHost for Host {
+    fn cli_settings(&self) -> BoxFuture<'_, Result<ResolvedSettings, String>> {
+        let settings: CliSettings = serde_json::from_value(self.s["settings"].clone()).unwrap();
+        Box::pin(async move {
+            Ok(ResolvedSettings {
+                settings,
+                model_name: Some("cli-row".into()),
+                owner: None,
+                provider_env: None,
+            })
+        })
+    }
+    fn quota_status(&self, _key: &str) -> BoxFuture<'_, Result<QuotaStatus, String>> {
+        Box::pin(async { Ok(QuotaStatus::default()) })
+    }
+    fn mark_exhausted(
+        &self,
+        key: &str,
+        resets_at: Option<String>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        push(
+            &self.log,
+            "quota",
+            json!({ "key": key, "resetsAt": resets_at }),
+        );
+        Box::pin(async { Ok(()) })
+    }
+    fn session_context(&self, _session_id: &str) -> BoxFuture<'_, Result<Option<Value>, String>> {
+        let ctx = self.sessions.lock().unwrap().clone();
+        Box::pin(async move { Ok(Some(ctx)) })
+    }
+    fn set_cli_session(
+        &self,
+        _session_id: &str,
+        key: &str,
+        record: Option<Value>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        push(
+            &self.log,
+            "sessionWrites",
+            json!({ "key": key, "record": record }),
+        );
+        let mut ctx = self.sessions.lock().unwrap();
+        let generation = octipus_tools::cli_agent::session_store::session_generation(&ctx);
+        let accept = record
+            .as_ref()
+            .is_none_or(|r| r["generation"].as_str() == Some(generation.as_str()));
+        if accept {
+            let map = ctx
+                .as_object_mut()
+                .unwrap()
+                .entry("cliSessions")
+                .or_insert_with(|| json!({}));
+            match record {
+                Some(r) => {
+                    map[key] = r;
+                }
+                None => {
+                    map.as_object_mut().unwrap().shift_remove(key);
+                }
+            }
+        }
+        Box::pin(async { Ok(()) })
+    }
+    fn context_messages(
+        &self,
+        _s: &str,
+        _c: Option<&str>,
+        _after: &Cursor,
+        _g: &str,
+    ) -> BoxFuture<'_, Result<Vec<ContextRow>, String>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn merge_agent_metadata(
+        &self,
+        _agent_id: &str,
+        patch: Value,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        push(&self.log, "metadata", patch);
+        Box::pin(async { Ok(()) })
+    }
+    fn record_usage(&self, record: Value, incomplete: bool) -> BoxFuture<'_, ()> {
+        push(
+            &self.log,
+            "usage",
+            json!({ "record": record, "incomplete": incomplete }),
+        );
+        Box::pin(async {})
+    }
+    fn redact(
+        &self,
+        stderr: String,
+        run_error: Option<String>,
+    ) -> BoxFuture<'_, Result<(String, Option<String>), String>> {
+        Box::pin(async move { Ok((stderr, run_error)) })
+    }
+    fn runtime_env(
+        &self,
+        env: Vec<(String, String)>,
+        _o: bool,
+    ) -> BoxFuture<'_, Result<(Vec<(String, String)>, Vec<String>), String>> {
+        Box::pin(async move { Ok((env, Vec::new())) })
+    }
+    fn build_caches(&self) -> Result<Option<(Vec<String>, Vec<(String, String)>)>, String> {
+        Ok(Some((Vec::new(), Vec::new())))
+    }
+    fn cli_binary(&self, binary: &str) -> String {
+        self.root
+            .join("bin")
+            .join(binary)
+            .to_string_lossy()
+            .into_owned()
+    }
+    fn codex_runtime_info(
+        &self,
+        _env: &Vec<(String, String)>,
+        _cwd: &Path,
+    ) -> BoxFuture<'_, Value> {
+        let info = self.s.get("codexInfo").cloned().unwrap_or(json!({}));
+        Box::pin(async move { info })
+    }
+    fn permission(&self) -> Option<PermissionFn> {
+        Some(Arc::new(|event: Value| {
+            Box::pin(async move {
+                Ok(
+                    json!({ "type": "control_response", "response": { "subtype": "success", "request_id": event["request_id"],
+                    "response": { "behavior": "deny", "message": "no" } } }),
+                )
+            })
+        }))
+    }
+    fn observe_flow(&self, tool_id: &str, action: &str, args: Option<&Value>) {
+        push(
+            &self.log,
+            "flow",
+            json!({ "toolId": tool_id, "action": action, "args": args.cloned().unwrap_or(Value::Null) }),
+        );
+    }
+    fn commentary(&self, text: String, generation: String) -> BoxFuture<'_, ()> {
+        push(
+            &self.log,
+            "commentary",
+            json!({ "text": text, "kind": "commentary", "generation": generation }),
+        );
+        Box::pin(async {})
+    }
+    fn prompt_dump(&self, file_name: &str, body: &str) {
+        push(
+            &self.log,
+            "dumps",
+            json!({ "name": file_name, "body": body }),
+        );
+    }
+    fn emit(&self, kind: &str, data: Value) {
+        let text = data.to_string();
+        self.events
+            .lock()
+            .unwrap()
+            .push(json!({ "type": kind, "data": data }));
+        let fired = {
+            let mut t = self.triggers.lock().unwrap();
+            t.iter()
+                .position(|x| text.contains(x["when"].as_str().unwrap()))
+                .map(|at| t.remove(at))
+        };
+        if let Some(t) = fired
+            && let Some(host) = self.me.upgrade()
+        {
+            self.actions
+                .lock()
+                .unwrap()
+                .push(tokio::spawn(act(host, t)));
+        }
+    }
+}
+
+impl RunHost for Host {
+    fn session_access(&self) -> BoxFuture<'_, Result<Option<Value>, String>> {
+        let ctx = self.sessions.lock().unwrap().clone();
+        Box::pin(async move { Ok(Some(ctx)) })
+    }
+    fn history(&self) -> BoxFuture<'_, Result<HistoryLoad, String>> {
+        let ctx = self.sessions.lock().unwrap().clone();
+        Box::pin(async move {
+            Ok(HistoryLoad {
+                messages: Vec::new(),
+                generation: octipus_tools::cli_agent::session_store::session_generation(&ctx),
+                cleared_at: ctx["clearedAt"].as_str().map(str::to_owned),
+            })
+        })
+    }
+    fn persist_user_message(
+        &self,
+        content: String,
+    ) -> BoxFuture<'_, Result<Option<Cursor>, String>> {
+        push(
+            &self.log,
+            "userMessages",
+            json!({ "role": "user", "content": content }),
+        );
+        Box::pin(async {
+            Ok(Some(Cursor {
+                id: "m-user".into(),
+                created_at: "2001-01-01T00:00:05.000Z".into(),
+            }))
+        })
+    }
+    fn start_bridge(
+        &self,
+        options: BridgeOptions,
+    ) -> BoxFuture<'_, std::io::Result<Arc<dyn RunBridge>>> {
+        *self.execute.lock().unwrap() = Some(options.execute.clone());
+        push(&self.log, "bridge", json!("started"));
+        let bridge: Arc<dyn RunBridge> = Arc::new(FakeBridge {
+            s: self.s.clone(),
+            log: self.log.clone(),
+        });
+        Box::pin(async move { Ok(bridge) })
+    }
+    fn execute_tool(
+        &self,
+        call_id: String,
+        name: String,
+        args: Map<String, Value>,
+    ) -> BoxFuture<'_, Result<ToolOutcome, ToolFault>> {
+        Box::pin(async move {
+            push(
+                &self.log,
+                "toolCalls",
+                json!({ "name": name, "arguments": args }),
+            );
+            let result = if name == "get_cli_run_context" {
+                self.run().unwrap().run_context_tool(&args).await
+            } else {
+                Ok(self.s["toolResults"][&name]
+                    .as_str()
+                    .unwrap_or("ok")
+                    .to_owned())
+            };
+            Ok(match result {
+                Ok(text) => {
+                    self.emit(
+                        "observation",
+                        json!({ "results": [{ "toolCallId": call_id }] }),
+                    );
+                    ToolOutcome {
+                        messages: vec![text],
+                        is_error: false,
+                    }
+                }
+                Err(e) => {
+                    self.emit(
+                        "observation",
+                        json!({ "results": [{ "toolCallId": call_id, "error": e }] }),
+                    );
+                    ToolOutcome {
+                        messages: vec![format!("Error: {e}")],
+                        is_error: true,
+                    }
+                }
+            })
+        })
+    }
+    fn native_counters(&self) -> Value {
+        self.s
+            .get("nativeCounters")
+            .cloned()
+            .unwrap_or_else(empty_counters)
+    }
+    fn skill_index(
+        &self,
+        _role: &str,
+        _native: Option<&str>,
+    ) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async { Ok(SKILL_INDEX.to_owned()) })
+    }
+    fn work_plan(&self) -> BoxFuture<'_, Result<Value, String>> {
+        let plan = self
+            .s
+            .get("workPlan")
+            .cloned()
+            .unwrap_or(json!({ "revision": 0, "current": null }));
+        Box::pin(async move { Ok(plan) })
+    }
+    fn permission_run(&self) -> BoxFuture<'_, Result<Option<PermissionRun>, String>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn detached_count(&self) -> usize {
+        self.pending.lock().unwrap().len()
+    }
+    fn detached_list(&self) -> Vec<PendingDetached> {
+        self.pending
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| PendingDetached {
+                child_id: p["childId"].as_str().unwrap().into(),
+                topic: p["topic"].as_str().unwrap().into(),
+                running_ms: 0,
+            })
+            .collect()
+    }
+    fn take_notices(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notices.lock().unwrap())
+    }
+    fn auto_collect_timeout(&self) -> Duration {
+        Duration::from_millis(1234)
+    }
+    fn collect_all(&self, timeout: Duration) -> BoxFuture<'_, Vec<ChildResult>> {
+        push(
+            &self.log,
+            "detached",
+            json!({ "collectAll": timeout.as_millis() }),
+        );
+        self.pending.lock().unwrap().clear();
+        let results = self.s["collected"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                ChildResult::new(
+                    r["nodeId"].as_str().unwrap().into(),
+                    ChildKind::Subagent,
+                    ChildStatus::Ok,
+                    r["output"].as_str().map(str::to_owned),
+                    r["usedTokens"].as_u64().unwrap(),
+                    None,
+                )
+            })
+            .collect();
+        Box::pin(async move { results })
+    }
+    fn cancel_all(&self, reason: &str) {
+        let pending = self.pending.lock().unwrap().len();
+        push(
+            &self.log,
+            "detached",
+            json!({ "cancelAll": reason, "pending": pending }),
+        );
+        self.pending.lock().unwrap().clear();
+    }
+    fn redeliver_last(&self) -> usize {
+        push(&self.log, "detached", json!("redeliverLast"));
+        0
+    }
+    fn interrupt_waits(&self) {
+        push(&self.log, "detached", json!("interruptWaits"));
+    }
+    fn mark_collected(&self, node_id: String) -> BoxFuture<'_, Result<(), String>> {
+        push(&self.log, "detached", json!({ "markCollected": node_id }));
+        Box::pin(async { Ok(()) })
+    }
+    fn inline_ui_repair(&self, text: String) -> BoxFuture<'_, Result<Option<String>, String>> {
+        push(&self.log, "inlineUi", json!({ "repair": text }));
+        let repair = text.contains("octi-ui broken").then(|| {
+            "SYSTEM: Your reply's interactive answer cannot be shown as written.".to_owned()
+        });
+        Box::pin(async move { Ok(repair) })
+    }
+    fn store_inline_ui(&self, text: String) -> BoxFuture<'_, Result<String, String>> {
+        push(&self.log, "inlineUi", json!({ "store": text }));
+        Box::pin(async move { Ok(text.replacen("[ui-ok]", "[[octi-ui:ui-1|View]]", 1)) })
+    }
+    fn audit(&self, completed: bool, details: Value) -> BoxFuture<'_, Result<(), String>> {
+        let mut entry = json!({ "completed": completed });
+        entry
+            .as_object_mut()
+            .unwrap()
+            .extend(without_duration(details).as_object().unwrap().clone());
+        push(&self.log, "audit", entry);
+        Box::pin(async { Ok(()) })
+    }
+    fn update_status(&self, patch: Value) -> BoxFuture<'_, Result<(), String>> {
+        push(&self.log, "status", without_duration(patch));
+        Box::pin(async { Ok(()) })
+    }
+    fn record_completion(&self, record: Value) -> BoxFuture<'_, Result<(), String>> {
+        push(&self.log, "completion", record);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+async fn rust_trace(root: &Path, s: &Value, paths: &Paths) -> Value {
+    let name = s["name"].as_str().unwrap();
+    let dir = root.join(name);
+    let session_id = format!("session-{name}");
+    let context = json!({ "devMode": true, "projectPath": dir.join("work") });
+    let generation = octipus_tools::cli_agent::session_store::session_generation(&context);
+    let host = Arc::new_cyclic(|me| Host {
+        me: me.clone(),
+        s: s.clone(),
+        root: dir.clone(),
+        sessions: Mutex::new(context),
+        log: Arc::default(),
+        events: Mutex::default(),
+        triggers: Mutex::new(s["triggers"].as_array().cloned().unwrap_or_default()),
+        actions: Mutex::default(),
+        run: Mutex::new(Weak::new()),
+        execute: Mutex::new(None),
+        pending: Mutex::new(s["detached"].as_array().cloned().unwrap_or_default()),
+        notices: Mutex::default(),
+    });
+    let setup = WorkerSetup {
+        agent_id: format!("agent-{name}"),
+        session_id: session_id.clone(),
+        model: s["model"].as_str().unwrap().into(),
+        role: "general".into(),
+        root: s["root"] == json!(true),
+        resume_key: None,
+        room: false,
+        space: false,
+        max_iterations: 10,
+        max_token_budget: 0,
+        timeout_ms: 600_000,
+        context_window_size: 32_000,
+        workspace_cwd: dir.join("work"),
+        borrowed_project: true,
+        worktree_cwd: None,
+        images: Vec::new(),
+        connection: None,
+        prompt_dumps: true,
+        shell_guard: false,
+        shell_guard_hook: None,
+        bridge_tool_names: Vec::new(),
+        mcp: McpLaunch {
+            command: paths.node.clone(),
+            args: vec![paths.entry.clone()],
+        },
+        tmp_dir: root.join("tmp"),
+        home: root.join("home"),
+        workspace_root: root.join("workspace"),
+        process_env: process_env(root, name),
+    };
+    let run_setup = RunSetup {
+        user_id: "u".into(),
+        workspace_id: Some("w".into()),
+        topic: "general".into(),
+        attended: false,
+        host_services: false,
+        inline_ui_offered: s["inlineUiOffered"] == json!(true),
+        pipeline: false,
+        bridge_helper: vec![paths.node.clone(), paths.helper.clone()],
+        approval_timeout: Duration::from_millis(s["approvalTimeoutMs"].as_u64().unwrap_or(300_000)),
+        created_at: Instant::now(),
+    };
+    let tools: Vec<ToolDef> = serde_json::from_value(s["tools"].clone()).unwrap_or_default();
+    let run = CliAgentRun::new(setup, run_setup, host.clone(), tools);
+    *host.run.lock().unwrap() = Arc::downgrade(&run);
+    for part in s["systemMessages"].as_array().into_iter().flatten() {
+        let part = part.as_str().unwrap().to_owned();
+        run.worker().update_turn(|t| {
+            t.system_messages.push(part.clone());
+            t.messages.push(Message {
+                role: "system".into(),
+                content: part,
+            });
+        });
+    }
+    run.worker().update_turn(|t| t.generation = generation);
+    let outcome = match run.run(s["userMessage"].as_str().map(str::to_owned)).await {
+        Ok(result) => json!({ "result": result }),
+        Err(e) => json!({ "error": e.message }),
+    };
+    let actions: Vec<_> = std::mem::take(&mut *host.actions.lock().unwrap());
+    for a in actions {
+        a.await.unwrap();
+    }
+    let snap = run.worker().snapshot();
+    let messages: Vec<&Message> = snap
+        .messages
+        .iter()
+        .filter(|m| m.role != "system")
+        .collect();
+    let log = Value::Object(host.log.lock().unwrap().clone());
+    let cli_sessions = host
+        .sessions
+        .lock()
+        .unwrap()
+        .get("cliSessions")
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({
+        "name": name, "outcome": outcome, "events": host.events.lock().unwrap().clone(), "log": log,
+        "cliSessions": cli_sessions,
+        "state": {
+            "messages": messages, "steeringQueue": snap.steering_queue, "pendingGuidance": run.pending_guidance(),
+            "status": run.status(), "iteration": snap.iteration, "maxIterations": snap.max_iterations,
+            "totalTokens": snap.total_tokens, "billableTokens": snap.billable_tokens,
+            "aborted": snap.aborted, "runError": snap.run_error,
+        },
+        "counters": run.side_effect_counters(),
+        "spawns": spawns(&dir),
+    })
+}
+
+async fn rust_traces(root: &Path, paths: &Paths) -> Vec<Value> {
+    let _serial = SERIAL.lock().await;
+    let mut out = Vec::new();
+    for s in scenarios() {
+        prepare(root, &s);
+        out.push(rust_trace(root, &s, paths).await);
+    }
+    out
+}
+
+/// Placeholders for what differs per run: paths, UUIDs, timestamps, scratch
+/// names, child running times (and, for the fixture, fingerprints).
+fn normalise(t: &Value, root: &Path, paths: &Paths, fingerprints: bool) -> Value {
+    // Log channels are independent chains: compare them by name.
+    let mut t = t.clone();
+    if let Some(log) = t.get_mut("log").and_then(Value::as_object_mut) {
+        log.sort_keys();
+    }
+    let mut text = t.to_string();
+    for (from, to) in [
+        (paths.helper.as_str(), "<HELPER>"),
+        (paths.entry.as_str(), "<ENTRY>"),
+        (paths.node.as_str(), "<NODE>"),
+        (&*root.to_string_lossy(), "<ROOT>"),
+    ] {
+        text = text.replace(from, to);
+    }
+    let numbered = |re: &str, tag: &str, text: &mut String| {
+        let re = Regex::new(re).unwrap();
+        let mut seen: Vec<String> = Vec::new();
+        *text = re
+            .replace_all(text, |c: &regex::Captures| {
+                let m = c
+                    .get(1)
+                    .unwrap_or_else(|| c.get(0).unwrap())
+                    .as_str()
+                    .to_owned();
+                let n = seen.iter().position(|x| *x == m).unwrap_or_else(|| {
+                    seen.push(m.clone());
+                    seen.len() - 1
+                });
+                c[0].replace(&m, &format!("<{tag}{}>", n + 1))
+            })
+            .into_owned();
+    };
+    numbered(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        "UUID",
+        &mut text,
+    );
+    numbered(r"run-[A-Za-z0-9]{6}", "RUN", &mut text);
+    if fingerprints {
+        numbered(r#""fingerprint":"([0-9a-f]{16})""#, "FP", &mut text);
+    }
+    let text = Regex::new(r#"runningMs\\":\d+"#)
+        .unwrap()
+        .replace_all(&text, r#"runningMs\":0"#)
+        .into_owned();
+    let text = Regex::new(r"202\d-\d\d-\d\dT\d\d[:-]\d\d[:-]\d\d[.-]\d{3}Z")
+        .unwrap()
+        .replace_all(&text, "<TS>");
+    serde_json::from_str(&text).unwrap()
+}
+
+fn assert_same(expected: &[Value], got: &[Value], what: &str) {
+    assert_eq!(expected.len(), got.len(), "{what}: scenario count");
+    for (e, g) in expected.iter().zip(got) {
+        assert_eq!(
+            e,
+            g,
+            "{what}: scenario {} differs\nexpected: {}\n     got: {}",
+            e["name"],
+            serde_json::to_string_pretty(e).unwrap(),
+            serde_json::to_string_pretty(g).unwrap()
+        );
+    }
+}
+
+fn recorded() -> Vec<Value> {
+    serde_json::from_str(
+        &fs::read_to_string(fixture())
+            .expect("fixtures/cli-agent-run.json (record with RECORD_CLI_AGENT_RUN_FIXTURE=1)"),
+    )
+    .unwrap()
+}
+
+fn temp_root() -> (tempfile::TempDir, PathBuf, Paths) {
+    let guard = tempfile::Builder::new()
+        .prefix("cli-run-")
+        .tempdir()
+        .unwrap();
+    let root = fs::canonicalize(guard.path()).unwrap();
+    for d in ["home", "tmp", "workspace", "runtime/bin"] {
+        fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let node = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .unwrap();
+    assert!(
+        node.status.success(),
+        "Node runtime discovery failed: {node:?}"
+    );
+    let node = String::from_utf8(node.stdout).unwrap().trim().to_owned();
+    std::os::unix::fs::symlink(&node, root.join("runtime/bin/node")).unwrap();
+    let dist = repo().join("mcp-server/dist");
+    let paths = Paths {
+        node,
+        entry: dist.join("index.js").to_string_lossy().into_owned(),
+        helper: dist
+            .join("agent-bridge-client.js")
+            .to_string_lossy()
+            .into_owned(),
+    };
+    (guard, root, paths)
+}
+
+/// Node and Rust give equal traces in the same root (raw fingerprints).
+#[tokio::test(flavor = "multi_thread")]
+async fn rust_run_matches_node() {
+    let (_guard, root, paths) = temp_root();
+    for s in scenarios() {
+        prepare(&root, &s);
+    }
+    let (from_node, node_paths) = node_traces(&root);
+    assert_eq!(
+        (&node_paths.node, &node_paths.entry, &node_paths.helper),
+        (&paths.node, &paths.entry, &paths.helper)
+    );
+    let from_rust = rust_traces(&root, &paths).await;
+    let node: Vec<Value> = from_node
+        .iter()
+        .map(|t| normalise(t, &root, &paths, false))
+        .collect();
+    let rust: Vec<Value> = from_rust
+        .iter()
+        .map(|t| normalise(t, &root, &paths, false))
+        .collect();
+    if let Some(dir) = std::env::var_os("CLI_RUN_DUMP") {
+        // Debugging aid: both traces, for a line diff.
+        fs::write(
+            Path::new(&dir).join("node.json"),
+            serde_json::to_string_pretty(&node).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            Path::new(&dir).join("rust.json"),
+            serde_json::to_string_pretty(&rust).unwrap(),
+        )
+        .unwrap();
+    }
+    assert_same(&node, &rust, "live Node");
+    let node_fixture: Vec<Value> = from_node
+        .iter()
+        .map(|t| normalise(t, &root, &paths, true))
+        .collect();
+    if std::env::var_os("RECORD_CLI_AGENT_RUN_FIXTURE").is_some() {
+        fs::write(
+            fixture(),
+            serde_json::to_string_pretty(&node_fixture).unwrap() + "\n",
+        )
+        .unwrap();
+    }
+    assert_same(&recorded(), &node_fixture, "fixture is stale against Node");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rust_run_matches_the_recorded_fixture() {
+    let (_guard, root, paths) = temp_root();
+    let rust: Vec<Value> = rust_traces(&root, &paths)
+        .await
+        .iter()
+        .map(|t| normalise(t, &root, &paths, true))
+        .collect();
+    assert_same(&recorded(), &rust, "recorded fixture");
+}
+
+/// Every behaviour the scenarios pin shows up in the fixture.
+#[test]
+fn run_fixture_is_not_degenerate() {
+    let traces = recorded();
+    let case = |name| traces.iter().find(|t| t["name"] == name).unwrap();
+    let text = Value::Array(traces.clone()).to_string();
+    for needle in [
+        "New guidance: ",
+        "follow-up limit was reached",
+        "steering_presented",
+        "steering_acknowledged",
+        "Unknown guidance acknowledgement",
+        "guidanceItems",
+        "Your detached subagents reported",
+        "Merged answer.",
+        "markCollected",
+        "blocked_progress",
+        "Approval was not received within 5 minutes",
+        "endApprovalWait",
+        "[[octi-ui:ui-1|View]]",
+        "--resume",
+        "'<NODE>' '<HELPER>' call <tool-name>",
+        "Available skills (call `get_skill`",
+        "OUTSIDE CONTENT",
+        "Octipus run context:",
+    ] {
+        assert!(text.contains(needle), "fixture lacks {needle}");
+    }
+    assert_eq!(
+        case("late-feedback-followups")["spawns"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(case("codex-guidance-ack")["state"]["pendingGuidance"], 0);
+    assert_eq!(
+        case("codex-guidance-ack")["spawns"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        case("codex-guidance-unacked")["state"]["pendingGuidance"],
+        1
+    );
+    assert_eq!(
+        case("auto-collect-merge")["outcome"]["result"],
+        "Merged answer."
+    );
+    assert_eq!(case("auto-collect-merge")["counters"]["byName"]["notes"], 2);
+    assert_eq!(case("approval-timeout")["state"]["status"], "failed");
+    assert_eq!(
+        case("inline-ui-repair")["outcome"]["result"],
+        "Pick one: [[octi-ui:ui-1|View]]"
+    );
+}

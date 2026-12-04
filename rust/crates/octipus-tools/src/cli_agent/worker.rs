@@ -47,6 +47,65 @@ use crate::credential_redaction::redact_credential_data;
 use crate::environment::runtime_path_in;
 use crate::format::FILE_CHANGE_TOOLS;
 
+/// `emptyCounters()`.
+#[must_use]
+pub fn empty_counters() -> Value {
+    json!({ "toolCalls": 0, "filesChanged": 0, "commandsRun": 0, "approvalsRequired": 0,
+        "approvalsDenied": 0, "autoApproved": 0, "permissionDenials": 0, "toolErrors": 0, "byName": {} })
+}
+
+/// `mergeCounters(a, b)` over the JSON form, keeping `byName` in insertion order.
+#[must_use]
+pub fn merge_counters(a: &Value, b: &Value) -> Value {
+    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let mut out = Map::new();
+    for k in [
+        "toolCalls",
+        "filesChanged",
+        "commandsRun",
+        "approvalsRequired",
+        "approvalsDenied",
+        "autoApproved",
+        "permissionDenials",
+        "toolErrors",
+    ] {
+        out.insert(k.into(), octipus_models::js::number(num(a, k) + num(b, k)));
+    }
+    let mut by_name = a
+        .get("byName")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for (name, n) in b
+        .get("byName")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let sum =
+            by_name.get(name).and_then(Value::as_f64).unwrap_or(0.0) + n.as_f64().unwrap_or(0.0);
+        by_name.insert(name.clone(), octipus_models::js::number(sum));
+    }
+    out.insert("byName".into(), Value::Object(by_name));
+    for k in ["policyRefusals", "uncertainActionIds"] {
+        let mut union: Vec<Value> = Vec::new();
+        for v in [a, b]
+            .iter()
+            .filter_map(|x| x.get(k))
+            .filter_map(Value::as_array)
+            .flatten()
+        {
+            if !union.contains(v) {
+                union.push(v.clone());
+            }
+        }
+        if !union.is_empty() {
+            out.insert(k.into(), Value::Array(union));
+        }
+    }
+    Value::Object(out)
+}
+
 /// `CLI_MIN_CONTEXT_TOKENS`.
 const CLI_MIN_CONTEXT_TOKENS: u64 = 128_000;
 const CHECKPOINT_PREFIX: &str = "[Conversation checkpoint]";
@@ -802,7 +861,7 @@ pub struct CliError {
 }
 
 impl CliError {
-    fn plain(message: impl Into<String>) -> Self {
+    pub(crate) fn plain(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             kind: CliErrorKind::Plain,
@@ -854,6 +913,12 @@ struct Shared {
     metadata: Map<String, Value>,
     diagnostics: Option<Map<String, Value>>,
     counters: Option<Value>,
+    /// Earlier invocations' parser counters (`pastParserCounters`).
+    past_counters: Option<Value>,
+    /// Octipus tool calls in flight over the bridge (`activeBridgeCalls`).
+    active_bridge_calls: u32,
+    /// Live guidance an Octipus tool response has gone back past (`liveGuidancePassed`).
+    live_passed: HashSet<String>,
     /// Events collected under the lock, emitted after it is released.
     outbox: Vec<(&'static str, Value)>,
 }
@@ -872,7 +937,8 @@ impl Shared {
         {
             return;
         }
-        if !self.live_tools.is_empty()
+        if self.active_bridge_calls > 0
+            || !self.live_tools.is_empty()
             || self.interrupt.is_some()
             || !self.live_guidance.is_empty()
             || self.live_results_pending > 1
@@ -1620,10 +1686,10 @@ pub struct WorkerSnapshot {
 
 /// A CLI agent worker: one vendor CLI conversation for one agent.
 pub struct CliWorker {
-    setup: Arc<WorkerSetup>,
+    setup: Mutex<Arc<WorkerSetup>>,
     host: Arc<dyn WorkerHost>,
     shared: Arc<Mutex<Shared>>,
-    tools: Vec<ToolDef>,
+    tools: Mutex<Vec<ToolDef>>,
 }
 
 impl CliWorker {
@@ -1641,11 +1707,125 @@ impl CliWorker {
             ..Shared::default()
         };
         Self {
-            setup: Arc::new(setup),
+            setup: Mutex::new(Arc::new(setup)),
             host,
             shared: Arc::new(Mutex::new(shared)),
-            tools,
+            tools: Mutex::new(tools),
         }
+    }
+
+    fn setup(&self) -> Arc<WorkerSetup> {
+        self.setup
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Changes the fixed part for later invocations (the run layer sets the
+    /// bridge connection once the bridge has started).
+    pub fn configure(&self, f: impl FnOnce(&mut WorkerSetup)) {
+        let mut setup = self.setup.lock().unwrap_or_else(PoisonError::into_inner);
+        f(Arc::make_mut(&mut setup));
+    }
+
+    /// The registered tools.
+    #[must_use]
+    pub fn tools(&self) -> Vec<ToolDef> {
+        self.tools
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// `registerTool` for each tool not registered yet.
+    pub fn register_tools(&self, added: Vec<ToolDef>) {
+        let mut tools = self.tools.lock().unwrap_or_else(PoisonError::into_inner);
+        for tool in added {
+            if !tools.iter().any(|t| t.name == tool.name) {
+                tools.push(tool);
+            }
+        }
+    }
+
+    /// `wakeForGuidance()` from outside the run loop (a delivered bridge response).
+    pub fn wake(&self) {
+        let sh = self.lock();
+        if let Some(tx) = &sh.control {
+            let _ = tx.send(Control::Wake);
+        }
+    }
+
+    /// An Octipus tool call over the bridge started (`true`) or ended. At its
+    /// end, live guidance submitted so far counts as passed.
+    pub fn bridge_call(&self, started: bool) {
+        let mut sh = self.lock();
+        if started {
+            sh.active_bridge_calls += 1;
+        } else {
+            sh.active_bridge_calls = sh.active_bridge_calls.saturating_sub(1);
+            let ids: Vec<String> = sh.live_guidance.iter().map(|(id, _)| id.clone()).collect();
+            sh.live_passed.extend(ids);
+        }
+    }
+
+    /// Guidance a delegation wait should wake for: queued, or live input no
+    /// tool response has gone back past yet.
+    #[must_use]
+    pub fn has_open_guidance(&self) -> bool {
+        let sh = self.lock();
+        !sh.steering_queue.is_empty()
+            || sh
+                .live_guidance
+                .iter()
+                .any(|(id, _)| !sh.live_passed.contains(id))
+    }
+
+    /// Appends guidance without waking the CLI (late plan feedback).
+    pub fn queue_guidance(&self, message: Message) {
+        self.lock().steering_queue.push(message);
+    }
+
+    /// The queued guidance a context read presents: copied while the CLI
+    /// takes live input (it stays queued until acknowledged), otherwise
+    /// taken from the queue and added to the conversation. The flag is
+    /// whether the CLI takes live input.
+    #[must_use]
+    pub fn present_guidance(&self) -> (Vec<Message>, bool) {
+        let mut sh = self.lock();
+        if sh.accepts_live_guidance {
+            return (sh.steering_queue.clone(), true);
+        }
+        let presented: Vec<Message> = sh.steering_queue.drain(..).collect();
+        sh.turn.messages.extend(presented.iter().cloned());
+        (presented, false)
+    }
+
+    /// Records the run's failure reason (`this.runError = …`).
+    pub fn set_run_error(&self, message: String) {
+        self.lock().run_error = Some(message);
+    }
+
+    /// Marks the terminal event as emitted; false when it already was.
+    pub fn mark_terminal(&self) -> bool {
+        !std::mem::replace(&mut self.lock().terminal_emitted, true)
+    }
+
+    /// `getSideEffectCounters()`: every invocation's parsed stream merged
+    /// with the bridge executor's tally; `None` when nothing was observed.
+    #[must_use]
+    pub fn merged_side_effect_counters(&self, native: &Value) -> Option<Value> {
+        let sh = self.lock();
+        let observed = sh.counters.is_some() || sh.past_counters.is_some();
+        let zero = |k: &str| native.get(k).and_then(Value::as_f64).unwrap_or(0.0) == 0.0;
+        if !observed && zero("toolCalls") && zero("permissionDenials") && zero("toolErrors") {
+            return None;
+        }
+        let empty = empty_counters();
+        let merged = merge_counters(
+            sh.past_counters.as_ref().unwrap_or(&empty),
+            sh.counters.as_ref().unwrap_or(&empty),
+        );
+        Some(merge_counters(&merged, native))
     }
 
     fn lock(&self) -> MutexGuard<'_, Shared> {
@@ -1726,16 +1906,17 @@ impl CliWorker {
         true
     }
 
-    /// `stop()`: the user or the parent stopped this worker.
-    pub fn stop(&self) {
+    /// `stop()`: the user or the parent stopped this worker. False when the
+    /// run had already ended (nothing was stopped).
+    pub fn stop(&self) -> bool {
         {
             let mut sh = self.lock();
             if sh.terminal_emitted {
-                return;
+                return false;
             }
             sh.aborted = true;
             if !sh.process_running {
-                release_cli_sessions(&self.setup.agent_id);
+                release_cli_sessions(&self.setup().agent_id);
             }
             if let Some(tx) = &sh.control {
                 let _ = tx.send(Control::Stop("CLI agent stopped".into()));
@@ -1750,12 +1931,48 @@ impl CliWorker {
             }
         }
         self.flush();
+        true
+    }
+
+    /// The system parts the run has added so far.
+    #[must_use]
+    pub fn snapshot_system(&self) -> Vec<String> {
+        self.lock().turn.system_messages.clone()
+    }
+
+    /// The run's wall-clock limit (`config.timeout`).
+    #[must_use]
+    pub fn timeout_ms(&self) -> u64 {
+        self.setup().timeout_ms
+    }
+
+    /// The session is a room.
+    #[must_use]
+    pub fn room(&self) -> bool {
+        self.setup().room
+    }
+
+    /// A child's `metadata.resumeKey`.
+    #[must_use]
+    pub fn resume_key(&self) -> Option<String> {
+        self.setup().resume_key.clone()
+    }
+
+    /// The run's terminal event was emitted.
+    #[must_use]
+    pub fn terminal_emitted(&self) -> bool {
+        self.lock().terminal_emitted
+    }
+
+    /// `acceptingSteering = false`: the run takes no more guidance.
+    pub fn close_steering(&self) {
+        self.lock().accepting_steering = false;
     }
 
     /// Marks the end of the run (`acceptingSteering = false`, claims released).
     pub fn finish(&self) {
         self.lock().accepting_steering = false;
-        release_cli_sessions(&self.setup.agent_id);
+        release_cli_sessions(&self.setup().agent_id);
     }
 
     fn build_prompt(&self, resuming: bool, resume_delta: &[String], budget: usize) -> String {
@@ -1795,7 +2012,7 @@ impl CliWorker {
 
     fn cold_history_budget(&self, tightened: bool) -> usize {
         #[allow(clippy::cast_possible_truncation)] // a character budget
-        let chars = (self.setup.context_window_size.max(CLI_MIN_CONTEXT_TOKENS) * 3 / 2) as usize;
+        let chars = (self.setup().context_window_size.max(CLI_MIN_CONTEXT_TOKENS) * 3 / 2) as usize;
         if tightened { chars / 4 } else { chars }
     }
 
@@ -1823,7 +2040,7 @@ impl CliWorker {
 
     #[allow(clippy::too_many_lines)] // executeCLI, in order
     async fn execute_once(&self, opts: ExecOpts) -> Result<String, CliError> {
-        let setup = self.setup.clone();
+        let setup = self.setup();
         let Some(tool) = cli_tool_for(&setup.model) else {
             return Err(CliError::plain(format!(
                 "No CLI tool config found for model: {}",
@@ -1963,8 +2180,8 @@ impl CliWorker {
                 .or_else(env_model)
                 .or_else(|| settings_model.clone())
                 .unwrap_or_default();
-            let tools: Vec<&ToolDef> = self
-                .tools
+            let registered = self.tools();
+            let tools: Vec<&ToolDef> = registered
                 .iter()
                 .filter(|t| !FILE_CHANGE_TOOLS.contains(&t.name.as_str()))
                 .collect();
@@ -2418,6 +2635,13 @@ impl CliWorker {
             set(&mut env, &k, v);
         }
 
+        {
+            let mut sh = self.lock();
+            if let Some(previous) = sh.counters.take() {
+                let past = sh.past_counters.take().unwrap_or_else(empty_counters);
+                sh.past_counters = Some(merge_counters(&past, &previous));
+            }
+        }
         let mut inv = Invocation {
             shared: self.shared.clone(),
             host: self.host.clone(),
@@ -2570,9 +2794,6 @@ impl CliWorker {
                     sh.abort_reason.get_or_insert(reason.clone());
                 }
             }
-            // ponytail: this invocation's parser only; Node's worker-level
-            // getSideEffectCounters also merges earlier parsers and the bridge
-            // executor's tally, which the gateway item owns.
             sh.counters.clone_from(&outcome.counters);
         }
         context_writes.settle().await;
