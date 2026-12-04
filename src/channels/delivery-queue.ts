@@ -28,7 +28,7 @@ import { getDb } from '@/db/postgres';
 import { type ChannelDelivery, channelDeliveries } from '@/db/schema/channel-deliveries';
 import { channelLogger } from '@/utils/logger';
 import type { ChannelType } from '@/core/types';
-import { getUMI } from './interface';
+import { externalChannelsEnabled, getUMI } from './interface';
 import { deliver, type DeliveryResult, EXTERNAL_CHANNELS, loadNotifyScope, type NotifyScope, sendResolved, type TargetResolution } from './ownership';
 
 /** Delay before each retry, by attempt already made (1-based). The last entry repeats. */
@@ -289,6 +289,10 @@ export async function requeueStaleSending(olderThanMs = STALE_SENDING_MS): Promi
 
 /** Start the retry loop. Returns its stop function. */
 export function startDeliveryQueue(intervalMs = DEFAULT_FLUSH_INTERVAL_MS): () => void {
+  if (!externalChannelsEnabled()) {
+    channelLogger.warn('OCTIPUS_CHANNELS=off: the channel delivery retry loop is not started in this process');
+    return () => {};
+  }
   let running = false;
   const tick = async () => {
     if (running) return; // a slow pass must not overlap the next
