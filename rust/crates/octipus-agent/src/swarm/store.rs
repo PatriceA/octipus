@@ -180,6 +180,9 @@ pub fn child_result_json(r: &ChildResult) -> Value {
     if let Some(rec) = &r.receipt {
         v["receipt"] = rec.to_json();
     }
+    if let Some(w) = &r.worktree {
+        v["worktree"] = serde_json::to_value(w).unwrap_or(Value::Null);
+    }
     if let Some(o) = &r.scorer_outcome {
         v["scorerOutcome"] = serde_json::to_value(o).unwrap_or(Value::Null);
     }
@@ -222,6 +225,9 @@ fn receipt_from_json(v: &Value) -> Option<SwarmReceipt> {
         tokens_cap: v.get("tokens")?.get("cap")?.as_u64()?,
         duration_ms: v.get("durationMs")?.as_u64()?,
         unavailable: serde_json::from_value(v.get("unavailable")?.clone()).ok()?,
+        worktree: v
+            .get("worktree")
+            .and_then(|w| serde_json::from_value(w.clone()).ok()),
     })
 }
 
@@ -244,6 +250,9 @@ pub fn child_result_from_json(v: &Value) -> Option<ChildResult> {
     );
     r.duration_ms = v.get("durationMs").and_then(Value::as_u64).unwrap_or(0);
     r.receipt = v.get("receipt").and_then(receipt_from_json);
+    r.worktree = v
+        .get("worktree")
+        .and_then(|w| serde_json::from_value(w.clone()).ok());
     r.scorer_outcome = v
         .get("scorerOutcome")
         .and_then(|x| serde_json::from_value::<ScorerOutcome>(x.clone()).ok());

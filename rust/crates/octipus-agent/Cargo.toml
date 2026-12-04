@@ -24,7 +24,7 @@ sqlx.workspace = true
 # Tool calls are serialised for the summariser as JSON.stringify did: in key order.
 serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 tokio-util.workspace = true
 uuid.workspace = true
 tracing.workspace = true
