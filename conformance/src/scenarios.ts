@@ -135,4 +135,7 @@ export const SCENARIOS: Scenario[] = [
   // webhook receivers with the module on (src/channels-scenario.ts). After history-native; last, so no earlier
   // recording changes.
   { name: 'channels-native', load: async () => [(await import('./channels-scenario.ts')).testChannelsNative] },
+  // Conformance-owned: every mcp operation — the external MCP client bridge's admin routes with a real stdio fixture
+  // server (src/mcp-native-scenario.ts). After channels-native; last, so no earlier recording changes.
+  { name: 'mcp-native', load: async () => [(await import('./mcp-native-scenario.ts')).testMcpNative] },
 ];
