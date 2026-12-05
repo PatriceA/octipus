@@ -41,14 +41,26 @@ export interface TeardownDeps {
   graceMs?: number;
 }
 
-/** True when `text` names `dir` itself or something inside it (not `dir-other`). */
+/**
+ * True when `text` names `dir` itself or something inside it, as a whole path:
+ * not a sibling (`dir-other`, `dir copy`, `dir~`) and not the same tail under
+ * another parent (`/backup/dir`). `dir` may start the text or follow `=`, `:`,
+ * whitespace or a quote (`--root=dir`, `sh -c "cd dir && …"`); it must end the
+ * text or be followed by `/`, whitespace, a quote or `:;,)`.
+ * ponytail: a sibling whose name continues with a space still matches inside a shell string; argv cannot say where a path ends.
+ */
 export function refersTo(text: string, dir: string): boolean {
+  if (!dir) return false;
   for (let at = text.indexOf(dir); at >= 0; at = text.indexOf(dir, at + 1)) {
+    const prev = text[at - 1];
     const next = text[at + dir.length];
-    if (next === undefined || !/[A-Za-z0-9._-]/.test(next)) return true;
+    if ((prev === undefined || /[\s"'=:]/.test(prev)) && (next === undefined || /[/\s"':;,)]/.test(next))) return true;
   }
   return false;
 }
+
+/** A process cwd is one exact path: inside `dir` or not, no argv heuristics. */
+const cwdIn = (cwd: string, dir: string) => cwd === dir || cwd.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
 
 function readProc(pid: number): LaneProcess | null {
   try {
@@ -142,7 +154,7 @@ export async function teardownLane(lane: { itemId: string; worktreePath?: string
   try {
     const dir = lane.worktreePath ? resolve(lane.worktreePath) : null;
     const pids = (deps.listProcesses ?? procProcesses)()
-      .filter(proc => proc.laneId === lane.itemId || (dir && (refersTo(proc.cwd, dir) || proc.argv.some(arg => refersTo(arg, dir)))))
+      .filter(proc => proc.laneId === lane.itemId || (dir && (cwdIn(proc.cwd, dir) || proc.argv.some(arg => refersTo(arg, dir)))))
       .map(proc => proc.pid);
     result.killed = await killAll(pids, deps);
   } catch (err) {

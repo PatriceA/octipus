@@ -326,8 +326,10 @@ async function gitCleanTracked(root: string): Promise<{ head?: string; clean?: s
     const git = (args: string[]) => execFileAsync('git', ['-C', root, ...args], { maxBuffer: 64 * 1024 * 1024 });
     const head = (await git(['rev-parse', 'HEAD'])).stdout.trim();
     // `git diff HEAD` re-hashes a file whose stat changed, so a byte-identical
-    // rewrite is not listed; staged and unstaged edits both are.
-    const dirty = new Set((await git(['diff', '--name-only', '-z', 'HEAD'])).stdout.split('\0').filter(Boolean));
+    // rewrite is not listed; staged and unstaged edits both are. `--relative`
+    // puts its paths in the same namespace as `ls-files` (relative to `root`,
+    // not the repository top) when `root` is a subdirectory of the work tree.
+    const dirty = new Set((await git(['diff', '--name-only', '--relative', '-z', 'HEAD'])).stdout.split('\0').filter(Boolean));
     const clean = (await git(['ls-files', '-z'])).stdout.split('\0').filter((p) => p && !dirty.has(p));
     return { head, clean };
   } catch {
