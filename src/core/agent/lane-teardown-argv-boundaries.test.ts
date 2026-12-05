@@ -115,8 +115,14 @@ describe('lane teardown argv boundaries', () => {
   });
 
   test.each(['', 'bad id', 'bad;id'])('invalid lane id %j never discovers or removes resources', async itemId => {
-    const unexpected = () => { throw new Error('invalid id must not inspect resources'); };
-    expect(await teardownLane({ itemId }, { listProcesses: unexpected, docker: unexpected }))
-      .toEqual({ killed: [], containers: [], networks: [] });
+    // Count calls: teardownLane swallows discovery errors, so a throwing stub alone proves nothing.
+    let processScans = 0;
+    const dockerCalls: string[][] = [];
+    expect(await teardownLane({ itemId }, {
+      listProcesses: () => { processScans++; return []; },
+      docker: async args => { dockerCalls.push(args); return ''; },
+    })).toEqual({ killed: [], containers: [], networks: [] });
+    expect(processScans).toBe(0);
+    expect(dockerCalls).toEqual([]);
   });
 });
