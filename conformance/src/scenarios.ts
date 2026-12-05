@@ -138,4 +138,8 @@ export const SCENARIOS: Scenario[] = [
   // Conformance-owned: every mcp operation — the external MCP client bridge's admin routes with a real stdio fixture
   // server (src/mcp-native-scenario.ts). After channels-native; last, so no earlier recording changes.
   { name: 'mcp-native', load: async () => [(await import('./mcp-native-scenario.ts')).testMcpNative] },
+  // Conformance-owned: every documents, scan-folders, code-index and media operation — an upload processed by the
+  // queue, a scan folder filing a settled file, install/embedding refusals, describe/draw (src/documents-scenario.ts).
+  // After mcp-native; last, so no earlier recording changes.
+  { name: 'documents-native', load: async () => [(await import('./documents-scenario.ts')).testDocumentsNative] },
 ];

@@ -239,6 +239,8 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
     process.env.API_URL = `${backend.origin}/api`;
     process.env.E2E_USERNAME = 'conformance_user';
     process.env.CONFORMANCE_DB_CONTAINER = db.container;
+    // Scenarios that need real directories (scan folders) make them here; recorded as `<work>`.
+    process.env.CONFORMANCE_WORK = work;
     installRecorder(backend.origin);
     const { TestRunner } = await import('../../scripts/e2e/runner.ts');
     const { APIClient } = await import('../../scripts/e2e/client.ts');

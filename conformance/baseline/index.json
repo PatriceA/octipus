@@ -270,6 +270,12 @@
    "tests": 93,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "documents-native",
+   "tests": 129,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }
