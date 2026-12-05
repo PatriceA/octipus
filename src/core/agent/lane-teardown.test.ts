@@ -86,7 +86,13 @@ describe('laneEnv', () => {
     expect(refersTo('/wt/lane-a', '/wt/lane-a')).toBe(true);
     expect(refersTo('--root=/wt/lane-a/src', '/wt/lane-a')).toBe(true);
     expect(refersTo('/wt/lane-ab', '/wt/lane-a')).toBe(false);
-    expect(refersTo('sh -c "cd /wt/lane-a && npm test"', '/wt/lane-a')).toBe(true);
+    expect(refersTo('cd /wt/lane-a && npm test', '/wt/lane-a', true)).toBe(true);
+    expect(refersTo('cd "/wt/lane-a" && npm test', '/wt/lane-a', true)).toBe(true);
+    // QA reproduction: an argv element is one word, so a space continues the path.
+    expect(refersTo('/wt/lane-a copy/worker.mjs', '/wt/lane-a')).toBe(false);
+    expect(refersTo('--root=/wt/lane-a copy', '/wt/lane-a')).toBe(false);
+    expect(refersTo('node "/wt/lane-a copy/worker.mjs"', '/wt/lane-a', true)).toBe(false);
+    expect(refersTo("cd '/wt/lane-a copy'", '/wt/lane-a', true)).toBe(false);
     // Review reproductions: siblings and the same tail under another parent.
     expect(refersTo('/wt/lane-a~', '/wt/lane-a')).toBe(false);
     expect(refersTo('/wt/lane-a+old/x', '/wt/lane-a')).toBe(false);
@@ -108,6 +114,36 @@ describe('laneEnv', () => {
       ],
     });
     expect(signalled).toEqual([999_001, 999_002]);
+  });
+
+  test('a process whose argv names a sibling path with a space is not the lane\'s', async () => {
+    const signalled: number[] = [];
+    await teardownLane({ itemId: randomUUID(), worktreePath: '/wt/lane-a' }, {
+      docker: noDocker, kill: pid => { signalled.push(pid); }, alive: () => false,
+      listProcesses: () => [
+        { pid: 999_001, cwd: '/', argv: ['node', '/wt/lane-a copy/worker.mjs'] },
+        { pid: 999_002, cwd: '/', argv: ['node', '/wt/lane-a/worker.mjs'] },
+        { pid: 999_003, cwd: '/', argv: ['sh', '-c', 'cd /wt/lane-a && npm test'] },
+        { pid: 999_004, cwd: '/', argv: ['sh', '-c', 'node "/wt/lane-a copy/worker.mjs"'] },
+      ],
+    });
+    expect(signalled).toEqual([999_002, 999_003]);
+  });
+
+  test('the reaper leaves a sibling of a gone lane worktree alone', async () => {
+    const root = tempRoot();
+    mkdirSync(join(root, 'lane-a copy'));
+    const signalled: number[] = [];
+    await reapLaneLeftovers(async () => new Set(), {
+      root, docker: noDocker, kill: pid => { signalled.push(pid); }, alive: () => false,
+      listProcesses: () => [
+        { pid: 999_001, cwd: '/', argv: ['node', `${root}/lane-a copy/worker.mjs`] },
+        { pid: 999_002, cwd: `${root}/lane-a+old`, argv: [] },
+        { pid: 999_003, cwd: '/', argv: ['node', `${root}/lane-a/worker.mjs`] },
+        { pid: 999_004, cwd: `${root}/lane-a/src`, argv: [] },
+      ],
+    });
+    expect(signalled).toEqual([999_003, 999_004]);
   });
 });
 

@@ -44,20 +44,29 @@ export interface TeardownDeps {
 /**
  * True when `text` names `dir` itself or something inside it, as a whole path:
  * not a sibling (`dir-other`, `dir copy`, `dir~`) and not the same tail under
- * another parent (`/backup/dir`). `dir` may start the text or follow `=`, `:`,
- * whitespace or a quote (`--root=dir`, `sh -c "cd dir && …"`); it must end the
- * text or be followed by `/`, whitespace, a quote or `:;,)`.
- * ponytail: a sibling whose name continues with a space still matches inside a shell string; argv cannot say where a path ends.
+ * another parent (`/backup/dir`). `dir` may start the text or follow `=`, `:`
+ * or a quote (`--root=dir`); it must end the text or be followed by `/` or
+ * `:;,)`. A quoted `dir` must close with the same quote.
+ * `shell` marks a shell script (the argument after `sh -c`): there whitespace
+ * also separates words (`cd dir && …`). A plain argv element is one word, so
+ * `dir copy/worker.mjs` there is a sibling path, not `dir`.
  */
-export function refersTo(text: string, dir: string): boolean {
+export function refersTo(text: string, dir: string, shell = false): boolean {
   if (!dir) return false;
+  const before = shell ? /[\s"'=:]/ : /["'=:]/;
+  const after = shell ? /[/\s:;,)]/ : /[/:;,)]/;
   for (let at = text.indexOf(dir); at >= 0; at = text.indexOf(dir, at + 1)) {
     const prev = text[at - 1];
     const next = text[at + dir.length];
-    if ((prev === undefined || /[\s"'=:]/.test(prev)) && (next === undefined || /[/\s"':;,)]/.test(next))) return true;
+    if (prev !== undefined && !before.test(prev)) continue;
+    if (prev === '"' || prev === "'" ? next === prev || next === '/' : next === undefined || after.test(next)) return true;
   }
   return false;
 }
+
+/** The argument after `-c` / `-lc` / `-ec` … is a shell script. */
+const argvRefersTo = (argv: string[], dir: string) =>
+  argv.some((arg, i) => refersTo(arg, dir, i > 0 && /^-[A-Za-z]*c$/.test(argv[i - 1] ?? '')));
 
 /** A process cwd is one exact path: inside `dir` or not, no argv heuristics. */
 const cwdIn = (cwd: string, dir: string) => cwd === dir || cwd.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
@@ -154,7 +163,7 @@ export async function teardownLane(lane: { itemId: string; worktreePath?: string
   try {
     const dir = lane.worktreePath ? resolve(lane.worktreePath) : null;
     const pids = (deps.listProcesses ?? procProcesses)()
-      .filter(proc => proc.laneId === lane.itemId || (dir && (cwdIn(proc.cwd, dir) || proc.argv.some(arg => refersTo(arg, dir)))))
+      .filter(proc => proc.laneId === lane.itemId || (dir && (cwdIn(proc.cwd, dir) || argvRefersTo(proc.argv, dir))))
       .map(proc => proc.pid);
     result.killed = await killAll(pids, deps);
   } catch (err) {
@@ -181,7 +190,7 @@ export async function reapLaneLeftovers(
 ): Promise<TeardownResult> {
   const result: TeardownResult = { killed: [], containers: [], networks: [] };
   const root = resolve(deps.root ?? worktreesRoot());
-  const laneDir = new RegExp(`${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(lane-[A-Za-z0-9._-]+)`);
+  const laneDir = new RegExp(`${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(lane-[A-Za-z0-9._-]+)`, 'g');
   const docker = deps.docker ?? dockerCli;
   try {
     const procs = (deps.listProcesses ?? procProcesses)();
@@ -194,11 +203,11 @@ export async function reapLaneLeftovers(
     // ponytail: an item missing from this database counts as inactive; a second install sharing the host would lose its lane leftovers.
     const active = ids.length ? await isActive(ids) : new Set<string>();
     const gone = (id: string | undefined) => !!id && UUID.test(id) && !active.has(id);
-    const goneDir = (text: string) => {
-      const name = laneDir.exec(text)?.[1];
-      return !!name && isValidWorktreeId(name) && !existsSync(join(root, name));
-    };
-    result.killed = await killAll(procs.filter(proc => gone(proc.laneId) || goneDir(proc.cwd) || proc.argv.some(goneDir)).map(proc => proc.pid), deps);
+    // A lane dir named in the text whose worktree is gone; `refers` rejects siblings (`lane-a copy`, `lane-a+old`).
+    const goneDir = (text: string, refers: (text: string, dir: string) => boolean) => [...text.matchAll(laneDir)].some(([, name]) =>
+      !!name && isValidWorktreeId(name) && !existsSync(join(root, name)) && refers(text, join(root, name)));
+    result.killed = await killAll(procs.filter(proc => gone(proc.laneId) || goneDir(proc.cwd, cwdIn)
+      || goneDir(proc.argv.join('\0'), (_, dir) => argvRefersTo(proc.argv, dir))).map(proc => proc.pid), deps);
     const doomedContainers = containers.filter(([, id]) => gone(id)).map(([cid]) => cid);
     const doomedNetworks = networks.filter(([, id]) => gone(id)).map(([nid]) => nid);
     if (doomedContainers.length && (await docker(['rm', '-f', '-v', ...doomedContainers])) !== null) result.containers = doomedContainers;
