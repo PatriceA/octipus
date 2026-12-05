@@ -72,4 +72,57 @@ describe('lane teardown argv boundaries', () => {
     console.info(`lane argv boundary benchmark: 10000 checks, ${(performance.now() - started).toFixed(3)} ms`);
     expect(matches).toBe(0);
   });
+
+  test('reaper finds a gone worktree after an existing worktree in one shell script', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lane-argv-multiple-'));
+    roots.push(root);
+    const existing = join(root, 'lane-existing');
+    const gone = join(root, 'lane-gone');
+    mkdirSync(existing);
+    const signalled: number[] = [];
+    const result = await reapLaneLeftovers(async () => new Set<string>(), {
+      root,
+      docker: async () => null,
+      listProcesses: () => [
+        { pid: 999_001, cwd: '/', argv: ['sh', '-c', `cd ${existing}; node ${gone}/worker.mjs`] },
+        { pid: 999_002, cwd: '/', argv: ['sh', '-c', `cd ${existing}; node "${gone} copy/worker.mjs"`] },
+      ],
+      kill: pid => { signalled.push(pid); },
+      alive: () => false,
+    });
+    expect(signalled).toEqual([999_001]);
+    expect(result.killed).toEqual([999_001]);
+  });
+
+  test('process discovery failure still removes lane Docker resources', async () => {
+    const calls: string[][] = [];
+    const result = await teardownLane({ itemId: 'item-scan-failure' }, {
+      listProcesses: () => { throw new Error('injected process scan failure'); },
+      docker: async args => {
+        calls.push(args);
+        if (args[0] === 'ps') return 'container-owned';
+        if (args[0] === 'network' && args[1] === 'ls') return 'network-owned';
+        return '';
+      },
+    });
+    expect(result).toEqual({ killed: [], containers: ['container-owned'], networks: ['network-owned'] });
+    expect(calls).toEqual([
+      ['ps', '-aq', '--filter', 'label=octipus.lane=item-scan-failure'],
+      ['network', 'ls', '-q', '--filter', 'label=octipus.lane=item-scan-failure'],
+      ['rm', '-f', '-v', 'container-owned'],
+      ['network', 'rm', 'network-owned'],
+    ]);
+  });
+
+  test.each(['', 'bad id', 'bad;id'])('invalid lane id %j never discovers or removes resources', async itemId => {
+    // Count calls: teardownLane swallows discovery errors, so a throwing stub alone proves nothing.
+    let processScans = 0;
+    const dockerCalls: string[][] = [];
+    expect(await teardownLane({ itemId }, {
+      listProcesses: () => { processScans++; return []; },
+      docker: async args => { dockerCalls.push(args); return ''; },
+    })).toEqual({ killed: [], containers: [], networks: [] });
+    expect(processScans).toBe(0);
+    expect(dockerCalls).toEqual([]);
+  });
 });
