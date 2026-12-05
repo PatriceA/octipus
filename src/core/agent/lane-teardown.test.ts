@@ -86,6 +86,28 @@ describe('laneEnv', () => {
     expect(refersTo('/wt/lane-a', '/wt/lane-a')).toBe(true);
     expect(refersTo('--root=/wt/lane-a/src', '/wt/lane-a')).toBe(true);
     expect(refersTo('/wt/lane-ab', '/wt/lane-a')).toBe(false);
+    expect(refersTo('sh -c "cd /wt/lane-a && npm test"', '/wt/lane-a')).toBe(true);
+    // Review reproductions: siblings and the same tail under another parent.
+    expect(refersTo('/wt/lane-a~', '/wt/lane-a')).toBe(false);
+    expect(refersTo('/wt/lane-a+old/x', '/wt/lane-a')).toBe(false);
+    expect(refersTo('/wt/lane-a@2', '/wt/lane-a')).toBe(false);
+    expect(refersTo('/backup/wt/lane-a', '/wt/lane-a')).toBe(false);
+    expect(refersTo('/backup/wt/lane-a/src', '/wt/lane-a')).toBe(false);
+  });
+
+  test('a process whose cwd is a sibling of the worktree is not the lane\'s', async () => {
+    const signalled: number[] = [];
+    await teardownLane({ itemId: randomUUID(), worktreePath: '/wt/lane-a' }, {
+      docker: noDocker, kill: pid => { signalled.push(pid); }, alive: () => false,
+      listProcesses: () => [
+        { pid: 999_001, cwd: '/wt/lane-a', argv: [] },
+        { pid: 999_002, cwd: '/wt/lane-a/rust', argv: [] },
+        { pid: 999_003, cwd: '/wt/lane-a copy', argv: [] },
+        { pid: 999_004, cwd: '/wt/lane-a~', argv: [] },
+        { pid: 999_005, cwd: '/backup/wt/lane-a', argv: [] },
+      ],
+    });
+    expect(signalled).toEqual([999_001, 999_002]);
   });
 });
 

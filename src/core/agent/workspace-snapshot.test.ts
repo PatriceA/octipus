@@ -334,6 +334,23 @@ describe('gitignored output', () => {
     expect(countChangedFiles(before, await snapshotWorkspace(root))).toBe(1);
   });
 
+  test('a tracked edit counts when the snapshot root is a subdirectory of the work tree', async () => {
+    // `git diff` names paths from the repository top, `ls-files` from the cwd:
+    // compared unaligned, `sub/lib.rs` (dirty) never matched `lib.rs` (clean)
+    // and a real edit was exempted as an mtime-only rewrite.
+    execFileSync('git', ['init', '-q', root]);
+    const sub = join(root, 'sub');
+    await mkdir(sub);
+    await writeFile(join(sub, 'lib.rs'), 'fn main() {}');
+    execFileSync('git', ['-C', root, 'add', '.']);
+    execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init']);
+    await writeFile(join(sub, 'lib.rs'), 'fn main() { edited() }');
+    const before = await snapshotWorkspace(sub);
+    await writeFile(join(sub, 'lib.rs'), 'fn main() { edited_again() }');
+    await touchLater(join(sub, 'lib.rs'));
+    expect(countChangedFiles(before, await snapshotWorkspace(sub))).toBe(1);
+  });
+
   test('outside a git work tree nothing is exempted', async () => {
     const before = await snapshotWorkspace(root);
     await mkdir(join(root, 'target'));
