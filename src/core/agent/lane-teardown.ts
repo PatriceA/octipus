@@ -12,7 +12,7 @@
  */
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { isValidWorktreeId, worktreeCwdOverride, worktreesRoot } from '@/core/swarm/worktree';
 import { coreLogger } from '@/utils/logger';
 
@@ -64,9 +64,17 @@ export function refersTo(text: string, dir: string, shell = false): boolean {
   return false;
 }
 
-/** The argument after `-c` / `-lc` / `-ec` … is a shell script. */
-const argvRefersTo = (argv: string[], dir: string) =>
-  argv.some((arg, i) => refersTo(arg, dir, i > 0 && /^-[A-Za-z]*c$/.test(argv[i - 1] ?? '')));
+/**
+ * Only a shell's `-c` / `-lc` / `-ec` … takes a script; `node -c file` or a
+ * worker's `-lc file` take one plain path.
+ * ponytail: argv[0] only; wrappers (`env sh -c`, `sudo bash -c`) fall back to
+ * plain-word rules, add wrapper skipping if lanes ever spawn shells that way.
+ */
+const SHELL = /^(?:ba|da|z|k|a)?sh$/;
+const argvRefersTo = (argv: string[], dir: string) => {
+  const shell = SHELL.test(basename(argv[0] ?? ''));
+  return argv.some((arg, i) => refersTo(arg, dir, shell && i > 1 && /^-[A-Za-z]*c$/.test(argv[i - 1] ?? '')));
+};
 
 /** A process cwd is one exact path: inside `dir` or not, no argv heuristics. */
 const cwdIn = (cwd: string, dir: string) => cwd === dir || cwd.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
