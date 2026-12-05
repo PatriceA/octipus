@@ -2,11 +2,21 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { getConfig, refreshConfigKey, resetConfig } from '@/config';
 import { reapOrphanedSwarmNodes } from './orphan-reaper';
 import type { SwarmNodeRepository } from './node-repository';
 import { createWorktree, releaseWorktree } from './worktree';
+
+// No test here may sweep the host's real processes or containers: the lane
+// leftover pass is recorded, never run (`lane-teardown.test.ts` covers it).
+const laneSweeps = vi.hoisted(() => [] as Array<{ root?: string }>);
+vi.mock('@/core/agent/lane-teardown', () => ({
+  reapLaneLeftovers: async (_isActive: unknown, deps: { root?: string } = {}) => {
+    laneSweeps.push(deps);
+    return { killed: [], containers: [], networks: [] };
+  },
+}));
 
 // No test here may touch the real ~/.octipus: every worktree sweep this file
 // triggers resolves its root to a throwaway directory.
@@ -255,5 +265,18 @@ describe('reapOrphanedSwarmNodes — stale worktree pass', () => {
 
     expect(result.staleWorktrees?.pruned).toContain(id);
     expect(existsSync(h.path)).toBe(false);
+  });
+});
+
+describe('reapOrphanedSwarmNodes — lane leftover pass', () => {
+  test('sweeps lane leftovers over the reaper\'s worktree root, and can be switched off', async () => {
+    laneSweeps.length = 0;
+    const root = join(scratch, 'worktrees');
+    const result = await reapOrphanedSwarmNodes({ repo: makeRepoMock([]).repo, stopWorker: () => {}, getActivity: () => null,
+      worktrees: { root, minAgeMs: 0 }, laneLeftovers: { isActive: async () => new Set() } });
+    expect(laneSweeps).toEqual([{ root }]);
+    expect(result.laneLeftovers).toEqual({ killed: [], containers: [], networks: [] });
+    await reapOrphanedSwarmNodes({ repo: makeRepoMock([]).repo, stopWorker: () => {}, getActivity: () => null, laneLeftovers: false });
+    expect(laneSweeps).toHaveLength(1);
   });
 });

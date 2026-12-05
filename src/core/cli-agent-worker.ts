@@ -72,6 +72,7 @@ import { DetachedChildManager } from './agent-worker/detached-child-manager';
 import { formatCollectedResults } from './swarm/collect-tool';
 import { swarmNodeRepository } from './swarm/node-repository';
 import { worktreeCwdOverride } from './swarm/worktree';
+import { laneEnv } from './agent/lane-teardown';
 import type { ChildResult, PendingChild } from './swarm/types';
 import { getCLIToolConfig, resolveCliModelEntry } from './cli-agent-factory';
 import { getSkillRegistry } from '@/skills/registry';
@@ -1726,7 +1727,7 @@ When a task matches one of these skills, load it with get_skill before starting 
       : runtimeCredentials.options.env;
     try {
       scratch = createManagedTemporaryDirectory();
-      Object.assign(env, scratch.env);
+      Object.assign(env, scratch.env, laneEnv(this.context.metadata as Record<string, unknown> | undefined));
       const launchCleanup = this.launchCleanup;
       this.launchCleanup = () => { scratch?.dispose(); launchCleanup?.(); };
     } catch (error) { cleanupContextFiles(); throw error; }

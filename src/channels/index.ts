@@ -28,7 +28,7 @@ import { processChannelAttachments } from './attachment-handler';
 import { startTakenWork, type TakenWork, takeRequestOf } from './take-work';
 import { startTakenTaskNotices } from './taken-task-notices';
 import { answerHow } from './group-handler';
-import { getUMI } from './interface';
+import { externalChannelsEnabled, getUMI } from './interface';
 import { fileAt, writeFileAt } from '@/utils/fs-file';
 import { whichSync } from '@/utils/proc';
 import { execFileSync } from 'node:child_process';
@@ -649,7 +649,7 @@ export async function tryResolvePermissionFromChannel(message: UnifiedMessage): 
  * (docs/MODULES.md). The in-app web chat always runs.
  */
 function channelRuns(channel: { type: string; isEnabled: (config: ReturnType<typeof getConfig>) => boolean }, config: ReturnType<typeof getConfig>): boolean {
-  if ((MESSAGING_CHANNELS.has(channel.type) || channel.type === 'email') && !isModuleOn('channels')) return false;
+  if ((MESSAGING_CHANNELS.has(channel.type) || channel.type === 'email') && (!isModuleOn('channels') || !externalChannelsEnabled())) return false;
   return channel.isEnabled(config);
 }
 
@@ -921,6 +921,9 @@ export async function initializeChannels(): Promise<void> {
   const discovered = await discoverChannels();
   const enabled = discovered.filter((d) => channelRuns(d.channel, config));
   const skipped = discovered.filter((d) => !channelRuns(d.channel, config));
+  if (!externalChannelsEnabled()) {
+    channelLogger.warn('OCTIPUS_CHANNELS=off: outside chat adapters (Telegram, Slack, Teams, WhatsApp, email) are not started in this process');
+  }
   for (const { folder, channel } of enabled) {
     umi.register(channel);
     channelLogger.debug({ folder, type: channel.type }, 'Channel registered (auto-discovered)');

@@ -95,8 +95,25 @@ test.skipIf(detectRunner()?.runner !== 'bwrap')('unmounted parent directories re
   // synthetic parent of the user runtime mounts (~/.local/bin, ...), whatever
   // the home is. A fixed /home/... does not exist at all when HOME is /root.
   const target = join(dirname(homedir()), `octipus-unmounted-${process.pid}`);
-  const result = await new LocalShellOperations().exec(`mkdir ${quote(target)}`, fs.root, options);
+  // The C locale: the assertion reads mkdir's message, which is translated elsewhere.
+  const result = await new LocalShellOperations().exec(`mkdir ${quote(target)}`, fs.root, { ...options, env: { ...options.env, LC_ALL: 'C' } });
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr).toMatch(/read-only|permission denied/i);
   expect(existsSync(target)).toBe(false);
+});
+
+test('a lane stage\'s shell commands carry its lane id and worktree', () => {
+  const prev = process.env.OCTIPUS_WORKTREES_DIR;
+  process.env.OCTIPUS_WORKTREES_DIR = join(dir, 'worktrees');
+  const worktree = join(dir, 'worktrees', 'lane-item1-abc');
+  mkdirSync(worktree, { recursive: true });
+  try {
+    context.metadata = { ...context.metadata, worktreePath: worktree, projectPath: worktree, laneId: 'item-1' };
+    expect(shellRunOptions(context, undefined, null).env).toMatchObject({ OCTIPUS_LANE_ID: 'item-1', OCTIPUS_LANE_WORKTREE: worktree });
+    context.metadata = {};
+    expect(shellRunOptions(context, undefined, null).env).not.toHaveProperty('OCTIPUS_LANE_ID');
+  } finally {
+    if (prev === undefined) delete process.env.OCTIPUS_WORKTREES_DIR;
+    else process.env.OCTIPUS_WORKTREES_DIR = prev;
+  }
 });

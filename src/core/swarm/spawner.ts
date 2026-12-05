@@ -1757,7 +1757,7 @@ export class SwarmSpawner {
     ) : null;
     if (scorerEnvironment) return this.denialResult(opts.parent, `spawn_child refused: ${scorerEnvironment}`);
     const treeMetadata = attemptWorktree
-      ? inheritedTreeMetadata(attemptWorktree)
+      ? inheritedTreeMetadata(attemptWorktree, inheritedTree ? opts.parentContext.metadata?.laneId : undefined)
       : projectPath ? { projectPath } : {};
 
 

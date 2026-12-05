@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { mkdtemp, mkdir, rm, writeFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { SPILL_DIR } from '@/core/tool-output-spill';
 import { countChangedFiles, snapshotWorkspace } from './workspace-snapshot';
 
@@ -280,5 +281,82 @@ describe('countChangedFiles', () => {
     expect(countChangedFiles(snap, null)).toBeNull();
     expect(countChangedFiles({ files: new Map(), truncated: true }, snap)).toBeNull();
     expect(countChangedFiles(snap, { files: new Map(), truncated: true })).toBeNull();
+  });
+});
+
+describe('gitignored output', () => {
+  const gitRepo = async () => {
+    execFileSync('git', ['init', '-q', root]);
+    await writeFile(join(root, '.gitignore'), 'target/\n');
+    await writeFile(join(root, 'lib.rs'), 'fn main() {}');
+  };
+
+  test('a read-only stage that only builds into an ignored dir changed nothing', async () => {
+    await gitRepo();
+    await mkdir(join(root, 'target'));
+    await writeFile(join(root, 'target', 'old.o.d'), 'x');
+    const before = await snapshotWorkspace(root);
+    for (let i = 0; i < 600; i++) await writeFile(join(root, 'target', `f${i}.rlib`), 'x');
+    await rm(join(root, 'target', 'old.o.d'));
+    const after = await snapshotWorkspace(root);
+
+    expect(countChangedFiles(before, after)).toBe(0);
+    // A stage that declared it produces artifacts still sees its build output.
+    expect(countChangedFiles(before, after, { countIgnored: true })).toBe(601);
+  });
+
+  test('a tracked edit beside ignored output still counts', async () => {
+    await gitRepo();
+    const before = await snapshotWorkspace(root);
+    await mkdir(join(root, 'target'));
+    await writeFile(join(root, 'target', 'a.rlib'), 'x');
+    await writeFile(join(root, 'lib.rs'), 'fn main() { edited() }');
+    await touchLater(join(root, 'lib.rs'));
+    const after = await snapshotWorkspace(root);
+
+    expect(countChangedFiles(before, after)).toBe(1);
+  });
+
+  test('a tracked file rewritten byte-for-byte is not an edit', async () => {
+    await gitRepo();
+    execFileSync('git', ['-C', root, 'add', '.']);
+    execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init']);
+    const before = await snapshotWorkspace(root);
+    // A check regenerates coverage.json with identical bytes: mtime moves, content does not.
+    await writeFile(join(root, 'lib.rs'), 'fn main() {}');
+    await touchLater(join(root, 'lib.rs'));
+    const after = await snapshotWorkspace(root);
+    expect(countChangedFiles(before, after)).toBe(0);
+
+    // A real edit to the same file still counts.
+    await writeFile(join(root, 'lib.rs'), 'fn main() { edited() }');
+    await touchLater(join(root, 'lib.rs'));
+    expect(countChangedFiles(before, await snapshotWorkspace(root))).toBe(1);
+  });
+
+  test('a tracked edit counts when the snapshot root is a subdirectory of the work tree', async () => {
+    // `git diff` names paths from the repository top, `ls-files` from the cwd:
+    // compared unaligned, `sub/lib.rs` (dirty) never matched `lib.rs` (clean)
+    // and a real edit was exempted as an mtime-only rewrite.
+    execFileSync('git', ['init', '-q', root]);
+    const sub = join(root, 'sub');
+    await mkdir(sub);
+    await writeFile(join(sub, 'lib.rs'), 'fn main() {}');
+    execFileSync('git', ['-C', root, 'add', '.']);
+    execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init']);
+    await writeFile(join(sub, 'lib.rs'), 'fn main() { edited() }');
+    const before = await snapshotWorkspace(sub);
+    await writeFile(join(sub, 'lib.rs'), 'fn main() { edited_again() }');
+    await touchLater(join(sub, 'lib.rs'));
+    expect(countChangedFiles(before, await snapshotWorkspace(sub))).toBe(1);
+  });
+
+  test('outside a git work tree nothing is exempted', async () => {
+    const before = await snapshotWorkspace(root);
+    await mkdir(join(root, 'target'));
+    await writeFile(join(root, 'target', 'a.rlib'), 'x');
+    const after = await snapshotWorkspace(root);
+
+    expect(countChangedFiles(before, after)).toBe(1);
   });
 });

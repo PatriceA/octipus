@@ -12,6 +12,7 @@
  * effect on completed / cancelled / errored rows.
  */
 import { getConfig } from '@/config';
+import { reapLaneLeftovers, type TeardownResult } from '@/core/agent/lane-teardown';
 import { coreLogger } from '@/utils/logger';
 import { type SwarmNodeRepository, swarmNodeRepository } from './node-repository';
 import { hasLaneWorktrees, isLaneWorktreeId, reapStaleWorktrees, type StaleWorktreeResult } from './worktree';
@@ -33,6 +34,8 @@ export interface ReapResult {
    * running here: merged ones removed, the rest reported and left alone.
    */
   staleWorktrees?: StaleWorktreeResult;
+  /** Processes, containers and networks of finished pipeline lanes (`lane-teardown.ts`). */
+  laneLeftovers?: TeardownResult;
 }
 
 /**
@@ -89,6 +92,8 @@ export async function reapOrphanedSwarmNodes(
     getActivity?: (id: string) => { lastActivityAt: number; blockedSince: number | null } | null;
     /** Worktree sweep options (tests); `false` skips the sweep. */
     worktrees?: false | Parameters<typeof reapStaleWorktrees>[0];
+    /** Lane leftover sweep (tests); `false` skips it. */
+    laneLeftovers?: false | { isActive: (ids: string[]) => Promise<Set<string>>; deps?: Parameters<typeof reapLaneLeftovers>[1] };
   } = {},
 ): Promise<ReapResult> {
   const cfg = getConfig();
@@ -218,7 +223,20 @@ export async function reapOrphanedSwarmNodes(
     }
   }
 
-  return { reaped, olderThanMs, uncollectedDetached, staleWorktrees };
+  // Processes and labelled containers of lanes whose worktree is gone or whose
+  // item is no longer pending/running: what a crash or a failed teardown left.
+  let laneLeftovers: TeardownResult | undefined;
+  if (opts.laneLeftovers !== false) {
+    try {
+      const isActive = opts.laneLeftovers?.isActive
+        ?? (async (ids: string[]) => (await import('@/db/repositories/pipeline-repository')).pipelineRepository.activePlanItemIds(ids));
+      laneLeftovers = await reapLaneLeftovers(isActive, { ...(opts.worktrees ? { root: opts.worktrees.root } : {}), ...opts.laneLeftovers?.deps });
+    } catch (err) {
+      coreLogger.error({ err }, 'Swarm orphan reaper lane leftover pass failed');
+    }
+  }
+
+  return { reaped, olderThanMs, uncollectedDetached, staleWorktrees, laneLeftovers };
 }
 
 /**

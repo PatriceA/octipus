@@ -1046,7 +1046,7 @@
     "state": "running",
     "status": "ok",
     "uptime": "<time>",
-    "version": "0.7.0"
+    "version": "0.8.0"
    },
    "status": 200
   },
@@ -14286,7 +14286,7 @@
       "state": "running",
       "status": "ok",
       "uptime": "<time>",
-      "version": "0.7.0"
+      "version": "0.8.0"
      },
      "type": "text"
     }

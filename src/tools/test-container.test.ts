@@ -29,6 +29,11 @@ describe('disposable test container boundaries', () => {
     expect(argv.slice(-6)).toEqual(['--signal=TERM', '--kill-after=5', '90s', 'sh', '-c', 'pip install pytest && pytest']);
     expect(argv).not.toContain('--privileged');
   });
+  it('labels a lane\'s container with its lane id so the lane teardown removes it', () => {
+    const argv = testContainerArgs('n', fixture.root, args.image, ['true'], 1, 'item-1');
+    expect(argv.slice(argv.indexOf('octipus.test-run=true') + 1, argv.indexOf('octipus.test-run=true') + 3)).toEqual(['--label', 'octipus.lane=item-1']);
+    expect(testContainerArgs('n', fixture.root, args.image, ['true'], 1)).not.toContain('octipus.lane=item-1');
+  });
   it('rejects arbitrary images, options, command injection into Docker flags, and invalid deadlines', async () => {
     expect(() => testContainerArgs('n', fixture.root, 'attacker/image', ['true'], 1)).toThrow();
     expect(() => testContainerArgs('n', fixture.root, args.image, ['--privileged'], 1)).toThrow();
