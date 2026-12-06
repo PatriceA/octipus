@@ -238,6 +238,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let memory = Some("memory");
     let runs = Some("runs");
     let trajectories = Some("trajectories");
+    let orgs = Some("orgs");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -245,6 +246,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             route("GET", "/api/notifications", notifications),
             get(routes::notifications::list),
         ),
+        (route("GET", "/api/me/orgs", orgs), get(routes::orgs::list)),
         (
             route("POST", "/api/notifications/read-all", notifications),
             post(routes::notifications::mark_all_read),

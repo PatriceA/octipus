@@ -6,6 +6,7 @@ pub(crate) mod memory;
 pub(crate) mod notes;
 pub(crate) mod notes_write;
 pub(crate) mod notifications;
+pub(crate) mod orgs;
 pub(crate) mod persona;
 pub(crate) mod recurring_tasks;
 pub(crate) mod runs;

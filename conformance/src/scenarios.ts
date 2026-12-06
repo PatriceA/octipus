@@ -152,4 +152,7 @@ export const SCENARIOS: Scenario[] = [
   // Record-only (4f-2 step 1): every email, mail, calendar and contacts operation; the flips stay parked
   // (docs/handoffs/99d04d04.md). On voice-recording's fresh stack after models-recording; last.
   { name: 'mail-recording', load: async () => [(await import('./mail-scenario.ts')).testMailRecording] },
+  // Record-only (4f-3 step 1): every spaces, rooms, workspace, workspaces, orgs and companion operation; the flips
+  // stay parked (docs/handoffs/8e0fd770.md). On voice-recording's fresh stack after mail-recording; last.
+  { name: 'spaces-recording', load: async () => [(await import('./spaces-scenario.ts')).testSpacesRecording] },
 ];

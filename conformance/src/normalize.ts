@@ -48,6 +48,8 @@ export const RULES = {
     // A note line made a to-do ends in ` ^todo-<random anchor>` (src/shared/note-todos.ts).
     // A fresh daily note moves the archived one aside to `daily/<date>-archived-<Date.now() base36>` (NoteService.startFreshDaily).
     { name: 'archived-aside', re: /-archived-[0-9a-z]{8}\b/g, as: '-archived-<time36>' },
+    // A new shared space gets the slug `space-<generateToken(6)>`, 12 random hex chars (src/core/spaces/service.ts createSpace).
+    { name: 'space-slug', re: /\bspace-[0-9a-f]{12}\b/g, as: 'space-<hex12>' },
     // Numbered per recording like uuids (see `normString`), so a line's anchor still has to match its to-do's `anchor`.
     { name: 'todo-anchor', re: /\^todo-([a-z0-9]{6,16})\b/g },
     // The MCP chat tool's footer (`… | Latency: 47ms`, mcp-server/src/tools/chat.ts).
@@ -159,6 +161,9 @@ export const RULES = {
   excludeColumns: {
     agent_events: ['id'], // serial; concurrent agent events insert in either order
     run_events: ['seq'], // global sequence; parallel children append in either order
+    // Set by Node's in-process Companion observation loop on its own timer (src/core/companion/observation.ts), so a
+    // snapshot sees it set or not depending on scheduling. The consumer moves with the companion group (4f-3).
+    companion_events: ['consumed_at'],
   } as Record<string, string[]>,
 };
 
