@@ -939,6 +939,11 @@ impl<H: Host> DocumentHub<H> {
         if slot.as_ref().is_none_or(|d| !d.peers.is_empty()) {
             return Ok(());
         }
+        // Retain a cleanup deadline even if persistence fails. Maintenance
+        // retries the dirty save before expiry, so unsaved text stays intact.
+        if let Some(doc) = slot.as_mut() {
+            doc.expire_at = Some(self.host.now().saturating_add(self.limits.keep_warm_ms));
+        }
         self.persist(slot, None).await?;
         if let Some(doc) = slot.as_mut() {
             doc.expire_at = Some(self.host.now().saturating_add(self.limits.keep_warm_ms));

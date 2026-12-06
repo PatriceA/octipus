@@ -356,17 +356,30 @@ async fn disconnect_attempts_all_notes_after_save_failure_and_flush_retries_auth
             .iter()
             .all(|(_, m)| m["type"] != "doc.saved")
     );
+    h.now.fetch_add(60_000, Ordering::SeqCst);
+    assert_eq!(
+        hub.maintain().await.unwrap_err().to_string(),
+        "storage unavailable"
+    );
+    assert_eq!(hub.read_live("n").await.unwrap().text, "first body");
+    assert_eq!(hub.read_live("second").await.unwrap().text, "second body");
     h.fail.store(false, Ordering::SeqCst);
     hub.flush_all().await.unwrap();
     hub.flush_all().await.unwrap();
-    let revisions = h.revisions.lock().unwrap();
-    assert_eq!(revisions.len(), 2);
-    for (note, text) in [("n", "first body"), ("second", "second body")] {
-        let rev = revisions.iter().find(|r| r.note_id == note).unwrap();
-        assert_eq!(rev.body, text);
-        assert_eq!(rev.authors, ["a"]);
-        assert_eq!(rev.sha256, sha256(text));
+    {
+        let revisions = h.revisions.lock().unwrap();
+        assert_eq!(revisions.len(), 2);
+        for (note, text) in [("n", "first body"), ("second", "second body")] {
+            let rev = revisions.iter().find(|r| r.note_id == note).unwrap();
+            assert_eq!(rev.body, text);
+            assert_eq!(rev.authors, ["a"]);
+            assert_eq!(rev.sha256, sha256(text));
+        }
     }
+    h.now.fetch_add(60_001, Ordering::SeqCst);
+    hub.maintain().await.unwrap();
+    assert!(hub.read_live("n").await.is_none());
+    assert!(hub.read_live("second").await.is_none());
 }
 
 #[tokio::test]
