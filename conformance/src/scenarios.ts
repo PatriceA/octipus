@@ -25,6 +25,8 @@ export interface Scenario {
   covers?: string[];
   /** Runs agents in parallel: ids are unnumbered and WS frames compared order-free (see run.ts). */
   concurrent?: boolean;
+  /** Start a clean backend/database before this self-contained scenario. */
+  freshStack?: boolean;
 }
 
 /**
@@ -142,4 +144,6 @@ export const SCENARIOS: Scenario[] = [
   // queue, a scan folder filing a settled file, install/embedding refusals, describe/draw (src/documents-scenario.ts).
   // After mcp-native; last, so no earlier recording changes.
   { name: 'documents-native', load: async () => [(await import('./documents-scenario.ts')).testDocumentsNative] },
+  // Record-only: voice stays proxied until 4d-2 owns calls and voice/gateway state.
+  { name: 'voice-recording', freshStack: true, load: async () => [(await import('./voice-scenario.ts')).testVoiceRecording] },
 ];

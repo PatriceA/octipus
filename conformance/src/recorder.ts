@@ -65,13 +65,13 @@ export function recordMcp(call: McpCall): void {
   current?.mcp.push(call);
 }
 
-let realFetch: typeof fetch = globalThis.fetch;
+const realFetch: typeof fetch = globalThis.fetch;
+const RealWS = globalThis.WebSocket;
 
 /** `fetch` that is never recorded, for traffic of another process whose count is timing (the MCP module refresh). */
 export const unrecordedFetch: typeof fetch = (input, init) => realFetch(input, init);
 
 export function installRecorder(backendOrigin: string): void {
-  realFetch = globalThis.fetch;
   globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === 'string' || input instanceof URL ? String(input) : input.url);
     const response = await realFetch(input, init);
@@ -91,7 +91,6 @@ export function installRecorder(backendOrigin: string): void {
     return response;
   };
 
-  const RealWS = globalThis.WebSocket;
   class RecordingWebSocket extends RealWS {
     constructor(url: string | URL, protocols?: string | string[]) {
       super(url, protocols);

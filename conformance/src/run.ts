@@ -230,8 +230,8 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
 
   try {
     stack = await startStack('conformance');
-    const { work, provider, db, backend, port } = stack;
-    const replace = runReplacements({ work, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
+    let { work, provider, db, backend, port } = stack;
+    let replace = runReplacements({ work, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
 
     let previous = await settle(db, { replace }, provider, undefined, 6000);
     writeFileSync(join(outDir, '00-boot.json'), `${JSON.stringify({ scenario: 'boot', db: previous.tables }, null, 1)}\n`);
@@ -244,7 +244,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
     installRecorder(backend.origin);
     const { TestRunner } = await import('../../scripts/e2e/runner.ts');
     const { APIClient } = await import('../../scripts/e2e/client.ts');
-    const client = new APIClient(process.env.API_URL);
+    let client = new APIClient(process.env.API_URL);
 
     const only = process.env.CONFORMANCE_ONLY?.split(',').map((s) => s.trim());
     const failedScenarios: string[] = [];
@@ -252,6 +252,20 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
     const index: Array<{ name: string; tests: number; failed: number; unmatched: number }> = [];
     for (const [i, sc] of SCENARIOS.entries()) {
       if (only && !only.includes(sc.name)) continue;
+      if (sc.freshStack && index.length > 0) {
+        await stack.cleanup();
+        stack = await startStack('conformance');
+        ({ work, provider, db, backend, port } = stack);
+        peerReplace.length = 0;
+        replace = runReplacements({ work, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
+        previous = await settle(db, { replace }, provider, undefined, 6000);
+        afterConcurrent = false;
+        process.env.API_URL = `${backend.origin}/api`;
+        process.env.CONFORMANCE_DB_CONTAINER = db.container;
+        process.env.CONFORMANCE_WORK = work;
+        installRecorder(backend.origin);
+        client = new APIClient(process.env.API_URL);
+      }
       process.stdout.write(`\n── ${sc.name}\n`);
       provider.load(loadScript(sc.script ?? 'default'));
       const rec = beginRecording();
@@ -329,7 +343,10 @@ async function main(): Promise<number> {
   if (mode === 'compare') {
     const runDir = arg ? resolve(arg) : join(HERE, 'runs', target);
     if (!arg) await record(runDir);
-    const failed = compareDirs(join(HERE, 'baseline'), runDir);
+    const only = process.env.CONFORMANCE_ONLY?.split(',').map((s) => s.trim());
+    if (only?.some((name) => !SCENARIOS.some((sc) => sc.name === name))) throw new Error('CONFORMANCE_ONLY contains an unknown scenario');
+    const files = only ? SCENARIOS.flatMap((sc, i) => only.includes(sc.name) ? [`${String(i + 1).padStart(2, '0')}-${sc.name}.json`] : []) : undefined;
+    const failed = compareDirs(join(HERE, 'baseline'), runDir, console.log, 40, files);
     console.log(failed ? `\n${failed} recording(s) differ from the baseline` : '\nNo differences from the baseline');
     return failed ? 1 : 0;
   }
