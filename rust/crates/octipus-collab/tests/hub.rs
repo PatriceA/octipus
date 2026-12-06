@@ -162,6 +162,214 @@ fn origin(user: &str) -> Origin {
 }
 
 #[tokio::test]
+async fn benchmark_edit_broadcast_and_flush_with_replayed_updates() {
+    let (h, hub) = setup(&"x".repeat(4096));
+    hub.join("ca", "a", "n", None, None).await.unwrap();
+    hub.join("cb", "b", "n", None, None).await.unwrap();
+    let (mut peer, epoch) = client(&h, "ca");
+    let (mut observer, _) = client(&h, "cb");
+    let mut expected = peer.body();
+    h.events.lock().unwrap().clear();
+    let started = std::time::Instant::now();
+    for _ in 0..128 {
+        expected.push('y');
+        let update = peer.replace_text(&expected).unwrap();
+        hub.update("ca", "a", "n", &epoch, &update).await.unwrap();
+        let broadcast = last(&h, "cb", "doc.update");
+        observer
+            .apply_update(
+                &STANDARD
+                    .decode(broadcast["update"].as_str().unwrap())
+                    .unwrap(),
+            )
+            .unwrap();
+        // Duplicate transport delivery must not duplicate text or dirty revisions.
+        hub.update("ca", "a", "n", &epoch, &update).await.unwrap();
+        h.now.fetch_add(1000, Ordering::SeqCst);
+    }
+    hub.flush_all().await.unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(observer.body(), expected);
+    assert_eq!(hub.read_live("n").await.unwrap().text, expected);
+    assert_eq!(h.rows.lock().unwrap()["n"].body, expected);
+    assert_eq!(h.revisions.lock().unwrap().len(), 1);
+    assert!(
+        h.events
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, m)| m["type"] != "doc.error")
+    );
+    // Informational benchmark: no machine-speed threshold in correctness tests.
+    eprintln!(
+        "collab benchmark: 128 edits + 128 replays, 4KiB seed, broadcast + flush: {elapsed:?}"
+    );
+    hub.connection_closed("ca").await.unwrap();
+    hub.connection_closed("cb").await.unwrap();
+    assert!(h.resources.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn malformed_frame_does_not_poison_next_valid_edit_or_create_revision() {
+    let (h, hub) = setup("seed");
+    hub.join("ca", "a", "n", None, None).await.unwrap();
+    hub.join("cb", "b", "n", None, None).await.unwrap();
+    let (mut peer, epoch) = client(&h, "ca");
+    let (mut observer, _) = client(&h, "cb");
+    h.events.lock().unwrap().clear();
+    hub.update("ca", "a", "n", &epoch, &[255]).await.unwrap();
+    assert_eq!(last(&h, "ca", "doc.error")["code"], "INVALID_UPDATE");
+    assert_eq!(hub.read_live("n").await.unwrap().text, "seed");
+    hub.flush_all().await.unwrap();
+    assert!(h.revisions.lock().unwrap().is_empty());
+    assert!(h.events.lock().unwrap().iter().all(|(c, _)| c != "cb"));
+
+    let update = peer.replace_text("seed recovered").unwrap();
+    hub.update("ca", "a", "n", &epoch, &update).await.unwrap();
+    let broadcast = last(&h, "cb", "doc.update");
+    observer
+        .apply_update(
+            &STANDARD
+                .decode(broadcast["update"].as_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(observer.body(), "seed recovered");
+    assert_eq!(hub.read_live("n").await.unwrap().text, "seed recovered");
+    hub.flush_all().await.unwrap();
+    assert_eq!(h.revisions.lock().unwrap().len(), 1);
+    assert_eq!(h.revisions.lock().unwrap()[0].authors, ["a"]);
+    hub.connection_closed("ca").await.unwrap();
+    hub.connection_closed("cb").await.unwrap();
+    assert!(h.resources.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn update_rate_window_resets_at_exact_boundary_and_disconnect_clears_bucket() {
+    let (h, _) = setup("");
+    let mut config = limits();
+    config.updates_per_second = 1;
+    let hub = DocumentHub::new(h.clone(), config, 20_000).unwrap();
+    hub.join("ca", "a", "n", None, None).await.unwrap();
+    let (mut peer, epoch) = client(&h, "ca");
+    hub.update("ca", "a", "n", &epoch, &[0, 0]).await.unwrap();
+    let update = peer.replace_text("accepted").unwrap();
+    h.now.fetch_add(999, Ordering::SeqCst);
+    hub.update("ca", "a", "n", &epoch, &update).await.unwrap();
+    assert_eq!(last(&h, "ca", "doc.error")["code"], "RATE_LIMITED");
+    assert_eq!(hub.read_live("n").await.unwrap().text, "");
+    h.now.fetch_add(1, Ordering::SeqCst);
+    hub.update("ca", "a", "n", &epoch, &update).await.unwrap();
+    assert_eq!(hub.read_live("n").await.unwrap().text, "accepted");
+
+    hub.connection_closed("ca").await.unwrap();
+    hub.join("ca", "a", "n", None, None).await.unwrap();
+    let (mut peer, epoch) = client(&h, "ca");
+    let update = peer.replace_text("reconnected").unwrap();
+    hub.update("ca", "a", "n", &epoch, &update).await.unwrap();
+    assert_eq!(hub.read_live("n").await.unwrap().text, "reconnected");
+    hub.connection_closed("ca").await.unwrap();
+    assert!(h.resources.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn debounce_and_cursor_expiry_fire_at_exact_deadlines() {
+    let (h, hub) = setup("");
+    hub.join("ca", "a", "n", None, None).await.unwrap();
+    hub.join("cb", "b", "n", None, None).await.unwrap();
+    edit(&hub, &h, "ca", "a", "saved at deadline").await;
+    let frame = awareness::encode(&[awareness::Entry {
+        client_id: 42,
+        clock: 1,
+        state: Some(json!({"cursor": 1}).as_object().unwrap().clone()),
+    }])
+    .unwrap();
+    hub.awareness("ca", "a", "n", &frame).await.unwrap();
+    h.events.lock().unwrap().clear();
+    h.now.fetch_add(9, Ordering::SeqCst);
+    hub.maintain().await.unwrap();
+    assert!(h.revisions.lock().unwrap().is_empty());
+    h.now.fetch_add(1, Ordering::SeqCst);
+    hub.maintain().await.unwrap();
+    assert_eq!(h.revisions.lock().unwrap().len(), 1);
+    assert_eq!(h.rows.lock().unwrap()["n"].body, "saved at deadline");
+    h.now.fetch_add(29_989, Ordering::SeqCst);
+    hub.maintain().await.unwrap();
+    assert!(
+        h.events
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, m)| m["type"] != "doc.awareness")
+    );
+    h.now.fetch_add(1, Ordering::SeqCst);
+    hub.maintain().await.unwrap();
+    let expired = last(&h, "cb", "doc.awareness");
+    let entries = awareness::decode(
+        &STANDARD
+            .decode(expired["update"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].client_id, 42);
+    assert!(entries[0].state.is_none());
+    h.events.lock().unwrap().clear();
+    hub.maintain().await.unwrap();
+    assert!(
+        h.events
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, m)| m["type"] != "doc.awareness")
+    );
+    assert_eq!(h.revisions.lock().unwrap().len(), 1);
+    hub.connection_closed("ca").await.unwrap();
+    hub.connection_closed("cb").await.unwrap();
+}
+
+#[tokio::test]
+async fn disconnect_attempts_all_notes_after_save_failure_and_flush_retries_authors() {
+    let (h, hub) = setup("");
+    let mut second = h.rows.lock().unwrap()["n"].clone();
+    second.id = "second".into();
+    h.rows.lock().unwrap().insert("second".into(), second);
+    for (note, text) in [("n", "first body"), ("second", "second body")] {
+        hub.join("ca", "a", note, None, None).await.unwrap();
+        let (mut peer, epoch) = client(&h, "ca");
+        let update = peer.replace_text(text).unwrap();
+        hub.update("ca", "a", note, &epoch, &update).await.unwrap();
+    }
+    h.fail.store(true, Ordering::SeqCst);
+    assert_eq!(
+        hub.connection_closed("ca").await.unwrap_err().to_string(),
+        "storage unavailable"
+    );
+    assert!(h.resources.lock().unwrap().is_empty());
+    assert!(h.revisions.lock().unwrap().is_empty());
+    assert_eq!(hub.read_live("n").await.unwrap().text, "first body");
+    assert_eq!(hub.read_live("second").await.unwrap().text, "second body");
+    assert!(
+        h.events
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, m)| m["type"] != "doc.saved")
+    );
+    h.fail.store(false, Ordering::SeqCst);
+    hub.flush_all().await.unwrap();
+    hub.flush_all().await.unwrap();
+    let revisions = h.revisions.lock().unwrap();
+    assert_eq!(revisions.len(), 2);
+    for (note, text) in [("n", "first body"), ("second", "second body")] {
+        let rev = revisions.iter().find(|r| r.note_id == note).unwrap();
+        assert_eq!(rev.body, text);
+        assert_eq!(rev.authors, ["a"]);
+        assert_eq!(rev.sha256, sha256(text));
+    }
+}
+
+#[tokio::test]
 async fn concurrent_joins_share_history_last_leave_persists_both_authors_and_cleans_resources() {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<DocumentHub<MemoryHost>>();
