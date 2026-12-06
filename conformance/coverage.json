@@ -1,7 +1,7 @@
 {
  "http": {
   "total": 797,
-  "covered": 258,
+  "covered": 277,
   "uncovered": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -54,8 +54,6 @@
    "DELETE /api/spaces/{id}/memory/{entryId}",
    "DELETE /api/spaces/{id}/rooms/{roomId}/members/{userId}",
    "DELETE /api/tools/permissions/{toolId}/{action}",
-   "DELETE /api/voice/engines/{name}",
-   "DELETE /api/voice/profiles/{name}",
    "DELETE /api/workspace/repos/{id}",
    "GET /__artifacts__/a/{slug}",
    "GET /__artifacts__/a/{slug}/data/{sourceName}",
@@ -287,13 +285,6 @@
    "GET /api/swarm/nodes/{id}",
    "GET /api/tools/role-map",
    "GET /api/verification/{sessionId}",
-   "GET /api/voice/calls",
-   "GET /api/voice/engines",
-   "GET /api/voice/profiles/{name}/clip",
-   "GET /api/voice/status",
-   "GET /api/voice/telephony/health",
-   "GET /api/voice/voices",
-   "GET /api/voice/webhook/audio/{id}",
    "GET /api/workspace",
    "GET /api/workspace/repos",
    "GET /api/workspace/repos/{id}",
@@ -329,7 +320,6 @@
    "PATCH /api/spaces/{id}/rooms/{roomId}",
    "PATCH /api/spaces/{id}/rooms/{roomId}/me",
    "PATCH /api/topics/{topic}/config",
-   "PATCH /api/voice/engines/{name}",
    "POST /api/admin/approvals/{id}/resolve",
    "POST /api/admin/federation/instances/{id}/block",
    "POST /api/admin/federation/instances/{id}/unblock",
@@ -490,14 +480,6 @@
    "POST /api/swarm/nodes/{id}/cancel",
    "POST /api/tools/reload",
    "POST /api/topics/assign-all",
-   "POST /api/voice/engines/install",
-   "POST /api/voice/engines/server",
-   "POST /api/voice/engines/use",
-   "POST /api/voice/profiles/active",
-   "POST /api/voice/speak",
-   "POST /api/voice/transcribe",
-   "POST /api/voice/webhook/{provider}",
-   "POST /api/voice/webhook/{provider}/status",
    "POST /api/webhooks/{path}",
    "POST /api/workspace/repos/scan",
    "POST /api/workspace/repositories",
@@ -540,7 +522,6 @@
    "PUT /api/spaces/{id}/github",
    "PUT /api/spaces/{id}/rooms/{roomId}/messages/{messageId}/feedback",
    "PUT /api/spaces/{id}/rooms/{roomId}/mode",
-   "PUT /api/voice/profiles/{name}",
    "PUT /api/workspace"
   ],
   "coveredItems": [
@@ -569,6 +550,8 @@
    "DELETE /api/tasks/{id}",
    "DELETE /api/tasks/{id}/notes/{noteId}",
    "DELETE /api/vault/{id}",
+   "DELETE /api/voice/engines/{name}",
+   "DELETE /api/voice/profiles/{name}",
    "GET /api/admin/audit",
    "GET /api/agents",
    "GET /api/agents/activity",
@@ -681,6 +664,13 @@
    "GET /api/trajectories",
    "GET /api/trajectories/{id}",
    "GET /api/vault",
+   "GET /api/voice/calls",
+   "GET /api/voice/engines",
+   "GET /api/voice/profiles/{name}/clip",
+   "GET /api/voice/status",
+   "GET /api/voice/telephony/health",
+   "GET /api/voice/voices",
+   "GET /api/voice/webhook/audio/{id}",
    "PATCH /api/hooks/{id}",
    "PATCH /api/me/group-channels/{id}",
    "PATCH /api/models/{name}",
@@ -696,6 +686,7 @@
    "PATCH /api/tasks/lists",
    "PATCH /api/tasks/{id}",
    "PATCH /api/vault/{id}",
+   "PATCH /api/voice/engines/{name}",
    "POST /api/agents",
    "POST /api/agents/route",
    "POST /api/agents/{id}/message",
@@ -782,6 +773,14 @@
    "POST /api/vault",
    "POST /api/vault/{id}/api-certificate",
    "POST /api/vault/{id}/rotate",
+   "POST /api/voice/engines/install",
+   "POST /api/voice/engines/server",
+   "POST /api/voice/engines/use",
+   "POST /api/voice/profiles/active",
+   "POST /api/voice/speak",
+   "POST /api/voice/transcribe",
+   "POST /api/voice/webhook/{provider}",
+   "POST /api/voice/webhook/{provider}/status",
    "PUT /api/artifacts/{id}",
    "PUT /api/mcp/servers/{id}/config",
    "PUT /api/mcp/servers/{id}/description",
@@ -801,7 +800,8 @@
    "PUT /api/tools/permissions",
    "PUT /api/topics/{topic}/binding",
    "PUT /api/vault/{id}/api-connection",
-   "PUT /api/vault/{id}/login"
+   "PUT /api/vault/{id}/login",
+   "PUT /api/voice/profiles/{name}"
   ]
  },
  "wsClientToServer": {
@@ -1250,7 +1250,7 @@
   },
   "voice": {
    "total": 19,
-   "covered": 0
+   "covered": 19
   },
   "webhooks": {
    "total": 2,

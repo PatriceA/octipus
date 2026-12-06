@@ -276,6 +276,12 @@
    "tests": 129,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "voice-recording",
+   "tests": 82,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }
