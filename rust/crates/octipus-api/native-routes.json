@@ -14,7 +14,8 @@
     "tasks",
     "tools:/api/tools/{toolId}/tools/{toolName}/execute",
     "trajectories",
-    "vault"
+    "vault",
+    "workspaces"
   ],
   "routes": [
     {
@@ -36,6 +37,36 @@
       "method": "GET",
       "path": "/api/me/orgs",
       "group": "orgs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/workspaces",
+      "group": "workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/workspaces",
+      "group": "workspaces"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/me/workspaces/{id}",
+      "group": "workspaces"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/me/workspaces/{id}",
+      "group": "workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/workspaces/{id}/default",
+      "group": "workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/workspaces/{id}/transfer",
+      "group": "workspaces"
     },
     {
       "method": "POST",

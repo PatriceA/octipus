@@ -18,6 +18,7 @@ pub(crate) mod tasks;
 pub(crate) mod tools;
 pub(crate) mod trajectories;
 pub(crate) mod vault;
+pub(crate) mod workspaces;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Request;
@@ -42,6 +43,7 @@ enum Group {
     Memory,
     Runs,
     Trajectories,
+    Workspaces,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -78,6 +80,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         (Group::Runs, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/trajectories") {
         (Group::Trajectories, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/me/workspaces") {
+        (Group::Workspaces, rest.to_owned())
     } else {
         return Ok(req);
     };
@@ -96,6 +100,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Knowledge => knowledge::reads_body(&parts.method, &rest),
         Group::Vault => vault::reads_body(&parts.method, &rest),
         Group::Tools => tools::reads_body(&parts.method, &rest),
+        Group::Workspaces => workspaces::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -171,6 +176,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             Group::Memory => memory::to_node(&rest, parts.uri.query()),
             Group::Runs => runs::to_node(&rest, parts.uri.query()),
             Group::Trajectories => trajectories::to_node(&rest, parts.uri.query()),
+            Group::Workspaces => workspaces::to_node(&parts.method, &rest, &parts.headers, &bytes),
         };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);

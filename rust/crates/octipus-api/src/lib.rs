@@ -239,6 +239,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let runs = Some("runs");
     let trajectories = Some("trajectories");
     let orgs = Some("orgs");
+    let workspaces = Some("workspaces");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -247,6 +248,30 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::notifications::list),
         ),
         (route("GET", "/api/me/orgs", orgs), get(routes::orgs::list)),
+        (
+            route("GET", "/api/me/workspaces", workspaces),
+            get(routes::workspaces::list),
+        ),
+        (
+            route("POST", "/api/me/workspaces", workspaces),
+            post(routes::workspaces::create),
+        ),
+        (
+            route("PATCH", "/api/me/workspaces/{id}", workspaces),
+            patch(routes::workspaces::rename),
+        ),
+        (
+            route("DELETE", "/api/me/workspaces/{id}", workspaces),
+            delete(routes::workspaces::delete),
+        ),
+        (
+            route("POST", "/api/me/workspaces/{id}/default", workspaces),
+            post(routes::workspaces::set_default),
+        ),
+        (
+            route("POST", "/api/me/workspaces/{id}/transfer", workspaces),
+            post(routes::workspaces::transfer),
+        ),
         (
             route("POST", "/api/notifications/read-all", notifications),
             post(routes::notifications::mark_all_read),
