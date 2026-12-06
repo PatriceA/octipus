@@ -7,8 +7,10 @@
  * src/security/oauth.ts), so the OAuth-backed routes answer "no mailbox" /
  * "not connected" before any outbound call. IMAP/SMTP accounts point at a
  * closed loopback port (`127.0.0.1:9`), allowed for the admin only (the
- * local-network allowance, src/core/mail/hosts.ts); `test`, `sync` and
- * `send` fail at connect. Calls that would start an in-process background
+ * local-network allowance, src/core/mail/hosts.ts). The connection-change
+ * PATCH clears the stored password, so `test` and `sync` answer 200 with "No
+ * password is stored" and `send` answers 502 before any connect: the
+ * closed-port connection path itself is not recorded. Calls that would start an in-process background
  * job (triage runs, the label backlog) or ask a model (summaries, reply
  * options, drafted replies) are recorded on unknown ids or without a mailbox.
  *
@@ -425,6 +427,8 @@ export async function testMailRecording(runner: TestRunner, _client: APIClient):
     check((await send('DELETE', `/mail/accounts/${accountId}`, undefined, {}, BOB_TOKEN)).status === 404, 'delete');
     check((await send('GET', `/mail/client/messages?account=${accountId}`, undefined, {}, BOB_TOKEN)).status < 500, 'client list');
   });
+  // Test names below say "closed port" but the stored password is already cleared: both answer
+  // "No password is stored". Names stay as recorded in baseline/49-mail-recording.json.
   await runner.test('POST /mail/accounts/:id/test closed port', async () => check((await send('POST', `/mail/accounts/${accountId}/test`)).status < 500, 'test'));
   await runner.test('POST /mail/accounts/:id/sync closed port', async () => check((await send('POST', `/mail/accounts/${accountId}/sync`)).status < 500, 'sync'));
   await step('POST /mail/accounts/unknown/test', 'POST', `/mail/accounts/${UNKNOWN}/test`, undefined, is(404));
@@ -497,7 +501,7 @@ export async function testMailRecording(runner: TestRunner, _client: APIClient):
   await step('PUT /email/imap/triage/label/:id bad id', 'PUT', `/email/imap/triage/label/${'x'.repeat(65)}`, { priority: 'low', category: 'work' }, is(422));
   await step('GET /email/triage/review after a label', 'GET', '/email/triage/review', undefined, is(200));
 
-  // ── mail: drafts (send fails at connect on the closed port) ──
+  // ── mail: drafts (send answers 502 "No password is stored for the outgoing server", no connect) ──
   let draftId = '';
   let replyId = '';
   await runner.test('POST /mail/drafts', async () => {
