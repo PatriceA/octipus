@@ -146,4 +146,7 @@ export const SCENARIOS: Scenario[] = [
   { name: 'documents-native', load: async () => [(await import('./documents-scenario.ts')).testDocumentsNative] },
   // Record-only: voice stays proxied until 4d-2 owns calls and voice/gateway state.
   { name: 'voice-recording', freshStack: true, load: async () => [(await import('./voice-scenario.ts')).testVoiceRecording] },
+  // Record-only (4f-1 step 1): every models, capabilities, local-engine, modules and onboarding operation; the flips
+  // stay parked (docs/handoffs/1d8b8145.md). On voice-recording's fresh stack; last, so no earlier recording changes.
+  { name: 'models-recording', load: async () => [(await import('./models-scenario.ts')).testModelsRecording] },
 ];

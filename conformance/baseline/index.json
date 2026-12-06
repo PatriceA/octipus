@@ -282,6 +282,12 @@
    "tests": 82,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "models-recording",
+   "tests": 157,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }
