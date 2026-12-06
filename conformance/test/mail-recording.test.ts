@@ -192,6 +192,36 @@ describe('mail record-only evidence', () => {
     assert.deepEqual((drafts[0].response as Row[]).map((d) => [d.subject, d.snippet, d.status]), [['Figures v2', 'Updated.', 'draft']]);
   });
 
+  // Consistency audit §2.2: the OAuth account-change routes publish Node's in-process accountsChanged, which
+  // alone drops the calendar list cache. Pin the recorded order and the refusal paths so a native port cannot
+  // reorder them, turn the idempotent disconnect into a 404, or change the calendar list across them.
+  it('pins the OAuth account-change audit sequence around the warm calendar list', () => {
+    const b = recording();
+    const names = b.tests.map((t) => t.name).filter((n) => n.startsWith('audit: '));
+    assert.deepEqual(names, [
+      'audit: GET /calendar/calendars warm',
+      'audit: POST /auth/oauth/google/accounts/default unknown',
+      'audit: POST /auth/oauth/google/disconnect not connected',
+      'audit: GET /calendar/calendars after account change',
+    ]);
+    const def = one(b, 'POST', '/api/auth/oauth/google/accounts/default');
+    const disc = one(b, 'POST', '/api/auth/oauth/google/disconnect');
+    const at = b.http.indexOf(def);
+    assert.equal(b.http.indexOf(disc), at + 1);
+    const [warm, after] = [b.http[at - 1], b.http[at + 2]];
+    for (const h of [warm, after]) assert.deepEqual([h.method, h.path, h.status], ['GET', '/api/calendar/calendars', 200]);
+    assert.deepEqual([def.status, body(def)], [404, { error: 'That account is not connected.' }]);
+    assert.deepEqual([disc.status, body(disc)], [200, { provider: 'google', success: true }]);
+    assert.deepEqual(after.response, warm.response);
+    assert.deepEqual(body(after).providers, []);
+    // The account-change routes sit outside the four groups: covering them must not count toward the gate.
+    const tags = httpOpsByTag(contract());
+    for (const op of ['POST /api/auth/oauth/{provider}/accounts/default', 'POST /api/auth/oauth/{provider}/disconnect']) {
+      assert.ok(tags.get('auth')?.includes(op), `${op} not tagged auth`);
+      for (const g of Object.keys(GROUPS)) assert.equal(tags.get(g)?.includes(op) ?? false, false, `${op} in ${g}`);
+    }
+  });
+
   it('detects semantic payload regressions and benchmarks isolated comparisons', (t) => {
     const b = recording();
     const regress = (mutate: (c: Recording) => void, key: string) => {
