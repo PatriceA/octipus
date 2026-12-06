@@ -14,6 +14,11 @@ ignore = [
     # (section 4, phase 2d), and of schemars through it. Drop this entry when
     # rmcp moves to jiff/time.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; unavoidable through rmcp" },
+    # smallstr is unmaintained (no vulnerability). It is a non-optional
+    # dependency of yrs 0.28.2 (latest), the only Yjs-wire-compatible CRDT for
+    # octipus-collab (item 4e). Owner approved this exception 2026-12-06.
+    # Drop this entry when yrs drops smallstr; recheck at the known-issues gate.
+    { id = "RUSTSEC-2026-0215", reason = "smallstr unmaintained; unavoidable through yrs" },
 ]
 
 [licenses]
