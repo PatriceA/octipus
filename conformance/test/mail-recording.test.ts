@@ -222,6 +222,41 @@ describe('mail record-only evidence', () => {
     }
   });
 
+  it('does not count OAuth account-change traffic as mail group coverage', () => {
+    const b = recording();
+    const oauth = b.http.filter((h) => h.path.startsWith('/api/auth/oauth/'));
+    assert.ok(oauth.length > 0);
+    assert.equal(gate(oauth).length, 72);
+    assert.deepEqual(gate([...b.http, ...structuredClone(oauth)]), []);
+    const missingCalendar = b.http.filter((h) => h.path.split('?')[0] !== '/api/calendar/calendars');
+    const failures = gate([...missingCalendar, ...structuredClone(oauth)]);
+    assert.equal(failures.length, 1);
+    assert.ok(failures[0].endsWith('uncovered GET /api/calendar/calendars'));
+  });
+
+  it('detects OAuth refusal, disconnect and post-change calendar payload drift', () => {
+    const b = recording();
+    const original = JSON.stringify(b);
+    const mutations: ((c: Recording) => void)[] = [
+      (c) => { one(c, 'POST', '/api/auth/oauth/google/accounts/default').status = 200; },
+      (c) => { body(one(c, 'POST', '/api/auth/oauth/google/accounts/default')).error = 'Unknown account'; },
+      (c) => { one(c, 'POST', '/api/auth/oauth/google/disconnect').status = 404; },
+      (c) => { body(one(c, 'POST', '/api/auth/oauth/google/disconnect')).success = false; },
+      (c) => {
+        const disc = one(c, 'POST', '/api/auth/oauth/google/disconnect');
+        body(c.http[c.http.indexOf(disc) + 1]).providers = [{ provider: 'google' }];
+      },
+    ];
+    for (const mutate of mutations) {
+      const changed = structuredClone(b);
+      mutate(changed);
+      assert.ok(diff(b, changed).some((d) => d.path.startsWith('$.http[')), 'HTTP drift must remain visible');
+      assert.deepEqual(gate(changed.http), [], 'operation coverage alone cannot establish response parity');
+    }
+    assert.deepEqual(diff(b, structuredClone(b)), []);
+    assert.equal(JSON.stringify(b), original);
+  });
+
   it('detects semantic payload regressions and benchmarks isolated comparisons', (t) => {
     const b = recording();
     const regress = (mutate: (c: Recording) => void, key: string) => {
