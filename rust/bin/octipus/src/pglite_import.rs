@@ -346,6 +346,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn restore_list_preserves_empty_archives_and_non_extension_comments() {
+        assert_eq!(restore_list("").unwrap(), (String::new(), vec![]));
+        let list = "; archive\n230; 1259 16400 TABLE public t postgres\n\
+                    231; 0 0 COMMENT public TABLE t postgres\n";
+        assert_eq!(restore_list(list).unwrap(), (list.to_owned(), vec![]));
+        assert!(restore_list("2; 3079 1 EXTENSION - ünïcödé \n").is_err());
+    }
+
+    #[test]
+    fn digest_diff_ignores_table_order_but_reports_missing_extra_and_changed_rows() {
+        let source = "public.a 2:abc\npublic.b 0:\n";
+        assert!(diff(source, "public.b 0:\npublic.a 2:abc\n").is_empty());
+        assert_eq!(
+            diff(source, "public.a 3:def\npublic.c 1:xyz\n"),
+            concat!(
+                "  source: public.a 2:abc\n",
+                "  source: public.b 0:\n",
+                "  target: public.a 3:def\n",
+                "  target: public.c 1:xyz\n"
+            )
+        );
+        assert!(diff("", "").is_empty());
+    }
+
+    #[test]
+    fn copy_preserves_nested_binary_files_empty_dirs_and_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source with spaces");
+        let target = tmp.path().join("target with spaces");
+        std::fs::create_dir_all(source.join("ünïcödé/empty")).unwrap();
+        let bytes = [0, 10, 128, 255];
+        std::fs::write(source.join("ünïcödé/rows.bin"), bytes).unwrap();
+        copy_dir(&source, &target).unwrap();
+        assert!(target.join("ünïcödé/empty").is_dir());
+        assert_eq!(
+            std::fs::read(target.join("ünïcödé/rows.bin")).unwrap(),
+            bytes
+        );
+        std::fs::write(target.join("ünïcödé/rows.bin"), b"changed").unwrap();
+        assert_eq!(
+            std::fs::read(source.join("ünïcödé/rows.bin")).unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
     fn restore_list_drops_extension_entries() {
         let list = ";\n; Archive created\n2; 3079 16385 EXTENSION - vector \n3; 0 0 COMMENT - EXTENSION vector \n\
                     230; 1259 16400 TABLE public t postgres\n4; 3079 1 EXTENSION - uuid-ossp \n";

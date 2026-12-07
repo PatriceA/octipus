@@ -71,12 +71,16 @@ fn bin_dir(data_dir: &Path) -> PathBuf {
 
 /// `cmd` inside an empty network namespace (loopback only), mapped back to
 /// the calling user: `initdb` refuses to run as root.
-fn offline(cmd: &Command) -> Option<Command> {
-    let probe = Command::new("unshare").args(["-rn", "true"]).output();
-    if !probe.is_ok_and(|o| o.status.success()) {
-        eprintln!("skipped: unprivileged network namespaces are unavailable");
-        return None;
-    }
+fn offline(cmd: &Command) -> Command {
+    let probe = Command::new("unshare")
+        .args(["-rn", "true"])
+        .output()
+        .expect("offline acceptance test requires unshare");
+    assert!(
+        probe.status.success(),
+        "offline acceptance test requires unprivileged network namespaces: {}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
     let id =
         |flag| String::from_utf8(Command::new("id").arg(flag).output().unwrap().stdout).unwrap();
     let mut wrapped = Command::new("unshare");
@@ -89,7 +93,7 @@ fn offline(cmd: &Command) -> Option<Command> {
         .env_clear()
         .envs(cmd.get_envs().filter_map(|(k, v)| Some((k, v?))))
         .current_dir(repo());
-    Some(wrapped)
+    wrapped
 }
 
 #[test]
@@ -99,9 +103,7 @@ fn embedded_mode_starts_and_restarts_without_network() {
     let _cluster = Cluster(data.clone());
     let mut migrate = octipus(&data, tmp.path());
     migrate.arg("migrate");
-    let Some(mut cmd) = offline(&migrate) else {
-        return;
-    };
+    let mut cmd = offline(&migrate);
     // The probe below proves the namespace really has no route out.
     let net = Command::new("unshare")
         .args([
@@ -117,10 +119,17 @@ fn embedded_mode_starts_and_restarts_without_network() {
         "the test namespace reaches the network"
     );
 
+    let started = std::time::Instant::now();
     let first = ok(&cmd.output().unwrap());
+    eprintln!(
+        "offline fresh install and migration: {:?}",
+        started.elapsed()
+    );
     assert!(applied(&first) > 200, "{first}");
     // Restart on the existing cluster, still offline: nothing left to apply.
+    let started = std::time::Instant::now();
     let second = ok(&cmd.output().unwrap());
+    eprintln!("offline restart and migration: {:?}", started.elapsed());
     assert_eq!(applied(&second), 0, "{second}");
     assert!(
         !data.join("postgres/postmaster.pid").exists(),
@@ -143,6 +152,83 @@ fn embedded_mode_refuses_a_pglite_dir() {
     let out = octipus(&data, tmp.path()).arg("migrate").output().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("import-pglite"));
+}
+
+#[test]
+fn import_refuses_missing_or_non_pglite_sources_without_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data with spaces");
+    let out = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("holds no PGlite database"));
+    assert!(!data.exists());
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+
+    fs::create_dir(&data).unwrap();
+    fs::write(data.join("keep.bin"), [0, 255, 10]).unwrap();
+    let before = tree(&data);
+    let out = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("holds no PGlite database"));
+    assert_eq!(tree(&data), before);
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn import_missing_node_rolls_back_original_and_stops_cluster() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data with spaces");
+    let _cluster = Cluster(data.clone());
+    fs::create_dir_all(data.join("nested empty")).unwrap();
+    fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+    fs::write(data.join("nested empty/keep.bin"), [0, 255, 10]).unwrap();
+    let before = tree(&data);
+    let out = octipus(&data, tmp.path())
+        .args(["import-pglite", "--node"])
+        .arg(tmp.path().join("missing-node"))
+        .arg("--node-install")
+        .arg(repo())
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(error.contains("cannot run"), "{error}");
+    assert!(error.contains("DATA_DIR is unchanged"), "{error}");
+    assert_eq!(tree(&data), before);
+    assert!(data.join("nested empty").is_dir());
+    // Both backup and scratch must be gone, and the fresh native cluster
+    // must have stopped before its directory was removed during rollback.
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn import_rejects_symlink_without_modifying_source_or_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let target = tmp.path().join("outside.txt");
+    fs::create_dir(&data).unwrap();
+    fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+    fs::write(&target, b"untouched").unwrap();
+    std::os::unix::fs::symlink(&target, data.join("link")).unwrap();
+
+    let out = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(error.contains("unexpected non-file"), "{error}");
+    assert!(error.contains("DATA_DIR is unchanged"), "{error}");
+    assert_eq!(fs::read_link(data.join("link")).unwrap(), target);
+    assert_eq!(fs::read(&target).unwrap(), b"untouched");
+    assert_eq!(fs::read_to_string(data.join("PG_VERSION")).unwrap(), "18\n");
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
 }
 
 /// Every file under `dir`, by relative path.
@@ -174,10 +260,10 @@ fn node_ready() -> bool {
 #[test]
 #[allow(clippy::too_many_lines)] // one end-to-end scenario
 fn import_pglite_keeps_every_row() {
-    if !node_ready() {
-        eprintln!("skipped: node or node_modules/@electric-sql/pglite is missing");
-        return;
-    }
+    assert!(
+        node_ready(),
+        "PGlite upgrade acceptance test requires node and node_modules/@electric-sql/pglite"
+    );
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let _cluster = Cluster(data.clone());
@@ -212,12 +298,17 @@ fn import_pglite_keeps_every_row() {
         .unwrap());
     let before = tree(&data);
 
+    let started = std::time::Instant::now();
     let log = ok(&octipus(&data, tmp.path())
         .args(["import-pglite", "--node-install"])
         .arg(repo())
         .output()
         .unwrap());
     assert!(log.contains("PGlite data verified"), "{log}");
+    eprintln!(
+        "PGlite fixture dump, restore and verification: {:?}",
+        started.elapsed()
+    );
     let backup = fs::read_dir(tmp.path())
         .unwrap()
         .filter_map(Result::ok)
