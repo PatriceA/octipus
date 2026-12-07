@@ -6942,6 +6942,70 @@ async fn devices_cross_user_push_token_and_revoke_isolation() {
     w.pool.close().await;
 }
 
+// Zod string limits count UTF-16 code units. Invalid refreshes must neither
+// change an existing token nor insert a second row.
+#[tokio::test]
+async fn push_token_validation_boundaries_preserve_stored_registration() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("push-bounds-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer push-bounds-alice")];
+    let uri = "/api/devices/push-token";
+    let token = "x".repeat(16);
+    let name = "😀".repeat(60); // 120 UTF-16 code units, 60 Unicode scalars.
+    let valid = json!({"token": token, "platform": "android", "deviceName": name});
+    let put = w.call_json("PUT", uri, &alice, &valid).await;
+    assert_eq!(put.0, StatusCode::OK, "{}", put.1);
+    assert_eq!(put.1["registered"], true);
+    let stored = "SELECT json_build_object('token', token, 'platform', platform,
+        'name', device_name, 'owner', user_id, 'seen', last_seen_at)::text FROM push_tokens";
+    let before = w.scalar(stored).await;
+    assert!(before.is_some());
+
+    for body in [
+        json!({"token": "x".repeat(15), "platform": "android"}),
+        json!({"token": "x".repeat(4097), "platform": "android"}),
+        json!({"token": null, "platform": "android"}),
+        json!({"token": 16, "platform": "android"}),
+        json!({"platform": "android"}),
+        json!({"token": token, "platform": "web"}),
+        json!({"token": token, "platform": null}),
+        json!({"token": token}),
+        json!({"token": token, "platform": "ios", "deviceName": format!("{name}a")}),
+        json!({"token": token, "platform": "ios", "deviceName": null}),
+        json!({"token": token, "platform": "ios", "deviceName": 1}),
+    ] {
+        let rejected = w.call_json("PUT", uri, &alice, &body).await;
+        assert_eq!(rejected.0, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(w.scalar(stored).await, before, "rejected write changed row");
+        assert_eq!(
+            w.scalar("SELECT count(*)::text FROM push_tokens")
+                .await
+                .as_deref(),
+            Some("1")
+        );
+    }
+
+    // Both inclusive token bounds and an empty optional name are accepted.
+    let max = json!({"token": "y".repeat(4096), "platform": "ios", "deviceName": ""});
+    let put = w.call_json("PUT", uri, &alice, &max).await;
+    assert_eq!(put.0, StatusCode::OK, "{}", put.1);
+    assert_eq!(put.1["registered"], true);
+    assert_eq!(
+        w.scalar("SELECT length(token)::text || '/' || device_name FROM push_tokens WHERE platform = 'ios'")
+            .await.as_deref(),
+        Some("4096/")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM push_tokens")
+            .await
+            .as_deref(),
+        Some("2")
+    );
+    w.pool.close().await;
+}
+
 // `enforceCap` on redeem: at 20 regular sessions the oldest goes (audited as a
 // logout), an ephemeral one does not count, a dead one is swept from the
 // index, the code is one-time and a disabled account gets no session.
