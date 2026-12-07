@@ -27,6 +27,9 @@ ignore = [
 allow = [
     "MIT",
     "MIT-0",
+    # The PostgreSQL License (MIT-like): postgresql_embedded and its crates,
+    # which run the bundled server of STORAGE_MODE=embedded (decision D1).
+    "PostgreSQL",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-3-Clause",

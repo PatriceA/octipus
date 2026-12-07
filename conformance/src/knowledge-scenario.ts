@@ -17,12 +17,11 @@
  *
  * Runs after skills-native; last, so its writes change no earlier recording.
  */
-import { execFileSync } from 'node:child_process';
 import type { APIClient } from '../../scripts/e2e/client.ts';
 import { fixtures } from '../../scripts/e2e/fixtures.ts';
 import { fakeEmbedder } from '../../src/test-helpers/fake-embedding.ts';
 import type { TestRunner } from '../../scripts/e2e/runner.ts';
-import { seedSql } from './db.ts';
+import { scenarioPsql, seedSql } from './db.ts';
 import { BOB, BOB_TOKEN, SPACE } from './notifications-scenario.ts';
 
 type Body = Record<string, unknown>;
@@ -299,7 +298,7 @@ export async function settle(sample: () => string | null, { stableRounds = 3, tr
 
 /** One value read in the recording's database: not through the API, so nothing of it is recorded. */
 function dbValue(sql: string): string {
-  return execFileSync('docker', ['exec', process.env.CONFORMANCE_DB_CONTAINER ?? '', 'psql', '-U', 'postgres', '-d', 'octipus_test', '-At', '-c', sql], { encoding: 'utf8' }).trim();
+  return scenarioPsql(['-At', '-c', sql]).trim();
 }
 /** An Ollama row (the fake provider at OLLAMA_URL): the bootstrap custom-openai provider has no embeddings. */
 const EMBED_MODEL = 'conf-kb-embed';

@@ -70,8 +70,7 @@ Configuration is read from the environment and from `.env` exactly like
 `src/config/bootstrap-loader.ts` and `src/config/load-env-file.ts` do
 (`ENV_FILE`, else `./.env`; variables already set win; skipped when
 `NODE_ENV=test`). One difference: a malformed `.env` stops the Rust binary,
-where Node only prints a warning. `STORAGE_MODE=embedded` is rejected until
-decision D1 is implemented.
+where Node only prints a warning.
 
 Variables that exist only on the Rust side:
 
@@ -80,6 +79,49 @@ Variables that exist only on the Rust side:
 | `OCTIPUS_UPSTREAM_URL` | yes | `http://` origin of the Node backend (no path) |
 | `WEB_DIST_DIR` | no | Directory of the built web app; must exist when set. Unset: `web/dist` if it exists, else no static serving |
 | `OCTIPUS_CRON_OWNER` | no | `node` (default) or `rust`. With `rust`, `octipus serve` runs the schedule-hook cron loop (`crates/octipus-api/src/cron.rs`) and Node must run with `OCTIPUS_BACKGROUND_WORKERS=off`, which also stops Node's other cron sweeps. Needs `DATABASE_URL`; refuses to start while an enabled schedule hook uses an action Rust cannot run yet (`webhook` and `n8n_workflow` run natively; n8n reads the `n8n.url` setting or `N8N_URL`, and the `n8n_api_key` system secret or `N8N_API_KEY`). It also LISTENs on `octipus_task_wakeups` and marks role heartbeats for wakeups relayed from Node (`crates/octipus-api/src/task_wakeups.rs`). No `tasks:queue` consumer starts (`task_queue.rs` has no handler for Node's task types yet), so those tasks stay queued. Any other value is an error |
+| `EMBEDDED_DB_PORT` | no | `STORAGE_MODE=embedded` only: loopback port of the bundled Postgres; unset or `0` picks a free port per start |
+
+### Embedded mode (`STORAGE_MODE=embedded`, decision D1)
+
+Where Node runs PGlite in-process, the Rust binary runs a bundled
+PostgreSQL 18.7 with pgvector 0.8.7 (`bin/octipus/src/embedded.rs`, through
+`postgresql_embedded`). `serve`, `migrate` and `seed` start it on
+`127.0.0.1` and stop it when they exit; nothing is downloaded at runtime. Under
+`DATA_DIR` it keeps the extracted binaries (`postgresql-<v>-pgvector-<v>/`),
+the cluster (`postgres/`, initialised with the bundled ICU's `en-US` collation
+with punctuation ignored at the first level, so text sorts like the
+`en_US.UTF-8` reference databases, and PGlite's character classes `C.UTF-8`), `postgres.credentials` (0600, generated passwords) and,
+while running, `postgres.json` (0600: port, URLs, binary directory). The
+backend connects as `octipus`, a non-superuser without `BYPASSRLS` that owns
+the `octipus` database, so row-level security applies (PGlite runs as a
+superuser). While Node still sits behind the front, it connects to the same
+server as an external database (`DATABASE_URL` from `postgres.json`; see
+`conformance/scripts/start-rust-front.sh`). A front killed with SIGKILL leaves
+the server running; stop it with `pg_ctl stop -D DATA_DIR/postgres`.
+
+The bundle is built into the binary by `bin/octipus/build.rs`: the
+`theseus-rs` PostgreSQL archive for the target plus pgvector from the PGDG
+Debian package (the build the `pgvector/pgvector` images run; a local compile
+differs in the last float32 bits of distances), both pinned by SHA-256, cached
+in `~/.cache/octipus/pg-bundle` (`OCTIPUS_PG_BUNDLE_CACHE`). The first build on
+a machine therefore needs the network, `curl` and `tar` with xz support. Only `x86_64-unknown-linux-gnu`
+is pinned; other targets, and `OCTIPUS_PG_BUNDLE=off`, build without the bundle
+and embedded mode then refuses to start.
+
+**Upgrading a Node embedded install.** A PGlite directory is a wasm32 cluster
+that no native server opens, so `serve` refuses a `DATA_DIR` holding one. Run
+once, with the old Node install still present:
+
+```sh
+STORAGE_MODE=embedded DATA_DIR=… octipus import-pglite --node-install /path/to/old/octipus
+```
+
+It renames `DATA_DIR` to `DATA_DIR.pglite-backup-<unix time>` (kept
+untouched), dumps a copy through the old install's PGlite
+(`bin/octipus/src/pglite_bridge.mjs`, the only Node code the upgrade runs) with
+the bundled `pg_dump`, restores it into a fresh embedded cluster as `octipus`,
+and checks every table's row count and content digest against the source. Any
+failure moves the original back.
 
 ### Strangler front
 

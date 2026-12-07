@@ -9,9 +9,14 @@ use std::sync::Arc;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use octipus_api::cron::CronOwner;
+use octipus_core::Secret;
+use octipus_core::config::StorageMode;
 use octipus_core::config::{Env, LogConfig, LogFormat, LogLevel, load_env_file, process_env};
 use octipus_core::{Config, Requirement};
 use tracing_subscriber::filter::LevelFilter;
+
+mod embedded;
+mod pglite_import;
 
 #[derive(Parser)]
 #[command(name = "octipus", version, about)]
@@ -40,6 +45,18 @@ enum Command {
     /// hook payload on stdin and prints a denial for integration-bypassing
     /// shell commands. Needs no configuration; failures let the call through.
     CliShellGuard,
+    /// One-time upgrade of a Node embedded-mode `DATA_DIR` (PGlite) to the
+    /// bundled Postgres of `STORAGE_MODE=embedded`: dump, restore, verify.
+    /// The original directory is kept as `DATA_DIR.pglite-backup-<time>`.
+    ImportPglite {
+        /// The Octipus Node install being upgraded (its `node_modules` has
+        /// `@electric-sql/pglite`); the dump runs that PGlite once.
+        #[arg(long, default_value = ".")]
+        node_install: PathBuf,
+        /// The `node` executable.
+        #[arg(long, default_value = "node")]
+        node: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -53,15 +70,62 @@ async fn main() -> anyhow::Result<()> {
     let required: &[Requirement] = match cli.command {
         Command::Serve => &[Requirement::Upstream],
         Command::Migrate { .. } | Command::Seed => &[Requirement::DatabaseUrl],
-        Command::CliShellGuard => &[],
+        Command::CliShellGuard | Command::ImportPglite { .. } => &[],
     };
     let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
     match cli.command {
         Command::Serve => serve(config, env).await,
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
-        Command::Seed => seed(&config).await,
+        Command::Seed => seed(&config, &env).await,
         Command::CliShellGuard => cli_shell_guard(),
+        Command::ImportPglite { node_install, node } => {
+            let data_dir = data_dir(&config, &env);
+            let port = match config.storage {
+                StorageMode::Embedded { port } => port,
+                StorageMode::External => 0,
+            };
+            let source = pglite_import::NodeSource {
+                node,
+                install: node_install,
+            };
+            let backup = pglite_import::run(&data_dir, port, &source).await?;
+            tracing::info!(
+                data_dir = %data_dir.display(),
+                backup = %backup.display(),
+                "PGlite database imported; start with STORAGE_MODE=embedded. The backup can be removed once verified."
+            );
+            Ok(())
+        }
+    }
+}
+
+fn data_dir(config: &Config, env: &Env) -> PathBuf {
+    embedded::data_dir(
+        &config.database.data_dir,
+        env.get("HOME").map(String::as_str),
+    )
+}
+
+/// The database to use: `DATABASE_URL`, or in embedded mode the bundled
+/// server, started here (stop it with [`Embedded::stop`] when done).
+async fn database(
+    config: &Config,
+    env: &Env,
+) -> anyhow::Result<(Option<Secret>, Option<embedded::Embedded>)> {
+    match config.storage {
+        StorageMode::External => Ok((config.database.url.clone(), None)),
+        StorageMode::Embedded { port } => {
+            let db = embedded::start(&data_dir(config, env), port).await?;
+            Ok((Some(db.app_url()), Some(db)))
+        }
+    }
+}
+
+async fn stop_embedded(db: Option<embedded::Embedded>) -> anyhow::Result<()> {
+    match db {
+        Some(db) => db.stop().await,
+        None => Ok(()),
     }
 }
 
@@ -78,15 +142,22 @@ fn cli_shell_guard() -> anyhow::Result<()> {
 }
 
 /// The seed steps of Node's boot (src/index.ts), on their own.
-async fn seed(config: &Config) -> anyhow::Result<()> {
-    let url = config
-        .database
-        .url
-        .as_ref()
-        .context("DATABASE_URL is required")?;
-    let pool = octipus_db::connect(url, &config.database).await?;
-    let failed = octipus_db::seed::seed(&pool).await;
-    pool.close().await;
+async fn seed(config: &Config, env: &Env) -> anyhow::Result<()> {
+    let (url, db) = database(config, env).await?;
+    let pool =
+        octipus_db::connect(&url.context("DATABASE_URL is required")?, &config.database).await;
+    let failed = match pool {
+        Ok(pool) => {
+            let failed = octipus_db::seed::seed(&pool).await;
+            pool.close().await;
+            failed
+        }
+        Err(err) => {
+            stop_embedded(db).await?;
+            return Err(err.into());
+        }
+    };
+    stop_embedded(db).await?;
     if failed.is_empty() {
         tracing::info!("System data seeded");
         return Ok(());
@@ -105,18 +176,20 @@ async fn migrate(config: &Config, env: &Env, dir: &Path) -> anyhow::Result<()> {
         return Ok(());
     }
     let migrations = octipus_db::read_migrations(dir)?;
-    let url = config
-        .database
-        .url
-        .as_ref()
-        .context("DATABASE_URL is required")?;
-    let pool = octipus_db::connect(url, &config.database).await?;
+    let (url, db) = database(config, env).await?;
     let result = async {
-        let mut conn = pool.acquire().await?;
-        anyhow::Ok(octipus_db::migrate(&mut conn, &migrations).await?)
+        let pool = octipus_db::connect(&url.context("DATABASE_URL is required")?, &config.database)
+            .await?;
+        let result = async {
+            let mut conn = pool.acquire().await?;
+            anyhow::Ok(octipus_db::migrate(&mut conn, &migrations).await?)
+        }
+        .await;
+        pool.close().await;
+        result
     }
     .await;
-    pool.close().await;
+    stop_embedded(db).await?;
     let report = result?;
     tracing::info!(
         applied = report.applied.len(),
@@ -151,6 +224,15 @@ fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
 }
 
 async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
+    let (url, db) = database(&config, &env).await?;
+    let served = serve_on(config, env, url).await;
+    // ponytail: a SIGKILLed front leaves the embedded server running; the next
+    // start then fails until it is stopped (`pg_ctl stop -D DATA_DIR/postgres`).
+    stop_embedded(db).await?;
+    served
+}
+
+async fn serve_on(config: Config, env: Env, url: Option<Secret>) -> anyhow::Result<()> {
     let upstream = config.require_upstream()?.clone();
     let web_dist = web_dist_dir(config.web_dist_dir)?;
     let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?;
@@ -158,7 +240,7 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
         .map_err(anyhow::Error::msg)?;
     let mut cron_pool = None;
     // Native route groups need the database; without one, everything is proxied.
-    if let Some(url) = &config.database.url {
+    if let Some(url) = &url {
         let pool = octipus_db::connect(url, &config.database).await?;
         if cron_owner == CronOwner::Rust {
             check_cron(&pool).await?;
