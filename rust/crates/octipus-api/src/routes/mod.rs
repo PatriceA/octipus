@@ -2,6 +2,7 @@
 
 pub(crate) mod audit;
 pub(crate) mod companion;
+pub(crate) mod devices;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
 pub(crate) mod notes;
@@ -19,6 +20,7 @@ pub(crate) mod tasks;
 pub(crate) mod tools;
 pub(crate) mod trajectories;
 pub(crate) mod vault;
+pub(crate) mod verification;
 pub(crate) mod workspace;
 pub(crate) mod workspaces;
 
@@ -48,6 +50,8 @@ enum Group {
     Workspaces,
     Workspace,
     Companion,
+    Verification,
+    Devices,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -96,6 +100,13 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         .filter(|r| r.is_empty() || r.starts_with('/'))
     {
         (Group::Workspace, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/devices")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Devices, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/verification/") {
+        (Group::Verification, format!("/{rest}"))
     } else {
         return Ok(req);
     };
@@ -104,9 +115,12 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Settings => settings::reads_body(&parts.method, &rest),
         Group::Persona => persona::reads_body(&parts.method, &rest),
         Group::Notes => notes::reads_body(&parts.method, &rest),
-        Group::Notifications | Group::Audit | Group::Memory | Group::Runs | Group::Trajectories => {
-            false
-        }
+        Group::Notifications
+        | Group::Audit
+        | Group::Memory
+        | Group::Runs
+        | Group::Trajectories
+        | Group::Verification => false,
         // Only for the NUL check below; the tasks routes decide without it.
         Group::Tasks => matches!(parts.method, Method::POST | Method::PUT | Method::PATCH),
         Group::RecurringTasks => recurring_tasks::reads_body(&parts.method, &rest),
@@ -117,6 +131,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Workspaces => workspaces::reads_body(&parts.method, &rest),
         Group::Workspace => workspace::reads_body(&parts.method, &rest),
         Group::Companion => companion::reads_body(&parts.method, &rest),
+        Group::Devices => devices::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -190,6 +205,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
                 tools::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
             }
             Group::Memory => memory::to_node(&rest, parts.uri.query()),
+            Group::Verification => verification::to_node(&rest),
+            Group::Devices => devices::to_node(&parts.method, &rest, &parts.headers, &bytes),
             Group::Runs => runs::to_node(&rest, parts.uri.query()),
             Group::Trajectories => trajectories::to_node(&rest, parts.uri.query()),
             Group::Workspaces => workspaces::to_node(&parts.method, &rest, &parts.headers, &bytes),

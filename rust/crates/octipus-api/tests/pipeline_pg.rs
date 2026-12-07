@@ -1983,7 +1983,7 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
     for r in native_route_table() {
         // A built-in role: the arm routes hand any other role to Node.
         // A credential id Postgres takes: the vault routes hand any other to Node.
-        // Likewise a memory id (a non-uuid is Node's uuid input error).
+        // Likewise a memory or run id (a non-uuid is Node's uuid input error).
         let path = r
             .path
             .replace("{role}", "review")
@@ -1994,6 +1994,10 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
             .replace(
                 "/api/memory/{id}",
                 "/api/memory/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
+            )
+            .replace(
+                "/api/verification/{sessionId}",
+                "/api/verification/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
             )
             .replace(['{', '}'], "");
         // `actionConfig`: a recurring task created without one is Node's.

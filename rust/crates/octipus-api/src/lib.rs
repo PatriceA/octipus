@@ -242,6 +242,8 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let workspaces = Some("workspaces");
     let workspace = Some("workspace");
     let companion = Some("companion");
+    let verification = Some("verification");
+    let devices = Some("devices");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -250,6 +252,34 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::notifications::list),
         ),
         (route("GET", "/api/me/orgs", orgs), get(routes::orgs::list)),
+        (
+            route("GET", "/api/verification/{sessionId}", verification),
+            get(routes::verification::read),
+        ),
+        (
+            route("POST", "/api/devices/pair/generate", devices),
+            post(routes::devices::generate),
+        ),
+        (
+            route("POST", "/api/devices/pair/redeem", devices),
+            post(routes::devices::redeem),
+        ),
+        (
+            route("GET", "/api/devices", devices),
+            get(routes::devices::list),
+        ),
+        (
+            route("PUT", "/api/devices/push-token", devices),
+            put(routes::devices::put_push_token),
+        ),
+        (
+            route("DELETE", "/api/devices/push-token/{token}", devices),
+            delete(routes::devices::delete_push_token),
+        ),
+        (
+            route("DELETE", "/api/devices/{sessionId}", devices),
+            delete(routes::devices::revoke),
+        ),
         (
             route("GET", "/api/me/workspaces", workspaces),
             get(routes::workspaces::list),

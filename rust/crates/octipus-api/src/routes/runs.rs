@@ -67,7 +67,7 @@ pub(crate) fn to_node(rest: &str, query: Option<&str>) -> bool {
 
 /// `ScopedSessionRepo.findById` reduced to existence. `Err` is the reply of a
 /// request Node refuses.
-async fn owns_run(
+pub(crate) async fn owns_run(
     db: &PgPool,
     principal: &Principal,
     id: &str,
@@ -138,14 +138,14 @@ async fn read_events(
     Ok(rows.into_iter().map(|(j, ms, _)| (j, ms as f64)).collect())
 }
 
-fn unauthenticated() -> Reply {
+pub(crate) fn unauthenticated() -> Reply {
     Reply::status(
         StatusCode::UNAUTHORIZED,
         json!({ "error": "Not authenticated" }),
     )
 }
 
-fn session_not_found() -> Reply {
+pub(crate) fn session_not_found() -> Reply {
     Reply::status(
         StatusCode::NOT_FOUND,
         json!({ "error": "Session not found" }),

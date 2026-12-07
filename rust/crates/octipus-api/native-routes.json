@@ -2,6 +2,7 @@
   "groups": [
     "admin:/api/admin/audit",
     "companion",
+    "devices",
     "knowledge",
     "memory",
     "notes",
@@ -16,6 +17,7 @@
     "tools:/api/tools/{toolId}/tools/{toolName}/execute",
     "trajectories",
     "vault",
+    "verification",
     "workspace",
     "workspaces"
   ],
@@ -39,6 +41,41 @@
       "method": "GET",
       "path": "/api/me/orgs",
       "group": "orgs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/verification/{sessionId}",
+      "group": "verification"
+    },
+    {
+      "method": "POST",
+      "path": "/api/devices/pair/generate",
+      "group": "devices"
+    },
+    {
+      "method": "POST",
+      "path": "/api/devices/pair/redeem",
+      "group": "devices"
+    },
+    {
+      "method": "GET",
+      "path": "/api/devices",
+      "group": "devices"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/devices/push-token",
+      "group": "devices"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/devices/push-token/{token}",
+      "group": "devices"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/devices/{sessionId}",
+      "group": "devices"
     },
     {
       "method": "GET",

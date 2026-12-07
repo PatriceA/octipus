@@ -227,6 +227,11 @@ impl IntoResponse for Failure {
 #[derive(Clone, Copy)]
 struct ExplicitStatus(StatusCode);
 
+/// `recordedClientIp`: the caller's address under `security.trustedProxies`,
+/// `None` when unknown.
+#[derive(Clone)]
+pub(crate) struct ClientAddr(pub Option<String>);
+
 /// A handler's JSON answer.
 pub struct Reply {
     status: Option<StatusCode>,
@@ -421,6 +426,10 @@ async fn before(
             json!({ "error": "Space not found", "code": "workspace_denied" }),
         ))));
     }
+    let addr = client_ip::parse_trusted(&settings.trusted_proxies)
+        .ok()
+        .and_then(|list| client_ip::client_ip(&facts.headers, facts.peer, &list));
+    req.extensions_mut().insert(ClientAddr(addr));
     req.extensions_mut().insert(principal.clone());
     Ok(Flow::Respond(next.run(req).await))
 }
