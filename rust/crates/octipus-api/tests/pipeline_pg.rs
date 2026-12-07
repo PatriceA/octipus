@@ -1999,6 +1999,7 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
                 "/api/verification/{sessionId}",
                 "/api/verification/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
             )
+            .replace("/runs/{id}", "/runs/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d")
             .replace(['{', '}'], "");
         // `actionConfig`: a recurring task created without one is Node's.
         // The host-bound routes take their own body shapes only.

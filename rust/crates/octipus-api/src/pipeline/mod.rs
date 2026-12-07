@@ -400,6 +400,8 @@ async fn before(
     if crate::routes::notes::node_scope(&facts.path, principal)
         || crate::routes::tasks::node_scope(&facts.path, principal)
         || crate::routes::knowledge::node_scope(&facts.path, principal)
+        || crate::routes::cases::node_scope(&facts.path, principal)
+        || crate::routes::records::node_scope(&facts.path, principal)
         || crate::routes::workspace::node_scope(&facts.path, principal)
         || crate::routes::vault::node_scope(native, &facts.method, &facts.path, principal).await
     {

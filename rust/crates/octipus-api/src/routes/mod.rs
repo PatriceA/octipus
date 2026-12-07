@@ -2,8 +2,11 @@
 
 pub(crate) mod artifact_client;
 pub(crate) mod audit;
+pub(crate) mod cases;
 pub(crate) mod companion;
+pub(crate) mod context_hooks;
 pub(crate) mod devices;
+pub(crate) mod evaluations;
 pub(crate) mod graph;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
@@ -12,6 +15,7 @@ pub(crate) mod notes_write;
 pub(crate) mod notifications;
 pub(crate) mod orgs;
 pub(crate) mod persona;
+pub(crate) mod records;
 pub(crate) mod recurring_tasks;
 pub(crate) mod runs;
 pub(crate) mod settings;
@@ -55,6 +59,10 @@ enum Group {
     Verification,
     Devices,
     Graph,
+    ContextHooks,
+    Evaluations,
+    Cases,
+    Records,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -113,6 +121,27 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         .filter(|r| r.is_empty() || r.starts_with('/'))
     {
         (Group::Graph, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/context-hooks")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::ContextHooks, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/evaluations")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Evaluations, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/cases")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Cases, rest.to_owned())
+    } else if ["/api/record-types", "/api/records"].iter().any(|p| {
+        path.strip_prefix(p)
+            .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+    }) {
+        // The rest keeps its prefix: two prefixes share the group.
+        (Group::Records, path["/api".len()..].to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/verification/") {
         (Group::Verification, format!("/{rest}"))
     } else {
@@ -129,7 +158,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         | Group::Runs
         | Group::Trajectories
         | Group::Verification
-        | Group::Graph => false,
+        | Group::Graph
+        | Group::Evaluations => false,
         // Only for the NUL check below; the tasks routes decide without it.
         Group::Tasks => matches!(parts.method, Method::POST | Method::PUT | Method::PATCH),
         Group::RecurringTasks => recurring_tasks::reads_body(&parts.method, &rest),
@@ -141,6 +171,9 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Workspace => workspace::reads_body(&parts.method, &rest),
         Group::Companion => companion::reads_body(&parts.method, &rest),
         Group::Devices => devices::reads_body(&parts.method, &rest),
+        Group::ContextHooks => context_hooks::reads_body(&parts.method, &rest),
+        Group::Cases => cases::reads_body(&parts.method, &rest),
+        Group::Records => records::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -217,6 +250,28 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             Group::Verification => verification::to_node(&rest),
             Group::Graph => graph::to_node(parts.uri.query()),
             Group::Devices => devices::to_node(&parts.method, &rest, &parts.headers, &bytes),
+            Group::Evaluations => evaluations::to_node(&parts.method, &rest, parts.uri.query()),
+            Group::Records => records::to_node(
+                &parts.method,
+                &rest,
+                parts.uri.query(),
+                &parts.headers,
+                &bytes,
+            ),
+            Group::Cases => {
+                cases::to_node(
+                    &native.db,
+                    &parts.method,
+                    &rest,
+                    parts.uri.query(),
+                    &parts.headers,
+                    &bytes,
+                )
+                .await
+            }
+            Group::ContextHooks => {
+                context_hooks::to_node(&parts.method, &rest, &parts.headers, &bytes)
+            }
             Group::Runs => runs::to_node(&rest, parts.uri.query()),
             Group::Trajectories => trajectories::to_node(&rest, parts.uri.query()),
             Group::Workspaces => workspaces::to_node(&parts.method, &rest, &parts.headers, &bytes),

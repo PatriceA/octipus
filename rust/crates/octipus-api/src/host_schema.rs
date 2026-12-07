@@ -102,6 +102,20 @@ pub(crate) fn details(issues: &[Issue]) -> Value {
     )
 }
 
+/// Each issue's `message`, in order (`issues.map((i) => i.message)`).
+pub(crate) fn messages(issues: &[Issue]) -> Vec<String> {
+    issues
+        .iter()
+        .filter_map(|i| {
+            i.head
+                .iter()
+                .chain(&i.tail)
+                .find(|(k, _)| *k == "message")
+                .and_then(|(_, m)| m.as_str().map(str::to_owned))
+        })
+        .collect()
+}
+
 /// The issues as JSON values (tests).
 #[cfg(test)]
 pub(crate) fn issues_json(issues: &[Issue]) -> Value {
@@ -257,6 +271,8 @@ pub(crate) enum S {
     Min(usize),
     Max(usize),
     Regex(&'static LazyLock<Option<Regex>>, &'static str),
+    /// `.regex(re, message)`: a regex check with its own message.
+    RegexMessage(&'static LazyLock<Option<Regex>>, &'static str, &'static str),
     StartsWith(&'static str),
     Uuid,
     Refine(fn(&str) -> bool, &'static str),
@@ -285,6 +301,15 @@ pub(crate) fn string(v: Option<&Value>, checks: &[S]) -> Parsed {
                         "regex",
                         ("pattern", (*pattern).into()),
                         format!("Invalid string: must match pattern {pattern}"),
+                    ));
+                }
+            }
+            S::RegexMessage(re, pattern, message) => {
+                if !re.as_ref().is_some_and(|r| r.is_match(&s)) {
+                    issues.push(format_issue(
+                        "regex",
+                        ("pattern", (*pattern).into()),
+                        (*message).to_owned(),
                     ));
                 }
             }
@@ -367,6 +392,23 @@ pub(crate) fn int(v: Option<&Value>, min: Option<f64>, max: Option<f64>) -> Pars
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     if let Some(m) = max.filter(|m| !aborted(&issues) && n > *m) {
         issues.push(size_issue("number", false, m as usize, ""));
+    }
+    Parsed::of(v.cloned().unwrap_or(Value::Null), issues)
+}
+
+/// `z.number().min(min).max(max)` with integral bounds.
+pub(crate) fn number(v: Option<&Value>, min: usize, max: usize) -> Parsed {
+    let Some(n) = v.and_then(Value::as_f64) else {
+        return Parsed::fail(v, invalid_type("number", v));
+    };
+    let mut issues = vec![];
+    #[allow(clippy::cast_precision_loss)]
+    if n < min as f64 {
+        issues.push(size_issue("number", true, min, ""));
+    }
+    #[allow(clippy::cast_precision_loss)]
+    if n > max as f64 {
+        issues.push(size_issue("number", false, max, ""));
     }
     Parsed::of(v.cloned().unwrap_or(Value::Null), issues)
 }
