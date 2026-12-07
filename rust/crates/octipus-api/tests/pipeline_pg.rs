@@ -6849,6 +6849,99 @@ async fn push_token_refresh_without_name_keeps_stored_name() {
     w.pool.close().await;
 }
 
+// Cross-user edges of the native devices group (src/core/push/fcm.ts,
+// src/api/routes/devices.ts): another user's push token is "not removed",
+// re-registering it moves ownership (Node's upsert sets `userId`), and another
+// user's device session is a 404 that leaves the session in place.
+#[tokio::test]
+async fn devices_cross_user_push_token_and_revoke_isolation() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("iso-alice", ALICE, 3_600_000, 0).await;
+    w.session("iso-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer iso-alice")];
+    let bob = [("authorization", "Bearer iso-bob")];
+    let token = "push-token-shared-0123456789";
+    let owner = format!("SELECT user_id::text FROM push_tokens WHERE token = '{token}'");
+    let body = json!({"token": token, "platform": "android", "deviceName": "Pixel"});
+    let put = w
+        .call_json("PUT", "/api/devices/push-token", &alice, &body)
+        .await;
+    assert_eq!(put.0, StatusCode::OK, "{}", put.1);
+    let del = format!("/api/devices/push-token/{token}");
+    let foreign = w.call("DELETE", &del, &bob).await;
+    assert_eq!(
+        (foreign.0, foreign.1),
+        (StatusCode::OK, json!({"removed": false}))
+    );
+    assert_eq!(w.scalar(&owner).await.as_deref(), Some(ALICE));
+    let moved = w
+        .call_json(
+            "PUT",
+            "/api/devices/push-token",
+            &bob,
+            &json!({"token": token, "platform": "ios"}),
+        )
+        .await;
+    assert_eq!(moved.0, StatusCode::OK, "{}", moved.1);
+    assert_eq!(w.scalar(&owner).await.as_deref(), Some(BOB));
+    let stale = w.call("DELETE", &del, &alice).await;
+    assert_eq!(stale.1, json!({"removed": false}));
+    let kept = format!(
+        "SELECT platform || '/' || coalesce(device_name, '<null>') FROM push_tokens WHERE token = '{token}'"
+    );
+    assert_eq!(w.scalar(&kept).await.as_deref(), Some("ios/Pixel"));
+    let mine = w.call("DELETE", &del, &bob).await;
+    assert_eq!(mine.1, json!({"removed": true}));
+    assert_eq!(w.scalar(&owner).await, None);
+
+    // Device session revoke: only the owner, once, audited as a logout.
+    let value = json!({
+        "userId": ALICE, "username": "alice", "isAdmin": false, "userAgent": "Mobile: Phone",
+        "createdAt": sqlx_iso(chrono_ms()), "expiresAt": sqlx_iso(chrono_ms() + 3_600_000),
+    });
+    w.exec(&format!(
+        "INSERT INTO kv_store (key, value, expires_at) VALUES
+           ('session:victim', '{value}', now() + interval '1 day'),
+           ('{}', '[\"victim\"]', now() + interval '1 day');",
+        user_sessions_key(ALICE)
+    ))
+    .await;
+    let victim = "SELECT key FROM kv_store WHERE key = 'session:victim'";
+    let logouts = format!(
+        "SELECT count(*)::text FROM audit_log WHERE user_id = '{ALICE}' AND action = 'logout'"
+    );
+    let not_found = (
+        StatusCode::NOT_FOUND,
+        json!({"error": "Device session not found or access denied"}),
+    );
+    let by_bob = w.call("DELETE", "/api/devices/victim", &bob).await;
+    assert_eq!((by_bob.0, by_bob.1), not_found.clone());
+    assert!(w.scalar(victim).await.is_some());
+    assert_eq!(w.scalar(&logouts).await.as_deref(), Some("0"));
+    let listed = w.call("GET", "/api/devices", &alice).await;
+    assert_eq!(
+        listed.1["devices"][0]["deviceName"], "Phone",
+        "{}",
+        listed.1
+    );
+    let by_alice = w.call("DELETE", "/api/devices/victim", &alice).await;
+    assert_eq!(
+        (by_alice.0, by_alice.1),
+        (StatusCode::OK, json!({"success": true}))
+    );
+    assert_eq!(w.scalar(victim).await, None);
+    assert_eq!(w.scalar(&logouts).await.as_deref(), Some("1"));
+    let twice = w.call("DELETE", "/api/devices/victim", &alice).await;
+    assert_eq!((twice.0, twice.1), not_found);
+    assert_eq!(
+        w.call("DELETE", "/api/devices/victim", &[]).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    w.pool.close().await;
+}
+
 // `enforceCap` on redeem: at 20 regular sessions the oldest goes (audited as a
 // logout), an ephemeral one does not count, a dead one is swept from the
 // index, the code is one-time and a disabled account gets no session.
