@@ -7,6 +7,8 @@
 //!   [`Config::require_upstream`]): `http://` origin of the Node backend the
 //!   strangler front forwards to while the proxy exists.
 //! - `WEB_DIST_DIR` (optional): directory with the built web app (`web/dist`).
+//! - `EMBEDDED_DB_PORT` (optional, `STORAGE_MODE=embedded` only): loopback
+//!   port of the bundled Postgres; unset or `0` picks a free port per start.
 //!
 //! Empty values count as unset, matching Node's `process.env.X || default`.
 
@@ -114,8 +116,20 @@ pub struct LogConfig {
     pub format: Option<LogFormat>,
 }
 
+/// `STORAGE_MODE`. Node runs PGlite in-process for `embedded`; the Rust
+/// backend runs the bundled Postgres + pgvector instead (decision D1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageMode {
+    /// `DATABASE_URL` names the server (the default).
+    External,
+    /// The bundled server on `127.0.0.1:port` (`0`: a free port per start),
+    /// its cluster under `DATA_DIR`.
+    Embedded { port: u16 },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
+    pub storage: StorageMode,
     pub database: DatabaseConfig,
     pub security: SecurityConfig,
     pub api: ApiConfig,
@@ -263,18 +277,19 @@ impl Config {
             errors: Vec::new(),
         };
 
-        match r.get("STORAGE_MODE") {
-            None | Some("external") => {}
-            Some("embedded") => r.fail(
-                "STORAGE_MODE",
-                "embedded mode is not supported by the Rust backend yet (decision D1, \
-                 postgresql_embedded); use STORAGE_MODE=external with DATABASE_URL",
-            ),
-            Some(other) => r.fail(
-                "STORAGE_MODE",
-                format!("must be `external` or `embedded`, got `{other}`"),
-            ),
-        }
+        let storage = match r.get("STORAGE_MODE") {
+            None | Some("external") => StorageMode::External,
+            Some("embedded") => StorageMode::Embedded {
+                port: r.int("EMBEDDED_DB_PORT", 0, 0..=65535),
+            },
+            Some(other) => {
+                r.fail(
+                    "STORAGE_MODE",
+                    format!("must be `external` or `embedded`, got `{other}`"),
+                );
+                StorageMode::External
+            }
+        };
 
         // Ranges follow `databaseConfigSchema` in src/config/schema.ts.
         let database = DatabaseConfig {
@@ -340,7 +355,10 @@ impl Config {
                 "required: http:// origin of the Node backend, e.g. http://127.0.0.1:3001",
             );
         }
-        if required.contains(&Requirement::DatabaseUrl) && database.url.is_none() {
+        if required.contains(&Requirement::DatabaseUrl)
+            && storage == StorageMode::External
+            && database.url.is_none()
+        {
             r.fail("DATABASE_URL", "required (STORAGE_MODE=external)");
         }
         let web_dist_dir = r.get("WEB_DIST_DIR").map(PathBuf::from);
@@ -349,6 +367,7 @@ impl Config {
             return Err(ConfigError::Invalid(r.errors));
         }
         Ok(Self {
+            storage,
             database,
             security,
             api,
@@ -613,10 +632,20 @@ mod tests {
     }
 
     #[test]
-    fn embedded_storage_mode_names_decision_d1() {
-        let err = Config::from_env(&env(&[UPSTREAM, ("STORAGE_MODE", "embedded")])).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("STORAGE_MODE") && msg.contains("D1"), "{msg}");
+    fn embedded_storage_mode_needs_no_database_url() {
+        let embedded = ("STORAGE_MODE", "embedded");
+        let c = Config::from_env_requiring(&env(&[embedded]), &[Requirement::DatabaseUrl]).unwrap();
+        assert_eq!(c.storage, StorageMode::Embedded { port: 0 });
+        let c =
+            Config::from_env(&env(&[UPSTREAM, embedded, ("EMBEDDED_DB_PORT", "5544")])).unwrap();
+        assert_eq!(c.storage, StorageMode::Embedded { port: 5544 });
+        assert_eq!(
+            invalid_vars(
+                Config::from_env(&env(&[UPSTREAM, embedded, ("EMBEDDED_DB_PORT", "x")]))
+                    .unwrap_err()
+            ),
+            ["EMBEDDED_DB_PORT"]
+        );
         assert_eq!(
             invalid_vars(Config::from_env(&env(&[UPSTREAM, ("STORAGE_MODE", "x")])).unwrap_err()),
             ["STORAGE_MODE"]

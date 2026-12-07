@@ -15,15 +15,23 @@ octipus-api.workspace = true
 octipus-tools = { path = "../../crates/octipus-tools" }
 sqlx.workspace = true
 anyhow.workspace = true
+# STORAGE_MODE=embedded (decision D1): Postgres + pgvector bundled by build.rs,
+# never downloaded (no `bundled`/`theseus` feature: we install the bundle).
+postgresql_embedded = { version = "0.22", default-features = false, features = ["tokio"] }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+uuid.workspace = true
 axum.workspace = true
 clap.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
-[dev-dependencies]
-serde_json.workspace = true
-tempfile.workspace = true
+[build-dependencies]
+sha2.workspace = true
 
 [lints]
 workspace = true

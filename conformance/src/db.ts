@@ -8,13 +8,30 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { type NormalizeContext, normalizeTables, RULES } from './normalize.ts';
 
 const IMAGE = process.env.CONFORMANCE_PG_IMAGE ?? 'pgvector/pgvector:pg18';
 const INIT_SQL = resolve(import.meta.dirname, '../../tests/integration/postgres-init.sql');
 
-export interface Database { container: string; url: string; stop(): void }
+/** `psql`: argv prefix running as the superuser on the recording's database (append flags and `-c sql`). */
+export interface Database { container: string; url: string; psql: string[]; stop(): void }
+
+/** `adminPsql`'s argv prefix for scenarios (set by the runner from `Database.psql`). */
+export const PSQL_ENV = 'CONFORMANCE_DB_PSQL';
+
+/** Run psql as the superuser on the recording's database; returns stdout. */
+export function adminPsql(psql: string[], args: string[]): string {
+  return execFileSync(psql[0], [...psql.slice(1), ...args], { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+/** `adminPsql` with the runner's database (`CONFORMANCE_DB_PSQL`), for scenarios. */
+export function scenarioPsql(args: string[]): string {
+  const raw = process.env[PSQL_ENV];
+  if (!raw) throw new Error(`${PSQL_ENV} is not set (only the runner sets it)`);
+  return adminPsql(JSON.parse(raw) as string[], args);
+}
 
 const docker = (args: string[], maxBuffer = 1 << 30) => execFileSync('docker', args, { encoding: 'utf8', maxBuffer, stdio: ['ignore', 'pipe', 'pipe'] });
 
@@ -37,11 +54,26 @@ export async function startDatabase(name: string): Promise<Database> {
         await new Promise((r) => setTimeout(r, 500));
       }
     }
-    return { container: name, url: `postgres://octipus:test@127.0.0.1:${port}/octipus_test`, stop };
+    return { container: name, url: `postgres://octipus:test@127.0.0.1:${port}/octipus_test`, psql: ['docker', 'exec', name, 'psql', '-U', 'postgres', '-d', 'octipus_test'], stop };
   } catch (err) {
     stop();
     throw err;
   }
+}
+
+/**
+ * The bundled Postgres of a backend running with `STORAGE_MODE=embedded` (plan item 4g): the backend owns
+ * it; `DATA_DIR/postgres.json` (written by the Rust binary once it is up) names its URLs and binaries.
+ * `stop` only reaps a server the backend left behind (killed before it could stop it).
+ */
+export function attachEmbedded(dataDir: string): Database {
+  const info = JSON.parse(readFileSync(join(dataDir, 'postgres.json'), 'utf8')) as { url: string; adminUrl: string; binDir: string };
+  const pgdata = join(dataDir, 'postgres');
+  const stop = () => {
+    if (!existsSync(join(pgdata, 'postmaster.pid'))) return;
+    try { execFileSync(join(info.binDir, 'pg_ctl'), ['stop', '-m', 'immediate', '-D', pgdata], { stdio: 'ignore' }); } catch (err) { process.stderr.write(`[db] could not stop the embedded server: ${(err as Error).message}\n`); }
+  };
+  return { container: '', url: info.url, psql: [join(info.binDir, 'psql'), '-X', '-d', info.adminUrl], stop };
 }
 
 export interface TableSnapshot { count: number; sha: string; rows?: unknown[] }
@@ -49,8 +81,8 @@ export type DbSnapshot = Record<string, TableSnapshot>;
 /** A snapshot plus the id labels assigned so far in this recording (carried into the next snapshot, never written). */
 export interface DbState { tables: DbSnapshot; ids: Map<string, string> }
 
-function psqlJson(container: string, sql: string): unknown {
-  const out = docker(['exec', container, 'psql', '-U', 'postgres', '-d', 'octipus_test', '-At', '-c', sql]);
+function psqlJson(db: Database, sql: string): unknown {
+  const out = adminPsql(db.psql, ['-At', '-c', sql]);
   return JSON.parse(out.trim() || 'null');
 }
 
@@ -62,10 +94,10 @@ function psqlJson(container: string, sql: string): unknown {
  * numbered across tables (see `normalizeTables`), continuing `previous`'s labels.
  */
 export function snapshot(db: Database, ctx: NormalizeContext, previous?: DbState): DbState {
-  const tables = (psqlJson(db.container, `select coalesce(json_agg(tablename order by tablename), '[]') from pg_tables where schemaname = 'public'`) as string[])
+  const tables = (psqlJson(db, `select coalesce(json_agg(tablename order by tablename), '[]') from pg_tables where schemaname = 'public'`) as string[])
     .filter((t) => !RULES.excludeTables.includes(t));
   const parts = tables.map((t) => `select '${t}' as t, coalesce((select json_agg(x) from public."${t.replace(/"/g, '""')}" x), '[]'::json) as j`);
-  const raw = (tables.length ? psqlJson(db.container, `select json_object_agg(t, j) from (${parts.join(' union all ')}) s`) : {}) as Record<string, Array<Record<string, unknown>>>;
+  const raw = (tables.length ? psqlJson(db, `select json_object_agg(t, j) from (${parts.join(' union all ')}) s`) : {}) as Record<string, Array<Record<string, unknown>>>;
   const norm = normalizeTables(Object.fromEntries(tables.map((t) => [t, raw[t] ?? []])), ctx, previous?.ids);
   const out: DbSnapshot = {};
   for (const t of tables) {
@@ -77,14 +109,12 @@ export function snapshot(db: Database, ctx: NormalizeContext, previous?: DbState
 }
 
 /**
- * Run seed SQL as `postgres` in the database of the running recording
- * (`CONFORMANCE_DB_CONTAINER`, set by the runner), for scenario data no route
+ * Run seed SQL as the superuser in the database of the running recording
+ * (`CONFORMANCE_DB_PSQL`, set by the runner), for scenario data no route
  * creates on request. Throws on the first failing statement.
  */
 export function seedSql(sql: string): void {
-  const container = process.env.CONFORMANCE_DB_CONTAINER;
-  if (!container) throw new Error('seedSql: CONFORMANCE_DB_CONTAINER is not set (only the runner sets it)');
-  docker(['exec', container, 'psql', '-U', 'postgres', '-d', 'octipus_test', '-v', 'ON_ERROR_STOP=1', '-q', '-c', sql]);
+  scenarioPsql(['-v', 'ON_ERROR_STOP=1', '-q', '-c', sql]);
 }
 
 /** Whether a process with this pid exists (EPERM: it does, as another user's). */

@@ -7,7 +7,8 @@
  *
  * Env: CONFORMANCE_TARGET=node|rust|… (default node), CONFORMANCE_START_CMD (shell command starting the backend;
  * required for targets other than node and rust; rust defaults to scripts/start-rust-front.sh after a release
- * build of the front), CONFORMANCE_ONLY=name,name (subset; order is kept and earlier state-setting scenarios are
+ * build of the front), CONFORMANCE_STORAGE=embedded (rust only: the front runs STORAGE_MODE=embedded and owns the
+ * bundled Postgres, plan item 4g; default: a docker Postgres), CONFORMANCE_ONLY=name,name (subset; order is kept and earlier state-setting scenarios are
  * still the caller's job), CONFORMANCE_KEEP=1 (leave the work dir for inspection).
  */
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
@@ -16,7 +17,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { compareDirs } from './compare.ts';
-import { type Database, type DbState, removeStrayContainers, snapshot, startDatabase } from './db.ts';
+import { attachEmbedded, type Database, type DbState, PSQL_ENV, removeStrayContainers, snapshot, startDatabase } from './db.ts';
 import { type FakeProvider, type ProviderScript, startFakeProvider } from './fake-provider.ts';
 import { canonicalWsFrames, type NormalizeContext, normalize, RULES, runReplacements, sortRows, sortUnorderedArrays } from './normalize.ts';
 import { beginRecording, endRecording, installRecorder, unrecordedFetch } from './recorder.ts';
@@ -25,6 +26,8 @@ import { SCENARIOS } from './scenarios.ts';
 const HERE = resolve(import.meta.dirname, '..');
 const REPO = resolve(HERE, '..');
 const target = process.env.CONFORMANCE_TARGET ?? 'node';
+const embedded = process.env.CONFORMANCE_STORAGE === 'embedded';
+if (embedded && target !== 'rust') throw new Error('CONFORMANCE_STORAGE=embedded needs CONFORMANCE_TARGET=rust');
 
 // README "Recording on another date": with a clock shift every Node install started here (the backend under test
 // and peer installs such as the federation host) runs on the same shifted clock as the harness.
@@ -155,15 +158,19 @@ export async function startStack(label: string, extraEnv: Record<string, string>
   if (!peer) removeStrayContainers();
   const provider = await startFakeProvider(loadScript('default'));
   let db: Database | undefined;
+  // The backend under test owns its database (STORAGE_MODE=embedded); peers always get a docker one.
+  const ownDb = embedded && !peer;
   let backend: Backend | undefined;
   const cleanup = async () => {
     await backend?.stop();
     await provider.close();
+    // A backend that died before `attachEmbedded` may still have left its server running.
+    if (!db && ownDb && existsSync(join(work, 'data', 'postgres.json'))) db = attachEmbedded(join(work, 'data'));
     db?.stop();
     if (!process.env.CONFORMANCE_KEEP) rmSync(work, { recursive: true, force: true });
   };
   try {
-    db = await startDatabase(`octipus-${label}-${peer ? 'peer' : target}-${process.pid}`);
+    if (!ownDb) db = await startDatabase(`octipus-${label}-${peer ? 'peer' : target}-${process.pid}`);
     const port = await freePort();
     const env: Record<string, string> = {
       PATH: `${join(work, 'bin')}:/usr/local/bin:/usr/bin:/bin`,
@@ -173,8 +180,8 @@ export async function startStack(label: string, extraEnv: Record<string, string>
       ENV_FILE: join(work, 'empty.env'),
       NODE_ENV: 'production',
       LOG_LEVEL: 'warn',
-      STORAGE_MODE: 'external',
-      DATABASE_URL: db.url,
+      // Embedded: a fixed port keeps the database URL (a replacement) the same across backend restarts.
+      ...(db ? { STORAGE_MODE: 'external', DATABASE_URL: db.url } : { STORAGE_MODE: 'embedded', EMBEDDED_DB_PORT: String(await freePort()) }),
       API_HOST: '127.0.0.1',
       API_PORT: String(port),
       DATA_DIR: join(work, 'data'),
@@ -204,6 +211,7 @@ export async function startStack(label: string, extraEnv: Record<string, string>
     mkdirSync(join(HERE, 'runs'), { recursive: true });
     const logPath = join(HERE, 'runs', `backend-${label === 'conformance' ? '' : `${label}-`}${peer ? 'peer' : target}.log`);
     backend = await startBackend(env, logPath, port, command);
+    db ??= attachEmbedded(env.DATA_DIR);
     const stack: Stack = {
       work, provider, db, backend, port, cleanup,
       async restartBackend() {
@@ -239,6 +247,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
     process.env.API_URL = `${backend.origin}/api`;
     process.env.E2E_USERNAME = 'conformance_user';
     process.env.CONFORMANCE_DB_CONTAINER = db.container;
+    process.env[PSQL_ENV] = JSON.stringify(db.psql);
     // Scenarios that need real directories (scan folders) make them here; recorded as `<work>`.
     process.env.CONFORMANCE_WORK = work;
     installRecorder(backend.origin);
@@ -262,6 +271,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
         afterConcurrent = false;
         process.env.API_URL = `${backend.origin}/api`;
         process.env.CONFORMANCE_DB_CONTAINER = db.container;
+        process.env[PSQL_ENV] = JSON.stringify(db.psql);
         process.env.CONFORMANCE_WORK = work;
         installRecorder(backend.origin);
         client = new APIClient(process.env.API_URL);

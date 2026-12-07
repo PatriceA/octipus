@@ -20,11 +20,10 @@
  * No task is assigned to a role and no role agent is turned on: either would
  * start the heartbeat.
  */
-import { execFileSync } from 'node:child_process';
 import type { APIClient } from '../../scripts/e2e/client.ts';
 import { fixtures } from '../../scripts/e2e/fixtures.ts';
 import type { TestRunner } from '../../scripts/e2e/runner.ts';
-import { seedSql } from './db.ts';
+import { scenarioPsql, seedSql } from './db.ts';
 import { BOB, BOB_TOKEN, SPACE } from './notifications-scenario.ts';
 
 type Body = Record<string, unknown>;
@@ -69,10 +68,7 @@ function check(condition: boolean, message: string): void {
 
 /** A user's stored `preferences` (jsonb text), read as `postgres` from the recording's database like `seedSql`. */
 function storedPreferences(username: string): string {
-  const container = process.env.CONFORMANCE_DB_CONTAINER;
-  if (!container) throw new Error('storedPreferences: CONFORMANCE_DB_CONTAINER is not set (only the runner sets it)');
-  return execFileSync('docker', ['exec', container, 'psql', '-U', 'postgres', '-d', 'octipus_test', '-At', '-c',
-    `SELECT preferences::text FROM users WHERE username = '${username}'`], { encoding: 'utf8' }).trim();
+  return scenarioPsql(['-At', '-c', `SELECT preferences::text FROM users WHERE username = '${username}'`]).trim();
 }
 
 /** Seeded rows of the ranking block (`5a5a5a5a-…-00000000000n`). */
