@@ -21,7 +21,7 @@ use octipus_api::pipeline::Native;
 use octipus_api::{AppState, RouteKind, native_route_table, router};
 use octipus_core::config::Env;
 use octipus_security::crypto::sha256_hex;
-use octipus_security::tokens::{hash_api_token, session_cache_key};
+use octipus_security::tokens::{hash_api_token, session_cache_key, user_sessions_key};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -6846,5 +6846,147 @@ async fn push_token_refresh_without_name_keeps_stored_name() {
         .await;
     assert_eq!((gone.0, gone.1), (StatusCode::OK, json!({"removed": true})));
     assert_eq!(w.scalar(&row).await, None);
+    w.pool.close().await;
+}
+
+// `enforceCap` on redeem: at 20 regular sessions the oldest goes (audited as a
+// logout), an ephemeral one does not count, a dead one is swept from the
+// index, the code is one-time and a disabled account gets no session.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn pair_redeem_evicts_oldest_regular_session_at_cap() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("pair-alice", ALICE, 3_600_000, 0).await;
+    w.session("pair-bob", BOB, 3_600_000, 0).await;
+    let now = chrono_ms();
+    let day = 86_400_000;
+    let mut stored: Vec<(String, i64, i64, &str)> = (0..20)
+        .map(|i| {
+            (
+                format!("h{i:02}"),
+                now - 60_000 + i * 1000,
+                now + day,
+                "Mobile: old",
+            )
+        })
+        .collect();
+    stored.push(("eph".into(), now - 1000, now + 59_000, "Web"));
+    stored.push(("dead".into(), now - 2 * day, now - day, "Mobile: dead"));
+    for (hash, created, expires, agent) in &stored {
+        let value = json!({
+            "userId": ALICE, "username": "alice", "isAdmin": false, "userAgent": agent,
+            "createdAt": sqlx_iso(*created), "expiresAt": sqlx_iso(*expires),
+        });
+        sqlx::query("INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')")
+            .bind(format!("session:{hash}"))
+            .bind(value.to_string())
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    let index: Vec<&str> = stored.iter().map(|s| s.0.as_str()).collect();
+    sqlx::query(
+        "INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')",
+    )
+    .bind(user_sessions_key(ALICE))
+    .bind(json!(index).to_string())
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let pair = |token: &'static str| {
+        let w = &w;
+        async move {
+            let auth = format!("Bearer {token}");
+            let made = w
+                .call_json(
+                    "POST",
+                    "/api/devices/pair/generate",
+                    &[("authorization", auth.as_str())],
+                    &json!({}),
+                )
+                .await;
+            assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+            assert_eq!(made.1["expiresIn"], 300);
+            made.1["code"].as_str().unwrap().to_owned()
+        }
+    };
+    let code = pair("pair-alice").await;
+    let body = json!({"code": code, "deviceName": "Pixel"});
+    let redeemed = w
+        .call_json("POST", "/api/devices/pair/redeem", &[], &body)
+        .await;
+    assert_eq!(redeemed.0, StatusCode::OK, "{}", redeemed.1);
+    assert_eq!(redeemed.1["user"]["id"], ALICE);
+    let token = redeemed.1["token"].as_str().unwrap();
+    let index: Vec<String> = serde_json::from_str(
+        &w.scalar(&format!(
+            "SELECT value FROM kv_store WHERE key = '{}'",
+            user_sessions_key(ALICE)
+        ))
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(index.len(), 21, "{index:?}");
+    assert_eq!(index[0], "h01");
+    assert!(index.contains(&"eph".to_owned()));
+    assert!(!index.iter().any(|h| h == "h00" || h == "dead"));
+    assert_eq!(index[20], sha256_hex(token.as_bytes()));
+    let kv = |key: &str| format!("SELECT key FROM kv_store WHERE key = 'session:{key}'");
+    assert_eq!(w.scalar(&kv("h00")).await, None);
+    assert_eq!(w.scalar(&kv("dead")).await, None);
+    assert!(w.scalar(&kv("h01")).await.is_some());
+    let logouts = format!(
+        "SELECT count(*)::text FROM audit_log WHERE user_id = '{ALICE}' AND action = 'logout'"
+    );
+    assert_eq!(w.scalar(&logouts).await.as_deref(), Some("1"));
+    let listed = w
+        .call(
+            "GET",
+            "/api/devices",
+            &[("authorization", &format!("Bearer {token}"))],
+        )
+        .await;
+    assert_eq!(listed.0, StatusCode::OK, "{}", listed.1);
+    let devices = listed.1["devices"].as_array().unwrap();
+    assert_eq!(
+        devices.len(),
+        20,
+        "19 old + the new one; Web and dead are not listed"
+    );
+    assert_eq!(devices[0]["sessionId"], "h01");
+    assert_eq!(devices[19]["deviceName"], "Pixel");
+    let again = w
+        .call_json("POST", "/api/devices/pair/redeem", &[], &body)
+        .await;
+    assert_eq!(
+        (again.0, again.1),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid or expired pairing code"})
+        )
+    );
+    let code = pair("pair-bob").await;
+    w.exec(&format!(
+        "UPDATE users SET is_active = false WHERE id = '{BOB}'"
+    ))
+    .await;
+    let refused = w
+        .call_json(
+            "POST",
+            "/api/devices/pair/redeem",
+            &[],
+            &json!({"code": code}),
+        )
+        .await;
+    assert_eq!(
+        (refused.0, refused.1),
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "Account is disabled"})
+        )
+    );
     w.pool.close().await;
 }

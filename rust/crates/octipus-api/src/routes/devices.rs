@@ -384,7 +384,9 @@ pub(crate) async fn generate(
     )
     .await?;
     tracing::info!(user_id = user.id, "Device pairing code generated");
-    let api = Config::from_env(native.settings().env())
+    // Only API_HOST/API_PORT are read: the upstream URL must not be required,
+    // or the route fails once nothing is proxied (Phase 6).
+    let api = Config::from_env_requiring(native.settings().env(), &[])
         .map_err(|e| Failure::internal(e.to_string()))?
         .api;
     let loopback = matches!(api.host.as_str(), "127.0.0.1" | "localhost" | "::1");
