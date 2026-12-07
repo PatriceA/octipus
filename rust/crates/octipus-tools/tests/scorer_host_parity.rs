@@ -68,14 +68,17 @@ fn fixture() -> PathBuf {
 }
 
 /// The tree both sides check: a workspace, a project, a file outside both
-/// and a path with a space in it.
-fn world() -> tempfile::TempDir {
-    let dir = tempfile::Builder::new()
+/// and a path with a space in it. It sits in a private parent so that
+/// `unbind` rewriting the parent to `{P}` never touches a shared prefix
+/// such as `/tmp` in the fixed literals the ops carry.
+fn world() -> (tempfile::TempDir, PathBuf) {
+    let parent = tempfile::Builder::new()
         .prefix("scorer host ")
         .tempdir()
         .unwrap();
+    let dir = parent.path().join("world");
     let w = |rel: &str| {
-        let p = dir.path().join(rel);
+        let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, "x\n").unwrap();
     };
@@ -88,7 +91,7 @@ fn world() -> tempfile::TempDir {
     ] {
         w(rel);
     }
-    dir
+    (parent, dir)
 }
 
 fn gate(scorers: Value, ctx: Value) -> Value {
@@ -511,9 +514,9 @@ fn parsed(r: Result<Vec<Scorer>, String>) -> Value {
 async fn rust_matches_node() {
     let (_pg, url, pool) = common::start_pg().await;
     sqlx::raw_sql(SEED).execute(&pool).await.unwrap();
-    let world = world();
-    let ops = bind(&ops(), world.path());
-    let ours = unbind(rust(&pool, &ops).await, world.path());
+    let (_parent, world) = world();
+    let ops = bind(&ops(), &world);
+    let ours = unbind(rust(&pool, &ops).await, &world);
     assert_eq!(ours.len(), ops.len());
     let have_node = common::repo().join("node_modules/.bin/tsx").exists();
     let recording = std::env::var_os("RECORD_SCORER_HOST_FIXTURE").is_some();
@@ -527,7 +530,7 @@ async fn rust_matches_node() {
         );
     }
     let expected: Vec<Value> = if have_node {
-        let theirs = unbind(node(&url, &ops), world.path());
+        let theirs = unbind(node(&url, &ops), &world);
         if recording {
             std::fs::write(
                 fixture(),
@@ -539,7 +542,7 @@ async fn rust_matches_node() {
     } else {
         serde_json::from_str(&std::fs::read_to_string(fixture()).unwrap()).unwrap()
     };
-    let generic = unbind(ops.clone(), world.path());
+    let generic = unbind(ops.clone(), &world);
     for (i, (a, b)) in ours.iter().zip(&expected).enumerate() {
         assert_eq!(a, b, "op {i} differs from Node: {}", generic[i]);
     }
