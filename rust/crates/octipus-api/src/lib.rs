@@ -240,6 +240,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let trajectories = Some("trajectories");
     let orgs = Some("orgs");
     let workspaces = Some("workspaces");
+    let workspace = Some("workspace");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -271,6 +272,42 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/me/workspaces/{id}/transfer", workspaces),
             post(routes::workspaces::transfer),
+        ),
+        (
+            route("GET", "/api/workspace", workspace),
+            get(routes::workspace::get),
+        ),
+        (
+            route("PUT", "/api/workspace", workspace),
+            put(routes::workspace::put),
+        ),
+        (
+            route("POST", "/api/workspace/validate", workspace),
+            post(routes::workspace::validate),
+        ),
+        (
+            route("GET", "/api/workspace/repositories", workspace),
+            get(routes::workspace::repositories),
+        ),
+        (
+            route("POST", "/api/workspace/repositories", workspace),
+            post(routes::workspace::create_repository),
+        ),
+        (
+            route("GET", "/api/workspace/repos", workspace),
+            get(routes::workspace::repos),
+        ),
+        (
+            route("POST", "/api/workspace/repos/scan", workspace),
+            post(routes::workspace::scan),
+        ),
+        (
+            route("GET", "/api/workspace/repos/{id}", workspace),
+            get(routes::workspace::repo),
+        ),
+        (
+            route("DELETE", "/api/workspace/repos/{id}", workspace),
+            delete(routes::workspace::delete_repo),
         ),
         (
             route("POST", "/api/notifications/read-all", notifications),

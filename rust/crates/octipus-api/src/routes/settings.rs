@@ -380,7 +380,7 @@ pub(crate) async fn setup_status(State(state): State<Arc<AppState>>) -> Result<R
 impl Ctx<'_> {
     /// `SettingsService.set`. `Ok(Err(text))` is what `set` throws for a
     /// refused value; the caller reports it like Node's `catch`.
-    async fn set(
+    pub(crate) async fn set(
         &self,
         key: &str,
         value: Value,

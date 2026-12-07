@@ -9,7 +9,7 @@ interface Recording { scenario: string; crash: unknown; unmatched: unknown[]; pr
 
 const GROUPS = { spaces: 47, rooms: 15, workspace: 9, workspaces: 6, orgs: 1, companion: 19 } as const;
 /** Item 4f-3 so far: `orgs` and `workspaces` native; the other four still proxied (docs/handoffs/8e0fd770.md). */
-const NATIVE = ['orgs', 'workspaces'];
+const NATIVE = ['orgs', 'workspaces', 'workspace'];
 const read = (file: string): unknown => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
 const recording = () => read('../baseline/50-spaces-recording.json') as Recording;
 const contract = () => read('../../contract/openapi.json') as Parameters<typeof computeCoverage>[0];
@@ -29,7 +29,7 @@ describe('spaces record-only evidence', () => {
     assert.deepEqual(nativeGateFailures(contract(), {}, coverage(), { groups: Object.keys(GROUPS), routes: [] }), []);
   });
 
-  it('registry: orgs and workspaces native, the other four groups still proxied', () => {
+  it('registry: orgs, workspaces and workspace native, the other groups still proxied', () => {
     const native = read('../../rust/crates/octipus-api/native-routes.json') as { groups: string[]; routes: { group: string | null }[] };
     for (const group of Object.keys(GROUPS)) {
       const want = NATIVE.includes(group);

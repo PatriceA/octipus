@@ -1,0 +1,773 @@
+{
+  "roots": [
+    "<root>/app",
+    "<root>/broken",
+    "<root>/core",
+    "<root>/gradle-lib",
+    "<root>/infra",
+    "<root>/mvn",
+    "<root>/py",
+    "<root>/svc",
+    "<root>/web"
+  ],
+  "scans": [
+    {
+      "name": "app",
+      "rootPath": "<root>/app",
+      "remoteUrl": null,
+      "defaultBranch": null,
+      "kind": "product",
+      "languages": [
+        "dart"
+      ],
+      "packageName": "app",
+      "dependencies": [
+        {
+          "name": "flutter",
+          "version": "sdk:flutter",
+          "manifest": "pubspec.yaml"
+        },
+        {
+          "name": "http",
+          "version": "^1.2.0",
+          "manifest": "pubspec.yaml"
+        },
+        {
+          "name": "local",
+          "version": "path:../local",
+          "manifest": "pubspec.yaml"
+        },
+        {
+          "name": "lints",
+          "version": "3",
+          "manifest": "pubspec.yaml"
+        }
+      ],
+      "repoMap": "Languages: dart",
+      "hasAgentsMd": false
+    },
+    {
+      "name": "broken",
+      "rootPath": "<root>/broken",
+      "remoteUrl": null,
+      "defaultBranch": null,
+      "kind": "unknown",
+      "languages": [],
+      "packageName": null,
+      "dependencies": [],
+      "repoMap": "",
+      "hasAgentsMd": false
+    },
+    {
+      "name": "core",
+      "rootPath": "<root>/core",
+      "remoteUrl": null,
+      "defaultBranch": null,
+      "kind": "library",
+      "languages": [
+        "rust"
+      ],
+      "packageName": "acme-core",
+      "dependencies": [
+        {
+          "name": "serde",
+          "version": "1",
+          "manifest": "Cargo.toml"
+        },
+        {
+          "name": "@acme/web",
+          "version": "0.1",
+          "manifest": "Cargo.toml"
+        },
+        {
+          "name": "libc",
+          "version": "0.2",
+          "manifest": "Cargo.toml"
+        }
+      ],
+      "repoMap": "Languages: rust\nTop-level: src\nEntry points: src/main.rs",
+      "hasAgentsMd": false
+    },
+    {
+      "name": "gradle-lib",
+      "rootPath": "<root>/gradle-lib",
+      "remoteUrl": null,
+      "defaultBranch": null,
+      "kind": "library",
+      "languages": [
+        "java"
+      ],
+      "packageName": "org.lib:lib",
+      "dependencies": [
+        {
+          "name": "com.x:y",
+          "version": "2.0",
+          "manifest": "build.gradle.kts"
+        },
+        {
+          "name": "com.bom:bom",
+          "version": "1",
+          "manifest": "build.gradle.kts"
+        },
+        {
+          "name": "g:n",
+          "version": "3",
+          "manifest": "build.gradle.kts"
+        }
+      ],
+      "repoMap": "Languages: java\nCommands: gradle:test (`gradle test`), gradle:build (`gradle build`)\nDependency analysis: Static Gradle scan includes standard configurations with literal module dependencies only; custom configurations, version catalogs, project dependencies, applied scripts, and dynamic expressions are not evaluated.",
+      "hasAgentsMd": false
+    },
+    {
+      "name": "infra",
+      "rootPath": "<root>/infra",
+      "remoteUrl": null,
+      "defaultBranch": null,
+      "kind": "infra",
+      "languages": [],
+      "packageName": null,
+      "dependencies": [],
+      "repoMap": "",
+      "hasAgentsMd": false
+    },
+    {
+      "name": "mvn",
+      "rootPath": "<root>/mvn",
+      "remoteUrl": null,
+      "defaultBranch": null,
+      "kind": "product",
+      "languages": [
+        "java"
+      ],
+      "packageName": "org.acme:billing",
+      "dependencies": [
+        {
+          "name": "org.springframework.boot:spring-boot-starter-web",
+          "version": "3.2.0",
+          "manifest": "pom.xml"
+        },
+        {
+          "name": "org.acme:shared",
+          "version": "1.0",
+          "manifest": "pom.xml"
+        }
+      ],
+      "repoMap": "Languages: java\nTop-level: src\nEntry points: src/main/java\nCommands: maven:test (`./mvnw test`), maven:build (`./mvnw package`)\nDependency analysis: Static Maven scan does not load the parent POM; inherited dependencies may be omitted.\nDependency analysis: Maven profile dependencies are omitted because profile activation is not evaluated.\nDependency analysis: Some Maven properties could not be resolved statically.",
+      "hasAgentsMd": false
+    },
+    {
+      "name": "py",
+      "rootPath": "<root>/py",
+      "remoteUrl": null,
+      "defaultBranch": null,
+      "kind": "library",
+      "languages": [
+        "python"
+      ],
+      "packageName": "Acme.Py",
+      "dependencies": [
+        {
+          "name": "requests",
+          "version": ">=2.0",
+          "manifest": "pyproject.toml"
+        },
+        {
+          "name": "acme_core",
+          "version": "*",
+          "manifest": "pyproject.toml"
+        },
+        {
+          "name": "pytest",
+          "version": "*",
+          "manifest": "pyproject.toml"
+        },
+        {
+          "name": "httpx",
+          "version": "0.27",
+          "manifest": "pyproject.toml"
+        }
+      ],
+      "repoMap": "Languages: python\nTop-level: pkg",
+      "hasAgentsMd": false
+    },
+    {
+      "name": "svc",
+      "rootPath": "<root>/svc",
+      "remoteUrl": null,
+      "defaultBranch": null,
+      "kind": "library",
+      "languages": [
+        "go"
+      ],
+      "packageName": "example.com/svc",
+      "dependencies": [
+        {
+          "name": "github.com/acme/x",
+          "version": "v1.0.0",
+          "manifest": "go.mod"
+        },
+        {
+          "name": "github.com/y/z",
+          "version": "v0.2.0",
+          "manifest": "go.mod"
+        },
+        {
+          "name": "example.com/one",
+          "version": "v1.1.1",
+          "manifest": "go.mod"
+        }
+      ],
+      "repoMap": "Languages: go\nTop-level: cmd\nEntry points: main.go, cmd",
+      "hasAgentsMd": false
+    },
+    {
+      "name": "web",
+      "rootPath": "<root>/web",
+      "remoteUrl": "https://user:token@example.com/acme/web.git",
+      "defaultBranch": "main",
+      "kind": "product",
+      "languages": [
+        "typescript"
+      ],
+      "packageName": "@acme/web",
+      "dependencies": [
+        {
+          "name": "react",
+          "version": "^19",
+          "manifest": "package.json"
+        },
+        {
+          "name": "@acme/core",
+          "version": "^2",
+          "manifest": "package.json"
+        },
+        {
+          "name": "typescript",
+          "version": "5",
+          "manifest": "package.json"
+        }
+      ],
+      "repoMap": "Languages: typescript\nTop-level: src, types\nEntry points: src/index.ts\nCommands: test (`vitest`), lint (`biome`)",
+      "hasAgentsMd": true
+    }
+  ],
+  "symbols": {
+    "<root>/app": {
+      "version": 1,
+      "files": [],
+      "fileCount": 0,
+      "symbolCount": 0,
+      "truncated": false,
+      "skippedLanguages": [],
+      "skippedFiles": 0,
+      "unsupportedExtensions": [
+        ".yaml"
+      ],
+      "warnings": []
+    },
+    "<root>/broken": {
+      "version": 1,
+      "files": [],
+      "fileCount": 0,
+      "symbolCount": 0,
+      "truncated": false,
+      "skippedLanguages": [],
+      "skippedFiles": 0,
+      "unsupportedExtensions": [
+        ".json"
+      ],
+      "warnings": []
+    },
+    "<root>/core": {
+      "version": 1,
+      "files": [
+        {
+          "path": "src/lib.rs",
+          "language": "rust",
+          "symbols": [
+            {
+              "name": "S",
+              "kind": "struct",
+              "line": 1,
+              "exported": true
+            },
+            {
+              "name": "Hidden",
+              "kind": "enum",
+              "line": 2,
+              "exported": false
+            },
+            {
+              "name": "T",
+              "kind": "type",
+              "line": 3,
+              "exported": true
+            },
+            {
+              "name": "Tr",
+              "kind": "trait",
+              "line": 4,
+              "exported": true
+            },
+            {
+              "name": "Tr.t",
+              "kind": "method",
+              "line": 4,
+              "exported": false
+            },
+            {
+              "name": "S.new",
+              "kind": "method",
+              "line": 5,
+              "exported": true
+            },
+            {
+              "name": "inner",
+              "kind": "module",
+              "line": 6,
+              "exported": true
+            },
+            {
+              "name": "C",
+              "kind": "constant",
+              "line": 6,
+              "exported": true
+            },
+            {
+              "name": "X",
+              "kind": "constant",
+              "line": 6,
+              "exported": false
+            }
+          ]
+        },
+        {
+          "path": "src/main.rs",
+          "language": "rust",
+          "symbols": [
+            {
+              "name": "main",
+              "kind": "function",
+              "line": 1,
+              "exported": false
+            }
+          ]
+        }
+      ],
+      "fileCount": 2,
+      "symbolCount": 10,
+      "truncated": false,
+      "skippedLanguages": [],
+      "skippedFiles": 1,
+      "unsupportedExtensions": [
+        ".toml"
+      ],
+      "warnings": [
+        "Unreadable, missing, or symlink source files were skipped."
+      ]
+    },
+    "<root>/gradle-lib": {
+      "version": 1,
+      "files": [],
+      "fileCount": 0,
+      "symbolCount": 0,
+      "truncated": false,
+      "skippedLanguages": [],
+      "skippedFiles": 0,
+      "unsupportedExtensions": [
+        ".kts",
+        ".properties"
+      ],
+      "warnings": []
+    },
+    "<root>/infra": {
+      "version": 1,
+      "files": [],
+      "fileCount": 0,
+      "symbolCount": 0,
+      "truncated": false,
+      "skippedLanguages": [],
+      "skippedFiles": 0,
+      "unsupportedExtensions": [
+        ".tf",
+        ".txt"
+      ],
+      "warnings": []
+    },
+    "<root>/mvn": {
+      "version": 1,
+      "files": [
+        {
+          "path": "src/main/java/org/acme/Billing.java",
+          "language": "java",
+          "symbols": [
+            {
+              "name": "Billing",
+              "kind": "class",
+              "line": 2,
+              "exported": true
+            },
+            {
+              "name": "Billing.Billing",
+              "kind": "method",
+              "line": 4,
+              "exported": true
+            },
+            {
+              "name": "Billing.hidden",
+              "kind": "method",
+              "line": 5,
+              "exported": false
+            },
+            {
+              "name": "Billing.pkg",
+              "kind": "method",
+              "line": 6,
+              "exported": false
+            },
+            {
+              "name": "Billing.Line",
+              "kind": "class",
+              "line": 7,
+              "exported": true
+            },
+            {
+              "name": "Billing.State",
+              "kind": "enum",
+              "line": 8,
+              "exported": false
+            },
+            {
+              "name": "Billing.State.OPEN",
+              "kind": "constant",
+              "line": 8,
+              "exported": true
+            },
+            {
+              "name": "Billing.State.OPEN.f",
+              "kind": "method",
+              "line": 8,
+              "exported": false
+            },
+            {
+              "name": "Billing.State.CLOSED",
+              "kind": "constant",
+              "line": 8,
+              "exported": true
+            },
+            {
+              "name": "Billing.State.g",
+              "kind": "method",
+              "line": 8,
+              "exported": false
+            },
+            {
+              "name": "Api",
+              "kind": "interface",
+              "line": 10,
+              "exported": false
+            },
+            {
+              "name": "Api.LIMIT",
+              "kind": "constant",
+              "line": 10,
+              "exported": true
+            },
+            {
+              "name": "Api.call",
+              "kind": "method",
+              "line": 10,
+              "exported": true
+            },
+            {
+              "name": "Marker",
+              "kind": "interface",
+              "line": 11,
+              "exported": false
+            },
+            {
+              "name": "Marker.value",
+              "kind": "method",
+              "line": 11,
+              "exported": true
+            }
+          ]
+        }
+      ],
+      "fileCount": 1,
+      "symbolCount": 15,
+      "truncated": false,
+      "skippedLanguages": [],
+      "skippedFiles": 0,
+      "unsupportedExtensions": [
+        ".xml"
+      ],
+      "warnings": []
+    },
+    "<root>/py": {
+      "version": 1,
+      "files": [
+        {
+          "path": "pkg/mod.py",
+          "language": "python",
+          "symbols": [
+            {
+              "name": "Public",
+              "kind": "class",
+              "line": 1,
+              "exported": true
+            },
+            {
+              "name": "Public.method",
+              "kind": "method",
+              "line": 2,
+              "exported": true
+            },
+            {
+              "name": "Public._private",
+              "kind": "method",
+              "line": 4,
+              "exported": false
+            },
+            {
+              "name": "top",
+              "kind": "function",
+              "line": 6,
+              "exported": true
+            }
+          ]
+        }
+      ],
+      "fileCount": 1,
+      "symbolCount": 4,
+      "truncated": false,
+      "skippedLanguages": [],
+      "skippedFiles": 0,
+      "unsupportedExtensions": [
+        ".toml"
+      ],
+      "warnings": []
+    },
+    "<root>/svc": {
+      "version": 1,
+      "files": [
+        {
+          "path": "cmd/tool/main.go",
+          "language": "go",
+          "symbols": [
+            {
+              "name": "Run",
+              "kind": "function",
+              "line": 2,
+              "exported": true
+            }
+          ]
+        },
+        {
+          "path": "main.go",
+          "language": "go",
+          "symbols": [
+            {
+              "name": "Server",
+              "kind": "struct",
+              "line": 2,
+              "exported": true
+            },
+            {
+              "name": "Handler",
+              "kind": "interface",
+              "line": 3,
+              "exported": true
+            },
+            {
+              "name": "ID",
+              "kind": "type",
+              "line": 4,
+              "exported": true
+            },
+            {
+              "name": "Server.Serve",
+              "kind": "method",
+              "line": 5,
+              "exported": true
+            },
+            {
+              "name": "Server.internal",
+              "kind": "method",
+              "line": 6,
+              "exported": false
+            },
+            {
+              "name": "main",
+              "kind": "function",
+              "line": 7,
+              "exported": false
+            }
+          ]
+        }
+      ],
+      "fileCount": 2,
+      "symbolCount": 7,
+      "truncated": false,
+      "skippedLanguages": [],
+      "skippedFiles": 0,
+      "unsupportedExtensions": [
+        ".mod"
+      ],
+      "warnings": []
+    },
+    "<root>/web": {
+      "version": 1,
+      "files": [
+        {
+          "path": "src/index.ts",
+          "language": "typescript",
+          "symbols": [
+            {
+              "name": "a",
+              "kind": "constant",
+              "line": 1,
+              "exported": true
+            },
+            {
+              "name": "f",
+              "kind": "function",
+              "line": 2,
+              "exported": true
+            },
+            {
+              "name": "g",
+              "kind": "function",
+              "line": 3,
+              "exported": true
+            },
+            {
+              "name": "Main",
+              "kind": "class",
+              "line": 5,
+              "exported": true
+            },
+            {
+              "name": "Main.run",
+              "kind": "method",
+              "line": 5,
+              "exported": true
+            },
+            {
+              "name": "Main.#hidden",
+              "kind": "method",
+              "line": 5,
+              "exported": false
+            },
+            {
+              "name": "Main.p",
+              "kind": "method",
+              "line": 5,
+              "exported": false
+            },
+            {
+              "name": "Base",
+              "kind": "class",
+              "line": 6,
+              "exported": true
+            },
+            {
+              "name": "Base.go",
+              "kind": "method",
+              "line": 6,
+              "exported": true
+            },
+            {
+              "name": "'x'",
+              "kind": "module",
+              "line": 7,
+              "exported": false
+            },
+            {
+              "name": "E",
+              "kind": "enum",
+              "line": 8,
+              "exported": true
+            },
+            {
+              "name": "T",
+              "kind": "type",
+              "line": 9,
+              "exported": true
+            },
+            {
+              "name": "I",
+              "kind": "interface",
+              "line": 11,
+              "exported": true
+            },
+            {
+              "name": "I.m",
+              "kind": "method",
+              "line": 11,
+              "exported": true
+            }
+          ]
+        },
+        {
+          "path": "src/legacy.jsx",
+          "language": "jsx",
+          "symbols": [
+            {
+              "name": "Old",
+              "kind": "function",
+              "line": 1,
+              "exported": false
+            }
+          ]
+        },
+        {
+          "path": "src/util.mjs",
+          "language": "javascript",
+          "symbols": [
+            {
+              "name": "gen",
+              "kind": "function",
+              "line": 1,
+              "exported": true
+            }
+          ]
+        },
+        {
+          "path": "src/view.tsx",
+          "language": "tsx",
+          "symbols": [
+            {
+              "name": "View",
+              "kind": "function",
+              "line": 1,
+              "exported": true
+            }
+          ]
+        },
+        {
+          "path": "types/index.d.ts",
+          "language": "typescript",
+          "symbols": [
+            {
+              "name": "decl",
+              "kind": "function",
+              "line": 1,
+              "exported": true
+            }
+          ]
+        }
+      ],
+      "fileCount": 5,
+      "symbolCount": 18,
+      "truncated": false,
+      "skippedLanguages": [],
+      "skippedFiles": 0,
+      "unsupportedExtensions": [
+        ".json",
+        ".md"
+      ],
+      "warnings": []
+    }
+  }
+}

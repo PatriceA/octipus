@@ -15,6 +15,7 @@
     "tools:/api/tools/{toolId}/tools/{toolName}/execute",
     "trajectories",
     "vault",
+    "workspace",
     "workspaces"
   ],
   "routes": [
@@ -67,6 +68,51 @@
       "method": "POST",
       "path": "/api/me/workspaces/{id}/transfer",
       "group": "workspaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace",
+      "group": "workspace"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workspace",
+      "group": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace/validate",
+      "group": "workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace/repositories",
+      "group": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace/repositories",
+      "group": "workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace/repos",
+      "group": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace/repos/scan",
+      "group": "workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace/repos/{id}",
+      "group": "workspace"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/workspace/repos/{id}",
+      "group": "workspace"
     },
     {
       "method": "POST",
