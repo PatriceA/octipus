@@ -1136,10 +1136,11 @@ fn normalise(t: &Value, root: &Path, paths: &Paths, fingerprints: bool) -> Value
     }
     // Elapsed child time sits at any JSON escape depth: the collected-children
     // list is re-embedded in request bodies and spawn stdin (`runningMs\\\":1`).
-    // Only the number goes; the escape run and the key stay exact.
-    let text = Regex::new(r#"runningMs((?:\\)*)":\d+"#)
+    // Match the whole key and integer token, preserving both the escape run
+    // and delimiter. Similar keys and malformed/non-integer timings must differ.
+    let text = Regex::new(r#"("runningMs(?:\\)*"):\d+([,}])"#)
         .unwrap()
-        .replace_all(&text, r#"runningMs${1}":0"#)
+        .replace_all(&text, "${1}:0${2}")
         .into_owned();
     let text = Regex::new(r"202\d-\d\d-\d\dT\d\d[:-]\d\d[:-]\d\d[.-]\d{3}Z")
         .unwrap()
@@ -1331,6 +1332,84 @@ fn normalise_ignores_only_elapsed_running_ms() {
         norm(json!({ "spawns": [{ "stdin": json!({ "runningMsTotal": n }).to_string() }] }))
     };
     assert_ne!(other(0), other(1), "only the runningMs key is normalised");
+}
+
+/// Timing changes must not erase terminal state, work or ordered events,
+/// including when that context is carried through nested JSON strings.
+#[test]
+fn normalise_preserves_child_semantics_at_each_escape_depth() {
+    let paths = Paths {
+        node: "/n/node".into(),
+        entry: "/n/index.js".into(),
+        helper: "/n/helper.js".into(),
+    };
+    let embed = |mut value: Value, depth: usize| {
+        for _ in 0..depth {
+            value = Value::String(value.to_string());
+        }
+        value
+    };
+    let context = json!({
+        "childId": "child-1", "task": "research", "status": "running",
+        "runningMs": 0,
+        "events": [{"type": "started"}, {"type": "completed"}],
+    });
+    for depth in 0..=5 {
+        let norm = |value| normalise(&embed(value, depth), Path::new("/r"), &paths, false);
+        let expected = norm(context.clone());
+        for elapsed in [1, 1234, u64::MAX] {
+            let mut changed = context.clone();
+            changed["runningMs"] = json!(elapsed);
+            assert_eq!(expected, norm(changed), "elapsed at depth {depth}");
+        }
+        for (key, value) in [
+            ("childId", json!("child-2")),
+            ("task", json!("write")),
+            ("status", json!("failed")),
+            (
+                "events",
+                json!([{"type": "completed"}, {"type": "started"}]),
+            ),
+            ("events", json!([{"type": "started"}])),
+            ("runningMs", Value::Null),
+            ("runningMs", json!(true)),
+            ("runningMs", json!("1")),
+            ("runningMs", json!(-1)),
+            ("runningMs", json!(1.5)),
+        ] {
+            let mut changed = context.clone();
+            changed[key] = value;
+            assert_ne!(expected, norm(changed), "{key} hidden at depth {depth}");
+        }
+    }
+}
+
+/// Similar numeric keys are semantic data, even when they end in runningMs.
+#[test]
+fn normalise_preserves_similar_timing_keys() {
+    let paths = Paths {
+        node: "/n/node".into(),
+        entry: "/n/index.js".into(),
+        helper: "/n/helper.js".into(),
+    };
+    for key in ["runningMsTotal", "previous_runningMs", "notrunningMs"] {
+        let norm = |n| {
+            let value = json!({key: n});
+            normalise(
+                &json!({"plain": value, "body": value.to_string()}),
+                Path::new("/r"),
+                &paths,
+                false,
+            )
+        };
+        assert_ne!(norm(0), norm(1), "{key} must remain visible");
+    }
+    let norm = |n| normalise(&json!({"runningMs": n}), Path::new("/r"), &paths, false);
+    assert_ne!(
+        norm(1.5),
+        norm(2.5),
+        "fractional timings must remain visible"
+    );
 }
 
 /// Every behaviour the scenarios pin shows up in the fixture.
