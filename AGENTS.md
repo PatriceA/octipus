@@ -62,3 +62,14 @@ The plan grew faster than it closed (60 items added vs 43 settled between 1 and 
 - **Everything else is parked, not queued:** flakes that do not fail a required gate, parity nits, hardening ideas, refactors, "nice to have" coverage. Write them in your handoff (`docs/handoffs/<id8>.md`) under a `## Parked follow-ups` heading, one line each with the file or test it concerns. The coordinator collects them after the cutover.
 - **Before adding an item, check the plan for one that already covers it** and reference that id instead of creating a duplicate.
 - A scope cut on your own item (partial close) goes to an already existing owner item, never to a new one, unless no owner exists and the cut blocks a later gate.
+
+## Phase 4 scope: no native-vs-record-only questions (D13, user decision 7 Dec 2026)
+
+The owner answered this question for all of Phase 4 ("4f-3 3. same for all phase 4"). When a Phase 4 item (4f-4, 4f-5, 4g and any later Phase 4 item) cannot switch a route group to Rust because that group needs a pending prerequisite (the native gateway hub 3j-3 `1bcb2442`, the agent/gateway routes 3k-2 `c9764a53`, an upstream Node switch or another pending item), do not raise a decision. Instead:
+
+- switch to Rust everything that can be switched now, with Node and Rust zero diff twice;
+- record the blocked groups against Node (scenarios, baselines, two clean Node compares) and leave them proxied to Node;
+- add one follow-up item "<id> native flip (parked: after <prerequisites>)" with `dependsOn` on those prerequisites, placed before the Phase 4 gate, and name it in the handoff;
+- do not build temporary Node bridges that exist only until cutover, and do not port the prerequisite inside the item.
+
+Review and QA judge the item against this narrowed scope.
