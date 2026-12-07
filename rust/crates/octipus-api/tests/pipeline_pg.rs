@@ -6736,3 +6736,76 @@ async fn settings_changed_level_defaults_reach_the_next_native_spawn() {
     eprintln!("100 live-settings spawns: {:?}", started.elapsed());
     pool.close().await;
 }
+
+// Verification must aggregate all checks, even when the response caps evidence.
+#[tokio::test]
+async fn verification_cap_keeps_hidden_failures_and_workspace_isolation() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("verification-alice", ALICE, 3_600_000, 0).await;
+    w.session("verification-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer verification-alice")];
+    let bob = [("authorization", "Bearer verification-bob")];
+    let id = "90909090-9090-4090-8090-909090909090";
+    w.exec(&format!(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id)
+         VALUES ('{id}', '{ALICE}', '{WS_A}', 'web', 'qa-verification');"
+    ))
+    .await;
+    let path = format!("/api/verification/{id}");
+    let empty = w.call("GET", &path, &alice).await;
+    assert_eq!(empty.0, StatusCode::OK, "{}", empty.1);
+    assert_eq!(
+        empty.1,
+        json!({"sessionId":id,"verified":false,"evidence":[]})
+    );
+    w.exec(&format!(
+        "INSERT INTO verification_evidence (session_id, kind, passed, created_at)
+         SELECT '{id}', 'pre_verify', true,
+             '2026-01-01T00:00:00Z'::timestamptz + n * interval '1 second'
+         FROM generate_series(1,100) n;"
+    ))
+    .await;
+    let full = w.call("GET", &path, &alice).await;
+    assert_eq!(full.0, StatusCode::OK, "{}", full.1);
+    assert_eq!(full.1["verified"], true);
+    assert_eq!(full.1["evidence"].as_array().unwrap().len(), 100);
+    w.exec(&format!(
+        "INSERT INTO verification_evidence (session_id, kind, passed, created_at)
+         VALUES ('{id}', 'pre_verify', false, '2025-01-01T00:00:00Z');"
+    ))
+    .await;
+    let capped = w.call("GET", &path, &alice).await;
+    assert_eq!(capped.0, StatusCode::OK, "{}", capped.1);
+    assert_eq!(capped.1["verified"], false);
+    let evidence = capped.1["evidence"].as_array().unwrap();
+    assert_eq!(evidence.len(), 100);
+    assert!(evidence.iter().all(|row| row["passed"] == true));
+    assert!(evidence.windows(2).all(|pair| {
+        pair[0]["createdAt"].as_str().unwrap() > pair[1]["createdAt"].as_str().unwrap()
+    }));
+    assert_eq!(w.call("GET", &path, &[]).await.0, StatusCode::UNAUTHORIZED);
+    let foreign = w.call("GET", &path, &bob).await;
+    let missing = w
+        .call("GET", &format!("/api/verification/{N_A1}"), &bob)
+        .await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert_eq!((foreign.0, foreign.1), (missing.0, missing.1));
+    let side = [
+        ("authorization", "Bearer verification-alice"),
+        ("x-octipus-workspace", WS_A2),
+    ];
+    assert_eq!(w.call("GET", &path, &side).await.0, StatusCode::NOT_FOUND);
+    let started = Instant::now();
+    for _ in 0..20 {
+        let result = w.call("GET", &path, &alice).await;
+        assert_eq!(result.0, StatusCode::OK);
+        assert_eq!(result.1, capped.1);
+    }
+    eprintln!(
+        "20 isolated capped verification reads: {:?} (observational)",
+        started.elapsed()
+    );
+    w.pool.close().await;
+}

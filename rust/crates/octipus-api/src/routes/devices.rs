@@ -857,6 +857,44 @@ mod tests {
     }
 
     #[test]
+    fn string_limits_count_utf16_and_reject_invalid_types() {
+        for (value, accepted) in [
+            (json!(""), false),
+            (json!("a"), true),
+            (json!("ab"), true),
+            (json!("abc"), false),
+            (json!("😀"), true),
+            (json!("😀a"), false),
+            (Value::Null, false),
+            (json!(1), false),
+            (json!(["a"]), false),
+        ] {
+            let body = Map::from_iter([("code".into(), value)]);
+            assert_eq!(string(&body, "code", 1, 2, true).is_ok(), accepted);
+        }
+        let empty = Map::new();
+        assert_eq!(string(&empty, "code", 1, 2, false).unwrap(), None);
+        assert!(string(&empty, "code", 1, 2, true).is_err());
+    }
+
+    #[test]
+    fn session_expiry_is_exclusive_and_invalid_dates_are_dead() {
+        let now = 1_790_000_000_123.0;
+        for (expires, expected) in [
+            (json!(iso(now - 1.0)), false),
+            (json!(iso(now)), false),
+            (json!(iso(now + 1.0)), true),
+            (json!("invalid"), false),
+            (Value::Null, false),
+            (json!(now + 1.0), false),
+        ] {
+            let session = Map::from_iter([("expiresAt".into(), expires)]);
+            assert_eq!(live(&session, now), expected);
+        }
+        assert!(!live(&Map::new(), now));
+    }
+
+    #[test]
     fn index_ttl_is_the_longer_lifetime() {
         let life = Lifetimes {
             max_age_ms: 86_400_000.0,
