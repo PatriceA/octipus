@@ -6990,3 +6990,141 @@ async fn pair_redeem_evicts_oldest_regular_session_at_cap() {
     );
     w.pool.close().await;
 }
+
+#[tokio::test]
+async fn pair_generate_loopback_without_upstream_and_benchmark() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    w.session("pair-loopback", ALICE, 3_600_000, 0).await;
+    let denied = w.call("POST", "/api/devices/pair/generate", &[]).await;
+    assert_eq!(denied.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM kv_store WHERE key LIKE 'device:pair:%'")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    let began = Instant::now();
+    let mut codes = Vec::new();
+    for host in ["127.0.0.1", "localhost", "::1"] {
+        let w = World::new(pool.clone(), &[("API_HOST", host), ("API_PORT", "4321")]);
+        for _ in 0..4 {
+            let made = w
+                .call(
+                    "POST",
+                    "/api/devices/pair/generate",
+                    &[("authorization", "Bearer pair-loopback")],
+                )
+                .await;
+            assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+            assert_eq!(made.1["expiresIn"], 300);
+            assert!(made.1["serverUrl"].is_null());
+            assert!(made.1["publicUrl"].is_null());
+            assert_eq!(
+                made.1["warning"],
+                format!(
+                    "The API listens on {host} only, so phones on the LAN cannot reach it. Set API_HOST=0.0.0.0 (or a LAN address) and restart, or configure a public URL."
+                )
+            );
+            let code = made.1["code"].as_str().unwrap().to_owned();
+            assert_eq!(code.len(), 32);
+            assert!(!codes.contains(&code));
+            codes.push(code);
+        }
+    }
+    // Observational only: host speed must not decide whether CI passes.
+    eprintln!(
+        "pair generation benchmark: 12 authenticated requests in {:?}",
+        began.elapsed()
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn pair_redeem_validation_preserves_code_and_expiry_refuses_session() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[("API_HOST", "localhost")]);
+    seed(&w).await;
+    w.session("pair-validation", ALICE, 3_600_000, 0).await;
+    let made = w
+        .call(
+            "POST",
+            "/api/devices/pair/generate",
+            &[("authorization", "Bearer pair-validation")],
+        )
+        .await;
+    assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+    let code = made.1["code"].as_str().unwrap();
+    for body in [json!({"code": 42}), json!({"code": code, "deviceName": 42})] {
+        let refused = w
+            .call_json("POST", "/api/devices/pair/redeem", &[], &body)
+            .await;
+        assert_eq!(refused.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.1);
+    }
+    let redeemed = w
+        .call_json(
+            "POST",
+            "/api/devices/pair/redeem",
+            &[("user-agent", "QA phone")],
+            &json!({"code": code, "deviceName": ""}),
+        )
+        .await;
+    assert_eq!(redeemed.0, StatusCode::OK, "{}", redeemed.1);
+    let token = redeemed.1["token"].as_str().unwrap();
+    let stored: String = sqlx::query_scalar("SELECT value FROM kv_store WHERE key = $1")
+        .bind(session_cache_key(token))
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    let session: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(session["userAgent"], "Mobile: QA phone");
+    assert_eq!(session["userId"], ALICE);
+    let before: String = sqlx::query_scalar("SELECT value FROM kv_store WHERE key = $1")
+        .bind(user_sessions_key(ALICE))
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    let made = w
+        .call(
+            "POST",
+            "/api/devices/pair/generate",
+            &[("authorization", "Bearer pair-validation")],
+        )
+        .await;
+    assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+    let code = made.1["code"].as_str().unwrap();
+    let changed =
+        sqlx::query("UPDATE kv_store SET expires_at = now() - interval '1 day' WHERE key = $1")
+            .bind(format!("device:pair:{}", sha256_hex(code.as_bytes())))
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+    let refused = w
+        .call_json(
+            "POST",
+            "/api/devices/pair/redeem",
+            &[],
+            &json!({"code": code}),
+        )
+        .await;
+    assert_eq!(
+        (refused.0, refused.1),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid or expired pairing code"})
+        )
+    );
+    let after: String = sqlx::query_scalar("SELECT value FROM kv_store WHERE key = $1")
+        .bind(user_sessions_key(ALICE))
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        before, after,
+        "expired code must not create or evict a session"
+    );
+    w.pool.close().await;
+}
