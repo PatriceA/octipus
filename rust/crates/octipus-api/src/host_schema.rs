@@ -78,6 +78,30 @@ pub(crate) fn message(issues: &[Issue]) -> String {
     serde_json::to_string_pretty(&all).unwrap_or_default()
 }
 
+/// The issues as the Companion routes answer them:
+/// `{ path: issue.path.join('.'), message }` each.
+pub(crate) fn details(issues: &[Issue]) -> Value {
+    Value::Array(
+        issues
+            .iter()
+            .map(|i| {
+                let path: Vec<String> = i
+                    .path
+                    .iter()
+                    .map(|p| p.as_str().map_or_else(|| p.to_string(), str::to_owned))
+                    .collect();
+                let message = i
+                    .head
+                    .iter()
+                    .chain(&i.tail)
+                    .find(|(k, _)| *k == "message")
+                    .map_or(Value::Null, |(_, m)| m.clone());
+                json!({ "path": path.join("."), "message": message })
+            })
+            .collect(),
+    )
+}
+
 /// The issues as JSON values (tests).
 #[cfg(test)]
 pub(crate) fn issues_json(issues: &[Issue]) -> Value {
@@ -92,7 +116,7 @@ pub(crate) struct Parsed {
 }
 
 impl Parsed {
-    fn ok(value: Value) -> Self {
+    pub(crate) fn ok(value: Value) -> Self {
         Self {
             value: Some(value),
             issues: vec![],
@@ -187,7 +211,7 @@ fn size_issue(origin: &str, small: bool, bound: usize, unit: &str) -> Issue {
     )
 }
 
-fn custom(message: &str) -> Issue {
+pub(crate) fn custom(message: &str) -> Issue {
     Issue::new(
         vec![("code", "custom".into())],
         message.into(),
@@ -228,7 +252,7 @@ fn js_len(s: &str) -> usize {
 }
 
 /// A string check, in schema order.
-enum S {
+pub(crate) enum S {
     Trim,
     Min(usize),
     Max(usize),
@@ -238,7 +262,7 @@ enum S {
     Refine(fn(&str) -> bool, &'static str),
 }
 
-fn string(v: Option<&Value>, checks: &[S]) -> Parsed {
+pub(crate) fn string(v: Option<&Value>, checks: &[S]) -> Parsed {
     let Some(Value::String(raw)) = v else {
         return Parsed::fail(v, invalid_type("string", v));
     };
@@ -293,7 +317,7 @@ fn string(v: Option<&Value>, checks: &[S]) -> Parsed {
 }
 
 /// `z.number().int()` with optional `.min()` / `.max()`.
-fn int(v: Option<&Value>, min: Option<f64>, max: Option<f64>) -> Parsed {
+pub(crate) fn int(v: Option<&Value>, min: Option<f64>, max: Option<f64>) -> Parsed {
     let Some(n) = v.and_then(Value::as_f64) else {
         return Parsed::fail(v, invalid_type("number", v));
     };
@@ -347,14 +371,14 @@ fn int(v: Option<&Value>, min: Option<f64>, max: Option<f64>) -> Parsed {
     Parsed::of(v.cloned().unwrap_or(Value::Null), issues)
 }
 
-fn boolean(v: Option<&Value>) -> Parsed {
+pub(crate) fn boolean(v: Option<&Value>) -> Parsed {
     match v {
         Some(Value::Bool(b)) => Parsed::ok(Value::Bool(*b)),
         _ => Parsed::fail(v, invalid_type("boolean", v)),
     }
 }
 
-fn enumeration(v: Option<&Value>, values: &[&str]) -> Parsed {
+pub(crate) fn enumeration(v: Option<&Value>, values: &[&str]) -> Parsed {
     match v {
         Some(Value::String(s)) if values.contains(&s.as_str()) => {
             Parsed::ok(Value::String(s.clone()))
@@ -375,7 +399,7 @@ fn enumeration(v: Option<&Value>, values: &[&str]) -> Parsed {
 
 /// `z.array(element).min(min).max(max)` (bounds optional), then the array's
 /// refinement (run only when nothing aborted).
-fn array(
+pub(crate) fn array(
     v: Option<&Value>,
     min: Option<usize>,
     max: Option<usize>,
@@ -406,19 +430,19 @@ fn array(
     Parsed::of(Value::Array(out), issues)
 }
 
-fn no_refine(_: &[Value]) -> Vec<Issue> {
+pub(crate) fn no_refine(_: &[Value]) -> Vec<Issue> {
     vec![]
 }
 
 /// A field of a strict object: required, or defaulted when absent.
-enum Field {
+pub(crate) enum Field {
     Required(fn(Option<&Value>) -> Parsed),
     Default(fn(Option<&Value>) -> Parsed, fn() -> Value),
     Optional(fn(Option<&Value>) -> Parsed),
 }
 
 /// `z.object(shape).strict()`, then `refine` on the output when nothing aborted.
-fn object(
+pub(crate) fn object(
     v: Option<&Value>,
     shape: &[(&'static str, Field)],
     refine: impl Fn(&Map<String, Value>) -> Vec<Issue>,

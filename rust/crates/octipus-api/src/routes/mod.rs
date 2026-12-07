@@ -1,6 +1,7 @@
 //! Native contract route groups (one module per `OpenAPI` tag).
 
 pub(crate) mod audit;
+pub(crate) mod companion;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
 pub(crate) mod notes;
@@ -46,6 +47,7 @@ enum Group {
     Trajectories,
     Workspaces,
     Workspace,
+    Companion,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -82,6 +84,11 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         (Group::Runs, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/trajectories") {
         (Group::Trajectories, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/companion")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Companion, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/me/workspaces") {
         (Group::Workspaces, rest.to_owned())
     } else if let Some(rest) = path
@@ -109,6 +116,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Tools => tools::reads_body(&parts.method, &rest),
         Group::Workspaces => workspaces::reads_body(&parts.method, &rest),
         Group::Workspace => workspace::reads_body(&parts.method, &rest),
+        Group::Companion => companion::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -187,6 +195,9 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             Group::Workspaces => workspaces::to_node(&parts.method, &rest, &parts.headers, &bytes),
             Group::Workspace => {
                 workspace::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
+            }
+            Group::Companion => {
+                companion::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
             }
         };
     let body = unread.unwrap_or_else(|| Body::from(bytes));

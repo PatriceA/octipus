@@ -8,8 +8,8 @@ interface Http { method: string; path: string; status: number; response: Row }
 interface Recording { scenario: string; crash: unknown; unmatched: unknown[]; provider: unknown[]; tests: { passed: boolean; error: unknown }[]; http: Http[] }
 
 const GROUPS = { spaces: 47, rooms: 15, workspace: 9, workspaces: 6, orgs: 1, companion: 19 } as const;
-/** Item 4f-3 so far: `orgs` and `workspaces` native; the other four still proxied (docs/handoffs/8e0fd770.md). */
-const NATIVE = ['orgs', 'workspaces', 'workspace'];
+/** Item 4f-3: `orgs`, `workspaces`, `workspace` and `companion` native; `spaces` and `rooms` stay proxied until 4f-3b (docs/handoffs/8e0fd770.md). */
+const NATIVE = ['orgs', 'workspaces', 'workspace', 'companion'];
 const read = (file: string): unknown => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
 const recording = () => read('../baseline/50-spaces-recording.json') as Recording;
 const contract = () => read('../../contract/openapi.json') as Parameters<typeof computeCoverage>[0];
@@ -29,7 +29,7 @@ describe('spaces record-only evidence', () => {
     assert.deepEqual(nativeGateFailures(contract(), {}, coverage(), { groups: Object.keys(GROUPS), routes: [] }), []);
   });
 
-  it('registry: orgs, workspaces and workspace native, the other groups still proxied', () => {
+  it('registry: orgs, workspaces, workspace and companion native; spaces and rooms still proxied', () => {
     const native = read('../../rust/crates/octipus-api/native-routes.json') as { groups: string[]; routes: { group: string | null }[] };
     for (const group of Object.keys(GROUPS)) {
       const want = NATIVE.includes(group);
