@@ -932,6 +932,147 @@ async fn seed(w: &World) {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // One isolated database, ordered lifecycle and rollback checks.
+async fn companion_goal_retries_revisions_dependencies_and_tenant_isolation() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let bob = [("authorization", "Bearer tok-bob")];
+    let request = json!({
+        "requestKey":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "title":" QA goal ", "request":"Verify isolated lifecycle",
+        "outcome":"Verified", "acceptanceCriteria":["No lost updates"], "priority":0
+    });
+    let (status, goal, kind) = w
+        .call_json("POST", "/api/companion/goals", &alice, &request)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{goal}");
+    assert_eq!(goal["title"], "QA goal");
+    assert_eq!(goal["state"], "queued");
+    let id = goal["id"].as_str().unwrap();
+    let path = format!("/api/companion/goals/{id}");
+    let rev = goal["revision"].as_i64().unwrap();
+    let retry = w
+        .call_json("POST", "/api/companion/goals", &alice, &request)
+        .await;
+    assert_eq!(retry.0, StatusCode::OK);
+    assert_eq!(retry.1["id"], goal["id"]);
+
+    // Two writers holding the same revision: exactly one wins, without a timing assumption.
+    let update = json!({"expectedRevision":rev,"priority":3});
+    let (first, second) = tokio::join!(
+        w.call_json("PATCH", &path, &alice, &update),
+        w.call_json("PATCH", &path, &alice, &update)
+    );
+    let mut statuses = [first.0.as_u16(), second.0.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+    let retry = w
+        .call_json("POST", "/api/companion/goals", &alice, &request)
+        .await;
+    assert_eq!(retry.0, StatusCode::OK);
+    assert_eq!(retry.1["priority"], 3); // Retry cannot undo owner's later priority.
+    assert_eq!(retry.1["revision"], rev + 1);
+    let mut changed_request = request.clone();
+    changed_request["outcome"] = json!("Different request");
+    let conflict = w
+        .call_json("POST", "/api/companion/goals", &alice, &changed_request)
+        .await;
+    assert_eq!(conflict.0, StatusCode::CONFLICT);
+
+    for (headers, expected) in [
+        (&bob[..], StatusCode::NOT_FOUND),
+        (&[][..], StatusCode::UNAUTHORIZED),
+    ] {
+        assert_eq!(w.call("GET", &path, headers).await.0, expected);
+        assert_eq!(
+            w.call_json("PATCH", &path, headers, &update).await.0,
+            expected
+        );
+    }
+    let mut side = alice.to_vec();
+    side.push(("x-octipus-workspace", WS_A2));
+    assert_eq!(w.call("GET", &path, &side).await.0, StatusCode::NOT_FOUND);
+
+    // Invalid schemas, self-cycle and missing dependency all roll back.
+    for (payload, expected) in [
+        (
+            json!({"expectedRevision":rev+1,"priority":4}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"expectedRevision":rev+1,"dependencies":[id]}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            json!({"expectedRevision":rev+1,"dependencies":[BOB]}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let result = w.call_json("PATCH", &path, &alice, &payload).await;
+        assert_eq!(result.0, expected, "{}", result.1);
+    }
+    let read = w.call("GET", &path, &alice).await;
+    assert_eq!(read.1["goal"]["revision"], rev + 1);
+    assert_eq!(read.1["goal"]["dependencies"], json!([]));
+
+    let started = Instant::now();
+    for _ in 0..100 {
+        let response = w.call("GET", &path, &alice).await;
+        assert_eq!(response.0, StatusCode::OK);
+        assert_eq!(response.1["goal"]["revision"], rev + 1);
+    }
+    eprintln!(
+        "100 isolated Companion goal reads: {:?} (observational)",
+        started.elapsed()
+    );
+
+    // Node-owned pause must hand over before any native mutation.
+    let control = format!("{path}/control");
+    let paused = w
+        .call_json("POST", &control, &alice, &json!({"state":"paused"}))
+        .await;
+    assert_eq!(
+        (paused.0, paused.2),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    let cancelled = w
+        .call_json(
+            "PATCH",
+            &path,
+            &alice,
+            &json!({"expectedRevision":rev+1,"state":"cancelled"}),
+        )
+        .await;
+    assert_eq!(cancelled.0, StatusCode::OK, "{}", cancelled.1);
+    assert_eq!(cancelled.1["revision"], rev + 2);
+    let terminal = w
+        .call_json(
+            "PATCH",
+            &path,
+            &alice,
+            &json!({"expectedRevision":rev+2,"priority":1}),
+        )
+        .await;
+    assert_eq!(terminal.0, StatusCode::CONFLICT);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM companion_goals")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM companion_actions")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, one ordered scenario
 async fn pipeline_and_notifications_against_postgres() {
     let (_pg, pool) = start().await;

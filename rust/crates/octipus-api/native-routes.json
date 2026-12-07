@@ -1,10 +1,12 @@
 {
   "groups": [
     "admin:/api/admin/audit",
+    "companion",
     "knowledge",
     "memory",
     "notes",
     "notifications",
+    "orgs",
     "persona",
     "recurring-tasks",
     "runs",
@@ -13,7 +15,9 @@
     "tasks",
     "tools:/api/tools/{toolId}/tools/{toolName}/execute",
     "trajectories",
-    "vault"
+    "vault",
+    "workspace",
+    "workspaces"
   ],
   "routes": [
     {
@@ -30,6 +34,181 @@
       "method": "GET",
       "path": "/api/notifications",
       "group": "notifications"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/orgs",
+      "group": "orgs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/workspaces",
+      "group": "workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/workspaces",
+      "group": "workspaces"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/me/workspaces/{id}",
+      "group": "workspaces"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/me/workspaces/{id}",
+      "group": "workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/workspaces/{id}/default",
+      "group": "workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/workspaces/{id}/transfer",
+      "group": "workspaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/settings",
+      "group": "companion"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/companion/settings",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/goals",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/goals",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/reports",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/instructions",
+      "group": "companion"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/companion/instructions/{id}",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/goals/{id}",
+      "group": "companion"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/companion/goals/{id}",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/goals/{id}/adopt",
+      "group": "companion"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/companion/goals/{id}/authorization",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/goals/{id}/incident-decision",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/goals/{id}/incidents",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/goals/{id}/actions",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/goals/{id}/reports",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/goals/{id}/sessions/{sessionId}",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/goals/{id}/sessions",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/goals/{id}/messages",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/goals/{id}/control",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace",
+      "group": "workspace"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workspace",
+      "group": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace/validate",
+      "group": "workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace/repositories",
+      "group": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace/repositories",
+      "group": "workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace/repos",
+      "group": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace/repos/scan",
+      "group": "workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace/repos/{id}",
+      "group": "workspace"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/workspace/repos/{id}",
+      "group": "workspace"
     },
     {
       "method": "POST",

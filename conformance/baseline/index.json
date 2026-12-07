@@ -294,6 +294,12 @@
    "tests": 307,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "spaces-recording",
+   "tests": 323,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

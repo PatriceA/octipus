@@ -1,11 +1,13 @@
 //! Native contract route groups (one module per `OpenAPI` tag).
 
 pub(crate) mod audit;
+pub(crate) mod companion;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
 pub(crate) mod notes;
 pub(crate) mod notes_write;
 pub(crate) mod notifications;
+pub(crate) mod orgs;
 pub(crate) mod persona;
 pub(crate) mod recurring_tasks;
 pub(crate) mod runs;
@@ -17,6 +19,8 @@ pub(crate) mod tasks;
 pub(crate) mod tools;
 pub(crate) mod trajectories;
 pub(crate) mod vault;
+pub(crate) mod workspace;
+pub(crate) mod workspaces;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Request;
@@ -41,6 +45,9 @@ enum Group {
     Memory,
     Runs,
     Trajectories,
+    Workspaces,
+    Workspace,
+    Companion,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -77,6 +84,18 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         (Group::Runs, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/trajectories") {
         (Group::Trajectories, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/companion")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Companion, rest.to_owned())
+    } else if let Some(rest) = path.strip_prefix("/api/me/workspaces") {
+        (Group::Workspaces, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/workspace")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Workspace, rest.to_owned())
     } else {
         return Ok(req);
     };
@@ -95,6 +114,9 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Knowledge => knowledge::reads_body(&parts.method, &rest),
         Group::Vault => vault::reads_body(&parts.method, &rest),
         Group::Tools => tools::reads_body(&parts.method, &rest),
+        Group::Workspaces => workspaces::reads_body(&parts.method, &rest),
+        Group::Workspace => workspace::reads_body(&parts.method, &rest),
+        Group::Companion => companion::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -170,6 +192,13 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             Group::Memory => memory::to_node(&rest, parts.uri.query()),
             Group::Runs => runs::to_node(&rest, parts.uri.query()),
             Group::Trajectories => trajectories::to_node(&rest, parts.uri.query()),
+            Group::Workspaces => workspaces::to_node(&parts.method, &rest, &parts.headers, &bytes),
+            Group::Workspace => {
+                workspace::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
+            }
+            Group::Companion => {
+                companion::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
+            }
         };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);

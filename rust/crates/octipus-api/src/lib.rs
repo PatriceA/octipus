@@ -238,12 +238,161 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let memory = Some("memory");
     let runs = Some("runs");
     let trajectories = Some("trajectories");
+    let orgs = Some("orgs");
+    let workspaces = Some("workspaces");
+    let workspace = Some("workspace");
+    let companion = Some("companion");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
         (
             route("GET", "/api/notifications", notifications),
             get(routes::notifications::list),
+        ),
+        (route("GET", "/api/me/orgs", orgs), get(routes::orgs::list)),
+        (
+            route("GET", "/api/me/workspaces", workspaces),
+            get(routes::workspaces::list),
+        ),
+        (
+            route("POST", "/api/me/workspaces", workspaces),
+            post(routes::workspaces::create),
+        ),
+        (
+            route("PATCH", "/api/me/workspaces/{id}", workspaces),
+            patch(routes::workspaces::rename),
+        ),
+        (
+            route("DELETE", "/api/me/workspaces/{id}", workspaces),
+            delete(routes::workspaces::delete),
+        ),
+        (
+            route("POST", "/api/me/workspaces/{id}/default", workspaces),
+            post(routes::workspaces::set_default),
+        ),
+        (
+            route("POST", "/api/me/workspaces/{id}/transfer", workspaces),
+            post(routes::workspaces::transfer),
+        ),
+        (
+            route("GET", "/api/companion/settings", companion),
+            get(routes::companion::get_settings),
+        ),
+        (
+            route("PUT", "/api/companion/settings", companion),
+            put(routes::companion::put_settings),
+        ),
+        (
+            route("GET", "/api/companion/goals", companion),
+            get(routes::companion::list_goals),
+        ),
+        (
+            route("POST", "/api/companion/goals", companion),
+            post(routes::companion::create_goal),
+        ),
+        (
+            route("GET", "/api/companion/reports", companion),
+            get(routes::companion::all_reports),
+        ),
+        (
+            route("GET", "/api/companion/instructions", companion),
+            get(routes::companion::instructions),
+        ),
+        (
+            route("DELETE", "/api/companion/instructions/{id}", companion),
+            delete(routes::companion::retire_instruction),
+        ),
+        (
+            route("GET", "/api/companion/goals/{id}", companion),
+            get(routes::companion::read_goal),
+        ),
+        (
+            route("PATCH", "/api/companion/goals/{id}", companion),
+            patch(routes::companion::update_goal),
+        ),
+        (
+            route("POST", "/api/companion/goals/{id}/adopt", companion),
+            post(routes::companion::adopt),
+        ),
+        (
+            route("PUT", "/api/companion/goals/{id}/authorization", companion),
+            put(routes::companion::authorize),
+        ),
+        (
+            route(
+                "POST",
+                "/api/companion/goals/{id}/incident-decision",
+                companion,
+            ),
+            post(routes::companion::incident_decision),
+        ),
+        (
+            route("GET", "/api/companion/goals/{id}/incidents", companion),
+            get(routes::companion::incidents),
+        ),
+        (
+            route("GET", "/api/companion/goals/{id}/actions", companion),
+            get(routes::companion::actions),
+        ),
+        (
+            route("GET", "/api/companion/goals/{id}/reports", companion),
+            get(routes::companion::goal_reports),
+        ),
+        (
+            route(
+                "GET",
+                "/api/companion/goals/{id}/sessions/{sessionId}",
+                companion,
+            ),
+            get(routes::companion::inspect_session),
+        ),
+        (
+            route("POST", "/api/companion/goals/{id}/sessions", companion),
+            post(routes::companion::start_session),
+        ),
+        (
+            route("POST", "/api/companion/goals/{id}/messages", companion),
+            post(routes::companion::message),
+        ),
+        (
+            route("POST", "/api/companion/goals/{id}/control", companion),
+            post(routes::companion::control),
+        ),
+        (
+            route("GET", "/api/workspace", workspace),
+            get(routes::workspace::get),
+        ),
+        (
+            route("PUT", "/api/workspace", workspace),
+            put(routes::workspace::put),
+        ),
+        (
+            route("POST", "/api/workspace/validate", workspace),
+            post(routes::workspace::validate),
+        ),
+        (
+            route("GET", "/api/workspace/repositories", workspace),
+            get(routes::workspace::repositories),
+        ),
+        (
+            route("POST", "/api/workspace/repositories", workspace),
+            post(routes::workspace::create_repository),
+        ),
+        (
+            route("GET", "/api/workspace/repos", workspace),
+            get(routes::workspace::repos),
+        ),
+        (
+            route("POST", "/api/workspace/repos/scan", workspace),
+            post(routes::workspace::scan),
+        ),
+        (
+            route("GET", "/api/workspace/repos/{id}", workspace),
+            get(routes::workspace::repo),
+        ),
+        (
+            route("DELETE", "/api/workspace/repos/{id}", workspace),
+            delete(routes::workspace::delete_repo),
         ),
         (
             route("POST", "/api/notifications/read-all", notifications),

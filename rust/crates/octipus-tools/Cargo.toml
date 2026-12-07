@@ -68,6 +68,16 @@ url = "2"
 # The Compose policy reads the raw file as js-yaml does (YAML 1.2, merge keys
 # applied by the caller, duplicate keys refused).
 yaml-rust2 = "0.13"
+# The repo registry's symbol index parses source with the grammar versions
+# Node loads as WASM (package.json: tree-sitter-*).
+tree-sitter = "0.25"
+tree-sitter-go = "=0.25.0"
+tree-sitter-java = "=0.23.5"
+tree-sitter-python = "=0.25.0"
+tree-sitter-rust = "=0.24.0"
+tree-sitter-typescript = "=0.23.2"
+# Maven POMs are read as xmldom reads them (no DTDs, no entity expansion).
+quick-xml = "0.41"
 # The mail group's SMTP send (nodemailer in Node); composition is ours.
 lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "tokio1-rustls", "ring", "rustls-native-certs"] }
 # The mail group's IMAP Sent copy (imapflow in Node).

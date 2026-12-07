@@ -42,6 +42,7 @@ pub mod plan;
 pub mod product_docs;
 pub mod profiles;
 pub mod recovery;
+pub mod repos;
 pub mod scheduling;
 pub mod scorers;
 pub mod session_level;
