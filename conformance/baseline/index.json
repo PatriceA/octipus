@@ -300,6 +300,12 @@
    "tests": 323,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "admin-recording",
+   "tests": 333,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

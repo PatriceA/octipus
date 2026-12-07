@@ -155,4 +155,8 @@ export const SCENARIOS: Scenario[] = [
   // Record-only (4f-3 step 1): every spaces, rooms, workspace, workspaces, orgs and companion operation; the flips
   // stay parked (docs/handoffs/8e0fd770.md). On voice-recording's fresh stack after mail-recording; last.
   { name: 'spaces-recording', load: async () => [(await import('./spaces-scenario.ts')).testSpacesRecording] },
+  // Record-only (4f-4 step 1): every admin, scim, saml, auth, devices, backups, logs, metrics, protection,
+  // spend-budgets, verification and permissions operation (docs/handoffs/90cc9997.md). On voice-recording's fresh
+  // stack after spaces-recording; last, so no earlier recording changes.
+  { name: 'admin-recording', load: async () => [(await import('./admin-scenario.ts')).testAdminRecording] },
 ];

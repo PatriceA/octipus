@@ -21,7 +21,7 @@ use octipus_api::pipeline::Native;
 use octipus_api::{AppState, RouteKind, native_route_table, router};
 use octipus_core::config::Env;
 use octipus_security::crypto::sha256_hex;
-use octipus_security::tokens::{hash_api_token, session_cache_key};
+use octipus_security::tokens::{hash_api_token, session_cache_key, user_sessions_key};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -1983,7 +1983,7 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
     for r in native_route_table() {
         // A built-in role: the arm routes hand any other role to Node.
         // A credential id Postgres takes: the vault routes hand any other to Node.
-        // Likewise a memory id (a non-uuid is Node's uuid input error).
+        // Likewise a memory or run id (a non-uuid is Node's uuid input error).
         let path = r
             .path
             .replace("{role}", "review")
@@ -1994,6 +1994,10 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
             .replace(
                 "/api/memory/{id}",
                 "/api/memory/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
+            )
+            .replace(
+                "/api/verification/{sessionId}",
+                "/api/verification/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
             )
             .replace(['{', '}'], "");
         // `actionConfig`: a recurring task created without one is Node's.
@@ -6731,4 +6735,553 @@ async fn settings_changed_level_defaults_reach_the_next_native_spawn() {
     }
     eprintln!("100 live-settings spawns: {:?}", started.elapsed());
     pool.close().await;
+}
+
+// Verification must aggregate all checks, even when the response caps evidence.
+#[tokio::test]
+async fn verification_cap_keeps_hidden_failures_and_workspace_isolation() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("verification-alice", ALICE, 3_600_000, 0).await;
+    w.session("verification-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer verification-alice")];
+    let bob = [("authorization", "Bearer verification-bob")];
+    let id = "90909090-9090-4090-8090-909090909090";
+    w.exec(&format!(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id)
+         VALUES ('{id}', '{ALICE}', '{WS_A}', 'web', 'qa-verification');"
+    ))
+    .await;
+    let path = format!("/api/verification/{id}");
+    let empty = w.call("GET", &path, &alice).await;
+    assert_eq!(empty.0, StatusCode::OK, "{}", empty.1);
+    assert_eq!(
+        empty.1,
+        json!({"sessionId":id,"verified":false,"evidence":[]})
+    );
+    w.exec(&format!(
+        "INSERT INTO verification_evidence (session_id, kind, passed, created_at)
+         SELECT '{id}', 'pre_verify', true,
+             '2026-01-01T00:00:00Z'::timestamptz + n * interval '1 second'
+         FROM generate_series(1,100) n;"
+    ))
+    .await;
+    let full = w.call("GET", &path, &alice).await;
+    assert_eq!(full.0, StatusCode::OK, "{}", full.1);
+    assert_eq!(full.1["verified"], true);
+    assert_eq!(full.1["evidence"].as_array().unwrap().len(), 100);
+    w.exec(&format!(
+        "INSERT INTO verification_evidence (session_id, kind, passed, created_at)
+         VALUES ('{id}', 'pre_verify', false, '2025-01-01T00:00:00Z');"
+    ))
+    .await;
+    let capped = w.call("GET", &path, &alice).await;
+    assert_eq!(capped.0, StatusCode::OK, "{}", capped.1);
+    assert_eq!(capped.1["verified"], false);
+    let evidence = capped.1["evidence"].as_array().unwrap();
+    assert_eq!(evidence.len(), 100);
+    assert!(evidence.iter().all(|row| row["passed"] == true));
+    assert!(evidence.windows(2).all(|pair| {
+        pair[0]["createdAt"].as_str().unwrap() > pair[1]["createdAt"].as_str().unwrap()
+    }));
+    assert_eq!(w.call("GET", &path, &[]).await.0, StatusCode::UNAUTHORIZED);
+    let foreign = w.call("GET", &path, &bob).await;
+    let missing = w
+        .call("GET", &format!("/api/verification/{N_A1}"), &bob)
+        .await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert_eq!((foreign.0, foreign.1), (missing.0, missing.1));
+    let side = [
+        ("authorization", "Bearer verification-alice"),
+        ("x-octipus-workspace", WS_A2),
+    ];
+    assert_eq!(w.call("GET", &path, &side).await.0, StatusCode::NOT_FOUND);
+    let started = Instant::now();
+    for _ in 0..20 {
+        let result = w.call("GET", &path, &alice).await;
+        assert_eq!(result.0, StatusCode::OK);
+        assert_eq!(result.1, capped.1);
+    }
+    eprintln!(
+        "20 isolated capped verification reads: {:?} (observational)",
+        started.elapsed()
+    );
+    w.pool.close().await;
+}
+
+// Node's upsert drops an omitted `deviceName` from `SET`: the stored name stays.
+#[tokio::test]
+async fn push_token_refresh_without_name_keeps_stored_name() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("push-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer push-alice")];
+    let token = "push-token-0123456789abcdef";
+    let row =
+        format!("SELECT coalesce(device_name, '<null>') FROM push_tokens WHERE token = '{token}'");
+    let put = |body: Value| {
+        let w = &w;
+        async move {
+            w.call_json("PUT", "/api/devices/push-token", &alice, &body)
+                .await
+        }
+    };
+    let named = put(json!({"token": token, "platform": "android", "deviceName": "Pixel"})).await;
+    assert_eq!(named.0, StatusCode::OK, "{}", named.1);
+    assert_eq!(w.scalar(&row).await.as_deref(), Some("Pixel"));
+    let refresh = put(json!({"token": token, "platform": "ios"})).await;
+    assert_eq!(refresh.0, StatusCode::OK, "{}", refresh.1);
+    assert_eq!(w.scalar(&row).await.as_deref(), Some("Pixel"));
+    let renamed = put(json!({"token": token, "platform": "ios", "deviceName": ""})).await;
+    assert_eq!(renamed.0, StatusCode::OK, "{}", renamed.1);
+    assert_eq!(w.scalar(&row).await.as_deref(), Some(""));
+    let gone = w
+        .call(
+            "DELETE",
+            &format!("/api/devices/push-token/{token}"),
+            &alice,
+        )
+        .await;
+    assert_eq!((gone.0, gone.1), (StatusCode::OK, json!({"removed": true})));
+    assert_eq!(w.scalar(&row).await, None);
+    w.pool.close().await;
+}
+
+// Cross-user edges of the native devices group (src/core/push/fcm.ts,
+// src/api/routes/devices.ts): another user's push token is "not removed",
+// re-registering it moves ownership (Node's upsert sets `userId`), and another
+// user's device session is a 404 that leaves the session in place.
+#[tokio::test]
+async fn devices_cross_user_push_token_and_revoke_isolation() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("iso-alice", ALICE, 3_600_000, 0).await;
+    w.session("iso-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer iso-alice")];
+    let bob = [("authorization", "Bearer iso-bob")];
+    let token = "push-token-shared-0123456789";
+    let owner = format!("SELECT user_id::text FROM push_tokens WHERE token = '{token}'");
+    let body = json!({"token": token, "platform": "android", "deviceName": "Pixel"});
+    let put = w
+        .call_json("PUT", "/api/devices/push-token", &alice, &body)
+        .await;
+    assert_eq!(put.0, StatusCode::OK, "{}", put.1);
+    let del = format!("/api/devices/push-token/{token}");
+    let foreign = w.call("DELETE", &del, &bob).await;
+    assert_eq!(
+        (foreign.0, foreign.1),
+        (StatusCode::OK, json!({"removed": false}))
+    );
+    assert_eq!(w.scalar(&owner).await.as_deref(), Some(ALICE));
+    let moved = w
+        .call_json(
+            "PUT",
+            "/api/devices/push-token",
+            &bob,
+            &json!({"token": token, "platform": "ios"}),
+        )
+        .await;
+    assert_eq!(moved.0, StatusCode::OK, "{}", moved.1);
+    assert_eq!(w.scalar(&owner).await.as_deref(), Some(BOB));
+    let stale = w.call("DELETE", &del, &alice).await;
+    assert_eq!(stale.1, json!({"removed": false}));
+    let kept = format!(
+        "SELECT platform || '/' || coalesce(device_name, '<null>') FROM push_tokens WHERE token = '{token}'"
+    );
+    assert_eq!(w.scalar(&kept).await.as_deref(), Some("ios/Pixel"));
+    let mine = w.call("DELETE", &del, &bob).await;
+    assert_eq!(mine.1, json!({"removed": true}));
+    assert_eq!(w.scalar(&owner).await, None);
+
+    // Device session revoke: only the owner, once, audited as a logout.
+    let value = json!({
+        "userId": ALICE, "username": "alice", "isAdmin": false, "userAgent": "Mobile: Phone",
+        "createdAt": sqlx_iso(chrono_ms()), "expiresAt": sqlx_iso(chrono_ms() + 3_600_000),
+    });
+    w.exec(&format!(
+        "INSERT INTO kv_store (key, value, expires_at) VALUES
+           ('session:victim', '{value}', now() + interval '1 day'),
+           ('{}', '[\"victim\"]', now() + interval '1 day');",
+        user_sessions_key(ALICE)
+    ))
+    .await;
+    let victim = "SELECT key FROM kv_store WHERE key = 'session:victim'";
+    let logouts = format!(
+        "SELECT count(*)::text FROM audit_log WHERE user_id = '{ALICE}' AND action = 'logout'"
+    );
+    let not_found = (
+        StatusCode::NOT_FOUND,
+        json!({"error": "Device session not found or access denied"}),
+    );
+    let by_bob = w.call("DELETE", "/api/devices/victim", &bob).await;
+    assert_eq!((by_bob.0, by_bob.1), not_found.clone());
+    assert!(w.scalar(victim).await.is_some());
+    assert_eq!(w.scalar(&logouts).await.as_deref(), Some("0"));
+    let listed = w.call("GET", "/api/devices", &alice).await;
+    assert_eq!(
+        listed.1["devices"][0]["deviceName"], "Phone",
+        "{}",
+        listed.1
+    );
+    let by_alice = w.call("DELETE", "/api/devices/victim", &alice).await;
+    assert_eq!(
+        (by_alice.0, by_alice.1),
+        (StatusCode::OK, json!({"success": true}))
+    );
+    assert_eq!(w.scalar(victim).await, None);
+    assert_eq!(w.scalar(&logouts).await.as_deref(), Some("1"));
+    let twice = w.call("DELETE", "/api/devices/victim", &alice).await;
+    assert_eq!((twice.0, twice.1), not_found);
+    assert_eq!(
+        w.call("DELETE", "/api/devices/victim", &[]).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    w.pool.close().await;
+}
+
+// Zod string limits count UTF-16 code units. Invalid refreshes must neither
+// change an existing token nor insert a second row.
+#[tokio::test]
+async fn push_token_validation_boundaries_preserve_stored_registration() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("push-bounds-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer push-bounds-alice")];
+    let uri = "/api/devices/push-token";
+    let token = "x".repeat(16);
+    let name = "😀".repeat(60); // 120 UTF-16 code units, 60 Unicode scalars.
+    let valid = json!({"token": token, "platform": "android", "deviceName": name});
+    let put = w.call_json("PUT", uri, &alice, &valid).await;
+    assert_eq!(put.0, StatusCode::OK, "{}", put.1);
+    assert_eq!(put.1["registered"], true);
+    let stored = "SELECT json_build_object('token', token, 'platform', platform,
+        'name', device_name, 'owner', user_id, 'seen', last_seen_at)::text FROM push_tokens";
+    let before = w.scalar(stored).await;
+    assert!(before.is_some());
+
+    for body in [
+        json!({"token": "x".repeat(15), "platform": "android"}),
+        json!({"token": "x".repeat(4097), "platform": "android"}),
+        json!({"token": null, "platform": "android"}),
+        json!({"token": 16, "platform": "android"}),
+        json!({"platform": "android"}),
+        json!({"token": token, "platform": "web"}),
+        json!({"token": token, "platform": null}),
+        json!({"token": token}),
+        json!({"token": token, "platform": "ios", "deviceName": format!("{name}a")}),
+        json!({"token": token, "platform": "ios", "deviceName": null}),
+        json!({"token": token, "platform": "ios", "deviceName": 1}),
+    ] {
+        let rejected = w.call_json("PUT", uri, &alice, &body).await;
+        assert_eq!(rejected.0, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(w.scalar(stored).await, before, "rejected write changed row");
+        assert_eq!(
+            w.scalar("SELECT count(*)::text FROM push_tokens")
+                .await
+                .as_deref(),
+            Some("1")
+        );
+    }
+
+    // Both inclusive token bounds and an empty optional name are accepted.
+    let max = json!({"token": "y".repeat(4096), "platform": "ios", "deviceName": ""});
+    let put = w.call_json("PUT", uri, &alice, &max).await;
+    assert_eq!(put.0, StatusCode::OK, "{}", put.1);
+    assert_eq!(put.1["registered"], true);
+    assert_eq!(
+        w.scalar("SELECT length(token)::text || '/' || device_name FROM push_tokens WHERE platform = 'ios'")
+            .await.as_deref(),
+        Some("4096/")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM push_tokens")
+            .await
+            .as_deref(),
+        Some("2")
+    );
+    w.pool.close().await;
+}
+
+// `enforceCap` on redeem: at 20 regular sessions the oldest goes (audited as a
+// logout), an ephemeral one does not count, a dead one is swept from the
+// index, the code is one-time and a disabled account gets no session.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn pair_redeem_evicts_oldest_regular_session_at_cap() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("pair-alice", ALICE, 3_600_000, 0).await;
+    w.session("pair-bob", BOB, 3_600_000, 0).await;
+    let now = chrono_ms();
+    let day = 86_400_000;
+    let mut stored: Vec<(String, i64, i64, &str)> = (0..20)
+        .map(|i| {
+            (
+                format!("h{i:02}"),
+                now - 60_000 + i * 1000,
+                now + day,
+                "Mobile: old",
+            )
+        })
+        .collect();
+    stored.push(("eph".into(), now - 1000, now + 59_000, "Web"));
+    stored.push(("dead".into(), now - 2 * day, now - day, "Mobile: dead"));
+    for (hash, created, expires, agent) in &stored {
+        let value = json!({
+            "userId": ALICE, "username": "alice", "isAdmin": false, "userAgent": agent,
+            "createdAt": sqlx_iso(*created), "expiresAt": sqlx_iso(*expires),
+        });
+        sqlx::query("INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')")
+            .bind(format!("session:{hash}"))
+            .bind(value.to_string())
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    let index: Vec<&str> = stored.iter().map(|s| s.0.as_str()).collect();
+    sqlx::query(
+        "INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')",
+    )
+    .bind(user_sessions_key(ALICE))
+    .bind(json!(index).to_string())
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let pair = |token: &'static str| {
+        let w = &w;
+        async move {
+            let auth = format!("Bearer {token}");
+            let made = w
+                .call_json(
+                    "POST",
+                    "/api/devices/pair/generate",
+                    &[("authorization", auth.as_str())],
+                    &json!({}),
+                )
+                .await;
+            assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+            assert_eq!(made.1["expiresIn"], 300);
+            made.1["code"].as_str().unwrap().to_owned()
+        }
+    };
+    let code = pair("pair-alice").await;
+    let body = json!({"code": code, "deviceName": "Pixel"});
+    let redeemed = w
+        .call_json("POST", "/api/devices/pair/redeem", &[], &body)
+        .await;
+    assert_eq!(redeemed.0, StatusCode::OK, "{}", redeemed.1);
+    assert_eq!(redeemed.1["user"]["id"], ALICE);
+    let token = redeemed.1["token"].as_str().unwrap();
+    let index: Vec<String> = serde_json::from_str(
+        &w.scalar(&format!(
+            "SELECT value FROM kv_store WHERE key = '{}'",
+            user_sessions_key(ALICE)
+        ))
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(index.len(), 21, "{index:?}");
+    assert_eq!(index[0], "h01");
+    assert!(index.contains(&"eph".to_owned()));
+    assert!(!index.iter().any(|h| h == "h00" || h == "dead"));
+    assert_eq!(index[20], sha256_hex(token.as_bytes()));
+    let kv = |key: &str| format!("SELECT key FROM kv_store WHERE key = 'session:{key}'");
+    assert_eq!(w.scalar(&kv("h00")).await, None);
+    assert_eq!(w.scalar(&kv("dead")).await, None);
+    assert!(w.scalar(&kv("h01")).await.is_some());
+    let logouts = format!(
+        "SELECT count(*)::text FROM audit_log WHERE user_id = '{ALICE}' AND action = 'logout'"
+    );
+    assert_eq!(w.scalar(&logouts).await.as_deref(), Some("1"));
+    let listed = w
+        .call(
+            "GET",
+            "/api/devices",
+            &[("authorization", &format!("Bearer {token}"))],
+        )
+        .await;
+    assert_eq!(listed.0, StatusCode::OK, "{}", listed.1);
+    let devices = listed.1["devices"].as_array().unwrap();
+    assert_eq!(
+        devices.len(),
+        20,
+        "19 old + the new one; Web and dead are not listed"
+    );
+    assert_eq!(devices[0]["sessionId"], "h01");
+    assert_eq!(devices[19]["deviceName"], "Pixel");
+    let again = w
+        .call_json("POST", "/api/devices/pair/redeem", &[], &body)
+        .await;
+    assert_eq!(
+        (again.0, again.1),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid or expired pairing code"})
+        )
+    );
+    let code = pair("pair-bob").await;
+    w.exec(&format!(
+        "UPDATE users SET is_active = false WHERE id = '{BOB}'"
+    ))
+    .await;
+    let refused = w
+        .call_json(
+            "POST",
+            "/api/devices/pair/redeem",
+            &[],
+            &json!({"code": code}),
+        )
+        .await;
+    assert_eq!(
+        (refused.0, refused.1),
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "Account is disabled"})
+        )
+    );
+    w.pool.close().await;
+}
+
+#[tokio::test]
+async fn pair_generate_loopback_without_upstream_and_benchmark() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    w.session("pair-loopback", ALICE, 3_600_000, 0).await;
+    let denied = w.call("POST", "/api/devices/pair/generate", &[]).await;
+    assert_eq!(denied.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM kv_store WHERE key LIKE 'device:pair:%'")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    let began = Instant::now();
+    let mut codes = Vec::new();
+    for host in ["127.0.0.1", "localhost", "::1"] {
+        let w = World::new(pool.clone(), &[("API_HOST", host), ("API_PORT", "4321")]);
+        for _ in 0..4 {
+            let made = w
+                .call(
+                    "POST",
+                    "/api/devices/pair/generate",
+                    &[("authorization", "Bearer pair-loopback")],
+                )
+                .await;
+            assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+            assert_eq!(made.1["expiresIn"], 300);
+            assert!(made.1["serverUrl"].is_null());
+            assert!(made.1["publicUrl"].is_null());
+            assert_eq!(
+                made.1["warning"],
+                format!(
+                    "The API listens on {host} only, so phones on the LAN cannot reach it. Set API_HOST=0.0.0.0 (or a LAN address) and restart, or configure a public URL."
+                )
+            );
+            let code = made.1["code"].as_str().unwrap().to_owned();
+            assert_eq!(code.len(), 32);
+            assert!(!codes.contains(&code));
+            codes.push(code);
+        }
+    }
+    // Observational only: host speed must not decide whether CI passes.
+    eprintln!(
+        "pair generation benchmark: 12 authenticated requests in {:?}",
+        began.elapsed()
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn pair_redeem_validation_preserves_code_and_expiry_refuses_session() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[("API_HOST", "localhost")]);
+    seed(&w).await;
+    w.session("pair-validation", ALICE, 3_600_000, 0).await;
+    let made = w
+        .call(
+            "POST",
+            "/api/devices/pair/generate",
+            &[("authorization", "Bearer pair-validation")],
+        )
+        .await;
+    assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+    let code = made.1["code"].as_str().unwrap();
+    for body in [json!({"code": 42}), json!({"code": code, "deviceName": 42})] {
+        let refused = w
+            .call_json("POST", "/api/devices/pair/redeem", &[], &body)
+            .await;
+        assert_eq!(refused.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.1);
+    }
+    let redeemed = w
+        .call_json(
+            "POST",
+            "/api/devices/pair/redeem",
+            &[("user-agent", "QA phone")],
+            &json!({"code": code, "deviceName": ""}),
+        )
+        .await;
+    assert_eq!(redeemed.0, StatusCode::OK, "{}", redeemed.1);
+    let token = redeemed.1["token"].as_str().unwrap();
+    let stored: String = sqlx::query_scalar("SELECT value FROM kv_store WHERE key = $1")
+        .bind(session_cache_key(token))
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    let session: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(session["userAgent"], "Mobile: QA phone");
+    assert_eq!(session["userId"], ALICE);
+    let before: String = sqlx::query_scalar("SELECT value FROM kv_store WHERE key = $1")
+        .bind(user_sessions_key(ALICE))
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    let made = w
+        .call(
+            "POST",
+            "/api/devices/pair/generate",
+            &[("authorization", "Bearer pair-validation")],
+        )
+        .await;
+    assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+    let code = made.1["code"].as_str().unwrap();
+    let changed =
+        sqlx::query("UPDATE kv_store SET expires_at = now() - interval '1 day' WHERE key = $1")
+            .bind(format!("device:pair:{}", sha256_hex(code.as_bytes())))
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+    let refused = w
+        .call_json(
+            "POST",
+            "/api/devices/pair/redeem",
+            &[],
+            &json!({"code": code}),
+        )
+        .await;
+    assert_eq!(
+        (refused.0, refused.1),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid or expired pairing code"})
+        )
+    );
+    let after: String = sqlx::query_scalar("SELECT value FROM kv_store WHERE key = $1")
+        .bind(user_sessions_key(ALICE))
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        before, after,
+        "expired code must not create or evict a session"
+    );
+    w.pool.close().await;
 }
