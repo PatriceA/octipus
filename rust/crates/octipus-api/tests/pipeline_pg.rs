@@ -341,6 +341,132 @@ const N_B1: &str = "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1";
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // One isolated DB; rejected writes must preserve the lifecycle.
+async fn remaining_case_links_batch_both_kinds_without_cross_kind_or_admin_leaks() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[("MODULES_ENABLED", "business")]);
+    seed(&w).await;
+    w.session("batch-alice", ALICE, 3_600_000, 0).await;
+    w.session("batch-admin", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer batch-alice")];
+    let admin = [("authorization", "Bearer batch-admin")];
+    let case_id = "ba7c0000-0000-4000-8000-000000000001";
+    let type_id = "ba7c0000-0000-4000-8000-000000000002";
+    let foreign_id = "ba7c0000-0000-4000-8000-000000000003";
+    let gone_id = "ba7c0000-0000-4000-8000-000000000004";
+    let path = format!("/api/cases/{case_id}");
+    // Same UUID in both tables catches a batch map accidentally keyed only by id.
+    // Distinct timestamps make ordering deterministic, independent of heap order.
+    w.exec(&format!(
+        "INSERT INTO cases (id, user_id, title) VALUES ('{case_id}', '{ALICE}', 'Mixed');
+         INSERT INTO record_types (id, user_id, key, name)
+           VALUES ('{type_id}', '{ALICE}', 'batch', 'Untitled batch record');
+         INSERT INTO contacts (id, user_id, name)
+           SELECT md5('batch-' || i)::uuid, '{ALICE}', 'c' || i FROM generate_series(0, 63) i;
+         INSERT INTO records (id, user_id, type_id, title)
+           SELECT md5('batch-' || i)::uuid, '{ALICE}', '{type_id}',
+             CASE WHEN i = 0 THEN NULL ELSE 'r' || i END FROM generate_series(0, 63) i;
+         INSERT INTO case_links (case_id, entity_type, entity_id, role, created_at)
+           SELECT '{case_id}', kind, md5('batch-' || i)::uuid, kind || i,
+             '2026-01-01'::timestamptz + (2 * i + n) * interval '1 second'
+           FROM generate_series(0, 63) i CROSS JOIN (VALUES ('contact', 0), ('record', 1)) k(kind, n);
+         INSERT INTO contacts (id, user_id, name) VALUES ('{foreign_id}', '{BOB}', 'Foreign contact');
+         INSERT INTO records (id, user_id, type_id, title)
+           VALUES ('{foreign_id}', '{BOB}', '{type_id}', 'Foreign record');
+         INSERT INTO case_links (case_id, entity_type, entity_id, created_at)
+           SELECT '{case_id}', kind, id::uuid, '2026-01-02'::timestamptz + n * interval '1 second'
+           FROM (VALUES ('contact', '{foreign_id}', 0), ('record', '{foreign_id}', 1),
+                        ('contact', '{gone_id}', 2), ('record', '{gone_id}', 3)) k(kind, id, n);
+         CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+         SELECT pg_stat_statements_reset();"
+    ))
+    .await;
+    let began = Instant::now();
+    let res = w.call("GET", &path, &alice).await;
+    assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
+    let links = res.1["links"].as_array().unwrap();
+    assert_eq!(links.len(), 128);
+    for (i, pair) in links.chunks_exact(2).enumerate() {
+        assert_eq!(pair[0]["entityType"], "contact");
+        assert_eq!(pair[1]["entityType"], "record");
+        assert_eq!(pair[0]["entityId"], pair[1]["entityId"]);
+        assert_eq!(pair[0]["label"], format!("c{i}"));
+        assert_eq!(pair[0]["role"], format!("contact{i}"));
+        assert_eq!(pair[1]["role"], format!("record{i}"));
+        assert_eq!(pair[1]["detail"], "batch");
+        assert_eq!(
+            pair[1]["label"],
+            if i == 0 {
+                "Untitled batch record".into()
+            } else {
+                format!("r{i}")
+            }
+        );
+    }
+    eprintln!(
+        "mixed case detail benchmark: 128 links in {:?}",
+        began.elapsed()
+    );
+    for query in [
+        "%FROM contacts c WHERE c.id%",
+        "%FROM records r LEFT JOIN record_types t%",
+    ] {
+        assert_eq!(
+            w.scalar(&format!(
+                "SELECT sum(calls)::text FROM pg_stat_statements WHERE query LIKE '{query}'"
+            ))
+            .await
+            .as_deref(),
+            Some("1"),
+            "one batched resolution per kind: {query}"
+        );
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM case_links")
+            .await
+            .as_deref(),
+        Some("130"),
+        "prune two dangling links; keep both live foreign links"
+    );
+    let res = w.call("GET", &path, &admin).await;
+    assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
+    let links = res.1["links"].as_array().unwrap();
+    assert_eq!(links.len(), 65);
+    assert!(
+        links.iter().all(|l| l["entityType"] == "contact"),
+        "admin bypass is contact-only"
+    );
+    assert_eq!(links.last().unwrap()["label"], "Foreign contact");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM case_links")
+            .await
+            .as_deref(),
+        Some("130"),
+        "admin's hidden records remain live"
+    );
+    let invalid = w
+        .call_json(
+            "POST",
+            &format!("{path}/links"),
+            &alice,
+            &json!({"entityType": "record", "entityId": "not-a-uuid"}),
+        )
+        .await;
+    assert_eq!((invalid.0, invalid.2), (StatusCode::BAD_REQUEST, None));
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM case_links")
+            .await
+            .as_deref(),
+        Some("130")
+    );
+    w.exec("DELETE FROM case_links").await;
+    let empty = w.call("GET", &path, &alice).await;
+    assert_eq!((empty.0, empty.2), (StatusCode::OK, None));
+    assert_eq!(empty.1["links"], json!([]));
+    pool.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One isolated database, ordered lifecycle and rollback checks.
 async fn remaining_records_cases_validation_isolation_and_link_cleanup() {
     let (_pg, pool) = start().await;
     let w = World::new(pool.clone(), &[("MODULES_ENABLED", "business")]);
