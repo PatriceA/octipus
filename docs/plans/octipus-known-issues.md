@@ -407,6 +407,8 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 
 **Regression test.** An item with two criteria; the owner accepts a partial close that defers criterion 2 to a new item. QA must pass on criterion 1 alone, the deferred criterion must appear on the new item, and no second loop may start.
 
+
+**Repeat, 7 Dec 2026 (4f-4 `90cc9997`):** after the owner's blanket Phase 4 scope decision D13, QA failed 4f-4 three times on the literal criterion "all twelve groups native", although Code Review shipped `48c1c79a` and every gate was green. The run paused with nothing able to progress. Workaround: the coordinator rewrote the acceptance to the D13 form and added a D13 QA rule to `AGENTS.md`. Rust requirement unchanged: a recorded owner scope decision must flow into the acceptance QA judges against, without a manual rewrite per item.
 ## 40. An item requeued to run alone starves behind earlier items that start one by one
 
 **Symptom.** Pipeline `1b1a42d5`: item 3e-2b (`32fc2637`) hit a merge conflict on 1 Dec around 19:00 UTC and was requeued to run alone. It waited about 12 hours. Its queue reason stayed "runs alone; waiting for 1–2 lanes to finish", because each time a lane ended, the scheduler started the next pending item with a lower ordinal (notes, knowledge, task reads, skills, …). Those items overlap each other, so only one ran at a time, yet the lane set was never empty. Roughly 15 independent tool-group items queued behind 3e-2b ("queued behind … runs alone") sat idle, and the run used one lane out of eight.

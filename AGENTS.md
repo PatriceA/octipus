@@ -73,3 +73,5 @@ The owner answered this question for all of Phase 4 ("4f-3 3. same for all phase
 - do not build temporary Node bridges that exist only until cutover, and do not port the prerequisite inside the item.
 
 Review and QA judge the item against this narrowed scope.
+
+QA under D13: if an item's acceptance still says a group must be "native" but the handoff shows that group recorded against Node and parked in a named follow-up item under D13, that criterion counts as met in its D13 form. Do not fail QA on the literal wording; fail only if the recording, the compares, the gates or the follow-up owner are missing.
