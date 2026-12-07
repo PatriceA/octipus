@@ -2215,6 +2215,171 @@ pub(crate) async fn control(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn handover_keeps_node_owned_side_effects_and_native_empty_values() {
+        // No connection is opened: these cases must decide before database I/O.
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/unused")
+            .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", "application/json".parse().unwrap());
+        let cases = [
+            (
+                Method::PUT,
+                "/settings",
+                json!({"settings":{"enabled":true}}),
+                true,
+            ),
+            (
+                Method::PUT,
+                "/settings/",
+                json!({"settings":{"modelName":" m "}}),
+                true,
+            ),
+            (
+                Method::PUT,
+                "/settings",
+                json!({"settings":{"modelName":" \t "}}),
+                false,
+            ),
+            (
+                Method::PUT,
+                "/settings",
+                json!({"settings":{"enabled":false}}),
+                false,
+            ),
+            (
+                Method::PUT,
+                "/settings",
+                json!({"settings":{"timezone":"utc"}}),
+                true,
+            ),
+            (
+                Method::PUT,
+                "/settings",
+                json!({"settings":{"timezone":"+01:00"}}),
+                true,
+            ),
+            (Method::POST, "/goals", json!({"attachments":[]}), false),
+            (Method::POST, "/goals", json!({"attachments":[{}]}), true),
+            (Method::POST, "/goals", json!({"attachments":null}), false),
+            (Method::PATCH, "/goals/id", json!({"priority":1}), false),
+            (Method::PATCH, "/goals/id", json!({"evidence":null}), true),
+            (Method::PATCH, "/goals/id", json!({"evidence":[]}), true),
+            (
+                Method::PUT,
+                "/goals/id/authorization",
+                json!({"profile":null}),
+                false,
+            ),
+            (
+                Method::PUT,
+                "/goals/id/authorization",
+                json!({"profile":{}}),
+                true,
+            ),
+            (Method::POST, "/goals/id/sessions", json!({}), false),
+            (
+                Method::POST,
+                "/goals/id/sessions",
+                json!({"projectPath":null}),
+                true,
+            ),
+            (
+                Method::POST,
+                "/goals/id/sessions",
+                json!({"projectPath":""}),
+                true,
+            ),
+            (
+                Method::POST,
+                "/goals/id/control",
+                json!({"state":"paused"}),
+                true,
+            ),
+            (
+                Method::POST,
+                "/goals/id/control",
+                json!({"state":"active"}),
+                false,
+            ),
+            (
+                Method::POST,
+                "/goals/id/messages",
+                json!({"state":"paused"}),
+                false,
+            ),
+        ];
+        for (method, rest, body, expected) in cases {
+            assert_eq!(
+                to_node(&db, &method, rest, &headers, body.to_string().as_bytes()).await,
+                expected,
+                "{method} {rest}: {body}"
+            );
+        }
+        assert!(to_node(&db, &Method::GET, "/goals/%61", &headers, b"").await);
+        assert!(!to_node(&db, &Method::GET, "/goals/id", &headers, b"not json").await);
+        assert!(to_node(&db, &Method::POST, "/goals", &HeaderMap::new(), b"{}").await);
+        assert!(to_node(&db, &Method::POST, "/goals", &headers, b"{").await);
+        db.close().await;
+    }
+
+    #[test]
+    fn settings_limits_defaults_and_invalid_types() {
+        let defaults = settings_schema(Some(&json!({}))).unwrap();
+        assert_eq!(defaults["enabled"], false);
+        assert_eq!(defaults["timezone"], "UTC");
+        assert_eq!(defaults["maxConcurrent"], 2);
+        for (key, min, max) in [
+            ("maxConcurrent", 1, 8),
+            ("dailyTokenBudget", 1000, 100_000_000),
+            ("turnTokenBudget", 1000, 10_000_000),
+            ("maxRepairAttempts", 1, 5),
+            ("quietHoursStart", 0, 23),
+            ("quietHoursEnd", 0, 23),
+        ] {
+            for value in [min, max] {
+                assert!(
+                    settings_schema(Some(&json!({key:value}))).is_ok(),
+                    "{key}={value}"
+                );
+            }
+            for value in [
+                json!(min - 1),
+                json!(max + 1),
+                json!(1.5),
+                json!("1"),
+                Value::Null,
+            ] {
+                assert!(
+                    settings_schema(Some(&json!({key:value}))).is_err(),
+                    "{key}={value}"
+                );
+            }
+        }
+        assert!(settings_schema(Some(&json!({"extra":true}))).is_err());
+        assert!(settings_schema(Some(&Value::Null)).is_err());
+    }
+
+    #[test]
+    fn template_guard_visits_nested_keys_and_values() {
+        for value in [
+            json!({"nested":[{"text":"{{ SeCrEt : entry"}]}),
+            json!({"nested":[{"${ vault .entry}":false}]}),
+            json!([null, true, {"text":"{{\u{a0}secret:entry"}]),
+        ] {
+            assert!(no_templates(&value).is_err(), "{value}");
+        }
+        for value in [
+            json!(null),
+            json!([]),
+            json!({"text":"ordinary secret: text"}),
+            json!("${other.entry}"),
+        ] {
+            assert!(no_templates(&value).is_ok(), "{value}");
+        }
+    }
+
     #[test]
     fn rows_read_as_drizzle() {
         let v = drizzle(json!({
