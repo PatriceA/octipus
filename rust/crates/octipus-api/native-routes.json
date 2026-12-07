@@ -3,10 +3,12 @@
     "admin:/api/admin/audit",
     "companion",
     "devices",
+    "graph",
     "knowledge",
     "memory",
     "notes",
     "notifications",
+    "octipus-artifact-client.js",
     "orgs",
     "persona",
     "recurring-tasks",
@@ -41,6 +43,21 @@
       "method": "GET",
       "path": "/api/me/orgs",
       "group": "orgs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graph",
+      "group": "graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graph/canvas",
+      "group": "graph"
+    },
+    {
+      "method": "GET",
+      "path": "/octipus-artifact-client.js",
+      "group": "octipus-artifact-client.js"
     },
     {
       "method": "GET",

@@ -1,8 +1,10 @@
 //! Native contract route groups (one module per `OpenAPI` tag).
 
+pub(crate) mod artifact_client;
 pub(crate) mod audit;
 pub(crate) mod companion;
 pub(crate) mod devices;
+pub(crate) mod graph;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
 pub(crate) mod notes;
@@ -52,6 +54,7 @@ enum Group {
     Companion,
     Verification,
     Devices,
+    Graph,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -105,6 +108,11 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         .filter(|r| r.is_empty() || r.starts_with('/'))
     {
         (Group::Devices, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/graph")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Graph, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/verification/") {
         (Group::Verification, format!("/{rest}"))
     } else {
@@ -120,7 +128,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         | Group::Memory
         | Group::Runs
         | Group::Trajectories
-        | Group::Verification => false,
+        | Group::Verification
+        | Group::Graph => false,
         // Only for the NUL check below; the tasks routes decide without it.
         Group::Tasks => matches!(parts.method, Method::POST | Method::PUT | Method::PATCH),
         Group::RecurringTasks => recurring_tasks::reads_body(&parts.method, &rest),
@@ -206,6 +215,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             }
             Group::Memory => memory::to_node(&rest, parts.uri.query()),
             Group::Verification => verification::to_node(&rest),
+            Group::Graph => graph::to_node(parts.uri.query()),
             Group::Devices => devices::to_node(&parts.method, &rest, &parts.headers, &bytes),
             Group::Runs => runs::to_node(&rest, parts.uri.query()),
             Group::Trajectories => trajectories::to_node(&rest, parts.uri.query()),

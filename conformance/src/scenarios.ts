@@ -159,4 +159,8 @@ export const SCENARIOS: Scenario[] = [
   // spend-budgets, verification and permissions operation (docs/handoffs/90cc9997.md). On voice-recording's fresh
   // stack after spaces-recording; last, so no earlier recording changes.
   { name: 'admin-recording', load: async () => [(await import('./admin-scenario.ts')).testAdminRecording] },
+  // Record-only and native (4f-5 step 1): every records, cases, evaluations, eval, graph, digest, notifications,
+  // heartbeat, webhooks, openai-compat, search, context-hooks, hooks and artifact-SDK operation plus the /federation
+  // refusal (docs/handoffs/f8c2c666.md). On voice-recording's fresh stack after admin-recording; last.
+  { name: 'remaining-recording', load: async () => [(await import('./remaining-scenario.ts')).testRemainingRecording] },
 ];

@@ -244,6 +244,8 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let companion = Some("companion");
     let verification = Some("verification");
     let devices = Some("devices");
+    let graph = Some("graph");
+    let artifact_client = Some("octipus-artifact-client.js");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -252,6 +254,15 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::notifications::list),
         ),
         (route("GET", "/api/me/orgs", orgs), get(routes::orgs::list)),
+        (route("GET", "/api/graph", graph), get(routes::graph::graph)),
+        (
+            route("GET", "/api/graph/canvas", graph),
+            get(routes::graph::canvas),
+        ),
+        (
+            route("GET", "/octipus-artifact-client.js", artifact_client),
+            get(routes::artifact_client::sdk),
+        ),
         (
             route("GET", "/api/verification/{sessionId}", verification),
             get(routes::verification::read),
