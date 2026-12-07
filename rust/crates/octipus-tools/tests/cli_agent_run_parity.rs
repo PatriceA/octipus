@@ -1134,9 +1134,12 @@ fn normalise(t: &Value, root: &Path, paths: &Paths, fingerprints: bool) -> Value
     if fingerprints {
         numbered(r#""fingerprint":"([0-9a-f]{16})""#, "FP", &mut text);
     }
-    let text = Regex::new(r#"runningMs\\":\d+"#)
+    // Elapsed child time sits at any JSON escape depth: the collected-children
+    // list is re-embedded in request bodies and spawn stdin (`runningMs\\\":1`).
+    // Only the number goes; the escape run and the key stay exact.
+    let text = Regex::new(r#"runningMs((?:\\)*)":\d+"#)
         .unwrap()
-        .replace_all(&text, r#"runningMs\":0"#)
+        .replace_all(&text, r#"runningMs${1}":0"#)
         .into_owned();
     let text = Regex::new(r"202\d-\d\d-\d\dT\d\d[:-]\d\d[:-]\d\d[.-]\d{3}Z")
         .unwrap()
@@ -1264,6 +1267,70 @@ async fn rust_run_matches_the_recorded_fixture() {
         .map(|t| normalise(t, &root, &paths, true))
         .collect();
     assert_same(&recorded(), &rust, "recorded fixture");
+}
+
+/// Regression (09298024): auto-collect-merge differed by `runningMs` 1 vs 0
+/// in its double-escaped children list. Elapsed time is ignored at every
+/// escape depth; child id, topic and order still differ.
+#[test]
+fn normalise_ignores_only_elapsed_running_ms() {
+    let paths = Paths {
+        node: "/n/node".into(),
+        entry: "/n/index.js".into(),
+        helper: "/n/helper.js".into(),
+    };
+    let root = Path::new("/r");
+    let children = |a: (&str, &str, u64), b: (&str, &str, u64)| {
+        json!([
+            { "childId": a.0, "topic": a.1, "runningMs": a.2 },
+            { "childId": b.0, "topic": b.1, "runningMs": b.2 },
+        ])
+    };
+    // Same embedding as the live trace: plain, once and twice stringified.
+    let trace = |list: Value| {
+        let once = json!({ "pending": list }).to_string();
+        let twice = json!({ "messages": [{ "content": once.clone() }] }).to_string();
+        json!({
+            "name": "auto-collect-merge",
+            "state": { "pending": list },
+            "log": { "dumps": [{ "body": twice.clone() }] },
+            "spawns": [{ "stdin": once }, { "stdin": twice }],
+        })
+    };
+    let norm = |v: Value| normalise(&v, root, &paths, false);
+    let base = norm(trace(children(
+        ("child-1", "research", 0),
+        ("child-2", "notes", 0),
+    )));
+    assert_eq!(
+        base,
+        norm(trace(children(
+            ("child-1", "research", 1),
+            ("child-2", "notes", 1234)
+        ))),
+        "elapsed runningMs must not count as a difference"
+    );
+    for (what, changed) in [
+        (
+            "child id",
+            children(("child-9", "research", 1), ("child-2", "notes", 0)),
+        ),
+        (
+            "topic",
+            children(("child-1", "writing", 1), ("child-2", "notes", 0)),
+        ),
+        (
+            "order",
+            children(("child-2", "notes", 1), ("child-1", "research", 0)),
+        ),
+    ] {
+        assert_ne!(base, norm(trace(changed)), "{what} change was hidden");
+    }
+    // Neighbouring numeric fields keep their values.
+    let other = |n: u64| {
+        norm(json!({ "spawns": [{ "stdin": json!({ "runningMsTotal": n }).to_string() }] }))
+    };
+    assert_ne!(other(0), other(1), "only the runningMs key is normalised");
 }
 
 /// Every behaviour the scenarios pin shows up in the fixture.
