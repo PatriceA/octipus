@@ -29,10 +29,17 @@ use tower::ServiceExt;
 const PASSWORD: &str = "test-only";
 
 fn docker(args: &[&str]) -> String {
-    let out = Command::new("docker")
-        .args(args)
-        .output()
-        .expect("docker must be installed");
+    let mut cmd = Command::new("docker");
+    if args.first() == Some(&"run") {
+        cmd.arg("run");
+        if let Ok(lane) = std::env::var("OCTIPUS_LANE_ID") {
+            cmd.args(["--label", &format!("octipus.lane={lane}")]);
+        }
+        cmd.args(&args[1..]);
+    } else {
+        cmd.args(args);
+    }
+    let out = cmd.output().expect("docker must be installed");
     assert!(
         out.status.success(),
         "docker {args:?}: {}",
@@ -79,6 +86,9 @@ async fn start() -> (Pg, PgPool) {
         "-p",
         "127.0.0.1::5432",
         "pgvector/pgvector:pg18",
+        // Per-query call counts for N+1 checks.
+        "-c",
+        "shared_preload_libraries=pg_stat_statements",
     ]);
     let pg = Pg(name, Some(reaper));
     let port = docker(&["port", &pg.0, "5432/tcp"]);
@@ -328,6 +338,587 @@ const WS_ADMIN: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const SPACE: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const N_A1: &str = "a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1";
 const N_B1: &str = "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1";
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One isolated DB; rejected writes must preserve the lifecycle.
+async fn remaining_case_links_batch_both_kinds_without_cross_kind_or_admin_leaks() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[("MODULES_ENABLED", "business")]);
+    seed(&w).await;
+    w.session("batch-alice", ALICE, 3_600_000, 0).await;
+    w.session("batch-admin", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer batch-alice")];
+    let admin = [("authorization", "Bearer batch-admin")];
+    let case_id = "ba7c0000-0000-4000-8000-000000000001";
+    let type_id = "ba7c0000-0000-4000-8000-000000000002";
+    let foreign_id = "ba7c0000-0000-4000-8000-000000000003";
+    let gone_id = "ba7c0000-0000-4000-8000-000000000004";
+    let path = format!("/api/cases/{case_id}");
+    // Same UUID in both tables catches a batch map accidentally keyed only by id.
+    // Distinct timestamps make ordering deterministic, independent of heap order.
+    w.exec(&format!(
+        "INSERT INTO cases (id, user_id, title) VALUES ('{case_id}', '{ALICE}', 'Mixed');
+         INSERT INTO record_types (id, user_id, key, name)
+           VALUES ('{type_id}', '{ALICE}', 'batch', 'Untitled batch record');
+         INSERT INTO contacts (id, user_id, name)
+           SELECT md5('batch-' || i)::uuid, '{ALICE}', 'c' || i FROM generate_series(0, 63) i;
+         INSERT INTO records (id, user_id, type_id, title)
+           SELECT md5('batch-' || i)::uuid, '{ALICE}', '{type_id}',
+             CASE WHEN i = 0 THEN NULL ELSE 'r' || i END FROM generate_series(0, 63) i;
+         INSERT INTO case_links (case_id, entity_type, entity_id, role, created_at)
+           SELECT '{case_id}', kind, md5('batch-' || i)::uuid, kind || i,
+             '2026-01-01'::timestamptz + (2 * i + n) * interval '1 second'
+           FROM generate_series(0, 63) i CROSS JOIN (VALUES ('contact', 0), ('record', 1)) k(kind, n);
+         INSERT INTO contacts (id, user_id, name) VALUES ('{foreign_id}', '{BOB}', 'Foreign contact');
+         INSERT INTO records (id, user_id, type_id, title)
+           VALUES ('{foreign_id}', '{BOB}', '{type_id}', 'Foreign record');
+         INSERT INTO case_links (case_id, entity_type, entity_id, created_at)
+           SELECT '{case_id}', kind, id::uuid, '2026-01-02'::timestamptz + n * interval '1 second'
+           FROM (VALUES ('contact', '{foreign_id}', 0), ('record', '{foreign_id}', 1),
+                        ('contact', '{gone_id}', 2), ('record', '{gone_id}', 3)) k(kind, id, n);
+         CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+         SELECT pg_stat_statements_reset();"
+    ))
+    .await;
+    let began = Instant::now();
+    let res = w.call("GET", &path, &alice).await;
+    assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
+    let links = res.1["links"].as_array().unwrap();
+    assert_eq!(links.len(), 128);
+    for (i, pair) in links.chunks_exact(2).enumerate() {
+        assert_eq!(pair[0]["entityType"], "contact");
+        assert_eq!(pair[1]["entityType"], "record");
+        assert_eq!(pair[0]["entityId"], pair[1]["entityId"]);
+        assert_eq!(pair[0]["label"], format!("c{i}"));
+        assert_eq!(pair[0]["role"], format!("contact{i}"));
+        assert_eq!(pair[1]["role"], format!("record{i}"));
+        assert_eq!(pair[1]["detail"], "batch");
+        assert_eq!(
+            pair[1]["label"],
+            if i == 0 {
+                "Untitled batch record".into()
+            } else {
+                format!("r{i}")
+            }
+        );
+    }
+    eprintln!(
+        "mixed case detail benchmark: 128 links in {:?}",
+        began.elapsed()
+    );
+    for query in [
+        "%FROM contacts c WHERE c.id%",
+        "%FROM records r LEFT JOIN record_types t%",
+    ] {
+        assert_eq!(
+            w.scalar(&format!(
+                "SELECT sum(calls)::text FROM pg_stat_statements WHERE query LIKE '{query}'"
+            ))
+            .await
+            .as_deref(),
+            Some("1"),
+            "one batched resolution per kind: {query}"
+        );
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM case_links")
+            .await
+            .as_deref(),
+        Some("130"),
+        "prune two dangling links; keep both live foreign links"
+    );
+    let res = w.call("GET", &path, &admin).await;
+    assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
+    let links = res.1["links"].as_array().unwrap();
+    assert_eq!(links.len(), 65);
+    assert!(
+        links.iter().all(|l| l["entityType"] == "contact"),
+        "admin bypass is contact-only"
+    );
+    assert_eq!(links.last().unwrap()["label"], "Foreign contact");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM case_links")
+            .await
+            .as_deref(),
+        Some("130"),
+        "admin's hidden records remain live"
+    );
+    let invalid = w
+        .call_json(
+            "POST",
+            &format!("{path}/links"),
+            &alice,
+            &json!({"entityType": "record", "entityId": "not-a-uuid"}),
+        )
+        .await;
+    assert_eq!((invalid.0, invalid.2), (StatusCode::BAD_REQUEST, None));
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM case_links")
+            .await
+            .as_deref(),
+        Some("130")
+    );
+    w.exec("DELETE FROM case_links").await;
+    let empty = w.call("GET", &path, &alice).await;
+    assert_eq!((empty.0, empty.2), (StatusCode::OK, None));
+    assert_eq!(empty.1["links"], json!([]));
+    pool.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One isolated database, ordered lifecycle and rollback checks.
+async fn remaining_records_cases_validation_isolation_and_link_cleanup() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[("MODULES_ENABLED", "business")]);
+    seed(&w).await;
+    w.session("remaining-alice", ALICE, 3_600_000, 0).await;
+    w.session("remaining-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer remaining-alice")];
+    let bob = [("authorization", "Bearer remaining-bob")];
+    let shape = json!({
+        "key": "qa_invoice", "name": "Invoice", "titleField": "customer",
+        "fields": [{"key": "customer", "label": "Customer", "type": "text", "required": true},
+                   {"key": "state", "label": "State", "type": "select", "options": ["new", "paid"]}]
+    });
+    let made = w
+        .call_json("POST", "/api/record-types", &alice, &shape)
+        .await;
+    assert_eq!((made.0, made.2), (StatusCode::OK, None), "{}", made.1);
+    let type_path = format!("/api/record-types/{}", made.1["id"].as_str().unwrap());
+    let invalid = w
+        .call_json(
+            "POST",
+            "/api/records",
+            &alice,
+            &json!({"type": "qa_invoice", "data": {"state": "unknown"}}),
+        )
+        .await;
+    assert_eq!(invalid.0, StatusCode::BAD_REQUEST, "{}", invalid.1);
+    assert!(!invalid.1["problems"].as_array().unwrap().is_empty());
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM records")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    let made = w
+        .call_json(
+            "POST",
+            "/api/records",
+            &alice,
+            &json!({"type": "qa_invoice", "data": {"customer": "ACME", "state": "new"}}),
+        )
+        .await;
+    assert_eq!((made.0, made.2), (StatusCode::OK, None), "{}", made.1);
+    assert_eq!(made.1["title"], "ACME");
+    let record_id = made.1["id"].as_str().unwrap().to_owned();
+    let record_path = format!("/api/records/{record_id}");
+    let before = w.call("GET", &record_path, &alice).await.1;
+    for (headers, data, status) in [
+        (&alice, json!({"customer": ""}), StatusCode::BAD_REQUEST),
+        (&bob, json!({"customer": "Stolen"}), StatusCode::NOT_FOUND),
+    ] {
+        let res = w
+            .call_json("PATCH", &record_path, headers, &json!({"data": data}))
+            .await;
+        assert_eq!((res.0, res.2), (status, None), "{}", res.1);
+        assert_eq!(w.call("GET", &record_path, &alice).await.1, before);
+    }
+    for path in [&type_path, &record_path] {
+        assert_eq!(w.call("GET", path, &bob).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(w.call("DELETE", path, &bob).await.0, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(
+        w.call("DELETE", &type_path, &alice).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let made = w
+        .call_json(
+            "POST",
+            "/api/cases",
+            &alice,
+            &json!({"title": "  Claim  ", "status": "open", "assigneeUserId": ALICE}),
+        )
+        .await;
+    assert_eq!((made.0, made.2), (StatusCode::OK, None), "{}", made.1);
+    assert_eq!(made.1["title"], "Claim");
+    assert!(made.1["closedAt"].is_null());
+    let case_path = format!("/api/cases/{}", made.1["id"].as_str().unwrap());
+    let before = w.call("GET", &case_path, &alice).await.1;
+    for (body, status) in [
+        (json!({"title": " "}), StatusCode::BAD_REQUEST),
+        (
+            json!({"status": "closed"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (json!({"assigneeUserId": BOB}), StatusCode::BAD_REQUEST),
+        (
+            json!({"title": "😀".repeat(251)}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let res = w.call_json("PATCH", &case_path, &alice, &body).await;
+        assert_eq!((res.0, res.2), (status, None), "{}", res.1);
+        assert_eq!(w.call("GET", &case_path, &alice).await.1, before);
+    }
+    let link_path = format!("{case_path}/links");
+    let linked = w
+        .call_json(
+            "POST",
+            &link_path,
+            &alice,
+            &json!({"entityType": "record", "entityId": record_id, "role": "evidence"}),
+        )
+        .await;
+    assert_eq!((linked.0, linked.2), (StatusCode::OK, None), "{}", linked.1);
+    assert_eq!(
+        w.call("GET", &case_path, &alice).await.1["links"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        w.call("GET", &record_path, &alice).await.1["cases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        w.call("GET", &case_path, &bob).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        w.call_json("PATCH", &case_path, &bob, &json!({"title": "Stolen"}))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let done = w
+        .call_json("PATCH", &case_path, &alice, &json!({"status": "done"}))
+        .await;
+    assert_eq!(done.0, StatusCode::OK, "{}", done.1);
+    assert!(done.1["closedAt"].is_string());
+    let archived = w
+        .call_json("PATCH", &case_path, &alice, &json!({"status": "archived"}))
+        .await;
+    assert_eq!(archived.1["closedAt"], done.1["closedAt"]);
+    let open = w
+        .call_json("PATCH", &case_path, &alice, &json!({"status": "open"}))
+        .await;
+    assert!(open.1["closedAt"].is_null());
+    // Many contact links resolve in one query, in link order; a live link out
+    // of reach stays hidden, a dangling one is pruned.
+    let case_id = case_path.rsplit('/').next().unwrap();
+    w.exec(&format!(
+        "INSERT INTO contacts (id, user_id, name) VALUES
+           ('c0c0c0c0-0000-4000-8000-000000000001', '{BOB}', 'bob-only');
+         INSERT INTO contacts (user_id, name)
+           SELECT '{ALICE}', 'c' || lpad(i::text, 2, '0') FROM generate_series(0, 59) i;
+         INSERT INTO case_links (case_id, entity_type, entity_id, created_at)
+           SELECT '{case_id}', 'contact', id, now() + (substr(name, 2)::int + 1) * interval '1 second'
+           FROM contacts WHERE user_id = '{ALICE}';
+         INSERT INTO case_links (case_id, entity_type, entity_id, created_at) VALUES
+           ('{case_id}', 'contact', 'c0c0c0c0-0000-4000-8000-000000000001', now() + interval '1 hour'),
+           ('{case_id}', 'contact', 'deadbeef-0000-4000-8000-000000000000', now() + interval '2 hours');
+         CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+         SELECT pg_stat_statements_reset();"
+    ))
+    .await;
+    let res = w.call("GET", &case_path, &alice).await;
+    assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
+    let labels: Vec<&str> = res.1["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["label"].as_str().unwrap())
+        .collect();
+    let expected: Vec<String> = std::iter::once("ACME".to_owned())
+        .chain((0..60).map(|i| format!("c{i:02}")))
+        .collect();
+    assert_eq!(labels, expected);
+    assert_eq!(
+        w.scalar(
+            "SELECT sum(calls)::text FROM pg_stat_statements
+             WHERE query LIKE '%FROM contacts c WHERE c.id%'"
+        )
+        .await
+        .as_deref(),
+        Some("1"),
+        "contact links must resolve in one query"
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM case_links WHERE entity_type = 'contact'")
+            .await
+            .as_deref(),
+        Some("61")
+    );
+    // Benchmark real authenticated reads; no machine-dependent latency threshold.
+    let began = Instant::now();
+    for _ in 0..20 {
+        let res = w.call("GET", &case_path, &alice).await;
+        assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
+        assert_eq!(res.1["links"].as_array().unwrap().len(), 61);
+    }
+    eprintln!(
+        "remaining case detail benchmark: 20 reads of 61 links in {:?}",
+        began.elapsed()
+    );
+    w.exec("DELETE FROM case_links WHERE entity_type = 'contact'; DELETE FROM contacts")
+        .await;
+    assert_eq!(
+        w.call("DELETE", &record_path, &alice).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        w.call("GET", &case_path, &alice).await.1["links"],
+        json!([])
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM case_links")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    assert_eq!(w.call("DELETE", &type_path, &alice).await.0, StatusCode::OK);
+    assert_eq!(w.call("DELETE", &case_path, &alice).await.0, StatusCode::OK);
+    pool.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // Cap, rejected update, and tenant separation share one isolated DB.
+async fn remaining_context_hooks_cap_atomicity_and_builtin_isolation() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[("MODULES_ENABLED", "recall")]);
+    seed(&w).await;
+    w.session("hooks-alice", ALICE, 3_600_000, 0).await;
+    w.session("hooks-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer hooks-alice")];
+    let bob = [("authorization", "Bearer hooks-bob")];
+    let list = w.call("GET", "/api/context-hooks", &alice).await;
+    assert_eq!((list.0, list.2), (StatusCode::OK, None), "{}", list.1);
+    assert_eq!(list.1["hooks"].as_array().unwrap().len(), 2);
+    let mut first = String::new();
+    for n in 0..20 {
+        let made = w
+            .call_json(
+                "POST",
+                "/api/context-hooks",
+                &alice,
+                &json!({"name": format!("Hook {n}"), "kind": "notes_index"}),
+            )
+            .await;
+        assert_eq!((made.0, made.2), (StatusCode::CREATED, None), "{}", made.1);
+        if n == 0 {
+            first = made.1["id"].as_str().unwrap().to_owned();
+        }
+    }
+    let overflow = w
+        .call_json(
+            "POST",
+            "/api/context-hooks",
+            &alice,
+            &json!({"name": "Overflow", "kind": "notes_index"}),
+        )
+        .await;
+    assert_eq!(overflow.0, StatusCode::CONFLICT, "{}", overflow.1);
+    let before = w.call("GET", "/api/context-hooks", &alice).await.1;
+    let path = format!("/api/context-hooks/{first}");
+    for (headers, body, status) in [
+        (
+            &alice,
+            json!({"name": "Changed", "events": ["unknown"]}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            &alice,
+            json!({"name": "Changed", "config": {"limit": -1}}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (&bob, json!({"name": "Stolen"}), StatusCode::NOT_FOUND),
+    ] {
+        let res = w.call_json("PATCH", &path, headers, &body).await;
+        assert_eq!((res.0, res.2), (status, None), "{}", res.1);
+        assert_eq!(w.call("GET", "/api/context-hooks", &alice).await.1, before);
+    }
+    assert_eq!(w.call("DELETE", &path, &bob).await.0, StatusCode::NOT_FOUND);
+    let builtin = "/api/context-hooks/builtin:notes-index";
+    let changed = w
+        .call_json("PATCH", builtin, &alice, &json!({"enabled": false}))
+        .await;
+    assert_eq!(changed.0, StatusCode::OK, "{}", changed.1);
+    assert_eq!(changed.1["enabled"], false);
+    let other = w.call("GET", "/api/context-hooks", &bob).await.1;
+    assert_eq!(other["hooks"].as_array().unwrap().len(), 2);
+    assert!(
+        other["hooks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|h| h["enabled"] == true)
+    );
+    assert_eq!(w.call("DELETE", &path, &alice).await.0, StatusCode::OK);
+    let replacement = w
+        .call_json(
+            "POST",
+            "/api/context-hooks",
+            &alice,
+            &json!({"name": "Replacement", "kind": "notes_index"}),
+        )
+        .await;
+    assert_eq!(replacement.0, StatusCode::CREATED, "{}", replacement.1);
+    assert_eq!(
+        w.call("GET", "/api/context-hooks", &alice).await.1["hooks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        22
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn remaining_graph_exact_cap_ghosts_cycles_and_tenant_boundary() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    w.session("graph-cap", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer graph-cap")];
+    let root = "70707070-7070-4070-8070-707070707070";
+    // Exactly 200 distinct neighbours; duplicate paths, cycles, ghosts and
+    // foreign-user edges must not consume the traversal allowance.
+    w.exec(&format!(
+        "INSERT INTO knowledge_links (user_id, from_type, from_id, to_type, to_id, to_ref, link_type, origin)
+         SELECT '{ALICE}', 'tag', '{root}', 'tag', md5('qa-neighbour-' || n)::uuid,
+                'target-' || n, 'references', 'user' FROM generate_series(1, 200) n;
+         INSERT INTO knowledge_links (user_id, from_type, from_id, to_type, to_id, to_ref, link_type, origin)
+         VALUES ('{ALICE}', 'tag', '{root}', NULL, NULL, 'ghost', 'references', 'user'),
+                ('{ALICE}', 'tag', '{root}', 'tag', '{root}', 'self', 'references', 'user'),
+                ('{BOB}', 'tag', '{root}', 'tag', '{BOB}', 'foreign', 'references', 'user');
+         INSERT INTO knowledge_links (user_id, from_type, from_id, to_type, to_id, to_ref, link_type, origin)
+         SELECT '{ALICE}', 'tag', to_id, 'tag', '{root}', 'back', 'references', 'user'
+         FROM knowledge_links WHERE user_id = '{ALICE}' AND to_ref = 'target-1';"
+    )).await;
+    let path = format!("/api/graph/canvas?entryType=tag&entryId={root}&hops=5");
+    let began = Instant::now();
+    let res = w.call("GET", &path, &alice).await;
+    assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
+    assert_eq!(res.1["nodes"].as_array().unwrap().len(), 201);
+    assert_eq!(res.1["edges"].as_array().unwrap().len(), 200);
+    assert_eq!(res.1["nodes"][0]["color"], "5");
+    assert!(
+        res.1["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e.get("label").is_none())
+    );
+    eprintln!(
+        "remaining graph benchmark: 200 neighbours in {:?}",
+        began.elapsed()
+    );
+    w.exec(&format!(
+        "INSERT INTO knowledge_links (user_id, from_type, from_id, to_type, to_id, to_ref, link_type, origin)
+         VALUES ('{ALICE}', 'tag', '{root}', 'tag', '{ADMIN}', 'overflow', 'references', 'user');"
+    )).await;
+    let res = w.call("GET", &path, &alice).await;
+    assert_eq!(
+        (res.0, res.2),
+        (StatusCode::INTERNAL_SERVER_ERROR, None),
+        "{}",
+        res.1
+    );
+    // Internal diagnostics stay in server logs, not the public response.
+    assert_eq!(res.1, json!({"error": "Internal server error"}));
+    let res = w
+        .call("GET", "/api/graph/canvas?entryType=tag", &alice)
+        .await;
+    assert_eq!(res.0, StatusCode::UNPROCESSABLE_ENTITY);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn remaining_evaluations_owner_admin_and_limit_boundaries() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    for (token, user) in [
+        ("eval-alice", ALICE),
+        ("eval-bob", BOB),
+        ("eval-admin", ADMIN),
+    ] {
+        w.session(token, user, 3_600_000, 0).await;
+    }
+    let alice = [("authorization", "Bearer eval-alice")];
+    let bob = [("authorization", "Bearer eval-bob")];
+    let admin = [("authorization", "Bearer eval-admin")];
+    let id = "71717171-7171-4171-8171-717171717171";
+    w.exec(&format!(
+        "INSERT INTO conformance_runs (id, user_id, models, results, summary)
+         VALUES ('{id}', '{ALICE}', '[]', '[]', '{{}}');
+         INSERT INTO eval_runs (id, user_id, name, model, dataset_name, evaluators, results, summary)
+         VALUES ('{id}', '{ALICE}', 'QA run', 'fake-provider', 'generalQA', '[]', '[]', '{{}}');"
+    )).await;
+    for kind in ["conformance", "eval"] {
+        let list = format!("/api/evaluations/{kind}/runs");
+        let detail = format!("{list}/{id}");
+        for (headers, status) in [
+            (&alice, StatusCode::OK),
+            (&bob, StatusCode::FORBIDDEN),
+            (&admin, StatusCode::OK),
+        ] {
+            let res = w.call("GET", &detail, headers).await;
+            assert_eq!((res.0, res.2), (status, None), "{}", res.1);
+            if status == StatusCode::OK {
+                assert_eq!(res.1["id"], id);
+            }
+        }
+        assert_eq!(
+            w.call("GET", &detail, &[]).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let own = w.call("GET", &format!("{list}?limit=1"), &alice).await;
+        assert_eq!(own.1["runs"].as_array().unwrap().len(), 1);
+        for headers in [&bob, &admin] {
+            assert_eq!(w.call("GET", &list, headers).await.1["runs"], json!([]));
+        }
+        let empty = w.call("GET", &format!("{list}?limit=0"), &alice).await;
+        assert_eq!((empty.0, empty.2), (StatusCode::OK, None), "{}", empty.1);
+        assert_eq!(empty.1["runs"], json!([]));
+        for suffix in ["?limit=-1", "?limit=1&limit=2", "?limit=x"] {
+            let res = w.call("GET", &format!("{list}{suffix}"), &alice).await;
+            assert_eq!(
+                (res.0, res.2),
+                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+            );
+        }
+    }
+    for (method, path) in [
+        ("GET", "/api/evaluations/status"),
+        ("POST", "/api/evaluations/eval/run"),
+        ("POST", "/api/evaluations/conformance/run"),
+    ] {
+        let res = w.call_json(method, path, &alice, &json!({})).await;
+        assert_eq!(
+            (res.0, res.2),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        );
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM eval_runs")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM conformance_runs")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    pool.close().await;
+}
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one isolated database and workspace, full HTTP pipeline
@@ -1999,6 +2590,7 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
                 "/api/verification/{sessionId}",
                 "/api/verification/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
             )
+            .replace("/runs/{id}", "/runs/2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d")
             .replace(['{', '}'], "");
         // `actionConfig`: a recurring task created without one is Node's.
         // The host-bound routes take their own body shapes only.

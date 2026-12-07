@@ -244,6 +244,12 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let companion = Some("companion");
     let verification = Some("verification");
     let devices = Some("devices");
+    let graph = Some("graph");
+    let artifact_client = Some("octipus-artifact-client.js");
+    let context_hooks = Some("context-hooks");
+    let evaluations = Some("evaluations");
+    let cases = Some("cases");
+    let records = Some("records");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -252,6 +258,144 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::notifications::list),
         ),
         (route("GET", "/api/me/orgs", orgs), get(routes::orgs::list)),
+        (route("GET", "/api/graph", graph), get(routes::graph::graph)),
+        (
+            route("GET", "/api/graph/canvas", graph),
+            get(routes::graph::canvas),
+        ),
+        (
+            route("GET", "/api/context-hooks", context_hooks),
+            get(routes::context_hooks::list),
+        ),
+        (
+            route("POST", "/api/context-hooks", context_hooks),
+            post(routes::context_hooks::create),
+        ),
+        (
+            route("PATCH", "/api/context-hooks/{id}", context_hooks),
+            patch(routes::context_hooks::update),
+        ),
+        (
+            route("DELETE", "/api/context-hooks/{id}", context_hooks),
+            delete(routes::context_hooks::delete),
+        ),
+        (
+            route("GET", "/api/evaluations/conformance/runs", evaluations),
+            get(routes::evaluations::conformance_runs),
+        ),
+        (
+            route("GET", "/api/evaluations/conformance/runs/{id}", evaluations),
+            get(routes::evaluations::conformance_run),
+        ),
+        (
+            route("GET", "/api/evaluations/eval/datasets", evaluations),
+            get(routes::evaluations::datasets),
+        ),
+        (
+            route("GET", "/api/evaluations/eval/evaluators", evaluations),
+            get(routes::evaluations::evaluators),
+        ),
+        (
+            route("GET", "/api/evaluations/eval/runs", evaluations),
+            get(routes::evaluations::eval_runs),
+        ),
+        (
+            route("GET", "/api/evaluations/eval/runs/{id}", evaluations),
+            get(routes::evaluations::eval_run),
+        ),
+        (
+            route("GET", "/api/evaluations/eval/summary", evaluations),
+            get(routes::evaluations::summary),
+        ),
+        (route("GET", "/api/cases", cases), get(routes::cases::list)),
+        (
+            route("POST", "/api/cases", cases),
+            post(routes::cases::create),
+        ),
+        (
+            route("GET", "/api/cases/linked", cases),
+            get(routes::cases::linked),
+        ),
+        (
+            route("GET", "/api/cases/{id}", cases),
+            get(routes::cases::get),
+        ),
+        (
+            route("PATCH", "/api/cases/{id}", cases),
+            patch(routes::cases::update),
+        ),
+        (
+            route("DELETE", "/api/cases/{id}", cases),
+            delete(routes::cases::delete),
+        ),
+        (
+            route("POST", "/api/cases/{id}/links", cases),
+            post(routes::cases::link),
+        ),
+        (
+            route("DELETE", "/api/cases/{id}/links/{linkId}", cases),
+            delete(routes::cases::unlink),
+        ),
+        (
+            route("GET", "/api/record-types", records),
+            get(routes::records::list_types),
+        ),
+        (
+            route("POST", "/api/record-types", records),
+            post(routes::records::create_type),
+        ),
+        (
+            route("GET", "/api/record-types/{id}", records),
+            get(routes::records::get_type),
+        ),
+        (
+            route("PATCH", "/api/record-types/{id}", records),
+            patch(routes::records::update_type),
+        ),
+        (
+            route("DELETE", "/api/record-types/{id}", records),
+            delete(routes::records::delete_type),
+        ),
+        (
+            route("GET", "/api/record-types/{id}/form-links", records),
+            get(routes::records::list_links),
+        ),
+        (
+            route("POST", "/api/record-types/{id}/form-links", records),
+            post(routes::records::create_link),
+        ),
+        (
+            route(
+                "DELETE",
+                "/api/record-types/{id}/form-links/{linkId}",
+                records,
+            ),
+            delete(routes::records::revoke_link),
+        ),
+        (
+            route("GET", "/api/records", records),
+            get(routes::records::list_records),
+        ),
+        (
+            route("POST", "/api/records", records),
+            post(routes::records::create_record),
+        ),
+        (
+            route("GET", "/api/records/{id}", records),
+            get(routes::records::get_record),
+        ),
+        (
+            route("PATCH", "/api/records/{id}", records),
+            patch(routes::records::update_record),
+        ),
+        (
+            route("DELETE", "/api/records/{id}", records),
+            delete(routes::records::delete_record),
+        ),
+        (
+            route("GET", "/octipus-artifact-client.js", artifact_client),
+            get(routes::artifact_client::sdk),
+        ),
         (
             route("GET", "/api/verification/{sessionId}", verification),
             get(routes::verification::read),

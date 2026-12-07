@@ -1,14 +1,20 @@
 {
   "groups": [
     "admin:/api/admin/audit",
+    "cases",
     "companion",
+    "context-hooks",
     "devices",
+    "evaluations",
+    "graph",
     "knowledge",
     "memory",
     "notes",
     "notifications",
+    "octipus-artifact-client.js",
     "orgs",
     "persona",
+    "records",
     "recurring-tasks",
     "runs",
     "settings",
@@ -41,6 +47,181 @@
       "method": "GET",
       "path": "/api/me/orgs",
       "group": "orgs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graph",
+      "group": "graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graph/canvas",
+      "group": "graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/context-hooks",
+      "group": "context-hooks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/context-hooks",
+      "group": "context-hooks"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/context-hooks/{id}",
+      "group": "context-hooks"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/context-hooks/{id}",
+      "group": "context-hooks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/evaluations/conformance/runs",
+      "group": "evaluations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/evaluations/conformance/runs/{id}",
+      "group": "evaluations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/evaluations/eval/datasets",
+      "group": "evaluations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/evaluations/eval/evaluators",
+      "group": "evaluations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/evaluations/eval/runs",
+      "group": "evaluations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/evaluations/eval/runs/{id}",
+      "group": "evaluations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/evaluations/eval/summary",
+      "group": "evaluations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cases",
+      "group": "cases"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cases",
+      "group": "cases"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cases/linked",
+      "group": "cases"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cases/{id}",
+      "group": "cases"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/cases/{id}",
+      "group": "cases"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/cases/{id}",
+      "group": "cases"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cases/{id}/links",
+      "group": "cases"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/cases/{id}/links/{linkId}",
+      "group": "cases"
+    },
+    {
+      "method": "GET",
+      "path": "/api/record-types",
+      "group": "records"
+    },
+    {
+      "method": "POST",
+      "path": "/api/record-types",
+      "group": "records"
+    },
+    {
+      "method": "GET",
+      "path": "/api/record-types/{id}",
+      "group": "records"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/record-types/{id}",
+      "group": "records"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/record-types/{id}",
+      "group": "records"
+    },
+    {
+      "method": "GET",
+      "path": "/api/record-types/{id}/form-links",
+      "group": "records"
+    },
+    {
+      "method": "POST",
+      "path": "/api/record-types/{id}/form-links",
+      "group": "records"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/record-types/{id}/form-links/{linkId}",
+      "group": "records"
+    },
+    {
+      "method": "GET",
+      "path": "/api/records",
+      "group": "records"
+    },
+    {
+      "method": "POST",
+      "path": "/api/records",
+      "group": "records"
+    },
+    {
+      "method": "GET",
+      "path": "/api/records/{id}",
+      "group": "records"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/records/{id}",
+      "group": "records"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/records/{id}",
+      "group": "records"
+    },
+    {
+      "method": "GET",
+      "path": "/octipus-artifact-client.js",
+      "group": "octipus-artifact-client.js"
     },
     {
       "method": "GET",
