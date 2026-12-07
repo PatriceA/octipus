@@ -86,6 +86,9 @@ async fn start() -> (Pg, PgPool) {
         "-p",
         "127.0.0.1::5432",
         "pgvector/pgvector:pg18",
+        // Per-query call counts for N+1 checks.
+        "-c",
+        "shared_preload_libraries=pg_stat_statements",
     ]);
     let pg = Pg(name, Some(reaper));
     let port = docker(&["port", &pg.0, "5432/tcp"]);
@@ -479,17 +482,65 @@ async fn remaining_records_cases_validation_isolation_and_link_cleanup() {
         .call_json("PATCH", &case_path, &alice, &json!({"status": "open"}))
         .await;
     assert!(open.1["closedAt"].is_null());
+    // Many contact links resolve in one query, in link order; a live link out
+    // of reach stays hidden, a dangling one is pruned.
+    let case_id = case_path.rsplit('/').next().unwrap();
+    w.exec(&format!(
+        "INSERT INTO contacts (id, user_id, name) VALUES
+           ('c0c0c0c0-0000-4000-8000-000000000001', '{BOB}', 'bob-only');
+         INSERT INTO contacts (user_id, name)
+           SELECT '{ALICE}', 'c' || lpad(i::text, 2, '0') FROM generate_series(0, 59) i;
+         INSERT INTO case_links (case_id, entity_type, entity_id, created_at)
+           SELECT '{case_id}', 'contact', id, now() + (substr(name, 2)::int + 1) * interval '1 second'
+           FROM contacts WHERE user_id = '{ALICE}';
+         INSERT INTO case_links (case_id, entity_type, entity_id, created_at) VALUES
+           ('{case_id}', 'contact', 'c0c0c0c0-0000-4000-8000-000000000001', now() + interval '1 hour'),
+           ('{case_id}', 'contact', 'deadbeef-0000-4000-8000-000000000000', now() + interval '2 hours');
+         CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+         SELECT pg_stat_statements_reset();"
+    ))
+    .await;
+    let res = w.call("GET", &case_path, &alice).await;
+    assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
+    let labels: Vec<&str> = res.1["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["label"].as_str().unwrap())
+        .collect();
+    let expected: Vec<String> = std::iter::once("ACME".to_owned())
+        .chain((0..60).map(|i| format!("c{i:02}")))
+        .collect();
+    assert_eq!(labels, expected);
+    assert_eq!(
+        w.scalar(
+            "SELECT sum(calls)::text FROM pg_stat_statements
+             WHERE query LIKE '%FROM contacts c WHERE c.id%'"
+        )
+        .await
+        .as_deref(),
+        Some("1"),
+        "contact links must resolve in one query"
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM case_links WHERE entity_type = 'contact'")
+            .await
+            .as_deref(),
+        Some("61")
+    );
     // Benchmark real authenticated reads; no machine-dependent latency threshold.
     let began = Instant::now();
     for _ in 0..20 {
         let res = w.call("GET", &case_path, &alice).await;
         assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
-        assert_eq!(res.1["links"].as_array().unwrap().len(), 1);
+        assert_eq!(res.1["links"].as_array().unwrap().len(), 61);
     }
     eprintln!(
-        "remaining case detail benchmark: 20 linked reads in {:?}",
+        "remaining case detail benchmark: 20 reads of 61 links in {:?}",
         began.elapsed()
     );
+    w.exec("DELETE FROM case_links WHERE entity_type = 'contact'; DELETE FROM contacts")
+        .await;
     assert_eq!(
         w.call("DELETE", &record_path, &alice).await.0,
         StatusCode::OK

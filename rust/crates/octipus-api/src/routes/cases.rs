@@ -15,6 +15,7 @@
 //!   case that has one;
 //! - escaped paths, bodies that are not plain JSON, repeated query keys.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -226,35 +227,48 @@ async fn resolve(
     kind: &str,
     id: &str,
 ) -> Result<Option<Value>, Failure> {
-    if !is_uuid(id) {
-        return Ok(None);
+    Ok(resolve_many(db, s, kind, &[id]).await?.remove(id))
+}
+
+/// [`resolve`] for many ids of one kind in one query: id to view, entries
+/// gone or out of reach absent.
+async fn resolve_many(
+    db: &PgPool,
+    s: &Scope<'_>,
+    kind: &str,
+    ids: &[&str],
+) -> Result<HashMap<String, Value>, Failure> {
+    let ids: Vec<&str> = ids.iter().copied().filter(|id| is_uuid(id)).collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
     }
     let sql = if kind == "contact" {
         // `ContactRepo.findById`: by id, so an admin skips the owner.
         format!(
-            "SELECT json_build_object('label', c.name, 'detail', c.kind)::text
-             FROM contacts c WHERE c.id = $4::uuid AND {} LIMIT 1",
+            "SELECT c.id::text, json_build_object('label', c.name, 'detail', c.kind)::text
+             FROM contacts c WHERE c.id = ANY($4::uuid[]) AND {}",
             owner("c")
         )
     } else {
         // `records.findById` then `recordTypes.findById` (no by-id bypass):
         // `row.title ?? type?.name ?? 'Record'`, `type?.key ?? null`.
         format!(
-            "SELECT json_build_object('label', coalesce(r.title, t.name, 'Record'), 'detail', t.key)::text
+            "SELECT r.id::text, json_build_object('label', coalesce(r.title, t.name, 'Record'), 'detail', t.key)::text
              FROM records r LEFT JOIN record_types t ON t.id = r.type_id AND {}
-             WHERE r.id = $4::uuid AND {} LIMIT 1",
+             WHERE r.id = ANY($4::uuid[]) AND {}",
             owner("t"),
             owner("r")
         )
     };
-    let text: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+    let found: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(s.user)
         .bind(s.ws)
         .bind(kind == "contact" && s.admin)
-        .bind(id)
-        .fetch_optional(db)
+        .bind(&ids)
+        .fetch_all(db)
         .await?;
-    one(text)
+    let (ids, texts): (Vec<String>, Vec<String>) = found.into_iter().unzip();
+    Ok(ids.into_iter().zip(rows(&texts)?).collect())
 }
 
 /// `toResolved`.
@@ -276,13 +290,28 @@ async fn case_links(db: &PgPool, s: &Scope<'_>, case_id: &str) -> Result<Vec<Val
     .bind(MAX_LINKS)
     .fetch_all(db)
     .await?;
+    let links = rows(&texts)?;
+    // One query per entity kind, not per link.
+    let mut views = HashMap::new();
+    for kind in NATIVE_ENTITIES {
+        let ids: Vec<&str> = links
+            .iter()
+            .filter(|l| l["entityType"] == kind)
+            .filter_map(|l| l["entityId"].as_str())
+            .collect();
+        if !ids.is_empty() {
+            views.insert(kind, resolve_many(db, s, kind, &ids).await?);
+        }
+    }
     let mut out = vec![];
     let mut unresolved: Vec<Value> = vec![];
-    for link in rows(&texts)? {
-        let kind = link["entityType"].as_str().unwrap_or_default().to_owned();
-        let id = link["entityId"].as_str().unwrap_or_default().to_owned();
-        match resolve(db, s, &kind, &id).await? {
-            Some(view) => out.push(resolved(&link, &view)),
+    for link in links {
+        let view = link["entityType"]
+            .as_str()
+            .and_then(|k| views.get(k))
+            .and_then(|m| m.get(link["entityId"].as_str().unwrap_or_default()));
+        match view {
+            Some(view) => out.push(resolved(&link, view)),
             None => unresolved.push(link),
         }
     }
