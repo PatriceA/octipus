@@ -40,6 +40,14 @@ pub struct Embedded {
     passwords: Passwords,
 }
 
+/// A libpq connection for `psql`/`pg_dump`/`pg_restore`: `info` (no password)
+/// goes in argv, `password` in the child's `PGPASSWORD`. argv is world-readable
+/// (`/proc/<pid>/cmdline`, `ps`); the environment is owner-only.
+pub struct Conn {
+    pub info: String,
+    pub password: Secret,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Passwords {
     superuser: String,
@@ -55,6 +63,26 @@ impl Embedded {
     /// The superuser URL, for the PGlite import only.
     pub fn admin_url(&self) -> Secret {
         Secret::new(self.url(SUPERUSER, &self.passwords.superuser))
+    }
+
+    /// [`Embedded::app_url`] for a child process, see [`Conn`].
+    pub fn app_conn(&self) -> Conn {
+        self.conn(APP_ROLE, &self.passwords.app)
+    }
+
+    /// [`Embedded::admin_url`] for a child process, see [`Conn`].
+    pub fn admin_conn(&self) -> Conn {
+        self.conn(SUPERUSER, &self.passwords.superuser)
+    }
+
+    fn conn(&self, user: &str, password: &str) -> Conn {
+        Conn {
+            info: format!(
+                "host=127.0.0.1 port={} user={user} dbname={APP_DB} sslmode=disable",
+                self.pg.settings().port
+            ),
+            password: Secret::new(password),
+        }
     }
 
     pub fn bin_dir(&self) -> PathBuf {

@@ -6,8 +6,8 @@
 //! 1. `DATA_DIR` is renamed to `DATA_DIR.pglite-backup-<unix time>`, untouched
 //!    from then on; the dump reads a scratch copy of it.
 //! 2. `pglite_bridge.mjs` opens the copy with the PGlite of the Node install
-//!    being upgraded and serves it on a loopback port; the bundled `pg_dump`
-//!    dumps it from there.
+//!    being upgraded and serves it on a loopback port, to clients presenting
+//!    a per-run password only; the bundled `pg_dump` dumps it from there.
 //! 3. A fresh embedded cluster starts in `DATA_DIR`; `pg_restore` loads the
 //!    dump as the `octipus` role, so it owns the objects as after migrations.
 //! 4. Every table's row count and content digest must match the source.
@@ -23,9 +23,13 @@ use anyhow::Context;
 use tokio::io::AsyncBufReadExt as _;
 use tokio::process::{Child, Command};
 
-use crate::embedded::{self, APP_ROLE, Embedded};
+use octipus_core::Secret;
+
+use crate::embedded::{self, APP_ROLE, Conn, Embedded};
 
 const BRIDGE: &str = include_str!("pglite_bridge.mjs");
+/// Environment variable carrying the bridge's per-run password.
+const BRIDGE_PASSWORD_ENV: &str = "OCTIPUS_PGLITE_BRIDGE_PASSWORD";
 
 /// Tables of non-system schemas, schema-qualified and quoted.
 const TABLES_SQL: &str = "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c \
@@ -97,7 +101,7 @@ async fn convert(
         bridge.stop().await;
         let (dump_file, source) = dumped?;
         restore(&db, &dump_file, scratch.path()).await?;
-        let target = digests(&db.bin_dir(), db.admin_url().expose()).await?;
+        let target = digests(&db.bin_dir(), &db.admin_conn()).await?;
         if target != source {
             anyhow::bail!(
                 "restored data differs from the PGlite source:\n{}",
@@ -116,14 +120,10 @@ async fn convert(
 /// `pg_dump` of the bridge plus the source's table digests.
 async fn dump(db: &Embedded, bridge: &Bridge, dir: &Path) -> anyhow::Result<(PathBuf, String)> {
     let file = dir.join("pglite.dump");
-    let conn = format!(
-        "host=127.0.0.1 port={} user=postgres dbname=postgres sslmode=disable",
-        bridge.port
-    );
-    let out = Command::new(db.bin_dir().join("pg_dump"))
+    let conn = bridge.conn();
+    let out = pg(&db.bin_dir(), "pg_dump", &conn)
         .args(["--format=custom", "--no-owner", "--no-privileges", "--file"])
         .arg(&file)
-        .arg(&conn)
         .output()
         .await
         .context("cannot run pg_dump")?;
@@ -153,8 +153,9 @@ async fn restore(db: &Embedded, dump: &Path, dir: &Path) -> anyhow::Result<()> {
         let _ = write!(setup, "CREATE EXTENSION IF NOT EXISTS \"{ext}\";");
     }
     let _ = write!(setup, "ALTER ROLE {APP_ROLE} BYPASSRLS;");
-    psql(&bin, db.admin_url().expose(), &setup).await?;
-    let out = Command::new(bin.join("pg_restore"))
+    let admin = db.admin_conn();
+    psql(&bin, &admin, &setup).await?;
+    let out = pg(&bin, "pg_restore", &db.app_conn())
         .args([
             "--no-owner",
             "--no-privileges",
@@ -163,18 +164,11 @@ async fn restore(db: &Embedded, dump: &Path, dir: &Path) -> anyhow::Result<()> {
         ])
         .arg("--use-list")
         .arg(&list_file)
-        .arg("--dbname")
-        .arg(db.app_url().expose())
         .arg(dump)
         .output()
         .await
         .context("cannot run pg_restore")?;
-    let reset = psql(
-        &bin,
-        db.admin_url().expose(),
-        &format!("ALTER ROLE {APP_ROLE} NOBYPASSRLS;"),
-    )
-    .await;
+    let reset = psql(&bin, &admin, &format!("ALTER ROLE {APP_ROLE} NOBYPASSRLS;")).await;
     check("pg_restore", &out)?;
     reset.map(drop)
 }
@@ -211,7 +205,7 @@ fn restore_list(list: &str) -> anyhow::Result<(String, Vec<String>)> {
 
 /// One `<table> <rows>:<digest>` line per table, digest over the rows' text
 /// in UTC, order-independent.
-async fn digests(bin: &Path, conn: &str) -> anyhow::Result<String> {
+async fn digests(bin: &Path, conn: &Conn) -> anyhow::Result<String> {
     let tables = psql(bin, conn, TABLES_SQL).await?;
     let mut sql = String::from("SET TimeZone = 'UTC';\n");
     for t in tables.lines().filter(|t| !t.is_empty()) {
@@ -235,10 +229,21 @@ fn diff(source: &str, target: &str) -> String {
     out
 }
 
+/// A connecting client tool: the password goes in its environment, never in
+/// argv (see [`Conn`]).
+fn pg(bin: &Path, tool: &str, conn: &Conn) -> Command {
+    let mut cmd = Command::new(bin.join(tool));
+    cmd.arg("--dbname")
+        .arg(&conn.info)
+        .env("PGPASSWORD", conn.password.expose())
+        .env_remove("PGPASSFILE");
+    cmd
+}
+
 /// Run `sql` as a script (every statement's rows are printed, unlike `-c`).
-async fn psql(bin: &Path, conn: &str, sql: &str) -> anyhow::Result<String> {
+async fn psql(bin: &Path, conn: &Conn, sql: &str) -> anyhow::Result<String> {
     use tokio::io::AsyncWriteExt as _;
-    let mut child = Command::new(bin.join("psql"))
+    let mut child = pg(bin, "psql", conn)
         .args([
             "-X",
             "-q",
@@ -250,8 +255,6 @@ async fn psql(bin: &Path, conn: &str, sql: &str) -> anyhow::Result<String> {
             "ON_ERROR_STOP=1",
             "-f",
             "-",
-            "-d",
-            conn,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -277,17 +280,22 @@ fn check(what: &str, out: &std::process::Output) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The Node process serving the PGlite copy.
+/// The Node process serving the PGlite copy. Any local user can reach a
+/// loopback port, so the bridge asks for `password`, random per run and handed
+/// over in its environment.
 struct Bridge {
     child: Child,
     port: u16,
+    password: Secret,
 }
 
 impl Bridge {
     async fn start(node: &NodeSource, dir: &Path) -> anyhow::Result<Self> {
+        let password = Secret::new(uuid::Uuid::new_v4().simple().to_string());
         let mut child = Command::new(&node.node)
             .args(["--input-type=module", "-e", BRIDGE, "--"])
             .arg(dir)
+            .env(BRIDGE_PASSWORD_ENV, password.expose())
             .current_dir(&node.install)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -310,7 +318,21 @@ impl Bridge {
                     node.install.display()
                 )
             })?;
-        Ok(Self { child, port })
+        Ok(Self {
+            child,
+            port,
+            password,
+        })
+    }
+
+    fn conn(&self) -> Conn {
+        Conn {
+            info: format!(
+                "host=127.0.0.1 port={} user=postgres dbname=postgres sslmode=disable",
+                self.port
+            ),
+            password: Secret::new(self.password.expose()),
+        }
     }
 
     async fn stop(&mut self) {
@@ -344,6 +366,128 @@ fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpStream;
+
+    #[test]
+    fn client_tools_get_the_password_in_their_environment_not_argv() {
+        let conn = Conn {
+            info: "host=127.0.0.1 port=1 user=postgres dbname=octipus".into(),
+            password: Secret::new("pw-4f1c9e"),
+        };
+        for tool in ["psql", "pg_dump", "pg_restore"] {
+            let cmd = pg(Path::new("/bin"), tool, &conn);
+            let cmd = cmd.as_std();
+            assert!(
+                cmd.get_args()
+                    .all(|a| !a.to_string_lossy().contains("pw-4f1c9e")),
+                "{tool} argv carries the password"
+            );
+            assert!(
+                cmd.get_envs()
+                    .any(|(k, v)| k == "PGPASSWORD" && v.is_some_and(|v| v == "pw-4f1c9e"))
+            );
+            assert!(
+                cmd.get_envs()
+                    .any(|(k, v)| k == "PGPASSFILE" && v.is_none())
+            );
+        }
+    }
+
+    fn node_ready() -> bool {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        repo.join("node_modules/@electric-sql/pglite/package.json")
+            .is_file()
+            && std::process::Command::new("node")
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+    }
+
+    fn startup() -> Vec<u8> {
+        let body = b"user\0postgres\0database\0postgres\0\0";
+        let mut out = i32::try_from(8 + body.len())
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        out.extend(196_608_i32.to_be_bytes());
+        out.extend(body);
+        out
+    }
+
+    fn typed(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![kind];
+        out.extend(i32::try_from(4 + body.len()).unwrap().to_be_bytes());
+        out.extend(body);
+        out
+    }
+
+    /// Messages the bridge sends until it closes the connection.
+    async fn until_closed(sock: &mut TcpStream) -> Vec<u8> {
+        let mut out = Vec::new();
+        tokio::time::timeout(Duration::from_secs(30), sock.read_to_end(&mut out))
+            .await
+            .expect("the bridge kept a rejected client open")
+            .unwrap();
+        out
+    }
+
+    #[tokio::test]
+    async fn bridge_serves_only_clients_with_the_run_password() {
+        assert!(
+            node_ready(),
+            "PGlite bridge test requires node and node_modules/@electric-sql/pglite"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let node = NodeSource {
+            node: "node".into(),
+            install: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        };
+        let mut bridge = Bridge::start(&node, &tmp.path().join("pglite"))
+            .await
+            .unwrap();
+        let auth_request = typed(b'R', &3_i32.to_be_bytes());
+        let query = typed(b'Q', b"SELECT 4242\0");
+        let rejected = |out: &[u8]| {
+            out.starts_with(&auth_request)
+                && out.windows(6).any(|w| w == b"C28P01")
+                && !out.windows(4).any(|w| w == b"4242")
+        };
+
+        // A query without any password.
+        let mut sock = TcpStream::connect(("127.0.0.1", bridge.port))
+            .await
+            .unwrap();
+        sock.write_all(&[startup(), query.clone()].concat())
+            .await
+            .unwrap();
+        assert!(rejected(&until_closed(&mut sock).await));
+
+        // A wrong password, then a query.
+        let mut sock = TcpStream::connect(("127.0.0.1", bridge.port))
+            .await
+            .unwrap();
+        let wrong = typed(b'p', b"not-the-password\0");
+        sock.write_all(&[startup(), wrong, query.clone()].concat())
+            .await
+            .unwrap();
+        assert!(rejected(&until_closed(&mut sock).await));
+
+        // The run password gets the query answered.
+        let mut sock = TcpStream::connect(("127.0.0.1", bridge.port))
+            .await
+            .unwrap();
+        let right = typed(b'p', format!("{}\0", bridge.password.expose()).as_bytes());
+        let terminate = typed(b'X', b"");
+        sock.write_all(&[startup(), right, query, terminate].concat())
+            .await
+            .unwrap();
+        let out = until_closed(&mut sock).await;
+        bridge.stop().await;
+        assert!(out.starts_with(&auth_request));
+        assert!(out.windows(4).any(|w| w == b"4242"), "no query result");
+        assert!(!out.windows(6).any(|w| w == b"C28P01"));
+    }
 
     #[test]
     fn restore_list_preserves_empty_archives_and_non_extension_comments() {
