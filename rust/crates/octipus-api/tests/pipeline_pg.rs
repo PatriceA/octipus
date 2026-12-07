@@ -6809,3 +6809,42 @@ async fn verification_cap_keeps_hidden_failures_and_workspace_isolation() {
     );
     w.pool.close().await;
 }
+
+// Node's upsert drops an omitted `deviceName` from `SET`: the stored name stays.
+#[tokio::test]
+async fn push_token_refresh_without_name_keeps_stored_name() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("push-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer push-alice")];
+    let token = "push-token-0123456789abcdef";
+    let row =
+        format!("SELECT coalesce(device_name, '<null>') FROM push_tokens WHERE token = '{token}'");
+    let put = |body: Value| {
+        let w = &w;
+        async move {
+            w.call_json("PUT", "/api/devices/push-token", &alice, &body)
+                .await
+        }
+    };
+    let named = put(json!({"token": token, "platform": "android", "deviceName": "Pixel"})).await;
+    assert_eq!(named.0, StatusCode::OK, "{}", named.1);
+    assert_eq!(w.scalar(&row).await.as_deref(), Some("Pixel"));
+    let refresh = put(json!({"token": token, "platform": "ios"})).await;
+    assert_eq!(refresh.0, StatusCode::OK, "{}", refresh.1);
+    assert_eq!(w.scalar(&row).await.as_deref(), Some("Pixel"));
+    let renamed = put(json!({"token": token, "platform": "ios", "deviceName": ""})).await;
+    assert_eq!(renamed.0, StatusCode::OK, "{}", renamed.1);
+    assert_eq!(w.scalar(&row).await.as_deref(), Some(""));
+    let gone = w
+        .call(
+            "DELETE",
+            &format!("/api/devices/push-token/{token}"),
+            &alice,
+        )
+        .await;
+    assert_eq!((gone.0, gone.1), (StatusCode::OK, json!({"removed": true})));
+    assert_eq!(w.scalar(&row).await, None);
+    w.pool.close().await;
+}

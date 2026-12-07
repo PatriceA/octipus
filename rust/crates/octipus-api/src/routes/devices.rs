@@ -589,35 +589,61 @@ fn notification_settings(
 /// `loadAppwriteConfig` / `loadFcmServiceAccount`: system vault entries; a
 /// missing, unreadable or incomplete one is "not configured".
 async fn load_push(native: &Native) -> PushConfig {
-    let read = |name: &'static str| async move {
-        let keys = native.vault_keys().await.ok()?;
-        super::vault::get_by_name(&native.db, &keys, "system", name)
-            .await
+    // Node's warnings, error text only: never the stored secret.
+    let read = |name: &'static str, what: &'static str| async move {
+        let raw = match native.vault_keys().await {
+            Ok(keys) => super::vault::get_by_name(&native.db, &keys, "system", name)
+                .await
+                .map_err(|err| err.to_string()),
+            Err(err) => Err(err.to_string()),
+        };
+        let raw = raw
+            .map_err(|err| tracing::warn!(err, "{what}"))
             .ok()
-            .flatten()
+            .flatten()?;
+        serde_json::from_str::<Value>(&raw)
+            .map_err(|err| tracing::warn!(err = %err, "{what}"))
+            .ok()
     };
-    let appwrite = read("appwrite_push").await.and_then(|raw| {
-        let cfg: Value = serde_json::from_str(&raw).ok()?;
-        let field = |k: &str| {
-            cfg.get(k)
-                .filter(|v| js::truthy(v))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
-        let out = Appwrite {
-            endpoint: field("endpoint")?,
-            project_id: field("projectId")?,
-            provider_id: field("providerId")?,
-            api_key: field("apiKey")?,
-        };
-        Some(out)
-    });
-    let fcm = read("fcm_service_account").await.is_some_and(|raw| {
-        serde_json::from_str::<Value>(&raw).is_ok_and(|sa| {
-            sa.get("client_email").is_some_and(Value::is_string)
-                && sa.get("private_key").is_some_and(Value::is_string)
-                && sa.get("project_id").is_some_and(js::truthy)
-        })
+    let appwrite = read("appwrite_push", "Appwrite push config unavailable")
+        .await
+        .and_then(|cfg| {
+            let field = |k: &str| {
+                cfg.get(k)
+                    .filter(|v| js::truthy(v))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            let out = (|| {
+                Some(Appwrite {
+                    endpoint: field("endpoint")?,
+                    project_id: field("projectId")?,
+                    provider_id: field("providerId")?,
+                    api_key: field("apiKey")?,
+                })
+            })();
+            if out.is_none() {
+                tracing::warn!(
+                    "Appwrite push config needs endpoint, projectId, providerId and apiKey; Appwrite push disabled"
+                );
+            }
+            out
+        });
+    let fcm = read(
+        "fcm_service_account",
+        "FCM service account unavailable; push disabled",
+    )
+    .await
+    .is_some_and(|sa| {
+        let shaped = sa.get("client_email").is_some_and(Value::is_string)
+            && sa.get("private_key").is_some_and(Value::is_string);
+        if !shaped {
+            tracing::warn!("FCM service account unavailable; push disabled");
+        } else if !sa.get("project_id").is_some_and(js::truthy) {
+            tracing::warn!("FCM service account JSON has no project_id; push disabled");
+            return false;
+        }
+        shaped
     });
     PushConfig { appwrite, fcm }
 }
@@ -742,6 +768,8 @@ pub(crate) async fn put_push_token(
     let Some(platform @ ("android" | "ios")) = b.get("platform").and_then(Value::as_str) else {
         return Err(invalid());
     };
+    // Omitted keeps the stored name: Drizzle drops `undefined` from Node's
+    // upsert `SET` (`null` is rejected above, so `None` means omitted).
     let device_name = string(&b, "deviceName", 0, 120, false)?;
     let Some(user) = principal.user.as_ref() else {
         return Ok(unauthenticated());
@@ -756,7 +784,8 @@ pub(crate) async fn put_push_token(
     sqlx::query(
         "INSERT INTO push_tokens (user_id, token, platform, device_name) VALUES ($1::uuid, $2, $3, $4)
          ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, platform = EXCLUDED.platform,
-           device_name = EXCLUDED.device_name, last_seen_at = now()",
+           device_name = COALESCE(EXCLUDED.device_name, push_tokens.device_name),
+           last_seen_at = now()",
     )
     .bind(&user.id)
     .bind(token)
