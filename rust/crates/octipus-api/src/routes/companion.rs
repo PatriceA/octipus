@@ -182,11 +182,17 @@ fn invalid() -> Failure {
 
 /// `assertNoCredentialTemplates`: a vault template in any key or string.
 /// Node throws a policy refusal, which `handle` answers with a 500.
-// ponytail: Rust `\s` lacks U+FEFF, which JS `\s` has; a template spaced with
-// it is refused only by Node.
+/// Spelled out as JS `\s` (Rust's adds U+0085, lacks U+FEFF) and ASCII-only
+/// `/i` (Rust's Unicode fold maps U+017F to `s`, non-`u` JS `/i` does not).
 fn no_templates(v: &Value) -> R<()> {
-    static TEMPLATE: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"(?i)\{\{\s*secret\s*:|\$\{\s*vault\s*\.").ok());
+    const JS_SPACE: &str = "[\\t\\n\\x0B\\x0C\\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]*";
+    static TEMPLATE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        let w = JS_SPACE;
+        Regex::new(&format!(
+            r"\{{\{{{w}(?i-u:secret){w}:|\$\{{{w}(?i-u:vault){w}\."
+        ))
+        .ok()
+    });
     fn bad(s: &str) -> bool {
         TEMPLATE.as_ref().is_none_or(|r| r.is_match(s))
     }
@@ -2367,6 +2373,8 @@ mod tests {
             json!({"nested":[{"text":"{{ SeCrEt : entry"}]}),
             json!({"nested":[{"${ vault .entry}":false}]}),
             json!([null, true, {"text":"{{\u{a0}secret:entry"}]),
+            json!({"text":"{{\u{feff}secret\u{feff}:entry"}),
+            json!({"\u{feff}${\u{3000}VAULT\u{2028}.x":1}),
         ] {
             assert!(no_templates(&value).is_err(), "{value}");
         }
@@ -2375,6 +2383,9 @@ mod tests {
             json!([]),
             json!({"text":"ordinary secret: text"}),
             json!("${other.entry}"),
+            json!("{{\u{85}secret:entry"),
+            json!("{{\u{17f}ecret:entry"),
+            json!("${\u{85}vault.entry}"),
         ] {
             assert!(no_templates(&value).is_ok(), "{value}");
         }
