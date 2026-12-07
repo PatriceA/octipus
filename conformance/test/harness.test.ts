@@ -169,6 +169,8 @@ describe('normalize: every rule, positive and negative', () => {
     'capture-time': { masks: ['## Tasks\n- 04:52 milk', '## Tasks\n- <hh:mm> milk'], keeps: 'at - 04:52 milk' },
     'archived-aside': { masks: ['daily/2026-03-06-archived-mwwkg6aa', 'daily/2026-03-06-archived-<time36>'], keeps: 'daily/2026-03-06-archived-old' },
     'space-slug': { masks: ['slug space-5d34f342f341', 'slug space-<hex12>'], keeps: 'slug space-5d34f342f34' },
+    'script-nonce': { masks: ['<script nonce="1PmRZ5lBE4g+SH3N6FElrA==">', '<script nonce="<nonce>">'], keeps: '<meta nonce="1PmRZ5lBE4g+SH3N6FElrA==">' },
+    'api-token-prefix': { masks: ['prefix octi_3eB57du', 'prefix octi_<prefix7>'], keeps: 'prefix octi_3eB57du9' },
     'todo-anchor': { masks: ['- [ ] draft ^todo-tk2dduga', '- [ ] draft ^todo-<anchor:1>'], keeps: '- [ ] draft ^todo-…' },
     'latency-ms': { masks: ['Cached: no | Latency: 47ms', 'Cached: no | Latency: <num>ms'], keeps: 'Latency: 47s' },
     'attr-duration': { masks: ['<R durationMs="51">', '<R durationMs="<num>">'], keeps: '<R count="51">' },

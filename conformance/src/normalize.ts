@@ -50,6 +50,10 @@ export const RULES = {
     { name: 'archived-aside', re: /-archived-[0-9a-z]{8}\b/g, as: '-archived-<time36>' },
     // A new shared space gets the slug `space-<generateToken(6)>`, 12 random hex chars (src/core/spaces/service.ts createSpace).
     { name: 'space-slug', re: /\bspace-[0-9a-f]{12}\b/g, as: 'space-<hex12>' },
+    // An API token's display prefix is `octi_` plus the first 7 of its random base64url chars (src/security/api-tokens.ts).
+    // The OAuth result page's inline script carries a per-response CSP nonce, 16 random bytes in base64 (src/api/routes/oauth.ts).
+    { name: 'script-nonce', re: /(<script nonce=")[A-Za-z0-9+/]{22}==(")/g, as: '$1<nonce>$2' },
+    { name: 'api-token-prefix', re: /\bocti_[A-Za-z0-9_-]{7}(?![A-Za-z0-9_-])/g, as: 'octi_<prefix7>' },
     // Numbered per recording like uuids (see `normString`), so a line's anchor still has to match its to-do's `anchor`.
     { name: 'todo-anchor', re: /\^todo-([a-z0-9]{6,16})\b/g },
     // The MCP chat tool's footer (`… | Latency: 47ms`, mcp-server/src/tools/chat.ts).
