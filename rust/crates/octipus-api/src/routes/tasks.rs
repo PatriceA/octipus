@@ -10,12 +10,12 @@
 //! [`quick_add`]), and the device zone a `?tz=` (or a parse's `tz`) reports,
 //! remembered on the user's preferences like Node's `noteZone`.
 //!
-//! Node keeps (consistency audit, rust-port-consistency.md §4): every task
-//! write (`tasks.changed` and notification pushes go through Node's in-process
-//! gateway; item 3j/3k), every request acting in a space ([`node_scope`]),
-//! `?due=today` (Node answers 500 there, a recorded Node bug awaiting its
-//! upstream decision) and `/role-agents` (the in-process role registry,
-//! item 3a).
+//! The writes are dark ([`write`], [`upsert`]): served only when
+//! `OCTIPUS_RUST_DARK_GROUPS` names `tasks` (joint cutover c9764a53).
+//! Node keeps every request acting in a space ([`node_scope`]), `?due=today`
+//! (Node answers 500 there, a recorded Node bug awaiting its upstream
+//! decision), `GET /role-agents` and turning a role agent on (the in-process
+//! role registry and hook cache), and the hand-overs of [`to_node`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -127,23 +127,37 @@ const ACTIVE: [&str; 2] = ["open", "in_progress"];
 // ── hand-over ────────────────────────────────────────────────────────────
 
 /// Whether Node answers this `/api/tasks…` request (`rest` follows the
-/// prefix); decided before the pipeline. Escaped paths (Node decodes the
-/// id), query strings Node's parser might read differently, repeated query
-/// keys (Node's schema sees an array), and the reads named in the module
-/// comment go to Node. Of the dark writes ([`write`]): an escaped path, and
-/// the delete of an active repeating occurrence (its series goes on with the
-/// deleted row's note links, `nextOfSeries(gone, false, carry)`).
-pub(crate) async fn to_node(db: &PgPool, method: &Method, rest: &str, query: Option<&str>) -> bool {
+/// prefix, `body` is the buffered body of a POST/PUT/PATCH); decided before
+/// the pipeline. Escaped paths (Node decodes the id), query strings Node's
+/// parser might read differently, repeated query keys (Node's schema sees an
+/// array), and the reads named in the module comment go to Node. Of the dark
+/// writes ([`write`], [`upsert`]): an escaped path; turning a role agent on
+/// (`ensureRoleHeartbeatHook` reloads Node's in-process hook cache, the role
+/// registry and the heartbeat switch are Node's); and a status change of a
+/// to-do made from a note line (its tick writes the note through
+/// `NoteService`, `syncNoteLines`; plan item 3e-5e).
+pub(crate) async fn to_node(
+    db: &PgPool,
+    method: &Method,
+    rest: &str,
+    query: Option<&str>,
+    body: &[u8],
+) -> bool {
     if method == Method::GET {
         return read_to_node(method, rest, query);
     }
     if rest.contains('%') {
         return true;
     }
-    method == Method::DELETE
-        && rest.len() > 1
-        && !rest[1..].contains('/')
-        && active_series(db, &rest[1..]).await
+    let json = || serde_json::from_slice::<Value>(body).ok();
+    if method == Method::PUT && rest == "/role-agents" {
+        return json().is_some_and(|b| b.get("enabled") == Some(&Value::Bool(true)));
+    }
+    let id = rest.strip_prefix('/').filter(|r| !r.contains('/'));
+    method == Method::PATCH
+        && id.is_some_and(|i| i != "lists")
+        && json().is_some_and(|b| b.get("status").is_some())
+        && line_todo(db, id.unwrap_or_default()).await
 }
 
 /// The reads of [`to_node`].
@@ -165,14 +179,15 @@ fn read_to_node(method: &Method, rest: &str, query: Option<&str>) -> bool {
         .any(|(k, v)| !seen.insert(k.as_str()) || (rest.is_empty() && k == "due" && v == "today"))
 }
 
-/// Whether task `id` is an active occurrence of a series (by id alone: the
-/// scope is checked after the hand-over); a failed read is Node's to answer.
-async fn active_series(db: &PgPool, id: &str) -> bool {
+/// Whether to-do `id` was made from a note line (an anchored link; by id
+/// alone: the scope is checked after the hand-over); a failed read is
+/// Node's to answer.
+async fn line_todo(db: &PgPool, id: &str) -> bool {
     if !is_uuid(id) {
         return false;
     }
     sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = $1::uuid AND repeat IS NOT NULL AND status IN ('open', 'in_progress'))",
+        "SELECT EXISTS (SELECT 1 FROM task_note_links WHERE task_id = $1::uuid AND anchor IS NOT NULL)",
     )
     .bind(id)
     .fetch_one(db)
@@ -214,7 +229,9 @@ macro_rules! scope_or_reply {
     };
 }
 
+mod upsert;
 mod write;
+pub(crate) use upsert::{create, link_note, role_agents, unlink_note, update};
 pub(crate) use write::{
     checkout, comment, create_list, delete, delete_list, move_to_list, release, rename_list,
 };
@@ -741,12 +758,27 @@ pub(crate) async fn parse(
     let db = state.db()?;
     note_zone(db, user, tz).await;
     let timezone = resolve_tz(db, user, tz).await?;
+    let mut parsed = quick_parse(db, (user, ws), text, &timezone).await?;
+    if let Value::Object(m) = &mut parsed {
+        m.insert("timezone".into(), Value::String(timezone.clone()));
+    }
+    Ok(Reply::ok(parsed))
+}
+
+/// `parseQuickAdd(text, { timezone, lists: categories() })` with the
+/// `dueAt` it would store (`quickAddDueAt`).
+async fn quick_parse(
+    db: &PgPool,
+    (user, ws): (&str, Option<&str>),
+    text: &str,
+    timezone: &str,
+) -> Result<Value, Failure> {
     let lists: Vec<String> = list_rows(db, (user, ws))
         .await?
         .into_iter()
         .map(|(name, _)| name)
         .collect();
-    let zone = Zone { db, tz: &timezone };
+    let zone = Zone { db, tz: timezone };
     let walls = zone.walls(&[chrono::Utc::now().timestamp_millis()]).await?;
     let [today] = walls[..] else {
         return Err(Failure::internal("wall clock"));
@@ -755,9 +787,8 @@ pub(crate) async fn parse(
     let due_at = due_at(zone, &parsed["due"]).await?;
     if let Value::Object(m) = &mut parsed {
         m.insert("dueAt".into(), due_at);
-        m.insert("timezone".into(), Value::String(timezone.clone()));
     }
-    Ok(Reply::ok(parsed))
+    Ok(parsed)
 }
 
 /// `quickAddDueAt`: a bare date, or the instant of the date and time in the zone.

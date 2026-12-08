@@ -296,6 +296,23 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             route("POST", "/api/tasks/{id}/comments"),
             post(routes::tasks::comment),
         ),
+        (route("POST", "/api/tasks"), post(routes::tasks::create)),
+        (
+            route("PATCH", "/api/tasks/{id}"),
+            patch(routes::tasks::update),
+        ),
+        (
+            route("POST", "/api/tasks/{id}/notes"),
+            post(routes::tasks::link_note),
+        ),
+        (
+            route("DELETE", "/api/tasks/{id}/notes/{noteId}"),
+            delete(routes::tasks::unlink_note),
+        ),
+        (
+            route("PUT", "/api/tasks/role-agents"),
+            put(routes::tasks::role_agents),
+        ),
     ]
 }
 

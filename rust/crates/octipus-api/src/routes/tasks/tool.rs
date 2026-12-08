@@ -15,9 +15,13 @@
 //! space repos), `todos_from_note` and the note-line tick of a completion
 //! (both write the note through `NoteService`; a tick is recorded as owed,
 //! `pending_checked`, Node's own fallback, which Node makes when the note is
-//! next opened), the live `tasks.changed` push and the in-process close
-//! listeners (Node's gateway, item 3j), and the in-memory session protection
-//! level and flow label (`observeTaskProvenance`; the stored ones are read).
+//! next opened), the in-process close listeners (`notifyTaskClosed`), and
+//! the in-memory session protection level and flow label
+//! (`observeTaskProvenance`; the stored ones are read).
+//!
+//! The repository writes tell `tasks.changed` on the hub a [`Scope`] holds
+//! (`afterWrite` / `changed`); a group built [`Tasks::with_hub`] publishes,
+//! one without tells nobody.
 //!
 //! Deliberate fixes over Node: a database error answers `Task query
 //! failed.` instead of Drizzle's `Failed query: …` (known issue #10), and
@@ -41,6 +45,10 @@ use crate::pipeline::{Failure, js_trim};
 use crate::reminders::{self, Orphan, Repeat};
 use crate::routes::notes::{js_ws, rows};
 use crate::task_wakeups::{self, Cause, WakeTask};
+use octipus_agent::hub::Hub;
+use std::sync::Arc;
+
+use super::write::changed_event;
 use octipus_models::js;
 
 const ID: &str = "tasks";
@@ -94,7 +102,7 @@ impl From<Failure> for Fail {
 }
 
 impl Fail {
-    fn msg(m: impl Into<String>) -> Self {
+    pub(super) fn msg(m: impl Into<String>) -> Self {
         Self::Msg(m.into())
     }
 
@@ -109,7 +117,7 @@ impl Fail {
     }
 }
 
-type R<T> = Result<T, Fail>;
+pub(super) type R<T> = Result<T, Fail>;
 
 // ── the group ────────────────────────────────────────────────────────────
 
@@ -118,6 +126,8 @@ type R<T> = Result<T, Fail>;
 pub struct Tasks {
     db: PgPool,
     handlers: Vec<Handler>,
+    /// Where `tasks.changed` goes (`publishPersonalTaskChanged`); none: nobody listens.
+    hub: Option<Arc<Hub>>,
 }
 
 impl Tasks {
@@ -126,7 +136,16 @@ impl Tasks {
         Self {
             db,
             handlers: handlers(),
+            hub: None,
         }
+    }
+
+    /// The group publishing its writes' `tasks.changed` on `hub`, as Node's
+    /// `TaskRepo` does through the gateway.
+    #[must_use]
+    pub fn with_hub(mut self, hub: Arc<Hub>) -> Self {
+        self.hub = Some(hub);
+        self
     }
 }
 
@@ -507,6 +526,8 @@ impl Tasks {
             user: &ctx.user_id,
             ws: ctx.workspace_id.as_deref(),
             admin: false,
+            tz: None,
+            hub: self.hub.as_deref(),
         };
         let thrown = |f: Fail| ToolError::Failed(f.message());
         let caught = |f: Fail| json!({ "error": f.message() });
@@ -645,6 +666,11 @@ pub(super) struct Scope<'a> {
     pub(super) user: &'a str,
     pub(super) ws: Option<&'a str>,
     pub(super) admin: bool,
+    /// The zone a request reported (`?tz` / `body.tz`): `resolveUserTimezone`'s
+    /// override and `resolveSeriesTimezone`'s requested zone. None for a tool.
+    pub(super) tz: Option<&'a str>,
+    /// Where the writes' `tasks.changed` go; none: nobody listens.
+    pub(super) hub: Option<&'a Hub>,
 }
 
 /// `IN_WORKSPACE` on another alias of `tasks`.
@@ -653,6 +679,22 @@ fn in_workspace(alias: &str) -> String {
 }
 
 impl Scope<'_> {
+    /// `publishPersonalTaskChanged(user, task)`: `tasks.changed { taskId }`
+    /// to that user's own connections (`afterWrite` / `changed` of a
+    /// personal task).
+    pub(super) fn changed(&self, user: &str, task: &str) {
+        if let Some(hub) = self.hub {
+            hub.publish_event(changed_event(user, task));
+        }
+    }
+
+    /// [`Self::changed`] for a returned row: its owner hears it.
+    pub(super) fn changed_row(&self, row: &Value) {
+        if let (Some(user), Some(id)) = (str_of(row, "userId"), str_of(row, "id")) {
+            self.changed(user, id);
+        }
+    }
+
     /// The owner rule of a by-id read or write on alias `t` (a constant).
     fn by_id_owner(&self) -> &'static str {
         if self.admin {
@@ -680,7 +722,28 @@ impl Scope<'_> {
 
     /// A user's zone (`resolveUserTimezone` without an override).
     async fn zone(&self) -> R<String> {
-        Ok(resolve_tz(self.db, self.user, None).await?)
+        Ok(resolve_tz(self.db, self.user, self.tz).await?)
+    }
+
+    /// `resolveSeriesTimezone(owner, this.tz)`: a named zone (stored, then
+    /// requested) before a fixed offset (stored, then requested), else UTC.
+    async fn series_zone(&self, zones: &HashSet<String>, owner: &str) -> R<String> {
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT preferences->>'timezone' FROM users
+              WHERE id = $1::uuid AND jsonb_typeof(preferences->'timezone') = 'string'",
+        )
+        .bind(owner)
+        .fetch_optional(self.db)
+        .await?
+        .flatten();
+        let candidates = [stored.as_deref(), self.tz];
+        let valid = |z: &&str| reminders::is_valid_tz(zones, z);
+        Ok(candidates
+            .iter()
+            .flatten()
+            .find(|z| valid(z) && !super::rank::is_fixed_offset(z))
+            .or_else(|| candidates.iter().flatten().find(|z| valid(z)))
+            .map_or_else(|| "UTC".to_owned(), |z| (*z).to_owned()))
     }
 
     /// `findById`: the row when the scope reaches it.
@@ -710,7 +773,8 @@ impl Scope<'_> {
             return Ok(HashSet::new());
         }
         let found: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT t.id::text FROM tasks t WHERE t.id = ANY($3::uuid[]) AND t.user_id = $1::uuid AND {IN_WORKSPACE}"
+            "SELECT t.id::text FROM tasks t WHERE t.id = ANY($3::uuid[]) AND {} AND {IN_WORKSPACE}",
+            self.by_id_owner()
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -748,7 +812,7 @@ impl Scope<'_> {
     }
 
     /// `withState`: the caller's star, My Day day and own order merged in.
-    async fn with_state(&self, mut list: Vec<Value>) -> R<Vec<Value>> {
+    pub(super) async fn with_state(&self, mut list: Vec<Value>) -> R<Vec<Value>> {
         let ids: Vec<&str> = list.iter().filter_map(|r| str_of(r, "id")).collect();
         let states: Vec<(String, bool, Option<String>, Option<f64>)> = if ids.is_empty() {
             vec![]
@@ -783,16 +847,17 @@ impl Scope<'_> {
     /// `setPersonal`: the caller's star and My Day day on a task they reach;
     /// the row as they see it, or `None`. `my_day`: unchanged, cleared, set.
     #[allow(clippy::option_option)]
-    async fn set_personal(
+    pub(super) async fn set_personal(
         &self,
         id: &str,
         important: Option<bool>,
         my_day: Option<Option<&str>>,
+        sort: Option<Option<f64>>,
     ) -> R<Option<Value>> {
         let Some(task) = self.find(id).await? else {
             return Ok(None);
         };
-        if important.is_some() || my_day.is_some() {
+        if important.is_some() || my_day.is_some() || sort.is_some() {
             let mut set = vec![format!("updated_at = {NOW_MS}")];
             if important.is_some() {
                 set.push("important = EXCLUDED.important".into());
@@ -800,18 +865,24 @@ impl Scope<'_> {
             if my_day.is_some() {
                 set.push("my_day_on = EXCLUDED.my_day_on".into());
             }
+            if sort.is_some() {
+                set.push("sort_order = EXCLUDED.sort_order".into());
+            }
             sqlx::query(AssertSqlSafe(format!(
                 "INSERT INTO task_user_state (task_id, user_id, important, my_day_on, sort_order)
-                 VALUES ($1::uuid, $2::uuid, $3, $4::date, NULL)
+                 VALUES ($1::uuid, $2::uuid, $3, $4::date, $5)
                  ON CONFLICT (task_id, user_id) DO UPDATE SET {}",
                 set.join(", ")
             )))
-            .bind(id)
+            .bind(str_of(&task, "id").unwrap_or(id))
             .bind(self.user)
             .bind(important.unwrap_or(false))
             .bind(my_day.flatten())
+            .bind(sort.flatten())
             .execute(self.db)
             .await?;
+            // Only the caller's view changed: only their connections hear of it.
+            self.changed(self.user, str_of(&task, "id").unwrap_or(id));
         }
         Ok(self.with_state(vec![task]).await?.pop())
     }
@@ -845,7 +916,7 @@ impl Scope<'_> {
     }
 
     /// Today's date in the user's zone (`myDayDate`).
-    async fn my_day_date(&self) -> R<String> {
+    pub(super) async fn my_day_date(&self) -> R<String> {
         let tz = self.zone().await?;
         let zone = Zone {
             db: self.db,
@@ -1030,7 +1101,7 @@ fn normalize_source(s: Option<&Value>) -> &'static str {
 }
 
 /// `normalizeCategory`: trimmed, empty → null, 100 units.
-fn normalize_category(v: Option<&Value>) -> Value {
+pub(super) fn normalize_category(v: Option<&Value>) -> Value {
     match v.and_then(Value::as_str).map(js_trim) {
         Some(c) if !c.is_empty() => Value::String(slice16(c, 100).to_owned()),
         _ => Value::Null,
@@ -1038,7 +1109,7 @@ fn normalize_category(v: Option<&Value>) -> Value {
 }
 
 /// `normalizeEstimate`: trimmed, empty → null, 40 units.
-fn normalize_estimate(v: Option<&Value>) -> Value {
+pub(super) fn normalize_estimate(v: Option<&Value>) -> Value {
     match v.and_then(Value::as_str).map(js_trim) {
         Some(e) if !e.is_empty() => Value::String(slice16(e, 40).to_owned()),
         _ => Value::Null,
@@ -1054,7 +1125,7 @@ fn id_or_null(v: Option<&Value>) -> Value {
 }
 
 /// `idList`: strings only, trimmed, non-empty, first of each kept.
-fn id_list(v: Option<&Value>) -> Vec<String> {
+pub(super) fn id_list(v: Option<&Value>) -> Vec<String> {
     let raw: Vec<&Value> = match v {
         Some(Value::Array(a)) => a.iter().collect(),
         Some(s @ Value::String(_)) => vec![s],
@@ -1099,7 +1170,7 @@ fn repeat_arg(v: Option<&Value>) -> Value {
 }
 
 /// `assigneePatch`: absent both → no keys; else the pair, or a clear.
-fn assignee_patch(
+pub(super) fn assignee_patch(
     kind: Option<&Value>,
     r: Option<&Value>,
     patch: &mut Map<String, Value>,
@@ -1176,6 +1247,28 @@ impl Scope<'_> {
         })
     }
 
+    /// `parseTaskDate(value, field, user, tz)` (and the route's `parseDueAt`):
+    /// a bare date is the end (`dueAt`) or start (`remindAt`) of that day in
+    /// the user's zone; anything else ISO 8601; garbage is an error.
+    pub(super) async fn task_date(&self, value: &str, field: &str) -> R<Value> {
+        if let Some(day) = date_only(value) {
+            return Ok(json!(iso(self.day_edge(day, field == "dueAt").await?)));
+        }
+        js_date(value).map(|ms| json!(iso(ms))).ok_or_else(|| {
+            Fail::msg(format!(
+                "Invalid {field} \"{value}\" — expected an ISO 8601 date"
+            ))
+        })
+    }
+
+    /// `normalizeRepeat(v)` as JSON (null: no rule); a bad rule is an error.
+    pub(super) async fn repeat_rule(&self, v: &Value) -> R<Value> {
+        let zones = reminders::zones(self.db).await?;
+        reminders::normalize_repeat(v, zones)
+            .map(|r| r.map_or(Value::Null, |r| r.to_json()))
+            .map_err(Fail::Msg)
+    }
+
     /// `normalizeRepeat(repeatArg(v))` as JSON (null: no rule).
     async fn repeat_of(&self, v: Option<&Value>) -> R<Value> {
         let zones = reminders::zones(self.db).await?;
@@ -1194,7 +1287,7 @@ impl Scope<'_> {
         else {
             return Ok(rule.clone());
         };
-        let fallback = reminders::series_tz(self.db, zones, owner).await?;
+        let fallback = self.series_zone(zones, owner).await?;
         let zone = rule
             .tz
             .clone()
@@ -1339,7 +1432,7 @@ impl Scope<'_> {
     }
 
     /// `TaskRepo.create`: the row, stamped with the caller and workspace.
-    async fn create(&self, mut data: Map<String, Value>) -> R<Value> {
+    pub(super) async fn create(&self, mut data: Map<String, Value>) -> R<Value> {
         self.check_structure(&data, None).await?;
         self.write_workspace().await?;
         if let Some(rule) = data.get("repeat").filter(|r| !r.is_null()).cloned() {
@@ -1366,9 +1459,11 @@ impl Scope<'_> {
         .bind(Value::Object(data).to_string())
         .fetch_one(self.db)
         .await?;
-        rows(&[text])?
+        let row = rows(&[text])?
             .pop()
-            .ok_or_else(|| Fail::Db("insert returned no row".into()))
+            .ok_or_else(|| Fail::Db("insert returned no row".into()))?;
+        self.changed_row(&row);
+        Ok(row)
     }
 
     /// One `UPDATE … RETURNING` of `updateRow`, with the pre-update status.
@@ -1387,8 +1482,9 @@ impl Scope<'_> {
         };
         let row: Option<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE tasks t SET {sets}, updated_at = {NOW_MS} FROM (SELECT $3::jsonb AS p) v
-              WHERE t.id = $4::uuid AND t.user_id = $1::uuid AND {IN_WORKSPACE}{holder}{extra}
-             RETURNING {ROW_JSON}, (SELECT pre.status FROM tasks pre WHERE pre.id = t.id)"
+              WHERE t.id = $4::uuid AND {} AND {IN_WORKSPACE}{holder}{extra}
+             RETURNING {ROW_JSON}, (SELECT pre.status FROM tasks pre WHERE pre.id = t.id)",
+            self.by_id_owner()
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -1489,7 +1585,7 @@ impl Scope<'_> {
 
     /// `TaskRepo.update`, with what follows a write: the series, the
     /// wakeups and the note lines.
-    async fn update(
+    pub(super) async fn update(
         &self,
         id: &str,
         mut patch: Map<String, Value>,
@@ -1545,8 +1641,10 @@ impl Scope<'_> {
             && let Some(next) = str_of(prev, "repeatNextId")
             && self.retract_next(id, next).await?
         {
+            self.changed(str_of(&row, "userId").unwrap_or(self.user), next);
             row["repeatNextId"] = Value::Null;
         }
+        self.changed_row(&row);
         let row_active = str_of(&row, "status").is_some_and(is_active);
         let ticked = if closed_from.is_some() && str_of(&row, "status") == Some("done") {
             Some(true)
@@ -1579,6 +1677,9 @@ impl Scope<'_> {
         }
         .await;
         let id = str_of(&finished, "id").unwrap_or_default().to_owned();
+        if let Ok(Some(next)) = &made {
+            self.changed(str_of(&finished, "userId").unwrap_or(self.user), next);
+        }
         match made {
             Ok(_) => match self.find(&id).await {
                 Ok(Some(row)) => row,
@@ -1587,6 +1688,26 @@ impl Scope<'_> {
             Err(err) => {
                 tracing::error!(%err, task_id = id, "Repeating to-do: next occurrence not made now; the sweep retries");
                 finished
+            }
+        }
+    }
+
+    /// `nextOfSeries(gone, false, carry)` of a deleted active occurrence:
+    /// the next one, told to its owner; a failure is logged (Node's
+    /// `nextOfSeries` never throws; the sweep cannot heal a deleted row).
+    pub(super) async fn next_after_delete(&self, gone: &Value, carry: &[reminders::Carry]) {
+        let owner = str_of(gone, "userId").unwrap_or(self.user);
+        let made = async {
+            let zones = reminders::zones(self.db).await?;
+            let tz = reminders::series_tz(self.db, zones, owner).await?;
+            reminders::spawn_after_delete(self.db, zones, gone, &tz, carry).await
+        }
+        .await;
+        match made {
+            Ok(Some(next)) => self.changed(owner, &next),
+            Ok(None) => {}
+            Err(err) => {
+                tracing::error!(%err, task_id = str_of(gone, "id"), "Repeating to-do: next occurrence not made now; the sweep retries");
             }
         }
     }
@@ -1815,7 +1936,7 @@ impl Scope<'_> {
         .fetch_optional(self.db)
         .await?;
         if let Some(text) = text {
-            return Ok(rows(&[text])?.pop().map_or(Claim::NotFound, Claim::Ok));
+            return self.claimed(&text);
         }
         let Some(current) = self.find(id).await? else {
             return Ok(Claim::NotFound);
@@ -1856,7 +1977,7 @@ impl Scope<'_> {
         .fetch_optional(self.db)
         .await?;
         if let Some(text) = text {
-            return Ok(rows(&[text])?.pop().map_or(Claim::NotFound, Claim::Ok));
+            return self.claimed(&text);
         }
         let Some(current) = self.find(id).await? else {
             return Ok(Claim::NotFound);
@@ -1868,6 +1989,15 @@ impl Scope<'_> {
             current["checkedOutBy"].clone(),
             String::new(),
         ))
+    }
+
+    /// A claim or release that wrote: its owner hears it (`changed`).
+    fn claimed(&self, text: &str) -> R<Claim> {
+        let row = rows(&[text.to_owned()])?.pop();
+        if let Some(r) = &row {
+            self.changed_row(r);
+        }
+        Ok(row.map_or(Claim::NotFound, Claim::Ok))
     }
 
     /// `auditTaskMutation` for an agent: best effort, logged on failure.
@@ -1948,7 +2078,7 @@ fn refusal(current: Option<&Value>) -> Value {
 
 /// `changedTaskFields`: the keys `patch` changes on `existing` (all
 /// non-empty ones for a create).
-fn changed_fields(patch: &Map<String, Value>, existing: Option<&Value>) -> Vec<String> {
+pub(super) fn changed_fields(patch: &Map<String, Value>, existing: Option<&Value>) -> Vec<String> {
     const BOOKKEEPING: [&str; 5] = ["id", "userId", "workspaceId", "createdAt", "updatedAt"];
     patch
         .iter()
@@ -1970,7 +2100,11 @@ fn now_iso() -> String {
 }
 
 /// `completionPatch`.
-fn completion_patch(status: Option<&str>, was_completed: bool, patch: &mut Map<String, Value>) {
+pub(super) fn completion_patch(
+    status: Option<&str>,
+    was_completed: bool,
+    patch: &mut Map<String, Value>,
+) {
     match status {
         Some("done") if !was_completed => {
             patch.insert("completedAt".into(), json!(now_iso()));
@@ -2266,7 +2400,7 @@ async fn create_task(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolContext
     };
     let important = (args.get("important") == Some(&Value::Bool(true))).then_some(true);
     let view = s
-        .set_personal(&id, important, today.as_deref().map(Some))
+        .set_personal(&id, important, today.as_deref().map(Some), None)
         .await?;
     let notes = s.linked_notes(&[&id]).await?;
     Ok(json!({ "created": true, "task": summarize(view.as_ref().unwrap_or(&task), Some(&notes)) }))
@@ -2709,8 +2843,13 @@ async fn update_existing(
     };
     let task_id = str_of(&task, "id").unwrap_or(id).to_owned();
     let view = if important.is_some() || my_day.is_some() {
-        s.set_personal(&task_id, important, my_day.as_ref().map(Option::as_deref))
-            .await?
+        s.set_personal(
+            &task_id,
+            important,
+            my_day.as_ref().map(Option::as_deref),
+            None,
+        )
+        .await?
     } else {
         s.with_state(vec![task.clone()]).await?.pop()
     };
@@ -2816,6 +2955,7 @@ async fn add_task_comment(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolCo
     .bind(body)
     .fetch_one(s.db)
     .await?;
+    s.changed_row(&task);
     Ok(json!({ "commented": true, "comment": { "id": cid, "body": text, "createdAt": at } }))
 }
 

@@ -51,7 +51,7 @@ pub(super) async fn is_valid_tz(db: &PgPool, tz: &str) -> Result<bool, Failure> 
 }
 
 /// `isFixedOffsetZone`: a zone that is only an offset.
-fn is_fixed_offset(tz: &str) -> bool {
+pub(super) fn is_fixed_offset(tz: &str) -> bool {
     let t = js_trim(tz).to_lowercase();
     // `.*` of the JS pattern stops at a line terminator.
     t.strip_prefix("etc/")

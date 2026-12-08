@@ -9346,22 +9346,23 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
         .await
         .into_parts3();
     assert_eq!(s, StatusCode::NOT_FOUND);
-    // An active repeating occurrence goes to Node (its series goes on there); nothing deleted here.
-    let (s, _, kind) = w
+    // An active repeating occurrence is deleted here too (3j-3b-8b); its rule is
+    // not one `normalizeRepeat` reads, so the series makes no next one (logged).
+    let (s, body, kind) = w
         .call("DELETE", &format!("/api/tasks/{SERIES}"), &alice)
         .await
         .into_parts3();
     assert_eq!(
-        (s, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        (s, body, kind),
+        (StatusCode::OK, json!({ "deleted": true }), None)
     );
     assert_eq!(
-        w.scalar(&format!("SELECT id::text FROM tasks WHERE id = '{SERIES}'"))
+        w.scalar("SELECT count(*)::text FROM tasks WHERE title = 'Daily'")
             .await
             .as_deref(),
-        Some(SERIES)
+        Some("0")
     );
-    assert!(take().is_empty());
+    assert_eq!(told(take()), [changed(ALICE, SERIES)]);
 
     // Without the switch every one of these writes is Node's.
     let (plain, _) = dark_world(pool, &[]);
@@ -9381,6 +9382,483 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
                 &uri,
                 &alice,
                 &json!({ "body": "x", "name": "x", "newName": "y", "taskIds": [] }),
+            )
+            .await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{method} {uri}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One database: every 3j-3b-8b write, its push, audit and hand-over.
+async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
+    use std::sync::Mutex;
+    const NOTE: &str = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
+    const BOB_NOTE: &str = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
+    const LINE: &str = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3";
+    const SERIES: &str = "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4";
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool.clone(), &["tasks", "gateway"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', NULL, 'plan', 'Plan', 'x', encode(sha256('x'), 'hex')),
+           ('{BOB_NOTE}', '{BOB}', NULL, 'bob', 'Bob', 'x', encode(sha256('x'), 'hex'));
+         INSERT INTO tasks (id, user_id, title) VALUES ('{LINE}', '{ALICE}', 'From a line');
+         INSERT INTO task_note_links (task_id, note_id, anchor) VALUES ('{LINE}', '{NOTE}', 'abc123');
+         INSERT INTO tasks (id, user_id, title, repeat, due_at) VALUES
+           ('{SERIES}', '{ALICE}', 'Water plants', '{{\"unit\": \"day\", \"interval\": 1}}', now());
+         INSERT INTO task_note_links (task_id, note_id) VALUES ('{SERIES}', '{NOTE}');"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let bob = [("authorization", "Bearer tok-bob")];
+    let hub = Arc::clone(state.gateway().expect("a dark gateway").hub());
+    let events: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    hub.bus().subscribe(
+        "tasks.changed",
+        Arc::new(move |e| {
+            let e = e.to_json();
+            sink.lock().unwrap().push((
+                e["userId"].as_str().unwrap_or_default().to_owned(),
+                e["payload"]["taskId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ));
+        }),
+    );
+    let take = || std::mem::take(&mut *events.lock().unwrap());
+    let ch = |task: &str| (ALICE.to_owned(), task.to_owned());
+    let audits = |op: &str| {
+        format!(
+            "SELECT count(*)::text FROM audit_log WHERE action = 'task_mutated' AND details->>'op' = '{op}' AND user_id = '{ALICE}'"
+        )
+    };
+
+    // POST: created, starred and placed (the create, then the caller's layer, are told).
+    let (s, made, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &alice,
+            &json!({ "title": " Alpha ", "important": true, "sortOrder": 5, "priority": 2, "blockedBy": [] }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{made}");
+    let alpha = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (
+            &made["title"],
+            &made["important"],
+            &made["sortOrder"],
+            &made["source"],
+            &made["linkedNotes"]
+        ),
+        (
+            &json!("Alpha"),
+            &json!(true),
+            &json!(5),
+            &json!("user"),
+            &json!([])
+        )
+    );
+    assert_eq!(take(), [ch(&alpha), ch(&alpha)]);
+    assert_eq!(w.scalar(&audits("create")).await.as_deref(), Some("1"));
+    let change = w
+        .scalar(&format!(
+            "SELECT details->>'change' FROM audit_log WHERE resource_id = '{alpha}'"
+        ))
+        .await;
+    assert_eq!(
+        change.as_deref(),
+        Some(r#"["title", "priority", "source"]"#)
+    );
+    // A capture line, and a note linked on create.
+    let (s, quick, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &alice,
+            &json!({ "quick": "buy milk !high", "noteId": NOTE }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{quick}");
+    assert_eq!(
+        (&quick["title"], &quick["priority"]),
+        (&json!("buy milk"), &json!(3))
+    );
+    assert_eq!(quick["linkedNotes"][0]["id"], NOTE);
+    assert_eq!(take(), [ch(quick["id"].as_str().unwrap())]);
+    // Refusals: someone else's note, an anchor without a note, no title, a schema miss.
+    for (body, want) in [
+        (
+            json!({ "title": "x", "noteId": BOB_NOTE }),
+            (
+                StatusCode::NOT_FOUND,
+                json!({ "error": "Note not found", "code": "not_found" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "noteId": NOTE, "noteAnchor": "abc123" }),
+            (
+                StatusCode::CONFLICT,
+                json!({ "error": "That line of the note is already another to-do", "code": "anchor_taken" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "noteAnchor": "abc123" }),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "noteAnchor needs noteId" }),
+            ),
+        ),
+        (
+            json!({ "title": "   " }),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "title or quick is required" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "repeat": "fortnightly" }),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "Invalid repeat \"fortnightly\" — expected one of daily, weekdays, weekly, monthly, yearly or { unit, interval, weekdays? }" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "dueAt": "soon" }),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "Invalid dueAt \"soon\" — expected an ISO 8601 date" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "priority": 1.5 }),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({ "error": "Invalid request data" }),
+            ),
+        ),
+    ] {
+        let (s, body2, _) = w.call_json("POST", "/api/tasks", &alice, &body).await;
+        assert_eq!((s, body2), want, "{body}");
+    }
+    assert!(take().is_empty(), "a refused create tells nobody");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM tasks WHERE title = 'x'")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+
+    // PATCH: done (completedAt, audit `complete`), then the caller's star alone (no audit).
+    let (s, done, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{alpha}"),
+            &alice,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(
+        (s, &done["status"]),
+        (StatusCode::OK, &json!("done")),
+        "{done}"
+    );
+    assert!(done["completedAt"].is_string());
+    assert_eq!(take(), [ch(&alpha)]);
+    assert_eq!(w.scalar(&audits("complete")).await.as_deref(), Some("1"));
+    let (s, starred, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{alpha}"),
+            &alice,
+            &json!({ "important": false, "myDay": true }),
+        )
+        .await;
+    assert_eq!((s, &starred["important"]), (StatusCode::OK, &json!(false)));
+    assert!(starred["myDayOn"].is_string());
+    assert_eq!(take(), [ch(&alpha)]);
+    assert_eq!(w.scalar(&audits("update")).await.as_deref(), Some("0"));
+    for (body, want) in [
+        (json!({ "status": "paused" }), StatusCode::BAD_REQUEST),
+        (json!({ "parentId": alpha }), StatusCode::BAD_REQUEST),
+        (
+            json!({ "title": "x".repeat(501) }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (s, _, _) = w
+            .call_json("PATCH", &format!("/api/tasks/{alpha}"), &alice, &body)
+            .await;
+        assert_eq!(s, want, "{body}");
+    }
+    let (s, _, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{alpha}"),
+            &bob,
+            &json!({ "title": "y" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert!(take().is_empty());
+    // A status change of a to-do made from a note line is Node's (its tick writes the note).
+    let (s, _, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{LINE}"),
+            &alice,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    let (s, _, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{LINE}"),
+            &alice,
+            &json!({ "title": "Renamed line" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None));
+    assert_eq!(take(), [ch(LINE)]);
+    // Completing a series: the next occurrence, then the row, are told.
+    let (s, finished, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{SERIES}"),
+            &alice,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{finished}");
+    let next = finished["repeatNextId"]
+        .as_str()
+        .expect("next occurrence")
+        .to_owned();
+    assert_eq!(take(), [ch(&next), ch(SERIES)]);
+
+    // Note links: an existing note, a new one, unlink, refusals.
+    let (s, linked, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{alpha}/notes"),
+            &alice,
+            &json!({ "noteId": NOTE }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        linked,
+        json!({ "note": { "id": NOTE, "title": "Plan", "slug": "plan", "noteKind": "note", "noteDate": null, "archived": false, "anchor": null } })
+    );
+    let (s, fresh, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{alpha}/notes"),
+            &alice,
+            &json!({ "title": " Alpha notes " }),
+        )
+        .await;
+    assert_eq!(
+        (s, &fresh["note"]["title"]),
+        (StatusCode::OK, &json!("Alpha notes")),
+        "{fresh}"
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT body FROM notes WHERE id = '{}'",
+            fresh["note"]["id"].as_str().unwrap()
+        ))
+        .await
+        .as_deref(),
+        Some("Alpha notes\n\n")
+    );
+    for (body, want) in [
+        (
+            json!({}),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "Give noteId or title" }),
+            ),
+        ),
+        (
+            json!({ "noteId": BOB_NOTE }),
+            (
+                StatusCode::NOT_FOUND,
+                json!({ "error": "Note not found", "code": "not_found" }),
+            ),
+        ),
+    ] {
+        let (s, got, _) = w
+            .call_json("POST", &format!("/api/tasks/{alpha}/notes"), &alice, &body)
+            .await;
+        assert_eq!((s, got), want);
+    }
+    let (s, got, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{alpha}/notes"),
+            &bob,
+            &json!({ "noteId": BOB_NOTE }),
+        )
+        .await;
+    assert_eq!(
+        (s, got),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Task not found", "code": "not_found" })
+        )
+    );
+    let (s, got, _) = w
+        .call(
+            "DELETE",
+            &format!("/api/tasks/{alpha}/notes/{NOTE}"),
+            &alice,
+        )
+        .await
+        .into_parts3();
+    assert_eq!((s, got), (StatusCode::OK, json!({ "unlinked": true })));
+    let (s, got, _) = w
+        .call(
+            "DELETE",
+            &format!("/api/tasks/{alpha}/notes/{NOTE}"),
+            &alice,
+        )
+        .await
+        .into_parts3();
+    assert_eq!(
+        (s, got),
+        (StatusCode::NOT_FOUND, json!({ "error": "Link not found" }))
+    );
+    let (s, _, _) = w
+        .call("DELETE", &format!("/api/tasks/{alpha}/notes/x"), &alice)
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(take().is_empty(), "links tell nobody, as in Node");
+
+    // Role agents: off natively (a disabled hook is written), on is Node's.
+    let (s, got, kind) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &alice,
+            &json!({ "role": "coding", "enabled": false }),
+        )
+        .await;
+    assert_eq!(
+        (s, got, kind),
+        (
+            StatusCode::OK,
+            json!({ "role": "coding", "enabled": false }),
+            None
+        )
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT concat_ws(' ', name, is_enabled, action, action_config::text) FROM hooks WHERE user_id = '{ALICE}' AND trigger_config->>'role' = 'coding'")).await.as_deref(),
+        Some(r#"Heartbeat (coding) f spawn_agent {"agentPrompt": ""}"#)
+    );
+    let (s, got, _) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &alice,
+            &json!({ "role": "Bad Role", "enabled": false }),
+        )
+        .await;
+    assert_eq!(
+        (s, got),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Invalid role \"Bad Role\"" })
+        )
+    );
+    let (s, _, _) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &alice,
+            &json!({ "role": "coding" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, _, kind) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &alice,
+            &json!({ "role": "coding", "enabled": true }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+
+    // Deleting the active next occurrence: the series goes on with its note links.
+    let (s, _, kind) = w
+        .call("DELETE", &format!("/api/tasks/{next}"), &alice)
+        .await
+        .into_parts3();
+    assert_eq!((s, kind), (StatusCode::OK, None));
+    let heard = take();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert_eq!(heard[1], ch(&next));
+    let after = &heard[0].1;
+    assert_eq!(
+        w.scalar(&format!("SELECT concat_ws(' ', title, status, (SELECT count(*) FROM task_note_links WHERE task_id = t.id)) FROM tasks t WHERE id = '{after}'")).await.as_deref(),
+        Some("Water plants open 1")
+    );
+
+    // The tasks tool publishes its writes on the hub it is given.
+    let group: Arc<dyn octipus_tools::ToolGroup> =
+        Arc::new(octipus_api::Tasks::new(pool.clone()).with_hub(Arc::clone(&hub)));
+    let ctx = octipus_tools::ToolContext {
+        agent_id: "agent-1".into(),
+        user_id: ALICE.into(),
+        role: "general".into(),
+        ..octipus_tools::ToolContext::default()
+    };
+    let args = json!({ "title": "From the tool" })
+        .as_object()
+        .cloned()
+        .unwrap();
+    let made = tokio::task::spawn_blocking(move || {
+        octipus_tools::call(group.as_ref(), "create_task", &args, &ctx)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(take(), [ch(made["task"]["id"].as_str().unwrap())]);
+
+    // Without the switch every one of these writes is Node's.
+    let (plain, _) = dark_world(pool, &[]);
+    for (method, uri) in [
+        ("POST", "/api/tasks".to_owned()),
+        ("PATCH", format!("/api/tasks/{alpha}")),
+        ("POST", format!("/api/tasks/{alpha}/notes")),
+        ("DELETE", format!("/api/tasks/{alpha}/notes/{NOTE}")),
+        ("PUT", "/api/tasks/role-agents".to_owned()),
+    ] {
+        let (s, _, kind) = plain
+            .call_json(
+                method,
+                &uri,
+                &alice,
+                &json!({ "title": "x", "role": "coding", "enabled": false, "noteId": NOTE }),
             )
             .await;
         assert_eq!(
