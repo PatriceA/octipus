@@ -465,3 +465,82 @@ async fn browser_bridge_handshake_commands_and_refusals() {
     read_until(&mut legacy, &mut vec![], |f| f["type"] == "ready").await;
     legacy.close(None).await.unwrap();
 }
+
+#[tokio::test]
+async fn dark_switch_enables_only_the_named_socket_group() {
+    for (enabled, disabled) in [("gateway", "/ws/browser-bridge"), ("ws", "/gateway")] {
+        let front = front(&[enabled], baseline_stub(), 2048).await;
+        let err = tokio_tungstenite::connect_async(format!("ws://{}{disabled}", front.addr))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, tokio_tungstenite::tungstenite::Error::Http(ref r) if r.status() == 502),
+            "{enabled} must not enable {disabled}: {err:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn frame_cap_counts_bytes_and_accepts_the_exact_boundary() {
+    let front = front(&["gateway"], baseline_stub(), 2048).await;
+    let mut ws = connect(front.addr, "/gateway").await;
+    let mut got = vec![];
+    ws.send(Message::Text(json!({"type": "auth", "method": "session_token", "credentials": {"token": "<redacted>"}, "clientType": "webchat"}).to_string().into())).await.unwrap();
+    read_until(&mut ws, &mut got, |f| f["type"] == "auth_ok").await;
+    // Unknown ping fields are stripped. Multibyte padding exercises byte,
+    // rather than character, accounting at the transport boundary.
+    let frame = format!(r#"{{"type":"ping","padding":"{}"}}"#, "é".repeat(1010));
+    assert_eq!(frame.len(), 2048);
+    for message in [
+        Message::Text(frame.clone().into()),
+        Message::Binary(frame.into_bytes().into()),
+    ] {
+        ws.send(message).await.unwrap();
+        read_until(&mut ws, &mut got, |f| f["type"] == "pong").await;
+    }
+    ws.send(Message::Binary(vec![b'x'; 2049].into()))
+        .await
+        .unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(5), ws.next())
+        .await
+        .unwrap();
+    assert!(
+        matches!(next, Some(Ok(Message::Close(Some(ref f)))) if u16::from(f.code) == 1009),
+        "{next:?}"
+    );
+}
+
+#[tokio::test]
+async fn invalid_frames_do_not_poison_ping_and_shutdown_releases_connections() {
+    let front = front(&["gateway"], baseline_stub(), 2048).await;
+    let mut ws = connect(front.addr, "/gateway").await;
+    let mut got = vec![];
+    ws.send(Message::Text("{".into())).await.unwrap();
+    read_until(&mut ws, &mut got, |f| f["type"] == "error").await;
+    assert_eq!(got.last().unwrap()["code"], "INVALID_MESSAGE");
+    ws.send(Message::Text(json!({"type": "auth", "method": "session_token", "credentials": {"token": "<redacted>"}, "clientType": "webchat"}).to_string().into())).await.unwrap();
+    read_until(&mut ws, &mut got, |f| f["type"] == "auth_ok").await;
+    // Fixed workload; timing is diagnostic, never a flaky pass/fail threshold.
+    let started = std::time::Instant::now();
+    for _ in 0..16 {
+        ws.send(Message::Text(r#"{"type":"ping"}"#.into()))
+            .await
+            .unwrap();
+        read_until(&mut ws, &mut got, |f| f["type"] == "pong").await;
+    }
+    eprintln!(
+        "gateway ping benchmark: 16 round trips in {:?}",
+        started.elapsed()
+    );
+    assert_eq!(front.gateway.connection_count(), (1, 1, 0));
+    front.gateway.drain();
+    read_until(&mut ws, &mut got, |f| f["code"] == "SERVER_SHUTDOWN").await;
+    let next = tokio::time::timeout(Duration::from_secs(5), ws.next())
+        .await
+        .unwrap();
+    assert!(
+        matches!(next, Some(Ok(Message::Close(Some(ref f)))) if u16::from(f.code) == 1001),
+        "{next:?}"
+    );
+    assert_eq!(front.gateway.connection_count(), (0, 0, 0));
+}

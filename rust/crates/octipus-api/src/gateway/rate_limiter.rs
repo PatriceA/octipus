@@ -81,4 +81,51 @@ mod tests {
         r.remove("c");
         assert_eq!(r.windows.keys().filter(|k| k.starts_with("c:")).count(), 0);
     }
+
+    #[test]
+    fn every_action_limit_expires_exactly_and_refusals_do_not_extend_it() {
+        for (action, limit, window) in [
+            ("chat.send", 30, 60_000),
+            ("subscribe", 30, 60_000),
+            ("room.post", 30, 60_000),
+            ("room.typing", 20, 60_000),
+            ("doc.update", 1000, 1000),
+            ("doc.awareness", 1000, 1000),
+            ("remote.frame", 60, 1000),
+            ("command", 60, 60_000),
+            ("unknown", 60, 60_000),
+            ("", 60, 60_000),
+        ] {
+            let mut r = RateLimiter::default();
+            for _ in 0..limit {
+                assert_eq!(r.check("c", action, 0), Ok(()), "{action}");
+            }
+            assert_eq!(r.check("c", action, 0), Err(window), "{action}");
+            assert_eq!(r.check("c", action, window - 1), Err(1), "{action}");
+            for _ in 0..limit {
+                assert_eq!(r.check("c", action, window), Ok(()), "{action}");
+            }
+            assert_eq!(r.check("c", action, window), Err(window), "{action}");
+        }
+    }
+
+    #[test]
+    fn remove_sweep_and_clear_preserve_other_connections_until_the_boundary() {
+        let mut r = RateLimiter::default();
+        for key in ["c", "c2"] {
+            assert_eq!(r.check(key, "command", 0), Ok(()));
+        }
+        r.remove("missing");
+        r.remove("c");
+        assert_eq!(r.windows.len(), 1);
+        assert!(r.windows.contains_key("c2:command"));
+        r.sweep(SWEEP_KEEP_MS - 1);
+        assert_eq!(r.windows.len(), 1);
+        r.sweep(SWEEP_KEEP_MS);
+        assert!(r.windows.is_empty());
+        assert_eq!(r.check("c", "command", SWEEP_KEEP_MS), Ok(()));
+        r.clear();
+        r.clear();
+        assert!(r.windows.is_empty());
+    }
 }
