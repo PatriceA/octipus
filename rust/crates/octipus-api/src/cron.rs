@@ -15,7 +15,8 @@
 //! `OCTIPUS_BACKGROUND_WORKERS=off`, which stops its whole cron tick (every
 //! sweep, not only the schedule hooks; owners in the plan's proxy table).
 //! Claimed hooks are fired by [`crate::schedule_fire`]; each tick also runs
-//! the follow-up sweep ([`crate::reminders`]).
+//! the follow-up sweep ([`crate::reminders`]) and, once a day, the memory
+//! repair ([`octipus_memory::repair`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -236,7 +237,6 @@ pub const SWEEPS_NOT_RUN: &[&str] = &[
     "trajectory compress",
     "vector index ensure",
     "log and media cache prune",
-    "memory repair",
     "heartbeats",
     "module sweeps (mail sync, email index, scan folders, auto-triage, snooze)",
     "plugin schedules, update check and revocations",
@@ -300,16 +300,54 @@ pub async fn tick(
         .collect())
 }
 
-/// `startCronLoop` for the follow-up sweep ([`crate::reminders::sweep`], not
-/// awaited) and the schedule hooks: a tick now, then every `every` (Node:
-/// 60 s). Runs until the task is dropped.
+/// `MEMORY_REPAIR_INTERVAL_MS`: daily.
+const MEMORY_REPAIR_EVERY: Duration = Duration::from_hours(24);
+
+/// `maybeRepairMemories`: the memory repair when a day has passed since the
+/// last start (the first tick runs it), not awaited; a run still going
+/// makes the next one a no-op.
+fn maybe_repair_memories(
+    db: &PgPool,
+    last: &mut Option<tokio::time::Instant>,
+    running: &Arc<std::sync::atomic::AtomicBool>,
+    now: DateTime<Utc>,
+) {
+    use std::sync::atomic::Ordering;
+    let due = last.is_none_or(|at| at.elapsed() >= MEMORY_REPAIR_EVERY);
+    if !due || running.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    *last = Some(tokio::time::Instant::now());
+    let (db, running) = (db.clone(), Arc::clone(running));
+    tokio::spawn(async move {
+        match octipus_memory::repair::repair_memories(&db, now.timestamp_millis()).await {
+            Ok(r) if r.expired > 0 || r.merged > 0 => {
+                tracing::info!(
+                    expired = r.expired,
+                    merged = r.merged,
+                    "Memory repair: retired expired and duplicate facts"
+                );
+            }
+            Ok(_) => {}
+            Err(err) => tracing::error!(%err, "Memory repair failed"),
+        }
+        running.store(false, Ordering::Release);
+    });
+}
+
+/// `startCronLoop` for the memory repair (daily), the follow-up sweep
+/// ([`crate::reminders::sweep`], not awaited) and the schedule hooks: a tick
+/// now, then every `every` (Node: 60 s). Runs until the task is dropped.
 pub async fn run_loop(db: PgPool, env: Arc<Env>, every: Duration) {
-    tracing::info!(every_s = every.as_secs(), sweeps_not_run = ?SWEEPS_NOT_RUN, "Starting cron loop (follow-ups and schedule hooks)");
+    tracing::info!(every_s = every.as_secs(), sweeps_not_run = ?SWEEPS_NOT_RUN, "Starting cron loop (memory repair, follow-ups and schedule hooks)");
     let mut interval = tokio::time::interval(every);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last_repair = None;
+    let repairing = Arc::new(std::sync::atomic::AtomicBool::new(false));
     loop {
         interval.tick().await;
         let now = Utc::now();
+        maybe_repair_memories(&db, &mut last_repair, &repairing, now);
         let sweep_db = db.clone();
         tokio::spawn(async move { crate::reminders::sweep(&sweep_db, now).await });
         if let Err(err) = tick(&db, &env, now).await {

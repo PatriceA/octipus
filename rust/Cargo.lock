@@ -2248,6 +2248,7 @@ dependencies = [
  "octipus-agent",
  "octipus-core",
  "octipus-db",
+ "octipus-memory",
  "octipus-models",
  "octipus-rag",
  "octipus-security",
