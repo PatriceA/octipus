@@ -11,25 +11,32 @@
 //! `src/core/gateway/event-bridge.ts` does ([`turn_event_to_gateway`],
 //! [`agent_event_to_gateway`], [`bridge_agent_events`]).
 //!
-//! Not here (item c9764a53, the joint gateway cutover): the message-level
-//! work of `AgentService.handleMessage` (classification, the `_Sources_`
-//! footer, session and message rows, prompt composition, tools), the
-//! `chat.response` / `chat.delivery` frames of the message handler, the root
-//! `swarm_nodes` row, and the narration bridge.
+//! [`RootTurnRunner::run_with`] adds what `runRootAgent` does around that:
+//! the spawn admission (quota, spend budget), the root `swarm_nodes` row and
+//! its terminal update, the empty-answer fallback to the last status message,
+//! `humanizeProviderError` on failure texts, and a steering handle per running
+//! root (the `chat.send` / `chat.steer` target). The message-level work of
+//! `AgentService.handleMessage` is [`crate::service`].
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
+use sqlx::PgPool;
+
 use crate::agent_manager::{
     AgentContext, AgentEvent, AgentEventKind, AgentHandle, AgentManager, AgentStatus,
-    ConcurrencyLimitError, SpawnOptions,
+    ConcurrencyLimitError, SpawnAdmission, SpawnOptions, SpawnRefused,
 };
 use crate::hub::{Hub, NewEvent};
 use crate::model::ChatModel;
+use crate::persistence::{create_root_node, finish_root_node};
 use crate::runner::{Agent, AgentError};
-use crate::swarm::NodeBudget;
+use crate::steering::Steering;
+use crate::swarm::{NodeBudget, PgSwarmStore};
+use crate::text::JsRegex;
 
 /// What the root runner tells its listeners (`TurnEvent.type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,6 +222,63 @@ pub struct TurnResult {
     pub outcome: TurnOutcome,
 }
 
+/// What `runRootAgent` adds to a turn beyond [`RootTurn`].
+#[derive(Debug, Clone, Default)]
+pub struct TurnExtras {
+    /// `model_config.name` of the row (`agents.metadata.modelName`).
+    pub model_name: Option<String>,
+    /// The turn's run id (`agents.metadata.runId`).
+    pub run_id: Option<String>,
+    /// `agents.metadata.origin`.
+    pub origin: Option<Value>,
+    /// The last `send_status_update` text of the root agent
+    /// (`metadata.lastStatusMessage`), written by that tool while the turn
+    /// runs: the answer when the agent ends with an empty reply.
+    pub last_status: Arc<Mutex<Option<String>>>,
+}
+
+/// `humanizeProviderError` (`src/core/errors/humanize.ts`): a provider
+/// failure as the user reads it.
+#[must_use]
+pub fn humanize_provider_error(raw: &str) -> String {
+    use std::sync::LazyLock;
+    static MALFORMED: LazyLock<JsRegex> =
+        LazyLock::new(|| JsRegex::new(r"Value looks like object|find closing '\}' symbol", ""));
+    static MISSING: LazyLock<JsRegex> =
+        LazyLock::new(|| JsRegex::new(r#"404 model ["']([^"']+)["'] not found"#, ""));
+    static UNREACHABLE: LazyLock<JsRegex> = LazyLock::new(|| {
+        JsRegex::new(
+            "ECONNREFUSED|Cannot connect to host|ENOTFOUND|getaddrinfo",
+            "",
+        )
+    });
+    static RATE: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::new("rate.?limit|429", "i"));
+    static CONTEXT: LazyLock<JsRegex> =
+        LazyLock::new(|| JsRegex::new("context.?length|context window|maximum context", "i"));
+    let msg = crate::text::js_trim(raw);
+    if msg.is_empty() {
+        return "unknown error".into();
+    }
+    if MALFORMED.test(msg) {
+        return "The model produced malformed tool-call output (Ollama could not parse the response). This usually means the active model is too small for the requested task — try a larger model or simplify the prompt.".into();
+    }
+    if let Some(model) = MISSING.group(msg, 1) {
+        return format!(
+            "Model \"{model}\" is not available on the configured provider. Pull or assign it before retrying."
+        );
+    }
+    if UNREACHABLE.test(msg) {
+        return "The model provider is unreachable. Check that the upstream service (Ollama, LiteLLM, API endpoint) is running and the URL is correct.".into();
+    }
+    if RATE.test(msg) {
+        return "The model provider is rate-limiting requests. Wait a moment and try again, or switch to a different provider.".into();
+    }
+    if CONTEXT.test(msg) {
+        return "The conversation has grown larger than the model can handle. Compaction will run on the next turn — please retry.".into();
+    }
+    msg.to_owned()
+}
+
 /// What a stopped turn answers.
 pub const STOPPED_RESPONSE: &str =
     "Task was stopped. Would you like to adjust the request or start something new?";
@@ -231,10 +295,38 @@ impl Drop for StopOnDrop {
 }
 
 /// Runs root turns on a hub and a registry.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RootTurnRunner {
     pub hub: Arc<Hub>,
     pub manager: AgentManager,
+    /// The quota and spend checks before the root spawns; none: the global
+    /// cap only.
+    admission: Option<Arc<dyn SpawnAdmission>>,
+    /// Where the root `swarm_nodes` row goes; none: not persisted.
+    pool: Option<PgPool>,
+    /// The steering queue of every running root, by agent id.
+    steering: Arc<Mutex<HashMap<String, Steering>>>,
+}
+
+impl std::fmt::Debug for RootTurnRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RootTurnRunner")
+            .field("admission", &self.admission.is_some())
+            .field("pool", &self.pool.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Removes a root's steering entry when its turn ends, however it ends.
+struct Unsteer(Arc<Mutex<HashMap<String, Steering>>>, String);
+
+impl Drop for Unsteer {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.1);
+    }
 }
 
 /// `message.slice(0, n)` in UTF-16 units, never splitting a character.
@@ -265,7 +357,38 @@ fn budget_json(b: &NodeBudget, started_at_ms: i64) -> Value {
 impl RootTurnRunner {
     #[must_use]
     pub fn new(hub: Arc<Hub>, manager: AgentManager) -> Self {
-        Self { hub, manager }
+        Self {
+            hub,
+            manager,
+            admission: None,
+            pool: None,
+            steering: Arc::default(),
+        }
+    }
+
+    /// Check quotas and spend budgets before every root spawn.
+    #[must_use]
+    pub fn with_admission(mut self, admission: Arc<dyn SpawnAdmission>) -> Self {
+        self.admission = Some(admission);
+        self
+    }
+
+    /// Persist the root `swarm_nodes` row of every turn.
+    #[must_use]
+    pub fn with_pool(mut self, pool: PgPool) -> Self {
+        self.pool = Some(pool);
+        self
+    }
+
+    /// The steering queue of the running root agent `agent_id`, while its
+    /// turn runs.
+    #[must_use]
+    pub fn steering(&self, agent_id: &str) -> Option<Steering> {
+        self.steering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(agent_id)
+            .cloned()
     }
 
     fn emit(&self, kind: TurnEventKind, turn: &RootTurn, data: Value) {
@@ -298,7 +421,50 @@ impl RootTurnRunner {
         turn: &RootTurn,
         agent: Agent<M>,
     ) -> Result<TurnResult, ConcurrencyLimitError> {
-        let handle = self.manager.spawn(SpawnOptions {
+        let handle = self
+            .manager
+            .spawn(Self::spawn_options(turn, &TurnExtras::default()))?;
+        Ok(self
+            .run_spawned(turn, agent, handle, &TurnExtras::default())
+            .await)
+    }
+
+    /// [`Self::run`] as `runRootAgent` runs it: admitted (quota, spend
+    /// budget), with the root `swarm_nodes` row when a pool is set, the
+    /// empty-answer fallback to `extras.last_status`, and `extras` on the
+    /// agent's metadata.
+    ///
+    /// # Errors
+    /// The spawn was refused (cap, quota or spend budget): nothing ran.
+    pub async fn run_with<M: ChatModel>(
+        &self,
+        turn: &RootTurn,
+        agent: Agent<M>,
+        extras: &TurnExtras,
+    ) -> Result<TurnResult, SpawnRefused> {
+        let handle = self.spawn_admitted(turn, extras).await?;
+        Ok(self.run_spawned(turn, agent, handle, extras).await)
+    }
+
+    /// Register the root agent of `turn` (admitted when an admission is
+    /// set), for a caller that needs its id before it runs.
+    ///
+    /// # Errors
+    /// The spawn was refused (cap, quota or spend budget).
+    pub async fn spawn_admitted(
+        &self,
+        turn: &RootTurn,
+        extras: &TurnExtras,
+    ) -> Result<Arc<AgentHandle>, SpawnRefused> {
+        let opts = Self::spawn_options(turn, extras);
+        match &self.admission {
+            Some(admission) => self.manager.spawn_admitted(opts, admission.as_ref()).await,
+            None => self.manager.spawn(opts).map_err(SpawnRefused::Concurrency),
+        }
+    }
+
+    fn spawn_options(turn: &RootTurn, extras: &TurnExtras) -> SpawnOptions {
+        SpawnOptions {
             session_id: turn.session_id.clone(),
             user_id: turn.user_id.clone(),
             workspace_id: turn.workspace_id.clone(),
@@ -307,15 +473,38 @@ impl RootTurnRunner {
             role: turn.role.clone(),
             root: true,
             spoken: turn.spoken,
+            model_name: extras.model_name.clone(),
+            run_id: extras.run_id.clone(),
+            origin: extras.origin.clone(),
             ..SpawnOptions::default()
-        })?;
+        }
+    }
+
+    /// Run `agent` as the root agent `handle` (from [`Self::spawn_admitted`]).
+    pub async fn run_spawned<M: ChatModel>(
+        &self,
+        turn: &RootTurn,
+        agent: Agent<M>,
+        handle: Arc<AgentHandle>,
+        extras: &TurnExtras,
+    ) -> TurnResult {
         // A dropped (aborted) turn future must not leave the agent Running
         // and holding a concurrency slot.
         let _guard = StopOnDrop(Arc::clone(&handle));
         let _worker = handle.worker();
-        Ok(self
-            .drive(turn, agent.with_handle(Arc::clone(&handle)), &handle)
-            .await)
+        let id = handle.id();
+        self.steering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.clone(), agent.steering());
+        let _unsteer = Unsteer(Arc::clone(&self.steering), id);
+        self.drive(
+            turn,
+            agent.with_handle(Arc::clone(&handle)),
+            &handle,
+            extras,
+        )
+        .await
     }
 
     #[allow(clippy::too_many_lines)] // one port of the root runner's terminal paths
@@ -324,9 +513,29 @@ impl RootTurnRunner {
         turn: &RootTurn,
         mut agent: Agent<M>,
         handle: &Arc<AgentHandle>,
+        extras: &TurnExtras,
     ) -> TurnResult {
         let agent_id = handle.id();
         let started_at_ms = chrono::Utc::now().timestamp_millis();
+        if let Some(pool) = &self.pool {
+            create_root_node(
+                pool,
+                &agent_id,
+                &turn.session_id,
+                &turn.role,
+                &turn.model,
+                &turn.budget,
+                &turn.message,
+            )
+            .await;
+        }
+        let node_id = agent_id.as_str();
+        let finish = |status: &'static str, error: Option<String>| async move {
+            if let Some(pool) = &self.pool {
+                let store = PgSwarmStore::new(pool.clone());
+                finish_root_node(&store, node_id, status, handle.total_tokens(), error).await;
+            }
+        };
         let node = |status: &str| {
             json!({
                 "rootSessionId": turn.session_id,
@@ -395,7 +604,21 @@ impl RootTurnRunner {
                     handle.status() != AgentStatus::Stopped
                 } =>
             {
+                // `send_status_update` as the last word: the user still gets it.
+                let mut response = outcome.text;
+                if response.trim().is_empty()
+                    && let Some(last) = extras
+                        .last_status
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone()
+                        .filter(|s| !s.trim().is_empty())
+                {
+                    tracing::warn!(%agent_id, role = %turn.role, "Root agent returned empty — falling back to last send_status_update message");
+                    response = last;
+                }
                 self.emit(TurnEventKind::WorkerCompleted, turn, completed(json!({})));
+                finish("completed", None).await;
                 self.swarm(
                     "swarm.node_completed",
                     &agent_id,
@@ -403,7 +626,7 @@ impl RootTurnRunner {
                     terminal("completed", None),
                 );
                 return TurnResult {
-                    response: outcome.text,
+                    response,
                     agent_id,
                     outcome: TurnOutcome::Success,
                 };
@@ -422,6 +645,7 @@ impl RootTurnRunner {
                 turn,
                 completed(json!({"status": "stopped"})),
             );
+            finish("cancelled", None).await;
             self.swarm(
                 "swarm.node_completed",
                 &agent_id,
@@ -447,16 +671,18 @@ impl RootTurnRunner {
             "tool_error"
         };
         let error_text = Some(message.as_str()).filter(|m| !m.is_empty());
+        finish(status, error_text.map(str::to_owned)).await;
         self.swarm(
             "swarm.node_completed",
             &agent_id,
             turn,
             terminal(status, error_text),
         );
-        // ponytail: Node passes the text through `humanizeProviderError`;
-        // that mapping arrives with the native chat routes (c9764a53).
         TurnResult {
-            response: format!("I encountered an error while processing your request: {message}"),
+            response: format!(
+                "I encountered an error while processing your request: {}",
+                humanize_provider_error(&message)
+            ),
             agent_id,
             outcome: TurnOutcome::Failed,
         }
