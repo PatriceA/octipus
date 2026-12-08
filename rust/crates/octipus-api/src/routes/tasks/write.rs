@@ -538,3 +538,51 @@ pub(crate) async fn comment(
     let row = rows(&[text])?.pop().unwrap_or(Value::Null);
     Ok(Reply::ok(row))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_strings_use_inclusive_utf16_limits() {
+        for (text, valid) in [("", false), ("x", true), ("😀", true), ("😀x", false)] {
+            let value = json!(text);
+            assert_eq!(bounded(Some(&value), 1, 2).is_ok(), valid, "{text:?}");
+        }
+        for value in [Value::Null, json!(1), json!([]), json!({}), json!(false)] {
+            assert!(bounded(Some(&value), 0, 100).is_err());
+        }
+        assert!(bounded(None, 0, 100).is_err());
+    }
+
+    #[test]
+    fn optional_body_and_fields_reject_wrong_types() {
+        assert!(opt_body(&Bytes::new()).unwrap().is_empty());
+        assert!(opt_body(&Bytes::from_static(b"{}")).unwrap().is_empty());
+        for body in [b"null".as_slice(), b"[]", b"false", b"{"] {
+            assert!(opt_body(&Bytes::copy_from_slice(body)).is_err());
+        }
+        let absent = Map::new();
+        assert_eq!(opt_bool(&absent, "force").unwrap(), None);
+        assert_eq!(opt_bounded(&absent, "actor", 200).unwrap(), None);
+        for value in [Value::Null, json!("true"), json!(1), json!([])] {
+            let mut fields = Map::new();
+            fields.insert("force".into(), value);
+            assert!(opt_bool(&fields, "force").is_err());
+        }
+        for flag in [true, false] {
+            let mut fields = Map::new();
+            fields.insert("force".into(), json!(flag));
+            assert_eq!(opt_bool(&fields, "force").unwrap(), Some(flag));
+        }
+    }
+
+    #[test]
+    fn list_names_trim_javascript_whitespace_at_boundaries() {
+        assert_eq!(list_name("\u{feff} Later \u{a0}"), "Later");
+        assert_eq!(list_name(" \t\n"), "");
+        assert_eq!(list_name(&"x".repeat(101)), "x".repeat(100));
+        assert_eq!(list_name(&"😀".repeat(51)), "😀".repeat(50));
+        assert_eq!(list_name("\u{200b}Later\u{200b}"), "\u{200b}Later\u{200b}");
+    }
+}

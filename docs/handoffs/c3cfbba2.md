@@ -101,6 +101,7 @@ plus this item's working tree; the item commit contains exactly that tree.
 | `cargo fmt --all --check` | 0 | clean |
 | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | clean |
 | `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `scripts/gate-run.sh start -- env -u TMPDIR -u TEMP -u TMP OCTIPUS_LANE_ID=c3cfbba2-7d7c4656 cargo nextest run --workspace --no-fail-fast --test-threads 8` | 0 | Final run `20261208T134333Z-3578531-13976`: 1,827 run, 1,827 passed (2 slow), 43 skipped, 688.709 seconds; cleanup ok. No retries or exclusions. |
 | `scripts/gate-run.sh start -- cargo nextest run -p octipus-api --no-fail-fast` (run `20261208T124018Z-1623354-13173`) | 0 | 433 run, 433 passed, 2 skipped; cleanup ok (includes `tasks_parity`, the tool's Node parity, unchanged) |
 | `cargo nextest run -p octipus-api --test pipeline_pg dark_task_writes` | 0 | 1 passed |
 | `CONFORMANCE_TARGET=rust CONFORMANCE_START_CMD='OCTIPUS_RUST_DARK_GROUPS=tasks conformance/scripts/start-rust-front.sh' npm run compare`, `TMPDIR` of 45 chars (run 3) | 1 | `35-tasks-native.json` zero diff; 52 of 53 recordings equal. The one difference: `32-settings-native.json` `$.http[91].response.discovered` only (the host's `/usr/bin` binary discovery: `automake-1.20`/`aclocal-1.20` and avahi tools installed on the host after the baseline); its DB snapshot and every other field equal. Host drift, not this item. |
@@ -118,3 +119,166 @@ users the earlier scenarios create).
 
 Proxy table: unchanged. `native-routes.json` unchanged. No baseline was
 re-recorded. No containers of this stage remain.
+
+## Testing stage — 2026-12-08
+
+Tests added (no runtime behaviour changed):
+
+- `rust/crates/octipus-api/src/routes/tasks/write.rs`: three unit tests for
+  inclusive UTF-16 string limits, malformed/missing/optional body fields,
+  strict booleans and JavaScript whitespace trimming.
+- `rust/crates/octipus-api/tests/pipeline_pg.rs`: an isolated PostgreSQL/API/Hub
+  test for 100/101 UTF-16-unit list names, 10,000/10,002-unit comments,
+  200/201-unit actors, 1,000/1,001-element move arrays, invalid types, missing
+  auth and duplicate query names. Rejected requests leave rows and event count
+  unchanged. Accepted boundary writes publish once; 100 authenticated no-op
+  moves publish nothing. Benchmark is observational, without a timing gate.
+- Strengthened the existing dark-write integration test: execute Node's real
+  `publishPersonalTaskChanged` and `GatewayHub`, then compare every captured
+  Rust event with that frame, normalizing generated id/time and fixture ids.
+  Existing assertions separately verify the actual owner/task ids. The Node
+  child uses test-only configuration, performs no DB operation, and exits on
+  event delivery (30-second failure guard).
+
+The focused integration run with the actual Node publisher passed both tests.
+Its 100 no-op moves took 3.768960315 seconds under concurrent verification;
+the earlier boundary-only run measured 8.305087532 seconds. These measurements
+are not a latency guarantee.
+
+### Scope and acceptance
+
+This verifies the eight-write slice described above, not the original entire
+MOVE-WITH-3j scope. Remaining operations retain owners `63c346fe`, `772f08d8`
+and `39d40ef0`. Coordinator still needs to reconcile the partial close and
+cutover dependencies. No native-route or baseline changes were made.
+
+Dark conformance compare returned exit 1: 52/53 recordings equal, including
+`35-tasks-native.json`. `32-settings-native.json` has 9,508 differences within
+`$.http[91].response.discovered` only. A separate read-only assertion removed
+that field from in-memory copies and proved all other settings fields equal;
+it also proved the task recording equal. Discovery contains 3,360 baseline
+entries and 3,431 current entries. This does not turn the full compare green.
+The already parked host-discovery issue remains with its existing owner.
+
+## Gate record — Testing
+
+Base HEAD: `a80168fcdbf62c8d10f5fb3bf0b439e307c744bd`, plus the QA test
+additions described above. No runtime source change. All cargo commands run
+from this lane's `rust/`; npm commands from `conformance/` except the explicit
+MCP build, which runs at the repository root. Detached run artifacts are under
+`rust/target/gate-runs/<id>/` (command, log, exit, cleanup).
+
+Tested source SHA-256 (the QA commit also contains documentation):
+
+- `rust/crates/octipus-api/src/routes/tasks/write.rs`:
+  `bffcfe93425b7053798df44f1eccf9f3c18bc612de4c15ff3b9b1b495a38073c`
+- `rust/crates/octipus-api/tests/pipeline_pg.rs`:
+  `20ff3ed34394f77776c8916ea8e73f39aa98fe213ea1b39c058e13996d220aa2`
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | Initial baseline and both QA checks clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Initial baseline and both QA checks finished dev profile |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo nextest run -p octipus-api --lib routes::tasks::write::tests --no-fail-fast` | 0 | 3 run, 3 passed, 266 filtered/skipped |
+| `scripts/gate-run.sh start -- cargo nextest run -p octipus-api --test pipeline_pg dark_task_write --no-fail-fast --success-output immediate` | 0 | Runs `20261208T130333Z-2200345-5722` and `20261208T130613Z-2291091-29302`: each 2 run, 2 passed, 63 filtered/skipped; cleanup ok. Second includes Node frame comparison. |
+| `scripts/gate-run.sh start -- env -u TMPDIR -u TEMP -u TMP OCTIPUS_LANE_ID=c3cfbba2-7d7c4656 cargo nextest run -p octipus-tools --test filesystem_parity --no-fail-fast` | 0 | Run `20261208T132919Z-2973485-14743`: 7 run, 7 passed, 0 skipped; cleanup ok |
+| `scripts/gate-run.sh start -- env -u TMPDIR -u TEMP -u TMP OCTIPUS_LANE_ID=c3cfbba2-7d7c4656 cargo nextest run -p octipus-agent --test pipeline_lanes failed_rollback_stops_queued_merges --no-fail-fast` | 0 | Run `20261208T133718Z-3399844-25975`: 1 run, 1 passed, 35 filtered/skipped, 15.874 seconds; cleanup ok |
+| `npm test` | 0 | 394 tests, 394 passed, 0 failed |
+| `npm run lint` | 0 | 93 files checked, no fixes |
+| `npm run typecheck` | 0 | tsc completed |
+| `npm run coverage` | 0 | HTTP 635/797 (79.7%); WS 26/26 + 24/24; MCP 88/88; native group ratchet passed |
+| `npm run build --prefix mcp-server` | 0 | tsc completed |
+| `../rust/scripts/gate-run.sh start -- npm run compare` with `CONFORMANCE_TARGET=rust`, `CONFORMANCE_START_CMD='OCTIPUS_RUST_DARK_GROUPS=tasks /home/patrice/.octipus/worktrees/lane-c3cfbba2-7d7c4656/conformance/scripts/start-rust-front.sh'`, `TMPDIR=/home/patrice/.octipus/qa-c3cfbba2-7d7c4656xx` | 1 | Run `20261208T130240Z-2153654-7090`: 52/53 recordings equal; only settings discovery differs; cleanup ok |
+| `git diff --check` | 0 | clean |
+
+Additional diagnostic, run as `python3 -c` with the following source from
+`conformance/`, exit 0. Only in-memory objects are changed; recordings remain
+untouched:
+
+```python
+import json
+from pathlib import Path
+read = lambda p: json.loads(Path(p).read_text())
+b = read("baseline/32-settings-native.json")
+r = read("runs/rust/32-settings-native.json")
+bd = b["http"][91]["response"].pop("discovered")
+rd = r["http"][91]["response"].pop("discovered")
+assert b == r, "settings differ outside discovery"
+assert read("baseline/35-tasks-native.json") == read("runs/rust/35-tasks-native.json"), "tasks differ"
+print(json.dumps({"settingsOutsideDiscovery": 0, "baselineDiscovered": len(bd),
+                  "runDiscovered": len(rd), "tasksDifferences": 0}))
+```
+
+No instrumented Rust line/branch coverage was collected. Contract coverage
+above is scenario inventory coverage, not code coverage.
+
+### Retained failed/incomplete gate attempts
+
+- `scripts/gate-run.sh start` (default `cargo nextest run --workspace --no-fail-fast`),
+  run `20261208T125934Z-2046270-24703`, exit 100, cleanup ok:
+  1,823 run, 1,809 passed, 14 failed, 43 skipped. Detached children inherited
+  command-private scratch subsequently removed by the command runner. Failures
+  report `No such file or directory` under
+  `/tmp/octipus-owned-temp-1000/run-7ozhD7/files/`.
+- Same default command, run `20261208T130640Z-2298307-3038`: explicitly stopped
+  after the same missing-scratch failures recurred despite tool-level temp env
+  overrides; command exit 143, cleanup ok. Stop command exited 0.
+- `scripts/gate-run.sh start -- env TMPDIR=<lane>/rust/target/qa-tmp TEMP=<same> TMP=<same> cargo nextest run --workspace --no-fail-fast`,
+  run `20261208T130727Z-2342134-24566`, exit 100, cleanup ok:
+  1,827 run, 1,805 passed, 22 failed, 43 skipped. Chromium reports
+  `Socket path too long`; tsx reports `listen EINVAL: invalid argument` on its
+  long Unix socket. Repository scan tests also fail when scratch lives below
+  ignored `target/`. Use short persistent scratch outside ignored build trees.
+- `scripts/gate-run.sh start -- env TMPDIR=/home/patrice/.octipus/qa-c3cfbba2-7d7c4656xx TEMP=/home/patrice/.octipus/qa-c3cfbba2-7d7c4656xx TMP=/home/patrice/.octipus/qa-c3cfbba2-7d7c4656xx OCTIPUS_LANE_ID=c3cfbba2-7d7c4656 cargo nextest run --workspace --no-fail-fast`,
+  run `20261208T131703Z-2579973-27617`, exit 100, cleanup ok:
+  1,827 run, 1,825 passed (2 slow), 2 failed, 43 skipped. Only
+  `octipus-tools::filesystem_parity::{rust_matches_node,rust_matches_the_recorded_fixture}`
+  failed. At operation 61, an absolute write under a `/.octipus/` ancestor is
+  deliberately exempt from session-directory redirection, so the fixture
+  differs. The short scratch root fixed socket limits but changed path
+  semantics. Final verification must clear TMPDIR/TEMP/TMP and let the runtime
+  use the OS default, outside `target/` and `/.octipus/`.
+- `scripts/gate-run.sh start -- env -u TMPDIR -u TEMP -u TMP OCTIPUS_LANE_ID=c3cfbba2-7d7c4656 cargo nextest run --workspace --no-fail-fast`,
+  run `20261208T133050Z-3054416-2148`, exit 100, cleanup ok:
+  1,827 run, 1,826 passed (5 slow), 1 failed, 43 skipped. Sole failure:
+  `octipus-agent::pipeline_lanes::failed_rollback_stops_queued_merges`,
+  `B never queued for the merge`, at `pipeline_lanes.rs:651`, whose poll has a
+  20-second deadline. Its isolated rerun passed in 15.874 seconds. No timeout
+  or runtime code was changed. Full verification is repeated with eight
+  parallel nextest processes to bound load; no tests are excluded or retried.
+
+Octipus command/file calls stopped returning during result collection. The
+pending read-only probes were terminated at the caller; no refusal was
+received. Native local workspace tools collected the retained logs and
+continued verification. Direct run-context lookup remained responsive.
+
+## Testing verdict and cleanup
+
+The delivered eight-write slice passes the Rust gates and its task conformance
+recording, including comparison with the actual Node task-event publisher.
+The full conformance compare remains red solely on settings host discovery;
+the entire original MOVE-WITH-3j item remains a partial close with the three
+named remainder owners above. No broader acceptance is claimed.
+
+Final full Rust run uses eight parallel test processes. The default-parallel
+run's lane timeout remains recorded, despite both an isolated pass and a pass
+in the bounded full run (6.831 seconds for that test). Do not describe the
+default-parallel attempt as green.
+
+`docker ps -a --filter label=octipus.lane=c3cfbba2-7d7c4656 --format '{{.Names}}'`
+exited 0 with empty output. All completed gate supervisors report cleanup ok;
+the interrupted supervisor also cleaned up. Stage-created scratch directories
+`rust/target/qa-tmp`, `conformance/.qa-tmp` and the short external scratch root
+were removed. Retained gate logs remain under ignored `rust/target/gate-runs/`.
+An independent `/proc/*/cmdline` scan for this worktree path returned `[]`,
+exit 0, excluding the scan itself and its parent command.
+
+Parked verification follow-ups (no new runtime work in this item):
+
+- `rust/scripts/gate-run.sh`: detached invocations need neutral, durable temp
+  settings; command-private scratch vanishes, `target/` affects scans, long
+  paths break Unix sockets, and `/.octipus/` affects filesystem redirection.
+- `rust/crates/octipus-agent/tests/pipeline_lanes.rs:651`: the 20-second queued
+  merge poll failed under default-parallel load. Preserve this failure and
+  investigate timing in its owner scope; bounded full verification passed.
