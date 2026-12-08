@@ -7,11 +7,14 @@
 //! compact-and-retry, transient-error retries with backoff, the pre-flight
 //! token budget, the tool failure streak, and the graceful no-tools summary
 //! at the iteration limit. Not yet: wall-clock races, quotas and spend
-//! budgets, persistence, events, plan/inline-UI/toolshim recoveries and
-//! delegation; they arrive with the items that own them.
+//! budgets, persistence, plan/inline-UI/toolshim recoveries and delegation;
+//! they arrive with the items that own them. With an [`AgentHandle`]
+//! attached ([`Agent::with_handle`]) the loop reports iterations, streamed
+//! text and tool calls through it and stops when the handle is stopped.
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -21,6 +24,7 @@ use octipus_models::{
 };
 use serde_json::Value;
 
+use crate::agent_manager::AgentHandle;
 use crate::compaction::{
     AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CompactionOptions, calculate_total_tokens,
     compact_messages_with_summary, should_compact_tool_outputs, strip_signed_reasoning,
@@ -110,6 +114,9 @@ pub enum AgentError {
     Model(#[from] ClassifiedError),
     #[error("token budget exceeded before the call: {projected} projected of {cap} (used {used})")]
     BudgetExceeded { used: u64, projected: u64, cap: u64 },
+    /// The agent's handle was stopped mid-run.
+    #[error("Agent stopped")]
+    Stopped,
 }
 
 const MAX_TRANSIENT_RETRIES: u32 = 3;
@@ -191,6 +198,7 @@ pub struct Agent<M> {
     tools_disabled: bool,
     billable: u64,
     failures: FailureStreak,
+    handle: Option<Arc<AgentHandle>>,
 }
 
 impl<M> std::fmt::Debug for Agent<M> {
@@ -220,6 +228,44 @@ impl<M: ChatModel> Agent<M> {
             tools_disabled: false,
             billable: 0,
             failures: FailureStreak::default(),
+            handle: None,
+        }
+    }
+
+    /// Report through `handle` and stop when it is stopped.
+    #[must_use]
+    pub fn with_handle(mut self, handle: Arc<AgentHandle>) -> Self {
+        self.handle = Some(handle);
+        self
+    }
+
+    /// Tokens and streamed text of a completion, through the handle.
+    fn report(&self, completion: &Completion) {
+        let Some(handle) = &self.handle else {
+            return;
+        };
+        // Node's `accountedTokens`: the reported count, else an estimate.
+        handle.add_tokens(if completion.usage.total_tokens > 0 {
+            completion.usage.total_tokens
+        } else {
+            self.request_tokens() as u64
+        });
+        // Only a root agent streams its text (Node's `onDelta`).
+        if handle.context().root && !completion.content.is_empty() {
+            handle.text_delta(&completion.content);
+        }
+    }
+
+    /// Run `work` unless the handle is stopped first.
+    async fn unless_stopped<T>(&self, work: impl Future<Output = T>) -> Result<T, AgentError> {
+        let Some(handle) = &self.handle else {
+            return Ok(work.await);
+        };
+        let token = handle.cancelled();
+        tokio::select! {
+            biased;
+            () = token.cancelled() => Err(AgentError::Stopped),
+            out = work => Ok(out),
         }
     }
 
@@ -308,16 +354,27 @@ impl<M: ChatModel> Agent<M> {
 
     /// Run every call of `completion`, appending the assistant turn and the
     /// results; returns the error texts of the calls that failed.
-    async fn run_tools(&mut self, completion: Completion) -> (usize, Vec<String>) {
+    async fn run_tools(
+        &mut self,
+        completion: Completion,
+    ) -> Result<(usize, Vec<String>), AgentError> {
         let calls = completion.tool_calls;
         let mut assistant = Message::assistant(completion.content, calls.clone());
         assistant.reasoning_content = completion.reasoning_content;
         assistant.provider_raw = completion.provider_raw;
         self.messages.push(assistant);
+        if let Some(handle) = &self.handle {
+            for call in &calls {
+                handle.tool_call(&call.name, None);
+            }
+        }
         let mut errors = Vec::new();
         for call in &calls {
             let result = match self.tools.iter().find(|t| t.spec.name == call.name) {
-                Some(tool) => (tool.run)(call.arguments.clone()).await,
+                Some(tool) => {
+                    self.unless_stopped((tool.run)(call.arguments.clone()))
+                        .await?
+                }
                 None => Err(format!("Tool not found: {}", call.name)),
             };
             let content = result.unwrap_or_else(|e| {
@@ -326,7 +383,7 @@ impl<M: ChatModel> Agent<M> {
             });
             self.messages.push(Message::tool_result(call, content));
         }
-        (calls.len(), errors)
+        Ok((calls.len(), errors))
     }
 
     /// Tool-output truncation, then proactive and regular compaction.
@@ -365,7 +422,7 @@ impl<M: ChatModel> Agent<M> {
     /// a context overflow is compacted, a transient error is retried with
     /// backoff. `None` means "go round the loop again".
     async fn call_model(&mut self, retries: &mut u32) -> Result<Option<Completion>, AgentError> {
-        match self.complete().await {
+        match self.unless_stopped(self.complete()).await? {
             Ok(c) => Ok(Some(c)),
             Err(e) if is_fatal_connection(&e) => Err(e.into()),
             Err(e) if is_context_overflow(&e) => {
@@ -437,8 +494,18 @@ impl<M: ChatModel> Agent<M> {
                     None,
                 ));
             }
+            if self
+                .handle
+                .as_ref()
+                .is_some_and(|h| h.cancelled().is_cancelled())
+            {
+                return Err(AgentError::Stopped);
+            }
             self.drain_steering();
             iteration += 1;
+            if let Some(handle) = &self.handle {
+                handle.next_iteration();
+            }
 
             self.make_room().await;
             self.check_budget()?;
@@ -447,6 +514,7 @@ impl<M: ChatModel> Agent<M> {
                 continue;
             };
             retries = 0;
+            self.report(&completion);
             self.billable += if completion.usage.total_tokens > 0 {
                 billable_tokens(&completion.usage)
             } else {
@@ -458,7 +526,7 @@ impl<M: ChatModel> Agent<M> {
                 continue;
             }
             if !completion.tool_calls.is_empty() && !self.tools_disabled {
-                let (calls, errors) = self.run_tools(completion).await;
+                let (calls, errors) = self.run_tools(completion).await?;
                 match self.failures.record(calls, &errors) {
                     StreakVerdict::None => {}
                     StreakVerdict::Nudge(text) => self.messages.push(Message::user(text)),

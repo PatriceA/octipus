@@ -1,0 +1,208 @@
+{
+  "note": "Node's gateway events of one chat.send root turn, in arrival order, as recorded by the conformance suite (conformance/baseline/25-gateway-ws.json, the connection that sends chat.send; normalized there). tests/root_turn_runtime.rs keeps this copy in step with the baseline while it exists.",
+  "message": "Reply with just the word \"ok\".",
+  "events": [
+    {
+      "id": "<id:4>",
+      "payload": {
+        "budgets": {
+          "depth": 0,
+          "fanOut": {
+            "cap": 6,
+            "used": 0
+          },
+          "tokens": {
+            "cap": 2000000,
+            "used": 0
+          },
+          "wallClockMs": {
+            "cap": 36000000,
+            "startedAt": "<time>"
+          }
+        },
+        "depth": 0,
+        "kind": "root",
+        "model": "fake-model",
+        "nodeId": "<hex>",
+        "parentNodeId": null,
+        "role": "general",
+        "rootSessionId": "<uuid:1>",
+        "taskBriefPreview": "Reply with just the word \"ok\".",
+        "topicPath": "root"
+      },
+      "sessionId": "<uuid:1>",
+      "source": "swarm:<hex>",
+      "timestamp": "<time>",
+      "type": "swarm.node_spawned",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:5>",
+      "payload": {
+        "agentId": "<hex>",
+        "model": "fake-model",
+        "role": "general",
+        "root": true
+      },
+      "sessionId": "<uuid:1>",
+      "source": "root",
+      "timestamp": "<time>",
+      "type": "agent.spawned",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:6>",
+      "payload": {
+        "agentEvent": "status_change",
+        "agentId": "<hex>",
+        "status": "running"
+      },
+      "sessionId": "<uuid:1>",
+      "source": "agent:<hex>",
+      "timestamp": "<time>",
+      "type": "agent.event",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:7>",
+      "payload": {
+        "agentId": "<hex>",
+        "iteration": 1
+      },
+      "sessionId": "<uuid:1>",
+      "source": "agent:<hex>",
+      "timestamp": "<time>",
+      "type": "agent.iteration",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:8>",
+      "payload": {
+        "agentId": "<hex>",
+        "delta": "Conformance fake reply.",
+        "iteration": 1
+      },
+      "sessionId": "<uuid:1>",
+      "source": "agent:<hex>",
+      "timestamp": "<time>",
+      "type": "chat.delta",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:9>",
+      "payload": {
+        "agentEvent": "status_change",
+        "agentId": "<hex>",
+        "status": "completed"
+      },
+      "sessionId": "<uuid:1>",
+      "source": "agent:<hex>",
+      "timestamp": "<time>",
+      "type": "agent.event",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:10>",
+      "payload": {
+        "agentEvent": "complete",
+        "agentId": "<hex>",
+        "result": "Conformance fake reply."
+      },
+      "sessionId": "<uuid:1>",
+      "source": "agent:<hex>",
+      "timestamp": "<time>",
+      "type": "agent.event",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:11>",
+      "payload": {
+        "durationMs": "<num>",
+        "iterations": 1,
+        "model": "fake-model",
+        "result": "",
+        "role": "general",
+        "root": true,
+        "totalTokens": 125,
+        "workerId": "<hex>"
+      },
+      "sessionId": "<uuid:1>",
+      "source": "root",
+      "timestamp": "<time>",
+      "type": "agent.completed",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:12>",
+      "payload": {
+        "depth": 0,
+        "durationMs": "<num>",
+        "kind": "root",
+        "nodeId": "<hex>",
+        "parentNodeId": null,
+        "role": "general",
+        "rootSessionId": "<uuid:1>",
+        "status": "completed",
+        "topicPath": "root",
+        "usedTokens": 125
+      },
+      "sessionId": "<uuid:1>",
+      "source": "swarm:<hex>",
+      "timestamp": "<time>",
+      "type": "swarm.node_completed",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:13>",
+      "payload": {
+        "response": {
+          "agentId": "<hex>",
+          "classification": {
+            "complexity": "simple",
+            "confidence": 0.4,
+            "outputMode": "inline",
+            "topic": "communication",
+            "type": "task"
+          },
+          "metadata": {
+            "latencyMs": "<num>"
+          },
+          "outcome": "success",
+          "response": "Conformance fake reply.\n\n_Sources: classifier(communication)_",
+          "sessionId": "<uuid:1>"
+        }
+      },
+      "sessionId": "<uuid:1>",
+      "source": "rootAgent",
+      "timestamp": "<time>",
+      "type": "chat.response",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:14>",
+      "payload": {
+        "sourceEventId": "<id:4>",
+        "sourceEventType": "swarm.node_spawned",
+        "text": "Octipus dispatches a general arm. to handle this."
+      },
+      "sessionId": "<uuid:1>",
+      "source": "swarm:<hex>",
+      "timestamp": "<time>",
+      "type": "swarm.narration",
+      "userId": "<uuid:2>"
+    },
+    {
+      "id": "<id:15>",
+      "payload": {
+        "sourceEventId": "<id:12>",
+        "sourceEventType": "swarm.node_completed",
+        "text": "general arm returned."
+      },
+      "sessionId": "<uuid:1>",
+      "source": "swarm:<hex>",
+      "timestamp": "<time>",
+      "type": "swarm.narration",
+      "userId": "<uuid:2>"
+    }
+  ]
+}

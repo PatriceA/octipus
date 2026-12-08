@@ -141,6 +141,11 @@ impl ChildError {
                 cap,
                 projected: Some(projected),
             },
+            // A stopped child is a cascaded cancellation (its handle was stopped).
+            crate::AgentError::Stopped => Self::Cascaded {
+                agent_id: agent_id.to_owned(),
+                reason: None,
+            },
         }
     }
 }

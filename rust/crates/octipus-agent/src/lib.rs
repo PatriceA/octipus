@@ -1,13 +1,16 @@
 //! The agent runtime's core loop for the Rust backend: the root
 //! `general`-role turn, the tool loop, history compaction, the input/output
 //! guards and mid-run steering (`src/core/agent-worker.ts` and the modules it
-//! calls), swarm delegation and the pipeline graph. Not wired to routes yet;
-//! the WebSocket gateway goes native in 3j.
+//! calls), swarm delegation and the pipeline graph, the agent registry, the
+//! root turn runner and the gateway event hub with its replay buffer. Not
+//! wired to routes yet; the WebSocket gateway goes native in item c9764a53.
 
+pub mod agent_manager;
 mod compaction;
 mod envelope;
 mod guards;
 pub mod handoff;
+pub mod hub;
 mod model;
 pub mod pipeline;
 pub mod pipeline_evidence;
@@ -17,6 +20,7 @@ pub mod pipeline_walk;
 pub mod prompt;
 mod prompt_consts;
 pub mod qa_gate;
+pub mod root_turn;
 mod runner;
 mod steering;
 pub mod swarm;
