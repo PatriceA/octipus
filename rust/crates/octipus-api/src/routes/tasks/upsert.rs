@@ -970,6 +970,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn patch_schema_distinguishes_clearing_fields_from_invalid_nulls() {
+        // Clearing these fields is part of the PATCH contract; omission is also valid.
+        for value in [
+            json!({}),
+            json!({ "title": "x", "priority": 0, "blockedBy": [] }),
+            json!({ "title": "x".repeat(500), "priority": 3 }),
+            json!({
+                "notes": null, "category": null, "myDay": null, "repeat": null,
+                "dueAt": null, "remindAt": null, "estimate": null, "parentId": null,
+                "blockedBy": null, "assigneeKind": null, "assigneeRef": null
+            }),
+        ] {
+            assert!(check_patch(value.as_object().unwrap()).is_ok(), "{value}");
+        }
+        for value in [
+            json!({ "title": null }),
+            json!({ "title": "" }),
+            json!({ "title": "x".repeat(501) }),
+            json!({ "important": null }),
+            json!({ "priority": null }),
+            json!({ "sortOrder": null }),
+            json!({ "myDay": "false" }),
+            json!({ "blockedBy": [null] }),
+            json!({ "priority": -1 }),
+            json!({ "priority": 4 }),
+        ] {
+            assert!(check_patch(value.as_object().unwrap()).is_err(), "{value}");
+        }
+    }
+
+    #[test]
     fn schema_pieces_follow_typebox() {
         assert!(anchor_ok("abc123") && anchor_ok(&"a".repeat(16)));
         assert!(

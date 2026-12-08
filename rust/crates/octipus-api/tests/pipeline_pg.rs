@@ -9870,6 +9870,196 @@ async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // One isolated series exercises retries, audit, access and reopening.
+async fn dark_task_writes_8b_completion_retries_preserve_edited_successors() {
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool, &["tasks"]);
+    seed(&w).await;
+    w.session("retry-alice", ALICE, 3_600_000, 0).await;
+    w.session("retry-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer retry-alice")];
+    let bob = [("authorization", "Bearer retry-bob")];
+    let (status, task, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &alice,
+            &json!({ "title": "Repeat", "repeat": "daily", "dueAt": "2030-01-01T10:00:00Z" }),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{task}");
+    let id = task["id"].as_str().unwrap();
+    let uri = format!("/api/tasks/{id}");
+    let (status, done, kind) = w
+        .call_json("PATCH", &uri, &alice, &json!({ "status": "done" }))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{done}");
+    let next = done["repeatNextId"].as_str().unwrap();
+    let began = Instant::now();
+    for _ in 0..10 {
+        let (status, retried, kind) = w
+            .call_json("PATCH", &uri, &alice, &json!({ "status": "done" }))
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{retried}");
+        assert_eq!(retried["repeatNextId"], next);
+        assert_eq!(retried["completedAt"], done["completedAt"]);
+    }
+    eprintln!("10 isolated completion retries: {:?}", began.elapsed());
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM tasks")
+            .await
+            .as_deref(),
+        Some("2")
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM audit_log WHERE resource_id = '{id}' AND details->>'op' = 'complete'"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+    // Neither another owner nor invalid input may reopen the completed occurrence.
+    for (auth, body, expected) in [
+        (&bob, json!({ "status": "open" }), StatusCode::NOT_FOUND),
+        (
+            &alice,
+            json!({ "status": "paused" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            &alice,
+            json!({ "priority": 4 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, response, kind) = w.call_json("PATCH", &uri, auth, &body).await;
+        assert_eq!((status, kind), (expected, None), "{response}");
+    }
+    assert_eq!(
+        w.scalar(&format!("SELECT status FROM tasks WHERE id = '{id}'"))
+            .await
+            .as_deref(),
+        Some("done")
+    );
+    // An edited successor belongs to its user: reopening must not retract it.
+    let (status, edited, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{next}"),
+            &alice,
+            &json!({ "title": "Keep my edit" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    // Make the edit marker distinct even when both requests share one millisecond.
+    w.exec(&format!(
+        "UPDATE tasks SET updated_at = created_at + interval '1 second' WHERE id = '{next}'"
+    ))
+    .await;
+    let (status, reopened, kind) = w
+        .call_json("PATCH", &uri, &alice, &json!({ "status": "open" }))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{reopened}");
+    assert_eq!(reopened["completedAt"], Value::Null);
+    assert_eq!(reopened["repeatNextId"], next);
+    assert_eq!(
+        w.scalar(&format!("SELECT title FROM tasks WHERE id = '{next}'"))
+            .await
+            .as_deref(),
+        Some("Keep my edit")
+    );
+    // Completing again must reuse the preserved occurrence.
+    let (status, completed, _) = w
+        .call_json("PATCH", &uri, &alice, &json!({ "status": "done" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    assert_eq!(completed["repeatNextId"], next);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM tasks")
+            .await
+            .as_deref(),
+        Some("2")
+    );
+}
+
+#[tokio::test]
+async fn dark_task_writes_8b_role_disable_is_idempotent_and_owner_scoped() {
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool, &["tasks"]);
+    seed(&w).await;
+    w.session("roles-alice", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer roles-alice")];
+    w.exec(&format!(
+        "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config, is_enabled) VALUES
+         ('{ALICE}', 'First', 'heartbeat', '{{\"role\":\"coding\"}}', 'spawn_agent', '{{\"agentPrompt\":\"keep\"}}', true),
+         ('{ALICE}', 'Second', 'heartbeat', '{{\"role\":\"coding\"}}', 'spawn_agent', '{{\"agentPrompt\":\"keep\"}}', true),
+         ('{ALICE}', 'Other role', 'heartbeat', '{{\"role\":\"review\"}}', 'spawn_agent', '{{}}', true),
+         ('{BOB}', 'Other owner', 'heartbeat', '{{\"role\":\"coding\"}}', 'spawn_agent', '{{}}', true)"
+    ))
+    .await;
+    for _ in 0..2 {
+        let (status, body, kind) = w
+            .call_json(
+                "PUT",
+                "/api/tasks/role-agents",
+                &auth,
+                &json!({ "role": "coding", "enabled": false, "pipelineTemplate": "ignored-while-off" }),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body, json!({ "role": "coding", "enabled": false }));
+    }
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM hooks WHERE user_id = '{ALICE}' AND trigger_config->>'role' = 'coding' AND NOT is_enabled AND action_config->>'agentPrompt' = 'keep'"
+        ))
+        .await
+        .as_deref(),
+        Some("2")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM hooks WHERE is_enabled")
+            .await
+            .as_deref(),
+        Some("2")
+    );
+    // Inclusive role length, then overflow and invalid grammar, without creating hooks.
+    let longest = "a".repeat(64);
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &auth,
+            &json!({ "role": longest, "enabled": false }),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    for (role, expected) in [
+        ("a".repeat(65), StatusCode::UNPROCESSABLE_ENTITY),
+        (String::new(), StatusCode::UNPROCESSABLE_ENTITY),
+        ("a.b".into(), StatusCode::BAD_REQUEST),
+        ("1coding".into(), StatusCode::BAD_REQUEST),
+    ] {
+        let (status, body, kind) = w
+            .call_json(
+                "PUT",
+                "/api/tasks/role-agents",
+                &auth,
+                &json!({ "role": role, "enabled": false }),
+            )
+            .await;
+        assert_eq!((status, kind), (expected, None), "{body}");
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM hooks")
+            .await
+            .as_deref(),
+        Some("5")
+    );
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // Isolated database exercises request boundaries and side effects together.
 async fn dark_task_write_boundaries_reject_invalid_inputs_without_side_effects() {
     use std::sync::atomic::{AtomicUsize, Ordering};
