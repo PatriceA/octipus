@@ -1048,9 +1048,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             ..gateway::GatewayConfig::default()
         };
         let hub = octipus_agent::hub::Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS);
-        let _ = state
-            .gateway
-            .set(gateway::Gateway::new(hub, backend, config));
+        let gw = gateway::Gateway::new(hub, backend, config);
+        // Space and room frames (3j-3b-4); the other c2s types stay
+        // `NO_HANDLER` until the message-handler item (d402553c).
+        gw.set_message_handler(Arc::new(routes::rooms::RoomFrames::new(&state)));
+        let _ = state.gateway.set(gw);
     }
     let mut dark = Router::new();
     if dark_gateway {
@@ -1058,6 +1060,15 @@ pub fn router(state: Arc<AppState>) -> Router {
     }
     if dark_ws {
         dark = dark.route("/ws/browser-bridge", get(gateway::bridge_socket));
+    }
+    for (path, handler) in dark_api_routes(&state) {
+        let handler = handler
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                pipeline::node_pipeline,
+            ))
+            .head(proxy_fallback);
+        dark = dark.route(path, handler);
     }
     let routes = native_routes();
     let head_paths: Vec<_> = routes
@@ -1093,6 +1104,90 @@ pub fn router(state: Arc<AppState>) -> Router {
         .method_not_allowed_fallback(proxy_fallback)
         .layer(middleware::from_fn_with_state(state.clone(), track))
         .with_state(state)
+}
+
+/// The API groups `OCTIPUS_RUST_DARK_GROUPS` turns on (3j-3b-4), served
+/// behind the pipeline like the native routes; listed in
+/// `native-routes.json` only at the cutover (c9764a53).
+fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
+    let mut dark_api: Vec<(&'static str, MethodRouter<Arc<AppState>>)> = vec![];
+    if state.native.is_some() && state.is_dark("spaces") {
+        use routes::spaces as s;
+        dark_api.extend([
+            ("/api/spaces", get(s::list).post(s::create)),
+            (
+                "/api/spaces/{id}",
+                get(s::get_one).patch(s::rename).delete(s::purge),
+            ),
+            ("/api/spaces/{id}/agent-edit-mode", put(s::agent_edit_mode)),
+            ("/api/spaces/{id}/funding", put(s::funding)),
+            ("/api/spaces/{id}/budget", get(s::budget).put(s::set_budget)),
+            ("/api/spaces/{id}/archive", post(s::archive)),
+            ("/api/spaces/{id}/unarchive", post(s::unarchive)),
+            ("/api/spaces/{id}/members", get(s::members)),
+            (
+                "/api/spaces/{id}/members/{userId}",
+                patch(s::set_role).delete(s::remove_member),
+            ),
+            (
+                "/api/spaces/{id}/invites",
+                get(s::invites).post(s::create_invite),
+            ),
+            (
+                "/api/spaces/{id}/invites/{inviteId}",
+                delete(s::revoke_invite),
+            ),
+            ("/api/spaces/{id}/activity", get(s::activity)),
+            (
+                "/api/spaces/{id}/github",
+                get(s::github).put(s::set_github).delete(s::remove_github),
+            ),
+            // Lease writes are Node's (`to_node`); the methods route here so
+            // the pipeline hands them over.
+            (
+                "/api/spaces/{id}/file-leases",
+                get(s::file_leases)
+                    .post(proxy_fallback)
+                    .delete(proxy_fallback),
+            ),
+            ("/api/invites/{token}", get(s::preview_invite)),
+            ("/api/invites/{token}/accept", post(s::accept_invite)),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("rooms") {
+        use routes::rooms as r;
+        dark_api.extend([
+            ("/api/spaces/{id}/rooms", get(r::list).post(r::create)),
+            ("/api/spaces/{id}/rooms/{roomId}", patch(r::update)),
+            (
+                "/api/spaces/{id}/rooms/{roomId}/messages",
+                get(r::messages).post(r::post),
+            ),
+            (
+                "/api/spaces/{id}/rooms/{roomId}/mode",
+                get(r::mode).put(r::set_mode),
+            ),
+            (
+                "/api/spaces/{id}/rooms/{roomId}/messages/{messageId}/feedback",
+                put(r::feedback),
+            ),
+            ("/api/spaces/{id}/rooms/{roomId}/members", get(r::members)),
+            (
+                "/api/spaces/{id}/rooms/{roomId}/members/{userId}",
+                post(r::add_member).delete(r::remove_member),
+            ),
+            ("/api/spaces/{id}/rooms/{roomId}/me", patch(r::me)),
+            (
+                "/api/spaces/{id}/memory",
+                get(r::memory).post(r::add_memory),
+            ),
+            (
+                "/api/spaces/{id}/memory/{entryId}",
+                delete(r::retract_memory),
+            ),
+        ]);
+    }
+    dark_api
 }
 
 /// Not a native route: the built web app if it has the file, else Node.
