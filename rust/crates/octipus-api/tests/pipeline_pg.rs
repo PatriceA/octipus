@@ -8786,6 +8786,10 @@ fn notification_node_push() -> (u64, Vec<String>) {
 async fn dark_filed_notification_publishes_no_hub_event_like_node() {
     use std::sync::Mutex;
     const TASK: &str = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+    const FUTURE: &str = "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2";
+    let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T12:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
     let (node_events, registering) = notification_node_push();
     assert_eq!(
         node_events, 0,
@@ -8811,12 +8815,35 @@ async fn dark_filed_notification_publishes_no_hub_event_like_node() {
             Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
         );
     w.exec(&format!(
-        "INSERT INTO tasks (id, user_id, title, remind_at) VALUES ('{TASK}', '{ALICE}', 'One', now() - interval '1 minute')"
+        "INSERT INTO tasks (id, user_id, title, remind_at) VALUES
+         ('{TASK}', '{ALICE}', 'One', '2026-01-01T12:00:00Z'),
+         ('{FUTURE}', '{BOB}', 'Future', '2026-01-01T12:00:00.001Z')"
     ))
     .await;
+    // Neither an empty batch nor a rejected batch may file or publish anything.
+    assert_eq!(
+        octipus_api::reminders::fire_due_reminders(&pool, now, 0)
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(
+        octipus_api::reminders::fire_due_reminders(&pool, now, -1)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM notifications WHERE metadata->>'taskId' IN ('{TASK}', '{FUTURE}')"
+        ))
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    assert!(events.lock().unwrap().is_empty());
     let filed = octipus_api::reminders::fire_due_reminders(
         &pool,
-        chrono::Utc::now(),
+        now,
         octipus_api::reminders::REMINDERS_PER_TICK,
     )
     .await
@@ -8830,9 +8857,33 @@ async fn dark_filed_notification_publishes_no_hub_event_like_node() {
         .as_deref(),
         Some("1")
     );
-    assert!(
-        events.lock().unwrap().is_empty(),
-        "Rust published {:?}",
-        events.lock().unwrap()
+    // Equality is due; one millisecond later is not. A repeated tick is a no-op.
+    assert_eq!(
+        octipus_api::reminders::fire_due_reminders(
+            &pool,
+            now,
+            octipus_api::reminders::REMINDERS_PER_TICK,
+        )
+        .await
+        .unwrap(),
+        0
     );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM tasks WHERE id = '{FUTURE}' AND reminded_at IS NULL"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM notifications WHERE metadata->>'taskId' IN ('{TASK}', '{FUTURE}')"
+        ))
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    let observed = events.lock().unwrap();
+    assert!(observed.is_empty(), "Rust published {observed:?}");
 }
