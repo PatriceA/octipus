@@ -8711,3 +8711,128 @@ impl Parts3 for (StatusCode, Value, Option<RouteKind>, axum::http::HeaderMap) {
         (self.0, self.1, self.2)
     }
 }
+
+/// Node's live push for a filed notification, run on the actual service and
+/// hub: how many hub events `publishStored` causes, and which `src/` files
+/// register an `onNotification` handler (the only way a push could reach a
+/// client). Returns `(events, registering_files)`.
+fn notification_node_push() -> (u64, Vec<String>) {
+    let script = r"
+        import { readdirSync, readFileSync } from 'node:fs';
+        import { join } from 'node:path';
+        import { getGatewayHub } from './src/core/gateway/hub.ts';
+        import { getNotificationService } from './src/core/notification-service.ts';
+        const hub = getGatewayHub();
+        let events = 0;
+        hub.eventBus.subscribe('*', () => { events++; });
+        getNotificationService().publishStored({
+            userId: 'owner', type: 'task_reminder', title: 'Follow-up: One', body: 'Due 2026-01-01', metadata: { taskId: 'task' },
+        });
+        const registering = readdirSync('src', { recursive: true })
+            .filter(f => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+            .filter(f => /\.onNotification\(/.test(readFileSync(join('src', f), 'utf8')))
+            .sort();
+        setImmediate(() => {
+            hub.eventBus.destroy();
+            process.stdout.write('PUSH=' + JSON.stringify({ events, registering }) + '\n');
+            process.exit(0);
+        });
+    ";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let out = Command::new("node")
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
+        .env("NODE_ENV", "test")
+        .env("LOG_LEVEL", "silent")
+        .env("STORAGE_MODE", "external")
+        .env("DATABASE_URL", "postgresql://test:test@127.0.0.1:1/test")
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env(
+            "SESSION_SECRET",
+            "test-only-session-secret-0123456789abcdef",
+        )
+        .args(["--import", "tsx", "--input-type=module", "-e", script])
+        .output()
+        .expect("Node reference needs node and root tsx dependencies");
+    assert!(
+        out.status.success(),
+        "Node notification reference exited {:?}: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let line = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("PUSH="))
+        .expect("Node reference printed its result");
+    let v: Value = serde_json::from_str(line).unwrap();
+    let files = v["registering"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap().to_owned())
+        .collect();
+    (v["events"].as_u64().unwrap(), files)
+}
+
+/// 3j-3b-8c notification live push: Node's `publishStored` reaches only
+/// `onNotification` handlers, no module registers one, and the gateway hub
+/// sees nothing. A notification Rust files (here a follow-up reminder) under
+/// the dark gateway must likewise publish nothing on the Rust hub.
+#[tokio::test]
+async fn dark_filed_notification_publishes_no_hub_event_like_node() {
+    use std::sync::Mutex;
+    const TASK: &str = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+    let (node_events, registering) = notification_node_push();
+    assert_eq!(
+        node_events, 0,
+        "Node's publishStored put an event on the hub"
+    );
+    assert!(
+        registering.is_empty(),
+        "Node registers onNotification handlers in {registering:?}: port their push"
+    );
+
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool.clone(), &["tasks", "gateway"]);
+    seed(&w).await;
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    state
+        .gateway()
+        .expect("a dark gateway")
+        .hub()
+        .bus()
+        .subscribe(
+            "*",
+            Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
+        );
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, title, remind_at) VALUES ('{TASK}', '{ALICE}', 'One', now() - interval '1 minute')"
+    ))
+    .await;
+    let filed = octipus_api::reminders::fire_due_reminders(
+        &pool,
+        chrono::Utc::now(),
+        octipus_api::reminders::REMINDERS_PER_TICK,
+    )
+    .await
+    .unwrap();
+    assert_eq!(filed, 1);
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM notifications WHERE user_id = '{ALICE}' AND type = 'task_reminder'"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+    assert!(
+        events.lock().unwrap().is_empty(),
+        "Rust published {:?}",
+        events.lock().unwrap()
+    );
+}
