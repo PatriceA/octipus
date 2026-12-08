@@ -1237,6 +1237,23 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             ),
         ]);
     }
+    if state.native.is_some() && state.is_dark("gateway") {
+        use routes::gateway_routes as g;
+        dark_api.extend([
+            ("/api/gateway/status", get(g::status)),
+            ("/api/gateway/connections", get(g::connections)),
+            ("/api/gateway/events/stats", get(g::event_stats)),
+            ("/api/gateway/adapters", get(g::adapters)),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("swarm") {
+        use routes::swarm as s;
+        dark_api.extend([
+            ("/api/swarm/nodes", get(s::list)),
+            ("/api/swarm/nodes/{id}", get(s::get_one)),
+            ("/api/swarm/nodes/{id}/cancel", post(s::cancel)),
+        ]);
+    }
     dark_api
 }
 
