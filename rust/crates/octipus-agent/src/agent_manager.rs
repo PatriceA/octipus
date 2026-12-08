@@ -433,15 +433,25 @@ impl AgentManager {
             .count()
     }
 
+    /// Slots taken: admitted (Idle) agents count, or spawning several before
+    /// starting them would bypass the cap.
+    fn occupied(r: &Registry) -> usize {
+        r.agents
+            .values()
+            .filter(|a| !a.status().is_terminal())
+            .count()
+    }
+
     /// Register a new agent. The cap check and the registration are one
     /// step under the registry lock, so concurrent spawns cannot all pass.
     ///
     /// # Errors
-    /// The running agents (plus a kept chat slot) already fill the cap.
+    /// The admitted (idle or running) agents plus a kept chat slot already
+    /// fill the cap.
     pub fn spawn(&self, opts: SpawnOptions) -> Result<Arc<AgentHandle>, ConcurrencyLimitError> {
         let max = self.0.max_concurrent.load(Ordering::Relaxed);
         let mut r = lock(&self.0.registry);
-        if Self::running(&r) + usize::from(opts.keep_chat_slot) >= max {
+        if Self::occupied(&r) + usize::from(opts.keep_chat_slot) >= max {
             return Err(ConcurrencyLimitError { max });
         }
         let id = uuid::Uuid::new_v4().simple().to_string();
@@ -482,12 +492,12 @@ impl AgentManager {
         Ok(handle)
     }
 
-    /// Slots a new pipeline lane may use: the cap minus running agents,
+    /// Slots a new pipeline lane may use: the cap minus admitted agents,
     /// minus one kept for chat.
     #[must_use]
     pub fn free_lane_slots(&self) -> usize {
         let max = self.0.max_concurrent.load(Ordering::Relaxed);
-        max.saturating_sub(Self::running(&lock(&self.0.registry)) + 1)
+        max.saturating_sub(Self::occupied(&lock(&self.0.registry)) + 1)
     }
 
     #[must_use]

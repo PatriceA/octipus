@@ -633,7 +633,7 @@ fn the_cap_refuses_spawns_and_keeps_a_chat_slot() {
     b.start();
     let err = spawn(false).unwrap_err();
     assert_eq!(err.to_string(), "Maximum concurrent agents (2) reached");
-    // Idle (not yet started) and finished agents do not count.
+    // Finished agents free their slot.
     b.complete("ok");
     assert!(spawn(false).is_ok());
     assert_eq!(m.running_count(), 1);
@@ -942,4 +942,96 @@ fn terminal_states_cannot_be_restarted() {
         assert_eq!(manager.events(&handle.id(), 0), before);
         assert_eq!(manager.running_count(), 0);
     }
+}
+
+#[tokio::test]
+async fn an_aborted_turn_stops_its_agent_and_frees_the_slot() {
+    let rig = Rig::new(1);
+    let called = Arc::new(tokio::sync::Notify::new());
+    let agent = Agent::new(
+        PendingModel(Arc::clone(&called)),
+        config(0),
+        "sys",
+        Vec::new(),
+    );
+    let turn = Rig::turn("Wait for the model.");
+    let runner = rig.runner.clone();
+    let task = tokio::spawn(async move { runner.run(&turn, agent).await });
+    tokio::time::timeout(Duration::from_secs(5), called.notified())
+        .await
+        .expect("model was never called");
+    let id = rig.runner.manager.list()[0].id.clone();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    let handle = rig.runner.manager.get(&id).unwrap();
+    assert_eq!(handle.status(), AgentStatus::Stopped);
+    assert!(handle.cancelled().is_cancelled());
+    assert_eq!(rig.runner.manager.running_count(), 0);
+    assert!(
+        rig.runner.manager.spawn(SpawnOptions::default()).is_ok(),
+        "the aborted turn still holds its slot"
+    );
+}
+
+#[tokio::test]
+async fn a_stop_while_the_answer_is_published_answers_stopped() {
+    let rig = Rig::new(1);
+    let manager = rig.runner.manager.clone();
+    rig.runner.manager.on_event(Arc::new(move |e| {
+        if e.data["type"] == "text_delta" {
+            manager.stop(&e.agent_id, false, None);
+        }
+    }));
+    let turn = Rig::turn("Hi.");
+    let agent = Agent::new(
+        Scripted::new(vec![reply("Hello!", Vec::new())]),
+        config(0),
+        "sys",
+        Vec::new(),
+    );
+    let result = rig.runner.run(&turn, agent).await.unwrap();
+    assert_eq!(result.outcome, TurnOutcome::Cancelled);
+    assert_eq!(result.response, STOPPED_RESPONSE);
+    let handle = rig.runner.manager.get(&result.agent_id).unwrap();
+    assert_eq!(handle.status(), AgentStatus::Stopped);
+    let events = rig.events();
+    let done: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind() == "agent.completed")
+        .collect();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].event.payload["status"], "stopped");
+    let node = events
+        .iter()
+        .find(|e| e.kind() == "swarm.node_completed")
+        .unwrap();
+    assert_eq!(node.event.payload["status"], "cancelled");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.event.payload["agentEvent"] == "complete")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn idle_agents_hold_their_slot_until_they_finish() {
+    let m = AgentManager::new(2);
+    let a = m.spawn(SpawnOptions::default()).unwrap();
+    let b = m.spawn(SpawnOptions::default()).unwrap();
+    assert_eq!(
+        m.spawn(SpawnOptions::default()).unwrap_err().to_string(),
+        "Maximum concurrent agents (2) reached"
+    );
+    assert_eq!(m.free_lane_slots(), 0);
+    a.start();
+    b.start();
+    assert_eq!(m.running_count(), 2);
+    assert!(m.spawn(SpawnOptions::default()).is_err());
+    a.stop("system_stop");
+    let c = m.spawn(SpawnOptions::default()).unwrap();
+    assert!(m.spawn(SpawnOptions::default()).is_err());
+    c.start();
+    assert_eq!(m.running_count(), 2);
 }

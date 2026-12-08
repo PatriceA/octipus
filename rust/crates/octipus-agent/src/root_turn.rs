@@ -219,6 +219,17 @@ pub struct TurnResult {
 pub const STOPPED_RESPONSE: &str =
     "Task was stopped. Would you like to adjust the request or start something new?";
 
+/// Stops a root agent whose turn future was dropped before it finished.
+struct StopOnDrop(Arc<AgentHandle>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        if !self.0.status().is_terminal() {
+            self.0.stop("system_stop");
+        }
+    }
+}
+
 /// Runs root turns on a hub and a registry.
 #[derive(Debug, Clone)]
 pub struct RootTurnRunner {
@@ -298,6 +309,9 @@ impl RootTurnRunner {
             spoken: turn.spoken,
             ..SpawnOptions::default()
         })?;
+        // A dropped (aborted) turn future must not leave the agent Running
+        // and holding a concurrency slot.
+        let _guard = StopOnDrop(Arc::clone(&handle));
         Ok(self
             .drive(turn, agent.with_handle(Arc::clone(&handle)), &handle)
             .await)
@@ -372,8 +386,14 @@ impl RootTurnRunner {
         };
 
         let error = match run {
-            Ok(outcome) => {
-                handle.complete(&outcome.text);
+            // A stop that lands while the answer is published wins: `complete`
+            // is then a no-op and the turn answers stopped.
+            Ok(outcome)
+                if {
+                    handle.complete(&outcome.text);
+                    handle.status() != AgentStatus::Stopped
+                } =>
+            {
                 self.emit(TurnEventKind::WorkerCompleted, turn, completed(json!({})));
                 self.swarm(
                     "swarm.node_completed",
@@ -387,6 +407,7 @@ impl RootTurnRunner {
                     outcome: TurnOutcome::Success,
                 };
             }
+            Ok(_) => AgentError::Stopped,
             Err(e) => e,
         };
         let stopped =
