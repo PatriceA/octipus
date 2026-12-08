@@ -87,6 +87,11 @@
   },
   {
    "error": null,
+   "name": "remote.frame space.subscribe: wrapped subscribed, then wrapped space.presence",
+   "passed": true
+  },
+  {
+   "error": null,
    "name": "remote.frame ping, then the host stops: remote.link down",
    "passed": true
   },
@@ -98,6 +103,114 @@
  ],
  "unmatched": [],
  "ws": [
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:3>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "resources": [
+        "space:<uuid:2>"
+       ],
+       "type": "subscribed"
+      },
+      "remoteSpaceId": "<uuid:1>",
+      "type": "remote.event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "event": {
+        "id": "<id:4>",
+        "payload": {
+         "members": [
+          {
+           "userId": "<uuid:5>",
+           "username": "conformance-user [B:<fed-visitor-badge>]"
+          }
+         ],
+         "spaceId": "<uuid:2>"
+        },
+        "source": "rooms",
+        "timestamp": "<time>",
+        "type": "space.presence"
+       },
+       "type": "event"
+      },
+      "remoteSpaceId": "<uuid:1>",
+      "type": "remote.event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "frame": {
+       "type": "space.subscribe"
+      },
+      "remoteSpaceId": "<uuid:1>",
+      "type": "remote.frame"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
   {
    "frames": [
     {

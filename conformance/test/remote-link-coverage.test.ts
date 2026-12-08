@@ -33,7 +33,9 @@ describe('remote.link traffic-only coverage gate', () => {
       const scratch = mkdtempSync(join(tmpdir(), 'remote-link-coverage-'));
       try {
         const changed = structuredClone(recording);
-        const socket = changed.ws[0];
+        // The socket that sees the link go down (the subscribe socket comes first and has none).
+        const socket = changed.ws.find((w: { frames: Array<{ data: { type: string } }> }) => w.frames.some((f) => f.data.type === 'remote.link'));
+        assert.ok(socket, 'reference must contain a socket with remote.link traffic');
         const frame = socket.frames.find((f: { data: { type: string } }) => f.data.type === 'remote.link');
         assert.ok(frame, 'reference must contain real remote.link traffic');
         if (variant === 'missing') socket.frames = socket.frames.filter((f: unknown) => f !== frame);

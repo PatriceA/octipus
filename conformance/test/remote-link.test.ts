@@ -15,6 +15,7 @@ function peer(port: number, id: string, visitor: string) {
     [id.slice(0, 12), '<fed-host-badge>'],
     [id.slice(0, 8), '<fed-host-fp8>'],
     [`@${visitor}`, '@<fed-visitor-fp8>'],
+    [`[B:${visitor}wxyz]`, '[B:<fed-visitor-badge>]'],
   ];
   const value = {
     link: `${origin}/join/invite#octipus=${id}`,
@@ -22,6 +23,7 @@ function peer(port: number, id: string, visitor: string) {
     hostBadge: `[B:${id.slice(0, 12)}]`,
     hostUrl: `ws://127.0.0.1:${port}/federation`,
     memberHandle: `~conformance-user@${visitor}`,
+    presenceUsername: `conformance-user [B:${visitor}wxyz]`,
     state: 'down',
   };
   return { replace, value };
@@ -41,6 +43,7 @@ describe('remote-link normalization boundaries', () => {
       hostBadge: '[B:<fed-host-badge>]',
       hostUrl: 'ws://<fed-host-addr>/federation',
       memberHandle: '~conformance-user@<fed-visitor-fp8>',
+      presenceUsername: 'conformance-user [B:<fed-visitor-badge>]',
       state: 'down',
     });
   });
@@ -48,7 +51,8 @@ describe('remote-link normalization boundaries', () => {
   it('keeps link state, role, invalid state types and unrelated hosts observable', () => {
     const { value, replace } = peer(43111, 'aaaaaaaa1111bbbb2222cccc3333dddd4444', 'abcd1234');
     const reference = normalize({ ...value, role: 'editor' }, { replace });
-    for (const change of [{ state: 'up' }, { state: null }, { state: 0 }, { role: 'viewer' }, { hostUrl: 'ws://other.invalid/federation' }]) {
+    for (const change of [{ state: 'up' }, { state: null }, { state: 0 }, { role: 'viewer' }, { hostUrl: 'ws://other.invalid/federation' },
+      { presenceUsername: 'other-user [B:abcd1234wxyz]' }, { presenceUsername: 'conformance-user [B:abcd1234wxyq]' }]) {
       assert.ok(diff(reference, normalize({ ...value, role: 'editor', ...change }, { replace })).length > 0);
     }
   });
@@ -83,22 +87,47 @@ describe('remote-link normalization boundaries', () => {
 describe('remote-link recording integration', () => {
   const recording = JSON.parse(readFileSync(new URL('../baseline/41-remote-link.json', import.meta.url), 'utf8'));
 
+  it('records the forwarded space.subscribe: wrapped subscribed, then exactly one wrapped space.presence', () => {
+    const joinCall = recording.http.find((call: { method: string; path: string }) => call.method === 'POST' && call.path === '/api/remote-spaces/join');
+    const { id, spaceId } = joinCall.response.remoteSpace;
+    const frames = recording.ws[0].frames;
+    const inbound = frames.filter((frame: { dir: string; data: { type: string } }) => frame.dir === 'in' && frame.data.type.startsWith('remote.'));
+    assert.deepEqual(inbound.map((frame: { data: unknown }) => frame.data), [
+      { type: 'remote.event', remoteSpaceId: id, event: { type: 'subscribed', resources: [`space:${spaceId}`] } },
+      {
+        type: 'remote.event',
+        remoteSpaceId: id,
+        event: {
+          type: 'event',
+          event: {
+            id: '<id:4>', source: 'rooms', timestamp: '<time>', type: 'space.presence',
+            payload: { spaceId, members: [{ userId: '<uuid:5>', username: 'conformance-user [B:<fed-visitor-badge>]' }] },
+          },
+        },
+      },
+    ]);
+    assert.deepEqual(frames.filter((frame: { dir: string; data: { type: string } }) => frame.dir === 'out' && frame.data.type === 'remote.frame').map((frame: { data: unknown }) => frame.data), [
+      { type: 'remote.frame', remoteSpaceId: id, frame: { type: 'space.subscribe' } },
+    ]);
+    assert.ok(frames.some((frame: { dir: string; data: { code?: number } }) => frame.dir === 'close' && frame.data.code === 1000));
+  });
+
   it('records successful join, wrapped pong acknowledgement, shutdown, link down and visiting cleanup', () => {
     assert.equal(recording.scenario, 'remote-link');
     assert.equal(recording.crash, null);
     assert.deepEqual(recording.unmatched, []);
-    assert.equal(recording.tests.length, 5);
+    assert.equal(recording.tests.length, 6);
     assert.ok(recording.tests.every((test: { passed: boolean; error: unknown }) => test.passed && test.error === null));
     const joinCall = recording.http.find((call: { method: string; path: string }) => call.method === 'POST' && call.path === '/api/remote-spaces/join');
     assert.equal(joinCall.status, 201);
     const id = joinCall.response.remoteSpace.id;
-    const inbound = recording.ws[0].frames.filter((frame: { dir: string; data: { type: string } }) => frame.dir === 'in' && frame.data.type.startsWith('remote.'));
+    const inbound = recording.ws[1].frames.filter((frame: { dir: string; data: { type: string } }) => frame.dir === 'in' && frame.data.type.startsWith('remote.'));
     assert.deepEqual(inbound.map((frame: { data: unknown }) => frame.data), [
       { type: 'remote.event', remoteSpaceId: id, event: { type: 'pong', serverTime: '<time>' } },
       { type: 'remote.event', remoteSpaceId: id, event: { type: 'error', code: 'SERVER_SHUTDOWN', message: 'Server shutting down' } },
       { type: 'remote.link', remoteSpaceId: id, state: 'down' },
     ]);
-    const forwarded = recording.ws[0].frames.filter((frame: { dir: string; data: { type: string } }) => frame.dir === 'out' && frame.data.type === 'remote.frame');
+    const forwarded = recording.ws[1].frames.filter((frame: { dir: string; data: { type: string } }) => frame.dir === 'out' && frame.data.type === 'remote.frame');
     assert.deepEqual(forwarded.map((frame: { data: unknown }) => frame.data), [
       { type: 'remote.frame', remoteSpaceId: id, frame: { type: 'ping' } },
     ]);
@@ -116,10 +145,25 @@ describe('remote-link recording integration', () => {
       writeFileSync(path('baseline'), JSON.stringify(reference));
       writeFileSync(path('run'), JSON.stringify(reference));
       assert.equal(compareDirs(join(root, 'baseline'), join(root, 'run'), () => {}), 0);
+      type Frame = { dir: string; data: { type: string; remoteSpaceId?: string; event?: { type?: string; code?: string; event?: { payload: { spaceId: string; members: Array<Record<string, unknown>> } } } } };
+      const presenceOf = (frames: Frame[]) => (frames.find((frame) => frame.data.event?.event !== undefined) as Frame).data.event?.event?.payload as { spaceId: string; members: Array<Record<string, unknown>> };
+      for (const kind of ['missing-presence', 'presence-error', 'presence-wrong-space', 'presence-member-name', 'presence-extra-member', 'presence-where', 'missing-subscribed']) {
+        const changed = structuredClone(reference);
+        const frames = changed.ws[0].frames as Frame[];
+        if (kind === 'missing-presence') changed.ws[0].frames = frames.filter((frame) => frame.data.event?.event === undefined);
+        if (kind === 'presence-error') (frames.find((frame) => frame.data.event?.event !== undefined) as Frame).data.event = { type: 'error', code: 'FORBIDDEN' };
+        if (kind === 'presence-wrong-space') presenceOf(frames).spaceId = '<uuid:999>';
+        if (kind === 'presence-member-name') presenceOf(frames).members[0].username = 'conformance-user [B:<fed-host-badge>]';
+        if (kind === 'presence-extra-member') presenceOf(frames).members.push({ userId: '<uuid:6>', username: 'fed_host_admin' });
+        if (kind === 'presence-where') presenceOf(frames).members[0].where = { kind: 'room', id: '<uuid:7>' };
+        if (kind === 'missing-subscribed') changed.ws[0].frames = frames.filter((frame) => frame.data.event?.type !== 'subscribed');
+        writeFileSync(path('run'), JSON.stringify(changed));
+        assert.equal(compareDirs(join(root, 'baseline'), join(root, 'run'), () => {}), 1, kind);
+      }
       for (const kind of ['missing-link', 'wrong-space', 'wrong-error']) {
         const changed = structuredClone(reference);
-        const frames = changed.ws[0].frames;
-        if (kind === 'missing-link') changed.ws[0].frames = frames.filter((frame: { data: { type: string } }) => frame.data.type !== 'remote.link');
+        const frames = changed.ws[1].frames;
+        if (kind === 'missing-link') changed.ws[1].frames = frames.filter((frame: { data: { type: string } }) => frame.data.type !== 'remote.link');
         if (kind === 'wrong-space') frames.find((frame: { data: { type: string } }) => frame.data.type === 'remote.link').data.remoteSpaceId = '<uuid:999>';
         if (kind === 'wrong-error') frames.find((frame: { data: { event?: { code?: string } } }) => frame.data.event?.code === 'SERVER_SHUTDOWN').data.event.code = 'OTHER';
         writeFileSync(path('run'), JSON.stringify(changed));

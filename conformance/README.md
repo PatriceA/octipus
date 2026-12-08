@@ -118,12 +118,16 @@ a running recording's database.
 - `remote-link` (conformance-owned, `src/remote-link-scenario.ts`) runs last and
   covers `remote.link`. It starts a second install as federation host
   (`startStack(…, peer = true)`: always Node, own database, `host` mode on
-  `127.0.0.1/32`), joins a space there from the backend under test, sends
-  `remote.frame ping` and asserts the wrapped `pong`, then stops the host: the socket gets
-  `remote.link { state: 'down' }`. The host's origin, instance id, fingerprint,
-  badge, invite token and this install's handle label vary by run and go into
-  `peerReplace`. A ping tracks the visitor connection without the asynchronous
-  `space.presence` fanout that makes stopping immediately after a subscription race.
+  `127.0.0.1/32`), joins a space there from the backend under test, and uses
+  two sockets. The first sends `remote.frame space.subscribe`, awaits the
+  wrapped `subscribed` and then the wrapped `space.presence` (one member: this
+  install's, no `where`), asserts both payloads and awaits its own close, so the
+  host's asynchronous presence fanout is always recorded and never races a host
+  stop. The second sends `remote.frame ping` and asserts the wrapped `pong`, then
+  stops the host: that socket gets `remote.link { state: 'down' }`. The host's
+  origin, instance id, fingerprint, badge, invite token, this install's handle
+  label and this install's `[B:…]` badge in the presence username vary by run
+  and go into `peerReplace`; ids are numbered by the generic uuid rule.
 
 Provider scripts live in `scenarios/<name>.json` (`default.json` unless the
 scenario names another).
