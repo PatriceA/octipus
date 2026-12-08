@@ -28,6 +28,7 @@ pub mod media;
 mod prompt_cache;
 mod provider_settings;
 pub mod registry;
+pub mod resolve;
 pub mod ssrf;
 mod thinking;
 mod tokens;
