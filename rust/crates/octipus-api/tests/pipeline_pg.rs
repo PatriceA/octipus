@@ -7877,3 +7877,369 @@ async fn pair_redeem_validation_preserves_code_and_expiry_refuses_session() {
     );
     w.pool.close().await;
 }
+
+// ── 3j-3b-8: dark task writes ────────────────────────────────────────────
+
+/// A front with `OCTIPUS_RUST_DARK_GROUPS=<groups>`, and its state (the
+/// gateway's hub is built by `router` when `gateway` is dark).
+fn dark_world(pool: PgPool, groups: &[&str]) -> (World, Arc<AppState>) {
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), Env::default()))
+            .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect()),
+    );
+    let app = router(Arc::clone(&state));
+    (World { pool, app }, state)
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: the switch, every dark write, its push and audit.
+async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_switch() {
+    use std::sync::Mutex;
+    const T1: &str = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1";
+    const T2: &str = "a2a2a2a2-a2a2-4a2a-8a2a-a2a2a2a2a2a2";
+    const SERIES: &str = "a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3";
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool.clone(), &["tasks", "gateway"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, title, category) VALUES
+           ('{T1}', '{ALICE}', 'One', 'Errands'), ('{T2}', '{ALICE}', 'Two', 'Errands');
+         INSERT INTO tasks (id, user_id, title, repeat) VALUES ('{SERIES}', '{ALICE}', 'Daily', '{{\"freq\": \"daily\"}}');"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let bob = [("authorization", "Bearer tok-bob")];
+    let admin = [("authorization", "Bearer tok-admin")];
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    state
+        .gateway()
+        .expect("a dark gateway")
+        .hub()
+        .bus()
+        .subscribe(
+            "*",
+            Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
+        );
+    let take = || std::mem::take(&mut *events.lock().unwrap());
+    let changed = |user: &str, task: &str| (user.to_owned(), task.to_owned());
+    let told = |evs: Vec<Value>| -> Vec<(String, String)> {
+        evs.into_iter()
+            .map(|e| {
+                // Node's frame: `publishEvent({ type, source, userId, payload })` stamped with id and timestamp.
+                let mut keys: Vec<&str> =
+                    e.as_object().unwrap().keys().map(String::as_str).collect();
+                keys.sort_unstable();
+                assert_eq!(
+                    keys,
+                    ["id", "payload", "source", "timestamp", "type", "userId"],
+                    "{e}"
+                );
+                assert_eq!(
+                    (e["type"].as_str(), e["source"].as_str()),
+                    (Some("tasks.changed"), Some("tasks"))
+                );
+                assert!(e["timestamp"].is_i64() && e["id"].is_string(), "{e}");
+                assert_eq!(e["payload"].as_object().unwrap().len(), 1, "ids only: {e}");
+                (
+                    e["userId"].as_str().unwrap().to_owned(),
+                    e["payload"]["taskId"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+
+    // Comments: filed under the owner, told to the owner; bob does not reach it.
+    let (s, body, kind) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/comments"),
+            &alice,
+            &json!({ "body": "hi 😀" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(
+        (
+            body["taskId"].as_str(),
+            body["userId"].as_str(),
+            body["authorRef"].as_str()
+        ),
+        (Some(T1), Some(ALICE), Some(ALICE))
+    );
+    assert_eq!(told(take()), [changed(ALICE, T1)]);
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/comments"),
+            &bob,
+            &json!({ "body": "x" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/comments"),
+            &alice,
+            &json!({ "body": "" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(take().is_empty());
+
+    // Checkout, a second claimer's 409, a forced release, a no-op release (nothing told).
+    let (s, body, _) = w
+        .call(
+            "POST",
+            &format!("/api/tasks/{T1}/checkout"),
+            &[alice[0], ("content-length", "0")],
+        )
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["checkedOutBy"].as_str(), body["status"].as_str()),
+        (Some(format!("user:{ALICE}").as_str()), Some("in_progress"))
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/checkout"),
+            &alice,
+            &json!({ "actor": "agent-7" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(
+        body,
+        json!({ "error": format!("Task is checked out by user:{ALICE}"), "reason": "conflict", "holder": format!("user:{ALICE}"), "status": "in_progress" })
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/release"),
+            &alice,
+            &json!({ "actor": "agent-7" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["reason"].as_str()),
+        (StatusCode::CONFLICT, Some("conflict"))
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/release"),
+            &alice,
+            &json!({ "actor": "agent-7", "force": true }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["status"].as_str(), &body["checkedOutBy"]),
+        (StatusCode::OK, Some("open"), &Value::Null)
+    );
+    assert_eq!(told(take()), [changed(ALICE, T1), changed(ALICE, T1)]);
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/release"),
+            &alice,
+            &json!({}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        take().is_empty(),
+        "releasing a task nobody holds tells nobody"
+    );
+
+    // Lists: made, refused in any case, renamed (moves the to-dos), moved, deleted.
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &alice,
+            &json!({ "name": "  Later " }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "name": "Later" })));
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &alice,
+            &json!({ "name": "errands" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::CONFLICT,
+            json!({ "error": "A list called \"errands\" already exists" })
+        )
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &alice,
+            &json!({ "name": "   " }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "A list needs a name" })
+        )
+    );
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            "/api/tasks/lists",
+            &alice,
+            &json!({ "name": "Errands", "newName": " Chores " }),
+        )
+        .await;
+    assert_eq!((s, body["name"].as_str()), (StatusCode::OK, Some("Chores")));
+    let mut moved: Vec<&str> = body["taskIds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    moved.sort_unstable();
+    assert_eq!(moved, [T1, T2]);
+    let mut heard = told(take());
+    heard.sort();
+    assert_eq!(heard, [changed(ALICE, T1), changed(ALICE, T2)]);
+    // A by-id list move never reaches another user's task, even for an admin.
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists/move",
+            &admin,
+            &json!({ "taskIds": [T1, "x", T1], "name": null }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "taskIds": [] })));
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists/move",
+            &alice,
+            &json!({ "taskIds": [T1, "x", T1], "name": "Later" }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "taskIds": [T1] })));
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists/move",
+            &alice,
+            &json!({ "taskIds": [T1] }),
+        )
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "name is required (null for none)"
+    );
+    let (s, body, _) = w
+        .call("DELETE", "/api/tasks/lists?name=Later", &alice)
+        .await
+        .into_parts3();
+    assert_eq!((s, body), (StatusCode::OK, json!({ "taskIds": [T1] })));
+    let (s, _, _) = w
+        .call("DELETE", "/api/tasks/lists", &alice)
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(told(take()), [changed(ALICE, T1), changed(ALICE, T1)]);
+    assert_eq!(w.scalar("SELECT name FROM task_lists LIMIT 1").await, None);
+    assert_eq!(
+        w.scalar(&format!("SELECT count(*)::text FROM audit_log WHERE action = 'task_mutated' AND details->>'op' = 'update' AND details->'change' = '[\"category\"]' AND user_id = '{ALICE}'")).await.as_deref(),
+        Some("4")
+    );
+
+    // Delete: an admin reaches alice's task by id; the row's owner hears it and the audit names both.
+    let (s, body, kind) = w
+        .call("DELETE", &format!("/api/tasks/{T2}"), &admin)
+        .await
+        .into_parts3();
+    assert_eq!(
+        (s, body, kind),
+        (StatusCode::OK, json!({ "deleted": true }), None)
+    );
+    assert_eq!(told(take()), [changed(ALICE, T2)]);
+    let actor = w.scalar(&format!("SELECT (details->'actor')::text FROM audit_log WHERE details->>'op' = 'delete' AND resource_id = '{T2}' AND user_id = '{ALICE}'")).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&actor.unwrap()).unwrap(),
+        json!({ "kind": "user", "id": ADMIN, "onBehalfOf": ALICE })
+    );
+    let (s, _, _) = w
+        .call("DELETE", &format!("/api/tasks/{T2}"), &admin)
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // An active repeating occurrence goes to Node (its series goes on there); nothing deleted here.
+    let (s, _, kind) = w
+        .call("DELETE", &format!("/api/tasks/{SERIES}"), &alice)
+        .await
+        .into_parts3();
+    assert_eq!(
+        (s, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT id::text FROM tasks WHERE id = '{SERIES}'"))
+            .await
+            .as_deref(),
+        Some(SERIES)
+    );
+    assert!(take().is_empty());
+
+    // Without the switch every one of these writes is Node's.
+    let (plain, _) = dark_world(pool, &[]);
+    for (method, uri) in [
+        ("POST", format!("/api/tasks/{T1}/comments")),
+        ("POST", format!("/api/tasks/{T1}/checkout")),
+        ("POST", format!("/api/tasks/{T1}/release")),
+        ("DELETE", format!("/api/tasks/{T1}")),
+        ("POST", "/api/tasks/lists".to_owned()),
+        ("PATCH", "/api/tasks/lists".to_owned()),
+        ("DELETE", "/api/tasks/lists?name=x".to_owned()),
+        ("POST", "/api/tasks/lists/move".to_owned()),
+    ] {
+        let (s, _, kind) = plain
+            .call_json(
+                method,
+                &uri,
+                &alice,
+                &json!({ "body": "x", "name": "x", "newName": "y", "taskIds": [] }),
+            )
+            .await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{method} {uri}"
+        );
+    }
+}
+
+/// `(status, body, kind)` of [`World::call`].
+trait Parts3 {
+    fn into_parts3(self) -> (StatusCode, Value, Option<RouteKind>);
+}
+
+impl Parts3 for (StatusCode, Value, Option<RouteKind>, axum::http::HeaderMap) {
+    fn into_parts3(self) -> (StatusCode, Value, Option<RouteKind>) {
+        (self.0, self.1, self.2)
+    }
+}
