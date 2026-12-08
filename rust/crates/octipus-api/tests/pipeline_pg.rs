@@ -7877,3 +7877,598 @@ async fn pair_redeem_validation_preserves_code_and_expiry_refuses_session() {
     );
     w.pool.close().await;
 }
+
+// ── 3j-3b-8: dark task writes ────────────────────────────────────────────
+
+/// A front with `OCTIPUS_RUST_DARK_GROUPS=<groups>`, and its state (the
+/// gateway's hub is built by `router` when `gateway` is dark).
+fn dark_world(pool: PgPool, groups: &[&str]) -> (World, Arc<AppState>) {
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), Env::default()))
+            .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect()),
+    );
+    let app = router(Arc::clone(&state));
+    (World { pool, app }, state)
+}
+
+fn personal_task_node_event() -> Value {
+    // Execute the actual Node publisher and hub, with test-only config and no database operations.
+    let script = r"
+        import { getGatewayHub } from './src/core/gateway/hub.ts';
+        import { publishPersonalTaskChanged } from './src/core/tasks/live.ts';
+        const hub = getGatewayHub();
+        const timeout = setTimeout(() => { console.error('tasks.changed not published'); process.exit(1); }, 30000);
+        hub.eventBus.subscribe('tasks.changed', event => {
+            clearTimeout(timeout);
+            hub.eventBus.destroy();
+            const normalized = { ...event, id: '<id>', timestamp: 0 };
+            process.stdout.write('TASK_EVENT=' + JSON.stringify(normalized) + '\n');
+            process.exit(0);
+        });
+        publishPersonalTaskChanged('owner', 'task');
+    ";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let out = Command::new("node")
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
+        .env("NODE_ENV", "test")
+        .env("LOG_LEVEL", "silent")
+        .env("STORAGE_MODE", "external")
+        .env("DATABASE_URL", "postgresql://test:test@127.0.0.1:1/test")
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env(
+            "SESSION_SECRET",
+            "test-only-session-secret-0123456789abcdef",
+        )
+        .args(["--import", "tsx", "--input-type=module", "-e", script])
+        .output()
+        .expect("Node reference needs node and root tsx dependencies");
+    assert!(
+        out.status.success(),
+        "Node tasks.changed reference exited {:?}: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let frame = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("TASK_EVENT="))
+        .expect("Node publisher emitted a frame");
+    serde_json::from_str(frame).unwrap()
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: the switch, every dark write, its push and audit.
+async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_switch() {
+    use std::sync::Mutex;
+    const T1: &str = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1";
+    const T2: &str = "a2a2a2a2-a2a2-4a2a-8a2a-a2a2a2a2a2a2";
+    const SERIES: &str = "a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3";
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool.clone(), &["tasks", "gateway"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, title, category) VALUES
+           ('{T1}', '{ALICE}', 'One', 'Errands'), ('{T2}', '{ALICE}', 'Two', 'Errands');
+         INSERT INTO tasks (id, user_id, title, repeat) VALUES ('{SERIES}', '{ALICE}', 'Daily', '{{\"freq\": \"daily\"}}');"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let bob = [("authorization", "Bearer tok-bob")];
+    let admin = [("authorization", "Bearer tok-admin")];
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    state
+        .gateway()
+        .expect("a dark gateway")
+        .hub()
+        .bus()
+        .subscribe(
+            "*",
+            Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
+        );
+    let take = || std::mem::take(&mut *events.lock().unwrap());
+    let changed = |user: &str, task: &str| (user.to_owned(), task.to_owned());
+    let node_frame = personal_task_node_event();
+    let told = |evs: Vec<Value>| -> Vec<(String, String)> {
+        evs.into_iter()
+            .map(|e| {
+                // Node's frame: `publishEvent({ type, source, userId, payload })` stamped with id and timestamp.
+                let mut keys: Vec<&str> =
+                    e.as_object().unwrap().keys().map(String::as_str).collect();
+                keys.sort_unstable();
+                assert_eq!(
+                    keys,
+                    ["id", "payload", "source", "timestamp", "type", "userId"],
+                    "{e}"
+                );
+                assert_eq!(
+                    (e["type"].as_str(), e["source"].as_str()),
+                    (Some("tasks.changed"), Some("tasks"))
+                );
+                assert!(e["timestamp"].is_i64() && e["id"].is_string(), "{e}");
+                assert_eq!(e["payload"].as_object().unwrap().len(), 1, "ids only: {e}");
+                let mut normalized = e.clone();
+                normalized["id"] = json!("<id>");
+                normalized["timestamp"] = json!(0);
+                normalized["userId"] = json!("owner");
+                normalized["payload"]["taskId"] = json!("task");
+                assert_eq!(normalized, node_frame, "actual Node publisher frame");
+                (
+                    e["userId"].as_str().unwrap().to_owned(),
+                    e["payload"]["taskId"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+
+    // Comments: filed under the owner, told to the owner; bob does not reach it.
+    let (s, body, kind) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/comments"),
+            &alice,
+            &json!({ "body": "hi 😀" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(
+        (
+            body["taskId"].as_str(),
+            body["userId"].as_str(),
+            body["authorRef"].as_str()
+        ),
+        (Some(T1), Some(ALICE), Some(ALICE))
+    );
+    assert_eq!(told(take()), [changed(ALICE, T1)]);
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/comments"),
+            &bob,
+            &json!({ "body": "x" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/comments"),
+            &alice,
+            &json!({ "body": "" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(take().is_empty());
+
+    // Checkout, a second claimer's 409, a forced release, a no-op release (nothing told).
+    let (s, body, _) = w
+        .call(
+            "POST",
+            &format!("/api/tasks/{T1}/checkout"),
+            &[alice[0], ("content-length", "0")],
+        )
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["checkedOutBy"].as_str(), body["status"].as_str()),
+        (Some(format!("user:{ALICE}").as_str()), Some("in_progress"))
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/checkout"),
+            &alice,
+            &json!({ "actor": "agent-7" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(
+        body,
+        json!({ "error": format!("Task is checked out by user:{ALICE}"), "reason": "conflict", "holder": format!("user:{ALICE}"), "status": "in_progress" })
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/release"),
+            &alice,
+            &json!({ "actor": "agent-7" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["reason"].as_str()),
+        (StatusCode::CONFLICT, Some("conflict"))
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/release"),
+            &alice,
+            &json!({ "actor": "agent-7", "force": true }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["status"].as_str(), &body["checkedOutBy"]),
+        (StatusCode::OK, Some("open"), &Value::Null)
+    );
+    assert_eq!(told(take()), [changed(ALICE, T1), changed(ALICE, T1)]);
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{T1}/release"),
+            &alice,
+            &json!({}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        take().is_empty(),
+        "releasing a task nobody holds tells nobody"
+    );
+
+    // Lists: made, refused in any case, renamed (moves the to-dos), moved, deleted.
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &alice,
+            &json!({ "name": "  Later " }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "name": "Later" })));
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &alice,
+            &json!({ "name": "errands" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::CONFLICT,
+            json!({ "error": "A list called \"errands\" already exists" })
+        )
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &alice,
+            &json!({ "name": "   " }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "A list needs a name" })
+        )
+    );
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            "/api/tasks/lists",
+            &alice,
+            &json!({ "name": "Errands", "newName": " Chores " }),
+        )
+        .await;
+    assert_eq!((s, body["name"].as_str()), (StatusCode::OK, Some("Chores")));
+    let mut moved: Vec<&str> = body["taskIds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    moved.sort_unstable();
+    assert_eq!(moved, [T1, T2]);
+    let mut heard = told(take());
+    heard.sort();
+    assert_eq!(heard, [changed(ALICE, T1), changed(ALICE, T2)]);
+    // A by-id list move never reaches another user's task, even for an admin.
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists/move",
+            &admin,
+            &json!({ "taskIds": [T1, "x", T1], "name": null }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "taskIds": [] })));
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists/move",
+            &alice,
+            &json!({ "taskIds": [T1, "x", T1], "name": "Later" }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "taskIds": [T1] })));
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists/move",
+            &alice,
+            &json!({ "taskIds": [T1] }),
+        )
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "name is required (null for none)"
+    );
+    let (s, body, _) = w
+        .call("DELETE", "/api/tasks/lists?name=Later", &alice)
+        .await
+        .into_parts3();
+    assert_eq!((s, body), (StatusCode::OK, json!({ "taskIds": [T1] })));
+    let (s, _, _) = w
+        .call("DELETE", "/api/tasks/lists", &alice)
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(told(take()), [changed(ALICE, T1), changed(ALICE, T1)]);
+    assert_eq!(w.scalar("SELECT name FROM task_lists LIMIT 1").await, None);
+    assert_eq!(
+        w.scalar(&format!("SELECT count(*)::text FROM audit_log WHERE action = 'task_mutated' AND details->>'op' = 'update' AND details->'change' = '[\"category\"]' AND user_id = '{ALICE}'")).await.as_deref(),
+        Some("4")
+    );
+
+    // Delete: an admin reaches alice's task by id; the row's owner hears it and the audit names both.
+    let (s, body, kind) = w
+        .call("DELETE", &format!("/api/tasks/{T2}"), &admin)
+        .await
+        .into_parts3();
+    assert_eq!(
+        (s, body, kind),
+        (StatusCode::OK, json!({ "deleted": true }), None)
+    );
+    assert_eq!(told(take()), [changed(ALICE, T2)]);
+    let actor = w.scalar(&format!("SELECT (details->'actor')::text FROM audit_log WHERE details->>'op' = 'delete' AND resource_id = '{T2}' AND user_id = '{ALICE}'")).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&actor.unwrap()).unwrap(),
+        json!({ "kind": "user", "id": ADMIN, "onBehalfOf": ALICE })
+    );
+    let (s, _, _) = w
+        .call("DELETE", &format!("/api/tasks/{T2}"), &admin)
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // An active repeating occurrence goes to Node (its series goes on there); nothing deleted here.
+    let (s, _, kind) = w
+        .call("DELETE", &format!("/api/tasks/{SERIES}"), &alice)
+        .await
+        .into_parts3();
+    assert_eq!(
+        (s, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT id::text FROM tasks WHERE id = '{SERIES}'"))
+            .await
+            .as_deref(),
+        Some(SERIES)
+    );
+    assert!(take().is_empty());
+
+    // Without the switch every one of these writes is Node's.
+    let (plain, _) = dark_world(pool, &[]);
+    for (method, uri) in [
+        ("POST", format!("/api/tasks/{T1}/comments")),
+        ("POST", format!("/api/tasks/{T1}/checkout")),
+        ("POST", format!("/api/tasks/{T1}/release")),
+        ("DELETE", format!("/api/tasks/{T1}")),
+        ("POST", "/api/tasks/lists".to_owned()),
+        ("PATCH", "/api/tasks/lists".to_owned()),
+        ("DELETE", "/api/tasks/lists?name=x".to_owned()),
+        ("POST", "/api/tasks/lists/move".to_owned()),
+    ] {
+        let (s, _, kind) = plain
+            .call_json(
+                method,
+                &uri,
+                &alice,
+                &json!({ "body": "x", "name": "x", "newName": "y", "taskIds": [] }),
+            )
+            .await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{method} {uri}"
+        );
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // Isolated database exercises request boundaries and side effects together.
+async fn dark_task_write_boundaries_reject_invalid_inputs_without_side_effects() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const TASK: &str = "b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1";
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool, &["tasks", "gateway"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, title) VALUES ('{TASK}', '{ALICE}', 'Boundary task')"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer tok-alice")];
+    let published = Arc::new(AtomicUsize::new(0));
+    let sink = Arc::clone(&published);
+    state.gateway().unwrap().hub().bus().subscribe(
+        "*",
+        Arc::new(move |_| {
+            sink.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+
+    // TypeBox limits count UTF-16 units: each emoji uses two.
+    let max_name = "😀".repeat(50);
+    let (s, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &auth,
+            &json!({ "name": max_name }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["name"], max_name);
+    let comment_uri = format!("/api/tasks/{TASK}/comments");
+    let max_comment = "😀".repeat(5000);
+    let (s, body, kind) = w
+        .call_json("POST", &comment_uri, &auth, &json!({ "body": max_comment }))
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["body"], max_comment);
+    assert_eq!(published.swap(0, Ordering::SeqCst), 1);
+
+    for (uri, body) in [
+        (
+            "/api/tasks/lists".to_owned(),
+            json!({ "name": "😀".repeat(51) }),
+        ),
+        ("/api/tasks/lists".to_owned(), json!({ "name": "" })),
+        ("/api/tasks/lists".to_owned(), json!({ "name": null })),
+        (comment_uri.clone(), json!({ "body": "😀".repeat(5001) })),
+        (comment_uri.clone(), json!({ "body": "" })),
+        (comment_uri.clone(), json!({ "body": null })),
+        (
+            format!("/api/tasks/{TASK}/checkout"),
+            json!({ "actor": "x".repeat(201) }),
+        ),
+        (
+            format!("/api/tasks/{TASK}/checkout"),
+            json!({ "early": "true" }),
+        ),
+        (format!("/api/tasks/{TASK}/release"), json!({ "force": 1 })),
+        (
+            "/api/tasks/lists/move".to_owned(),
+            json!({ "taskIds": vec!["x"; 1001], "name": null }),
+        ),
+        (
+            "/api/tasks/lists/move".to_owned(),
+            json!({ "taskIds": [null], "name": null }),
+        ),
+        (
+            "/api/tasks/lists/move".to_owned(),
+            json!({ "taskIds": [], "name": "" }),
+        ),
+    ] {
+        let (s, response, kind) = w.call_json("POST", &uri, &auth, &body).await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::UNPROCESSABLE_ENTITY, None),
+            "{uri}: {response}"
+        );
+    }
+    let (s, _, kind) = w
+        .call_json(
+            "POST",
+            &comment_uri,
+            &[],
+            &json!({ "body": "unauthorized" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::UNAUTHORIZED, None));
+    let (s, _, kind) = w
+        .call("DELETE", "/api/tasks/lists?name=x&name=y", &auth)
+        .await
+        .into_parts3();
+    assert_eq!((s, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    assert_eq!(published.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM task_comments")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM task_lists")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT status FROM tasks WHERE id = '{TASK}'"))
+            .await
+            .as_deref(),
+        Some("open")
+    );
+
+    // Inclusive array and actor limits; invalid UUID strings are ignored, never cast by PostgreSQL.
+    let (s, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists/move",
+            &auth,
+            &json!({ "taskIds": vec!["invalid"; 1000], "name": null }),
+        )
+        .await;
+    assert_eq!(
+        (s, body, kind),
+        (StatusCode::OK, json!({ "taskIds": [] }), None)
+    );
+    let actor = "x".repeat(200);
+    let (s, body, kind) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{TASK}/checkout"),
+            &auth,
+            &json!({ "actor": actor }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["checkedOutBy"], actor);
+    let (s, body, kind) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{TASK}/release"),
+            &auth,
+            &json!({ "actor": actor }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["checkedOutBy"], Value::Null);
+    assert_eq!(published.swap(0, Ordering::SeqCst), 2);
+
+    // Observational benchmark: no machine-dependent timing assertion.
+    let began = std::time::Instant::now();
+    for _ in 0..100 {
+        let (s, body, kind) = w
+            .call_json(
+                "POST",
+                "/api/tasks/lists/move",
+                &auth,
+                &json!({ "taskIds": [], "name": null }),
+            )
+            .await;
+        assert_eq!(
+            (s, body, kind),
+            (StatusCode::OK, json!({ "taskIds": [] }), None)
+        );
+    }
+    eprintln!("100 isolated dark task no-op moves: {:?}", began.elapsed());
+    assert_eq!(published.load(Ordering::SeqCst), 0);
+}
+
+/// `(status, body, kind)` of [`World::call`].
+trait Parts3 {
+    fn into_parts3(self) -> (StatusCode, Value, Option<RouteKind>);
+}
+
+impl Parts3 for (StatusCode, Value, Option<RouteKind>, axum::http::HeaderMap) {
+    fn into_parts3(self) -> (StatusCode, Value, Option<RouteKind>) {
+        (self.0, self.1, self.2)
+    }
+}

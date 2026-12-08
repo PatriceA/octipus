@@ -130,8 +130,24 @@ const ACTIVE: [&str; 2] = ["open", "in_progress"];
 /// prefix); decided before the pipeline. Escaped paths (Node decodes the
 /// id), query strings Node's parser might read differently, repeated query
 /// keys (Node's schema sees an array), and the reads named in the module
-/// comment go to Node.
-pub(crate) fn to_node(method: &Method, rest: &str, query: Option<&str>) -> bool {
+/// comment go to Node. Of the dark writes ([`write`]): an escaped path, and
+/// the delete of an active repeating occurrence (its series goes on with the
+/// deleted row's note links, `nextOfSeries(gone, false, carry)`).
+pub(crate) async fn to_node(db: &PgPool, method: &Method, rest: &str, query: Option<&str>) -> bool {
+    if method == Method::GET {
+        return read_to_node(method, rest, query);
+    }
+    if rest.contains('%') {
+        return true;
+    }
+    method == Method::DELETE
+        && rest.len() > 1
+        && !rest[1..].contains('/')
+        && active_series(db, &rest[1..]).await
+}
+
+/// The reads of [`to_node`].
+fn read_to_node(method: &Method, rest: &str, query: Option<&str>) -> bool {
     if method != Method::GET {
         return false;
     }
@@ -147,6 +163,21 @@ pub(crate) fn to_node(method: &Method, rest: &str, query: Option<&str>) -> bool 
     pairs
         .iter()
         .any(|(k, v)| !seen.insert(k.as_str()) || (rest.is_empty() && k == "due" && v == "today"))
+}
+
+/// Whether task `id` is an active occurrence of a series (by id alone: the
+/// scope is checked after the hand-over); a failed read is Node's to answer.
+async fn active_series(db: &PgPool, id: &str) -> bool {
+    if !is_uuid(id) {
+        return false;
+    }
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = $1::uuid AND repeat IS NOT NULL AND status IN ('open', 'in_progress'))",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
+    .unwrap_or(true)
 }
 
 /// A task request acting in a space: the space repos (members, guests,
@@ -182,6 +213,11 @@ macro_rules! scope_or_reply {
         }
     };
 }
+
+mod write;
+pub(crate) use write::{
+    checkout, comment, create_list, delete, delete_list, move_to_list, release, rename_list,
+};
 
 fn not_found() -> Reply {
     Reply::status(StatusCode::NOT_FOUND, json!({ "error": "Task not found" }))
@@ -973,7 +1009,7 @@ mod tests {
             ("/%61bc", None),
             ("", Some("category=%zz")),
         ] {
-            assert!(to_node(&get, rest, q), "{rest}?{q:?}");
+            assert!(read_to_node(&get, rest, q), "{rest}?{q:?}");
         }
         for (rest, q) in [
             ("", None),
@@ -989,9 +1025,9 @@ mod tests {
             ("/lists", None),
             ("/3f3f3f3f-3f3f-4f3f-8f3f-3f3f3f3f3f3f", Some("tz=UTC")),
         ] {
-            assert!(!to_node(&get, rest, q), "{rest}?{q:?}");
+            assert!(!read_to_node(&get, rest, q), "{rest}?{q:?}");
         }
-        assert!(!to_node(&Method::POST, "/my-day", None));
+        assert!(!read_to_node(&Method::POST, "/my-day", None));
     }
 
     #[test]

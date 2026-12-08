@@ -54,7 +54,7 @@ const LEASE_SECONDS: i64 = 1800;
 /// `RETRACT_WINDOW_MS`.
 const RETRACT_WINDOW_MS: i64 = 600_000;
 /// Node's `new Date()` for `updatedAt`: the client clock, in milliseconds.
-const NOW_MS: &str = "date_trunc('milliseconds', clock_timestamp())";
+pub(super) const NOW_MS: &str = "date_trunc('milliseconds', clock_timestamp())";
 
 const PERMISSIONS: &[Permission] = &[
     Permission {
@@ -76,7 +76,7 @@ const PERMISSIONS: &[Permission] = &[
 /// A failure inside a handler: Node's thrown message, or a database error
 /// (answered as [`QUERY_FAILED`], logged).
 #[derive(Debug)]
-enum Fail {
+pub(super) enum Fail {
     Msg(String),
     Db(String),
 }
@@ -98,7 +98,7 @@ impl Fail {
         Self::Msg(m.into())
     }
 
-    fn message(self) -> String {
+    pub(super) fn message(self) -> String {
         match self {
             Self::Msg(m) => m,
             Self::Db(e) => {
@@ -506,6 +506,7 @@ impl Tasks {
             db: &self.db,
             user: &ctx.user_id,
             ws: ctx.workspace_id.as_deref(),
+            admin: false,
         };
         let thrown = |f: Fail| ToolError::Failed(f.message());
         let caught = |f: Fail| json!({ "error": f.message() });
@@ -529,7 +530,7 @@ fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-fn is_active(status: &str) -> bool {
+pub(super) fn is_active(status: &str) -> bool {
     ACTIVE.contains(&status)
 }
 
@@ -586,7 +587,7 @@ fn js_number(v: &Value) -> Option<f64> {
 }
 
 /// `s.slice(0, n)` in UTF-16 units.
-fn slice16(s: &str, n: usize) -> &str {
+pub(super) fn slice16(s: &str, n: usize) -> &str {
     &s[..js::utf16_to_byte(s, n)]
 }
 
@@ -636,10 +637,14 @@ fn date_only(value: &str) -> Option<NaiveDate> {
 // ── scope and rows ───────────────────────────────────────────────────────
 
 /// The personal scope of a call: `$1` the user, `$2` the workspace.
-struct Scope<'a> {
-    db: &'a PgPool,
-    user: &'a str,
-    ws: Option<&'a str>,
+/// `admin`: an admin's by-id reach (`scope()` = `rows(t, { byId: true })`)
+/// drops the owner rule of a read or write by id, never the workspace rule;
+/// the agent tool is never admin here, the HTTP routes ([`super::write`]) are.
+pub(super) struct Scope<'a> {
+    pub(super) db: &'a PgPool,
+    pub(super) user: &'a str,
+    pub(super) ws: Option<&'a str>,
+    pub(super) admin: bool,
 }
 
 /// `IN_WORKSPACE` on another alias of `tasks`.
@@ -648,18 +653,28 @@ fn in_workspace(alias: &str) -> String {
 }
 
 impl Scope<'_> {
+    /// The owner rule of a by-id read or write on alias `t` (a constant).
+    fn by_id_owner(&self) -> &'static str {
+        if self.admin {
+            "TRUE"
+        } else {
+            "t.user_id = $1::uuid"
+        }
+    }
+
     /// A user's zone (`resolveUserTimezone` without an override).
     async fn zone(&self) -> R<String> {
         Ok(resolve_tz(self.db, self.user, None).await?)
     }
 
     /// `findById`: the row when the scope reaches it.
-    async fn find(&self, id: &str) -> R<Option<Value>> {
+    pub(super) async fn find(&self, id: &str) -> R<Option<Value>> {
         if !is_uuid(id) {
             return Ok(None);
         }
+        let owner = self.by_id_owner();
         let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT {ROW_JSON} FROM tasks t WHERE t.id = $3::uuid AND t.user_id = $1::uuid AND {IN_WORKSPACE}"
+            "SELECT {ROW_JSON} FROM tasks t WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE}"
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -878,9 +893,13 @@ fn summarize(t: &Value, notes: Option<&HashMap<String, Vec<Value>>>) -> Value {
     Value::Object(out)
 }
 
+/// `WaitingOn`: the active blockers `(id, title)`, in `blockedBy` order,
+/// and the number of active children.
+pub(super) type Waiting = (Vec<(String, String)>, usize);
+
 /// `waitingOn`: the active blockers (in `blockedBy` order) and the number of
 /// active children, against `lookup`.
-fn waiting_on(task: &Value, lookup: &[&Value]) -> (Vec<String>, usize) {
+fn waiting_on(task: &Value, lookup: &[&Value]) -> Waiting {
     let id = str_of(task, "id").unwrap_or_default();
     let by_id: HashMap<&str, &Value> = lookup
         .iter()
@@ -895,7 +914,12 @@ fn waiting_on(task: &Value, lookup: &[&Value]) -> (Vec<String>, usize) {
         .filter(|b| *b != id)
         .filter_map(|b| by_id.get(b))
         .filter(|b| str_of(b, "status").is_some_and(is_active))
-        .map(|b| str_of(b, "title").unwrap_or_default().to_owned())
+        .map(|b| {
+            (
+                str_of(b, "id").unwrap_or_default().to_owned(),
+                str_of(b, "title").unwrap_or_default().to_owned(),
+            )
+        })
         .collect();
     let children = by_id
         .values()
@@ -909,8 +933,8 @@ fn waiting_on(task: &Value, lookup: &[&Value]) -> (Vec<String>, usize) {
 }
 
 /// `waitingReason`.
-fn waiting_reason((blockers, children): &(Vec<String>, usize)) -> Option<String> {
-    if let Some(first) = blockers.first() {
+fn waiting_reason((blockers, children): &Waiting) -> Option<String> {
+    if let Some((_, first)) = blockers.first() {
         let more = blockers.len() - 1;
         return Some(if more > 0 {
             format!("blocked by \"{first}\" and {more} more")
@@ -1510,7 +1534,7 @@ impl Scope<'_> {
             {
                 row = self.next_of_series(row).await;
             }
-            self.wake_after(&row, from).await;
+            self.wake_after(&row, from, Cause::Closed).await;
         } else if reopening
             && let Some(prev) = previous.as_ref().filter(|_| !was_active)
             && let Some(next) = str_of(prev, "repeatNextId")
@@ -1564,7 +1588,7 @@ impl Scope<'_> {
 
     /// `wakeAfter` for a close: the wakeups of [`task_wakeups::dispatch`],
     /// awaited (Node detaches them; a failure is logged either way).
-    async fn wake_after(&self, closed: &Value, previous: &str) {
+    pub(super) async fn wake_after(&self, closed: &Value, previous: &str, cause: Cause) {
         let s = |k: &str| str_of(closed, k).map(str::to_owned);
         let task = WakeTask {
             id: s("id").unwrap_or_default(),
@@ -1584,9 +1608,7 @@ impl Scope<'_> {
             assignee_kind: s("assigneeKind"),
             assignee_ref: s("assigneeRef"),
         };
-        if let Err(err) =
-            task_wakeups::dispatch(self.db, &task, previous, Cause::Closed, None).await
-        {
+        if let Err(err) = task_wakeups::dispatch(self.db, &task, previous, cause, None).await {
             tracing::error!(%err, task_id = task.id, "Task wakeups failed");
         }
     }
@@ -1658,7 +1680,7 @@ impl Scope<'_> {
     }
 
     /// `waitingOnFor`: what `task` waits on, read in the scope.
-    async fn waiting_on_for(&self, task: &Value) -> R<(Vec<String>, usize)> {
+    async fn waiting_on_for(&self, task: &Value) -> R<Waiting> {
         let id = str_of(task, "id").unwrap_or_default();
         let blocked: Vec<&str> = task["blockedBy"]
             .as_array()
@@ -1731,17 +1753,25 @@ impl Scope<'_> {
 }
 
 /// `TaskCheckoutResult` / `TaskReleaseResult`.
-enum Claim {
+pub(super) enum Claim {
     Ok(Value),
     NotFound,
     Conflict(Value, String),
-    Blocked((Vec<String>, usize)),
+    Blocked(Waiting),
     NotDue(String),
+    /// A release of a task nobody holds: nothing written.
+    Unheld(Value),
 }
 
 impl Scope<'_> {
     /// `checkout`: one conditional UPDATE; on a miss, why.
-    async fn checkout(&self, id: &str, actor: &str, run: Option<&str>, early: bool) -> R<Claim> {
+    pub(super) async fn checkout(
+        &self,
+        id: &str,
+        actor: &str,
+        run: Option<&str>,
+        early: bool,
+    ) -> R<Claim> {
         let Some(existing) = self.find(id).await? else {
             return Ok(Claim::NotFound);
         };
@@ -1760,10 +1790,11 @@ impl Scope<'_> {
             ));
         }
         let started = if early { "TRUE" } else { OCCURRENCE_STARTED };
+        let owner = self.by_id_owner();
         let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "UPDATE tasks t SET checked_out_by = $4, checked_out_at = now(), checkout_run_id = $5,
                     status = 'in_progress', updated_at = {NOW_MS}
-              WHERE t.id = $3::uuid AND t.user_id = $1::uuid AND {IN_WORKSPACE}
+              WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE}
                 AND t.status IN ('open', 'in_progress') AND {started}
                 AND (t.checked_out_by = $4 OR ({} AND {}))
              RETURNING {ROW_JSON}",
@@ -1793,16 +1824,23 @@ impl Scope<'_> {
         Ok(conflict(&current))
     }
 
-    /// `release` by the holder: back to open when it was being worked.
-    async fn release(&self, id: &str, actor: &str) -> R<Claim> {
+    /// `release` by the holder (anyone with `force`, the owner clearing a
+    /// dead agent's claim): back to open when it was being worked.
+    pub(super) async fn release(&self, id: &str, actor: &str, force: bool) -> R<Claim> {
         if !is_uuid(id) {
             return Ok(Claim::NotFound);
         }
+        let owner = self.by_id_owner();
+        let holder = if force {
+            ""
+        } else {
+            " AND t.checked_out_by = $4"
+        };
         let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "UPDATE tasks t SET status = CASE WHEN t.status = 'in_progress' THEN 'open' ELSE t.status END,
                     checked_out_by = NULL, checked_out_at = NULL, checkout_run_id = NULL, updated_at = {NOW_MS}
-              WHERE t.id = $3::uuid AND t.user_id = $1::uuid AND {IN_WORKSPACE}
-                AND t.checked_out_by IS NOT NULL AND t.checked_out_by = $4
+              WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE}
+                AND t.checked_out_by IS NOT NULL{holder}
              RETURNING {ROW_JSON}"
         )))
         .bind(self.user)
@@ -1818,7 +1856,7 @@ impl Scope<'_> {
             return Ok(Claim::NotFound);
         };
         if current["checkedOutBy"].is_null() {
-            return Ok(Claim::Ok(current));
+            return Ok(Claim::Unheld(current));
         }
         Ok(Claim::Conflict(
             current["checkedOutBy"].clone(),
@@ -2715,8 +2753,10 @@ async fn checkout_task(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolConte
         _ => "Task is checked out by null".into(),
     };
     if args.get("release").is_some_and(js::truthy) {
-        return Ok(match s.release(id, &actor).await? {
-            Claim::Ok(t) => json!({ "released": true, "task": summarize(&t, None) }),
+        return Ok(match s.release(id, &actor, false).await? {
+            Claim::Ok(t) | Claim::Unheld(t) => {
+                json!({ "released": true, "task": summarize(&t, None) })
+            }
             Claim::Conflict(h, _) => json!({ "error": holder_error(&h), "holder": h }),
             _ => json!({ "error": "Task not found" }),
         });
@@ -2725,7 +2765,7 @@ async fn checkout_task(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolConte
     let early = args.get("now") == Some(&Value::Bool(true));
     Ok(match s.checkout(id, &actor, run, early).await? {
         Claim::Ok(t) => json!({ "checkedOut": true, "task": summarize(&t, None) }),
-        Claim::NotFound => json!({ "error": "Task not found" }),
+        Claim::NotFound | Claim::Unheld(_) => json!({ "error": "Task not found" }),
         Claim::Blocked(w) => json!({
             "error": format!("Task is blocked: {}", waiting_reason(&w).unwrap_or_else(|| "null".into())),
             "blocked": true,
