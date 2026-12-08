@@ -708,3 +708,93 @@ fn fixture_is_not_degenerate() {
     // End of 29 March in Berlin, after the clocks went forward: 21:59:59.999Z.
     assert_eq!(berlin[0]["expiresAt"], json!(1_774_821_599_999.0));
 }
+
+/// A second sweep must neither rewrite survivors nor count archived rows again.
+#[tokio::test]
+async fn repair_is_idempotent() {
+    let t0 = 1_800_000_000_000;
+    let (_pg, db) = seeded(t0).await;
+    let first = repair_memories(&db, t0).await.unwrap();
+    assert_eq!((first.expired, first.merged), (1, 3));
+    let before = dump(&db, t0).await;
+    let second = repair_memories(&db, t0).await.unwrap();
+    assert_eq!((second.expired, second.merged), (0, 0));
+    assert_eq!(dump(&db, t0).await, before);
+}
+
+/// Expiry includes the exact millisecond, but never the following one.
+#[tokio::test]
+async fn repair_expiry_has_an_inclusive_millisecond_boundary() {
+    let t0 = 1_800_000_000_000;
+    let (_pg, db) = seeded(t0).await;
+    sqlx::query("UPDATE memories SET expires_at = NULL")
+        .execute(&db)
+        .await
+        .unwrap();
+    for (n, offset) in [(1, -1_i64), (2, 0), (3, 1)] {
+        sqlx::query(
+            "UPDATE memories SET content = id::text,
+             expires_at = timestamptz 'epoch' + $1::bigint * interval '1 millisecond'
+             WHERE id = $2::uuid",
+        )
+        .bind(t0 + offset)
+        .bind(mem(n))
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    assert_eq!(repair_memories(&db, t0).await.unwrap().expired, 2);
+    for (n, expected) in [(1, Some(t0 - 1)), (2, Some(t0)), (3, None)] {
+        let retired: Option<i64> = sqlx::query_scalar(
+            "SELECT floor(extract(epoch FROM valid_until) * 1000)::bigint
+             FROM memories WHERE id = $1::uuid",
+        )
+        .bind(mem(n))
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(retired, expected, "memory {n}");
+    }
+    assert_eq!(repair_memories(&db, t0 + 1).await.unwrap().expired, 1);
+    assert_eq!(repair_memories(&db, t0 + 1).await.unwrap().expired, 0);
+}
+
+#[tokio::test]
+async fn calendar_days_span_dst_and_invalid_inputs_fall_back_to_utc() {
+    use octipus_memory::timezone::{date_only_to_end_of_day, owner_timezone};
+
+    let (_pg, db) = seeded(1_800_000_000_000).await;
+    for (before, day, hours) in [
+        ("2026-03-28", "2026-03-29", 23),
+        ("2026-10-24", "2026-10-25", 25),
+    ] {
+        let before = date_only_to_end_of_day(&db, before, "Europe/Berlin")
+            .await
+            .unwrap()
+            .unwrap();
+        let end = date_only_to_end_of_day(&db, day, "Europe/Berlin")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(end - before, hours * 3_600_000);
+    }
+    let utc = date_only_to_end_of_day(&db, "2026-03-29", "UTC")
+        .await
+        .unwrap();
+    for zone in ["Mars/Base", "+02:00", "UTC+2", ""] {
+        assert_eq!(
+            date_only_to_end_of_day(&db, "2026-03-29", zone)
+                .await
+                .unwrap(),
+            utc
+        );
+    }
+    for date in ["", "2026-3-29", "2026-03-29T00:00:00Z", "２０２６-03-29"] {
+        assert_eq!(
+            date_only_to_end_of_day(&db, date, "UTC").await.unwrap(),
+            None
+        );
+    }
+    assert_eq!(owner_timezone(&db, U2).await, "UTC");
+    assert_eq!(owner_timezone(&db, "not-a-uuid").await, "UTC");
+}
