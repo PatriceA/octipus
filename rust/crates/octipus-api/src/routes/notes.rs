@@ -927,6 +927,59 @@ mod tests {
     }
 
     #[test]
+    fn dark_note_parser_boundaries_keep_node_error_ownership() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", "application/json".parse().unwrap());
+        let merge = "/id/merge";
+        for malformed in [b"".as_slice(), b"{", b"[", b"undefined"] {
+            assert!(shape_to_node(
+                &Method::POST,
+                merge,
+                None,
+                &headers,
+                malformed
+            ));
+        }
+        for valid_json in [b"null".as_slice(), b"[]", b"{}", b"false"] {
+            assert!(!shape_to_node(
+                &Method::POST,
+                merge,
+                None,
+                &headers,
+                valid_json
+            ));
+        }
+        for path in [
+            "/id/revisions/revision/restore",
+            "/proposals/id/accept",
+            "/proposals/id/reject",
+        ] {
+            // No body schema: malformed or absent JSON must not change ownership.
+            assert!(!reads_body(&Method::POST, path), "{path}");
+            assert!(
+                !shape_to_node(&Method::POST, path, None, &headers, b"{"),
+                "{path}"
+            );
+        }
+        assert!(!reads_body(&Method::GET, merge));
+        assert!(!reads_body(&Method::POST, "/id/merge/extra"));
+        assert!(shape_to_node(
+            &Method::POST,
+            "/id%2Fother/merge",
+            None,
+            &headers,
+            b"{}"
+        ));
+        assert!(shape_to_node(
+            &Method::POST,
+            merge,
+            Some("q=%FF"),
+            &headers,
+            b"{}"
+        ));
+    }
+
+    #[test]
     fn search_words_use_javascript_whitespace_and_literal_sql_patterns() {
         assert!(search_words(None).is_empty());
         assert!(search_words(Some("\u{FEFF}\u{A0}\u{2028}")).is_empty());

@@ -8365,6 +8365,40 @@ async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_s
         let (s, _, kind) = w.call_json("POST", &merge, &alice, &bad).await;
         assert_eq!((s, kind), (StatusCode::UNPROCESSABLE_ENTITY, None), "{bad}");
     }
+    // Empty strings, Unicode and extra properties are valid merge inputs.
+    // Personal notes never enter the collaborative merge or mutate a revision.
+    for valid in [
+        json!({ "base": "", "text": "" }),
+        json!({ "base": "😀\n", "text": "e\u{301}", "extra": true }),
+    ] {
+        let (s, body, kind) = w.call_json("POST", &merge, &alice, &valid).await;
+        assert_eq!(
+            (s, body, kind),
+            (StatusCode::NOT_FOUND, json!({ "error": "Not found" }), None),
+            "{valid}"
+        );
+    }
+    for bad in [
+        Value::Null,
+        json!(false),
+        json!({ "base": null, "text": "" }),
+        json!({ "base": "", "text": [] }),
+        json!({ "base": "", "text": {} }),
+    ] {
+        let (s, _, kind) = w.call_json("POST", &merge, &alice, &bad).await;
+        assert_eq!((s, kind), (StatusCode::UNPROCESSABLE_ENTITY, None), "{bad}");
+    }
+    // Restore and proposal decisions have no body schema in Node.
+    for uri in &ops[1..] {
+        for ignored in [Value::Null, json!([]), json!({ "text": false })] {
+            let (s, body, kind) = w.call_json("POST", uri, &alice, &ignored).await;
+            assert_eq!(
+                (s, body, kind),
+                (StatusCode::NOT_FOUND, json!({ "error": "Not found" }), None),
+                "{uri}: {ignored}"
+            );
+        }
+    }
     // A body that is not JSON, and every request in a space, are Node's.
     let (s, _, kind, _) = w
         .call(
@@ -8421,6 +8455,52 @@ async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_s
     assert_eq!(
         (s, body["name"].as_str()),
         (StatusCode::OK, Some("QA dark"))
+    );
+    // Reload replaces the snapshot, including edits and removed mounts.
+    std::fs::write(
+        bundle.join("SKILL.md"),
+        "---\nname: QA changed\ndescription: Changed fixture\n---\nChanged body\n",
+    )
+    .unwrap();
+    let (s, body, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(
+        (s, body["name"].as_str()),
+        (StatusCode::OK, Some("QA dark"))
+    );
+    let (s, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!((s, kind), (StatusCode::OK, None));
+    let (s, body, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(
+        (s, body["name"].as_str()),
+        (StatusCode::OK, Some("QA changed"))
+    );
+    // Move the fixture outside every scan root; TempDir still owns cleanup.
+    std::fs::rename(&bundle, home.path().join("unmounted-skill")).unwrap();
+    let (s, _, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(s, StatusCode::OK, "removal is invisible before reload");
+    for _ in 0..2 {
+        let (s, body, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+        assert_eq!(
+            (s, body, kind),
+            (StatusCode::OK, json!({ "reloaded": true }), None)
+        );
+        let (s, _, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "reload must evict removed mounts");
+    }
+    // Observational benchmark, with no machine-dependent latency threshold.
+    let began = std::time::Instant::now();
+    for _ in 0..100 {
+        let (s, _, kind) = w.call_json("POST", &merge, &alice, &edit).await;
+        assert_eq!((s, kind), (StatusCode::NOT_FOUND, None));
+    }
+    eprintln!(
+        "100 isolated personal merge refusals: {:?}",
+        began.elapsed()
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT body FROM notes WHERE id = '{NOTE}'"))
+            .await,
+        body_before
     );
     assert!(
         events.lock().unwrap().is_empty(),
