@@ -11,15 +11,21 @@
  *   database, public URL and `127.0.0.1/32` as LAN range; its admin creates a
  *   space and a member invite, outside the recording;
  * - the backend under test turns visiting on (`PUT /settings/batch`), joins
- *   the space with the federated link, and a gateway socket uses it
- *   with `remote.frame ping` (no asynchronous room-presence fanout);
+ *   the space with the federated link;
+ * - a dedicated gateway socket subscribes with `remote.frame space.subscribe`,
+ *   awaits the wrapped `subscribed` and then the wrapped `space.presence` (the
+ *   host sends it after the acknowledgement, asynchronously) and closes; the
+ *   close is awaited, so no frame of it can land after the recording settles;
+ * - a second socket uses the link with `remote.frame ping` (no presence fanout);
  * - the host is stopped: the link closes and the socket gets
  *   `remote.link { state: 'down' }`. The socket closes and visiting goes off
  *   again, so no redial outlives the scenario.
  *
  * The host's origin, instance id (and its fingerprint, badge and prefix), the
- * invite token and this install's label in the member handle vary by run: they
- * go into `peerReplace` (the host key is already masked as `<b64>`). Runs after
+ * invite token, this install's label in the member handle and this install's
+ * badge in the presence username vary by run: they go into `peerReplace` (the
+ * host key is already masked as `<b64>`). Ids (space, member, pointer row) stay
+ * as recorded and are numbered by the generic uuid rule. Runs after
  * gateway-native; last, so no earlier recording changes.
  */
 import type { APIClient } from '../../scripts/e2e/client.ts';
@@ -53,6 +59,8 @@ export async function testRemoteLink(runner: TestRunner, client: APIClient): Pro
   let host: Stack | undefined;
   let link = '';
   let remoteSpaceId = '';
+  let hostSpaceId = '';
+  let memberHandle = '';
   let ws: GatewayWSClient | undefined;
   try {
     // Joining needs this install's own identity; vault-native left an undecryptable stand-in under its reserved name.
@@ -72,7 +80,8 @@ export async function testRemoteLink(runner: TestRunner, client: APIClient): Pro
       check(reg.status < 300 && Boolean(token), `host register: ${reg.status} ${JSON.stringify(reg.data)}`);
       const space = await hostCall(origin, 'POST', '/spaces', { name: 'conf-fed-host' }, token);
       check(space.status === 201, `host space: ${space.status} ${JSON.stringify(space.data)}`);
-      const invite = await hostCall(origin, 'POST', `/spaces/${space.data.id as string}/invites`, { role: 'editor' }, token);
+      hostSpaceId = String(space.data.id ?? '');
+      const invite = await hostCall(origin, 'POST', `/spaces/${hostSpaceId}/invites`, { role: 'editor' }, token);
       link = String(invite.data.federatedUrl ?? '');
       const m = link.match(/\/join\/([^#]+)#octipus=([a-z0-9]{26})$/);
       check(invite.status === 201 && Boolean(m), `host invite: ${invite.status} ${JSON.stringify(invite.data)}`);
@@ -84,10 +93,12 @@ export async function testRemoteLink(runner: TestRunner, client: APIClient): Pro
       check(Boolean(link), 'no federated link');
       const on = await client.request('PUT', '/settings/batch', { settings: { 'federation.mode': 'visit', 'federation.lanCidrs': ['127.0.0.1/32'] } });
       check(on.status === 200, `settings: ${on.status} ${JSON.stringify(on.data)}`);
-      const { status, data } = await client.request<{ remoteSpace?: { id: string; hostInstanceId: string; hostFingerprint: string; memberHandle: string } }>('POST', '/remote-spaces/join', { link, confirm: true });
+      const { status, data } = await client.request<{ remoteSpace?: { id: string; spaceId: string; hostInstanceId: string; hostFingerprint: string; memberHandle: string } }>('POST', '/remote-spaces/join', { link, confirm: true });
       check(status === 201 && Boolean(data.remoteSpace?.id), `join: ${status} ${JSON.stringify(data)}`);
-      const row = data.remoteSpace as { id: string; hostInstanceId: string; hostFingerprint: string; memberHandle: string };
+      const row = data.remoteSpace as { id: string; spaceId: string; hostInstanceId: string; hostFingerprint: string; memberHandle: string };
+      check(row.spaceId === hostSpaceId, `joined space ${row.spaceId}, host space ${hostSpaceId}`);
       remoteSpaceId = row.id;
+      memberHandle = row.memberHandle;
       // Derived from the two random instance ids: the host's grouped fingerprint, its 12-character badge (before its
       // 8-character prefix), and this install's 8-character label in the member handle the host gave.
       const visitorLabel = row.memberHandle.split('@')[1] ?? '';
@@ -98,6 +109,42 @@ export async function testRemoteLink(runner: TestRunner, client: APIClient): Pro
         [row.hostInstanceId.slice(0, 8), '<fed-host-fp8>'],
         [`@${visitorLabel}`, '@<fed-visitor-fp8>'],
       );
+    });
+
+    await runner.test('remote.frame space.subscribe: wrapped subscribed, then wrapped space.presence', async () => {
+      check(Boolean(remoteSpaceId) && Boolean(host), 'not joined');
+      const sub = new GatewayWSClient({});
+      try {
+        await sub.connect();
+        await sub.waitFor((f) => f.type === 'permission.pending', 5_000);
+        sub.send({ type: 'remote.frame', remoteSpaceId, frame: { type: 'space.subscribe' } });
+        const remote = (f: WsFrame) => f.type === 'remote.event';
+        // Host order: `subscribed`, then publishSpacePresence (room-handlers.ts spaceSubscribe). Both are awaited by
+        // type, so neither an error nor a reordering passes as the acknowledgement.
+        const ack = await sub.waitFor(remote, 10_000);
+        check(ack.remoteSpaceId === remoteSpaceId && JSON.stringify(ack.event) === JSON.stringify({ type: 'subscribed', resources: [`space:${hostSpaceId}`] }), JSON.stringify(ack));
+        const presence = await sub.waitFor(remote, 10_000);
+        const inner = (presence.event as { type?: string; event?: { type?: string; payload?: { spaceId?: string; members?: Array<{ userId?: string; username?: string | null; where?: unknown }> } } } | undefined);
+        check(presence.remoteSpaceId === remoteSpaceId && inner?.type === 'event' && inner.event?.type === 'space.presence', JSON.stringify(presence));
+        const payload = inner?.event?.payload;
+        // Isolation: only this install's member is online in the host space (the host admin has no socket), with no place.
+        const members = payload?.members ?? [];
+        check(payload?.spaceId === hostSpaceId && members.length === 1 && members[0].where === undefined && typeof members[0].userId === 'string', JSON.stringify(payload));
+        // The host shows a remote member as `<username> [B:<12-char badge of this install>]` (host-ops.ts FI5); the
+        // badge's first 8 characters are this install's label in the member handle. Only that literal is replaced.
+        // The username is the handle's name part (`~<name>@<label>`).
+        const [handleName, visitorLabel = ''] = memberHandle.replace(/^~/, '').split('@');
+        const badge = /^(.+) \[B:([a-z2-7]{12})\]$/.exec(members[0].username ?? '');
+        check(badge?.[1] === handleName && badge[2].startsWith(visitorLabel) && visitorLabel.length === 8, `presence username ${members[0].username} for ${memberHandle}`);
+        peerReplace.push([`[B:${(badge as RegExpExecArray)[2]}]`, '[B:<fed-visitor-badge>]']);
+        // No further frame for this subscription before the close (one presence per subscribe).
+        const gone = sub.waitFor(remote, 5_000).then((f) => `extra frame ${JSON.stringify(f)}`, (err: Error) => err.message);
+        sub.close();
+        const closed = await gone;
+        check(closed === 'WS closed while waiting', `close: ${closed}`);
+      } finally {
+        sub.close();
+      }
     });
 
     await runner.test('remote.frame ping, then the host stops: remote.link down', async () => {
