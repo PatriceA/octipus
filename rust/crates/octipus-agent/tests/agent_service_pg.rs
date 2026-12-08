@@ -4,7 +4,7 @@
 //! through the agent service on a throwaway Postgres migrated with the
 //! repository's migrations (Docker; the container is labelled
 //! `octipus-rust-test=1` and removed when the test ends) and compares the
-//! session's `messages`, `sessions` and `swarm_nodes` rows with Node's
+//! session's `messages`, `sessions`, `swarm_nodes`, `agents` and `cost_log` rows with Node's
 //! (`rows` in `tests/agent_service_fixture.json`) after the conformance
 //! normalization. What the root prompt composition and the worker's
 //! transcript store add (the user row's `promptComposition` /
@@ -140,6 +140,7 @@ impl RootAgentFactory for FakeFactory {
             agent: Agent::new(provider, config, "You are Octipus.", Vec::new()),
             model: "fake-model".into(),
             model_name: Some("custom-openai fake-model".into()),
+            provider: "custom-openai".into(),
             lite: true,
         })
     }
@@ -162,7 +163,9 @@ async fn a_chat_send_turn_writes_nodes_rows() {
         "INSERT INTO users (id, username, email) VALUES ('{U}', 'u', 'u@example.test');
          INSERT INTO workspaces (id, user_id, kind, name, slug, files_dir) VALUES ('{W}', '{U}', 'personal', 'A', 'a', '/w/a');
          INSERT INTO sessions (id, user_id, channel_type, channel_id, workspace_id, title, status)
-              VALUES ('{S}', '{U}', 'api', 'api', '{W}', 'api conversation', 'active');"
+              VALUES ('{S}', '{U}', 'api', 'api', '{W}', 'api conversation', 'active');
+         INSERT INTO model_config (name, provider, model_id, endpoint, cost_per_input_token, cost_per_output_token, is_enabled, is_default)
+              VALUES ('custom-openai fake-model', 'custom-openai', 'fake-model', 'http://fake/v1', 0, 0, true, true);"
     )))
     .execute(&pool)
     .await
@@ -281,6 +284,29 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     assert_eq!(
         normalize(&got, &labels, &skip),
         normalize(&node("agents"), &labels, &skip)
+    );
+
+    // cost_log: the root's one model call, priced from the model row, as
+    // Node's instrumented provider writes it; session.stats sums these.
+    let mut got = rows(
+        &pool,
+        &format!("SELECT * FROM cost_log WHERE session_id = '{S}'"),
+    )
+    .await;
+    let mut want = node("cost_log");
+    for t in [&mut got, &mut want] {
+        for r in t.iter_mut() {
+            r["id"] = json!("<uuid>");
+        }
+    }
+    assert_eq!(
+        normalize(&got, &labels, &[]),
+        normalize(&want, &labels, &[])
+    );
+    let stats = PgChatStore(pool.clone()).session_stats(S).await.unwrap();
+    assert_eq!(
+        (stats.input_tokens, stats.output_tokens, stats.request_count),
+        (100, 25, 1)
     );
 
     drop(pool);

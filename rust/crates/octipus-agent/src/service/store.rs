@@ -7,6 +7,8 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
+use crate::runner::ModelCall;
+
 /// The session columns a turn reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionRow {
@@ -60,6 +62,18 @@ pub struct SessionStats {
     pub request_count: i64,
 }
 
+/// Who a turn's model calls are billed to (Node's provider usage context).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageContext {
+    pub user_id: String,
+    pub session_id: String,
+    pub agent_id: String,
+    pub workspace_id: Option<String>,
+    /// `model_config.name` (`cost_log.model_name`).
+    pub model_name: String,
+    pub provider: String,
+}
+
 /// A store call failed.
 pub type StoreError = String;
 
@@ -89,6 +103,27 @@ pub trait ChatStore: Send + Sync {
     ) -> BoxFuture<'a, Result<(), StoreError>>;
     /// `costTracker.getSessionStats`.
     fn session_stats<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<SessionStats, StoreError>>;
+    /// `recordProviderUsage`: the call's `cost_log` row.
+    fn log_usage<'a>(
+        &'a self,
+        ctx: &'a UsageContext,
+        call: &'a ModelCall,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+}
+
+/// The `cost_log` metadata `recordProviderUsage` adds to the cost tracker's.
+#[must_use]
+pub fn usage_metadata(ctx: &UsageContext, call: &ModelCall) -> serde_json::Map<String, Value> {
+    let mut m = serde_json::Map::new();
+    m.insert("iteration".into(), json!(call.iteration));
+    m.insert("provider".into(), json!(ctx.provider));
+    m.insert("actualModel".into(), json!(call.model));
+    m.insert("requestId".into(), json!(call.request_id));
+    m.insert("reasoningTokens".into(), json!(call.usage.reasoning_tokens));
+    // A completed loop call; only an aborted stream is incomplete.
+    m.insert("incomplete".into(), json!(false));
+    m.insert("unattributed".into(), json!(false));
+    m
 }
 
 /// [`ChatStore`] on the Node schema.
@@ -232,6 +267,43 @@ impl ChatStore for PgChatStore {
                 total_cost: r.get(2),
                 request_count: r.get(3),
             })
+        })
+    }
+
+    fn log_usage<'a>(
+        &'a self,
+        ctx: &'a UsageContext,
+        call: &'a ModelCall,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let u = &call.usage;
+            octipus_models::registry::ModelRegistry::new(self.0.clone())
+                .log_usage_with_cost(
+                    &octipus_models::registry::UsageCall {
+                        user_id: &ctx.user_id,
+                        model_name: &ctx.model_name,
+                        input_tokens: u.input_tokens,
+                        output_tokens: u.output_tokens,
+                        provider: Some(&ctx.provider),
+                        lookup_by_model_id: false,
+                    },
+                    octipus_models::UsageOptions {
+                        session_id: Some(ctx.session_id.clone()),
+                        agent_id: Some(ctx.agent_id.clone()),
+                        request_type: Some("chat".into()),
+                        metadata: Some(usage_metadata(ctx, call)),
+                        cached_input_tokens: u.cache_read_tokens,
+                        cache_creation_tokens: Some(u.cache_creation_tokens),
+                        reported_cost: u.reported_cost.map(|c| json!(c)),
+                        usage_available: Some(u.available),
+                        workspace_id: ctx.workspace_id.clone(),
+                        // ponytail: own funding only; sponsored turns (coworking §9.1) come with their item.
+                        funding: Some(octipus_models::Funding::Own),
+                    },
+                )
+                .await
+                .map(drop)
+                .map_err(|e| err(&e))
         })
     }
 }

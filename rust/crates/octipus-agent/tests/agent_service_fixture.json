@@ -654,6 +654,43 @@
     "user_id": "<uuid:130>",
     "workspace_id": "<uuid:135>"
    }
+  ],
+  "cost_log": [
+   {
+    "agent_id": "<hex>",
+    "cache_creation_tokens": 0,
+    "cached_input_tokens": 0,
+    "created_at": "<time>",
+    "funding": "own",
+    "id": "<uuid:225>",
+    "input_tokens": 100,
+    "metadata": {
+     "actualModel": "fake-model",
+     "costSource": "unknown",
+     "estimatedCacheSavings": null,
+     "estimatedCost": null,
+     "incomplete": false,
+     "iteration": 1,
+     "pricingSnapshot": {
+      "input": 0,
+      "output": 0
+     },
+     "pricingSource": "model configuration",
+     "provider": "custom-openai",
+     "reasoningTokens": 0,
+     "reportedCostSource": null,
+     "requestId": "chatcmpl-fake",
+     "unattributed": false,
+     "usageAvailable": true
+    },
+    "model_name": "custom-openai fake-model",
+    "output_tokens": 25,
+    "request_type": "chat",
+    "session_id": "<uuid:220>",
+    "total_cost": 0,
+    "user_id": "<uuid:130>",
+    "workspace_id": "<uuid:135>"
+   }
   ]
  }
 }

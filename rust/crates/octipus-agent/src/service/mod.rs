@@ -31,7 +31,8 @@ use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
 
 pub use store::{
-    ChatStore, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError, generation_of,
+    ChatStore, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError, UsageContext,
+    generation_of, usage_metadata,
 };
 pub use turns::{SessionTurns, TurnCancelled, TurnKind, TurnOptions, TurnReservation};
 
@@ -141,6 +142,8 @@ pub struct RootAgent<M> {
     pub model: String,
     /// `model_config.name` of the row.
     pub model_name: Option<String>,
+    /// The row's provider (`cost_log.metadata.provider`; prices the call).
+    pub provider: String,
     /// The lite root prompt: the classifier topic is a routing hint there,
     /// so the footer names it (`classifier(<topic>)`).
     pub lite: bool,
@@ -708,9 +711,30 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
             Err(e) => return Err(fail(e)),
         }
+        let usage = UsageContext {
+            user_id: user_id.to_owned(),
+            session_id: sid.to_owned(),
+            agent_id: agent_id.clone(),
+            workspace_id: session.workspace_id.clone(),
+            model_name: built
+                .model_name
+                .clone()
+                .unwrap_or_else(|| built.model.clone()),
+            provider: built.provider.clone(),
+        };
+        let sink_store = Arc::clone(store);
+        let agent = built.agent.with_usage_sink(Arc::new(move |call| {
+            let (store, usage) = (Arc::clone(&sink_store), usage.clone());
+            Box::pin(async move {
+                // A database outage must not fail the answer (Node logs it too).
+                if let Err(err) = store.log_usage(&usage, &call).await {
+                    tracing::error!(%err, "Usage persistence failed");
+                }
+            })
+        }));
         let ran = self
             .runner
-            .run_spawned(&turn, built.agent, Arc::clone(&handle), &extras)
+            .run_spawned(&turn, agent, Arc::clone(&handle), &extras)
             .await;
         if ran.outcome == TurnOutcome::Success
             && let Err(err) = store

@@ -1,12 +1,17 @@
 //! The agent service against Node's recorded answers.
 //!
-//! `fixtures` is `tests/agent_service_fixture.json`, copied from the
+//! `fixture()` is `tests/agent_service_fixture.json`, copied from the
 //! conformance baselines (`fixture_matches_the_conformance_baselines` keeps it
-//! in step): the frames Node sent for a `chat.send` turn, for a refused and a
-//! foreign `chat.steer`, and for a `chat.interject`. The Rust service runs the
-//! same frames against the same conformance fake provider; the frames are
-//! compared after the conformance normalization (ids, times, durations,
-//! the agent/session/user ids).
+//! in step): the frames Node sent for a refused and a foreign `chat.steer`
+//! and for a `chat.interject`, and the rows of the baseline's turn.
+//! `node_turns()` is `tests/agent_service_node_turns.json`, recorded from Node
+//! by `tests/agent-service-record-peer.ts` with the socket kept open past
+//! `chat.response`: the baseline's `chat.send` turn with its `session.stats`
+//! (`node_turns_fixture` checks it against the baseline), and a `chat.steer`
+//! that reaches the running root. The Rust service runs the same frames
+//! against the same conformance fake provider; the frames are compared after
+//! the conformance normalization (ids, times, durations, the
+//! agent/session/user/connection ids).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -30,9 +35,9 @@ use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events, humanize_pro
 use octipus_agent::service::{
     AgentService, ChatConnection, ChatSend, ChatStore, MessageOptions, ModelSideQuestion,
     NewMessage, RootAgent, RootAgentFactory, SessionRow, SessionStats, StoreError, TurnOptions,
-    TurnPlan,
+    TurnPlan, UsageContext,
 };
-use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
+use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, ModelCall};
 use octipus_models::{ClassifiedError, Completion, Dialect, Provider, Request, Role, Usage};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -50,6 +55,33 @@ fn fixture() -> Value {
     .unwrap()
 }
 
+/// `tests/agent_service_node_turns.json`, recorded from Node by
+/// `tests/agent-service-record-peer.ts` (re-record with
+/// `RECORD_AGENT_SERVICE_NODE_FIXTURE=1`, see `node_turns_fixture`).
+fn node_turns() -> Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(manifest().join("tests/agent_service_node_turns.json")).unwrap(),
+    )
+    .unwrap()
+}
+
+/// Node's frames with the two `session.stats` keys the root prompt
+/// composition sets (`contextTokens`/`contextWindow`, Node's
+/// `recordContextFill` of the composed prompt) removed: they measure Node's
+/// composed prompt, which item c9da4a2d ports. Asserted present first, so
+/// the cut is visible and goes away with that item.
+fn without_context_fill(frames: &[Value]) -> Vec<Value> {
+    let mut frames = frames.to_vec();
+    for f in &mut frames {
+        if f.pointer("/event/type") == Some(&json!("session.stats")) {
+            let p = f["event"]["payload"].as_object_mut().unwrap();
+            assert!(p.remove("contextTokens").unwrap().is_u64());
+            assert_eq!(p.remove("contextWindow"), Some(json!(128_000)));
+        }
+    }
+    frames
+}
+
 // ── the conformance fake provider (as tests/root_turn_runtime.rs runs it) ──
 
 struct Fake {
@@ -59,10 +91,15 @@ struct Fake {
 
 impl Fake {
     async fn start() -> Self {
+        let script =
+            std::fs::read_to_string(manifest().join("../../../conformance/scenarios/default.json"))
+                .unwrap();
+        Self::start_with(script).await
+    }
+
+    async fn start_with(script: String) -> Self {
         let dir = manifest();
         let root = dir.join("../../..");
-        let script =
-            std::fs::read_to_string(root.join("conformance/scenarios/default.json")).unwrap();
         let mut child = Command::new(root.join("node_modules/.bin/tsx"))
             .arg(dir.join("../octipus-models/tests/fake-provider-peer.ts"))
             .arg(script)
@@ -137,6 +174,7 @@ impl RootAgentFactory for FakeFactory {
             agent: Agent::new(provider, config(), "You are Octipus.", Vec::new()),
             model: "fake-model".into(),
             model_name: Some("custom-openai fake-model".into()),
+            provider: "custom-openai".into(),
             lite: true,
         })
     }
@@ -198,6 +236,7 @@ impl RootAgentFactory for ScriptedFactory {
             agent: Agent::new(self.0.clone(), config(), "sys", Vec::new()),
             model: "fake-model".into(),
             model_name: None,
+            provider: "custom-openai".into(),
             lite: false,
         })
     }
@@ -209,6 +248,8 @@ impl RootAgentFactory for ScriptedFactory {
 struct MemStore {
     sessions: Mutex<HashMap<String, (SessionRow, i64)>>,
     messages: Mutex<Vec<NewMessage>>,
+    /// The accounted model calls (`cost_log`).
+    usage: Mutex<Vec<(UsageContext, ModelCall)>>,
     /// Every session lookup fails (a database error).
     fail_lookup: std::sync::atomic::AtomicBool,
     /// A message write waits for this first (never released: it hangs).
@@ -316,11 +357,25 @@ impl ChatStore for MemStore {
         }
         Box::pin(async { Ok(()) })
     }
-    fn session_stats<'a>(
+    fn session_stats<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<SessionStats, StoreError>> {
+        // The fake provider's calls are priced at zero (no model row here).
+        let mut stats = SessionStats::default();
+        for (ctx, call) in self.usage.lock().unwrap().iter() {
+            if ctx.session_id == id {
+                stats.input_tokens += i64::try_from(call.usage.input_tokens).unwrap();
+                stats.output_tokens += i64::try_from(call.usage.output_tokens).unwrap();
+                stats.request_count += 1;
+            }
+        }
+        Box::pin(async move { Ok(stats) })
+    }
+    fn log_usage<'a>(
         &'a self,
-        _id: &'a str,
-    ) -> BoxFuture<'a, Result<SessionStats, StoreError>> {
-        Box::pin(async { Ok(SessionStats::default()) })
+        ctx: &'a UsageContext,
+        call: &'a ModelCall,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.usage.lock().unwrap().push((ctx.clone(), call.clone()));
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -545,10 +600,14 @@ fn agent_id(frames: &[Value]) -> String {
 
 #[tokio::test]
 async fn replays_the_node_recorded_chat_send_turn() {
-    let fx = fixture();
-    let want = normalize(fx["chat"]["in"].as_array().unwrap(), &[]);
-    // chat.delivery, eleven events: the runner's nine, chat.response and two narrations.
-    assert_eq!(want.len(), 13);
+    let fx = node_turns();
+    let want = normalize(
+        &without_context_fill(fx["chat"]["in"].as_array().unwrap()),
+        &[],
+    );
+    // chat.delivery, twelve events: the runner's nine, two narrations,
+    // chat.response, and session.stats after it.
+    assert_eq!(want.len(), 14);
     // Twice, each on a fresh hub and registry: the replay is deterministic.
     for run in 0..2 {
         let fake = Fake::start().await;
@@ -559,36 +618,21 @@ async fn replays_the_node_recorded_chat_send_turn() {
         rig.wait_for("swarm.narration", 2).await;
         let frames = rig.frames();
         let id = agent_id(&frames);
-        // session.stats comes after chat.response. Node publishes it too
-        // (`publishSessionStats`), but the recording client closes on
-        // chat.response, so it is not in the baseline: checked on its own.
+        let got = normalize(
+            &frames,
+            &[(&id, "<hex>"), (SESSION, "<session:a>"), (USER, "<user>")],
+        );
+        assert_eq!(got.len(), want.len(), "run {run}: {got:#?}");
+        for (g, w) in got.iter().zip(&want) {
+            assert_eq!(g, w, "run {run}: a frame differs from Node's");
+        }
+        // session.stats is published after chat.response, as Node's is.
         let kinds: Vec<_> = frames
             .iter()
             .filter_map(|f| f.pointer("/event/type"))
             .collect();
         let at = |k: &str| kinds.iter().position(|t| *t == k).unwrap();
         assert!(at("session.stats") > at("chat.response"), "run {run}");
-        let stats = frames
-            .iter()
-            .find(|f| f.pointer("/event/type") == Some(&json!("session.stats")))
-            .unwrap();
-        assert_eq!(
-            stats["event"]["payload"],
-            json!({"totalTokens": 0, "inputTokens": 0, "outputTokens": 0, "totalCostUsd": 0, "requestCount": 0})
-        );
-        assert_eq!(stats["event"]["source"], "rootAgent");
-        let recorded: Vec<Value> = frames
-            .into_iter()
-            .filter(|f| f.pointer("/event/type") != Some(&json!("session.stats")))
-            .collect();
-        let got = normalize(
-            &recorded,
-            &[(&id, "<hex>"), (SESSION, "<uuid:1>"), (USER, "<uuid:2>")],
-        );
-        assert_eq!(got.len(), want.len(), "run {run}: {got:#?}");
-        for (g, w) in got.iter().zip(&want) {
-            assert_eq!(g, w, "run {run}: a frame differs from Node's");
-        }
         // The rows the turn stored (the user row is the worker's).
         let rows = rig.store.rows();
         assert_eq!(rows.len(), 2);
@@ -606,8 +650,115 @@ async fn replays_the_node_recorded_chat_send_turn() {
             session.title.as_deref(),
             Some("Reply with just the word \"ok\".")
         );
+        // One accounted call, as Node's one cost_log row.
+        let usage = rig.store.usage.lock().unwrap().clone();
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0].1.iteration, 1);
+        assert_eq!(usage[0].0.model_name, "custom-openai fake-model");
         fake.finish().await;
     }
+}
+
+#[tokio::test]
+async fn replays_the_node_recorded_steer_into_a_running_turn() {
+    let fx = node_turns();
+    let want = normalize(
+        &without_context_fill(fx["steered"]["in"].as_array().unwrap()),
+        &[],
+    );
+    assert_eq!(want.len(), 18);
+    for run in 0..2 {
+        let fake = Fake::start_with(fx["script"].to_string()).await;
+        let rig = Rig::new(FakeFactory(fake.url.clone()), 4);
+        let with_session = |frame: &Value| {
+            let mut f = frame.clone();
+            f["sessionId"] = json!(SESSION);
+            f
+        };
+        let turn = rig.send(with_session(&fx["steered"]["send"]));
+        // As the recording: the steer goes out once the root's first (held)
+        // call is under way.
+        let steer = async {
+            rig.wait_for("agent.iteration", 1).await;
+            rig.send(with_session(&fx["steered"]["steer"])).await;
+        };
+        tokio::join!(turn, steer);
+        rig.wait_for("swarm.narration", 2).await;
+        let frames = rig.frames();
+        let id = agent_id(&frames);
+        let got = normalize(
+            &frames,
+            &[
+                (&id, "<hex>"),
+                (SESSION, "<session:b>"),
+                (USER, "<user>"),
+                ("c0ffee", "<connection>"),
+            ],
+        );
+        assert_eq!(got.len(), want.len(), "run {run}: {got:#?}");
+        for (g, w) in got.iter().zip(&want) {
+            assert_eq!(g, w, "run {run}: a frame differs from Node's");
+        }
+        // Node's rows: the steer is its own user row, between the turn's.
+        let rows: Vec<Value> = rig
+            .store
+            .rows()
+            .into_iter()
+            .map(|(role, content, metadata)| {
+                json!({"role": role, "content": content, "metadata": metadata})
+            })
+            .collect();
+        assert_eq!(Value::Array(rows), fx["steered"]["rows"], "run {run}");
+        // Node's provider saw the held call, then the replan on the steer.
+        let usage = rig.store.usage.lock().unwrap().clone();
+        assert_eq!(
+            usage.iter().map(|(_, c)| c.iteration).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(fx["provider"], json!([2, 1, 0]));
+        fake.finish().await;
+    }
+}
+
+/// Re-records `tests/agent_service_node_turns.json` from Node when
+/// `RECORD_AGENT_SERVICE_NODE_FIXTURE=1` (boots Node with a throwaway
+/// Postgres container through the conformance harness and removes both).
+#[test]
+fn node_turns_fixture() {
+    if std::env::var_os("RECORD_AGENT_SERVICE_NODE_FIXTURE").is_some() {
+        let root = manifest().join("../../..");
+        let status = std::process::Command::new(root.join("node_modules/.bin/tsx"))
+            .args([
+                "--tsconfig",
+                "tsconfig.json",
+                "--import",
+                "./scripts/md-loader.mjs",
+            ])
+            .arg(manifest().join("tests/agent-service-record-peer.ts"))
+            .current_dir(&root)
+            .status()
+            .expect("the repository's node_modules (tsx) is required");
+        assert!(status.success());
+    }
+    let fx = node_turns();
+    assert_eq!(fx["unmatched"], json!(0));
+    // Node's turn is the conformance baseline's: the same frames but
+    // session.stats, which the baseline's client closes before.
+    let chat: Vec<Value> = fx["chat"]["in"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f.pointer("/event/type") != Some(&json!("session.stats")))
+        .cloned()
+        .collect();
+    let base = fixture();
+    assert_eq!(
+        normalize(
+            &chat,
+            &[("<session:a>", "<uuid:1>"), ("<user>", "<uuid:2>")]
+        ),
+        normalize(base["chat"]["in"].as_array().unwrap(), &[])
+    );
 }
 
 #[tokio::test]
@@ -1085,6 +1236,7 @@ fn fixture_matches_the_conformance_baselines() {
         ("sessions", "id"),
         ("swarm_nodes", "root_session_id"),
         ("agents", "session_id"),
+        ("cost_log", "session_id"),
     ] {
         let rows: Vec<&Value> = b25["db"][table]["rows"]
             .as_array()
