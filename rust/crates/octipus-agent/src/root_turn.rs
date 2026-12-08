@@ -157,8 +157,11 @@ pub fn agent_event_to_gateway(event: &AgentEvent, ctx: &AgentContext) -> Option<
 /// already removed has no owner and is dropped). Returns the subscription.
 pub fn bridge_agent_events(manager: &AgentManager, hub: &Arc<Hub>) -> u64 {
     let hub = Arc::downgrade(hub);
-    let agents = manager.clone();
+    let agents = manager.downgrade();
     manager.on_event(Arc::new(move |event| {
+        let Some(agents) = agents.upgrade() else {
+            return;
+        };
         let (Some(hub), Some(agent)) = (hub.upgrade(), agents.get(&event.agent_id)) else {
             tracing::debug!(agent_id = %event.agent_id, "agent event after agent removal — dropped");
             return;

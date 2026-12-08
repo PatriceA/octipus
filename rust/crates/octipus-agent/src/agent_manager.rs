@@ -235,7 +235,7 @@ impl AgentHandle {
 
     fn set_status(&self, status: AgentStatus, terminal: bool) -> bool {
         let mut s = lock(&self.state);
-        if terminal && s.terminal_emitted {
+        if s.terminal_emitted {
             return false;
         }
         s.context.status = status;
@@ -249,8 +249,9 @@ impl AgentHandle {
 
     /// The run started (`status_change: running`).
     pub fn start(&self) {
-        self.set_status(AgentStatus::Running, false);
-        self.emit(AgentEventKind::StatusChange, json!({"status": "running"}));
+        if self.set_status(AgentStatus::Running, false) {
+            self.emit(AgentEventKind::StatusChange, json!({"status": "running"}));
+        }
     }
 
     /// A new iteration (`thought: iteration_update`).
@@ -354,16 +355,22 @@ impl Inner {
     fn dispatch(&self, event: &AgentEvent) {
         // Streamed text is transient: forwarded, never buffered.
         let streamed = event.data.get("type").and_then(Value::as_str) == Some("text_delta");
-        if !streamed {
-            let seq = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        {
             let mut r = lock(&self.registry);
-            let buf = r.buffers.entry(event.agent_id.clone()).or_default();
-            buf.push_back(BufferedEvent {
-                seq,
-                event: event.clone(),
-            });
-            while buf.len() > MAX_BUFFERED_EVENTS {
-                buf.pop_front();
+            // A late worker callback must not recreate state after removal.
+            if !r.agents.contains_key(&event.agent_id) {
+                return;
+            }
+            if !streamed {
+                let seq = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                let buf = r.buffers.entry(event.agent_id.clone()).or_default();
+                buf.push_back(BufferedEvent {
+                    seq,
+                    event: event.clone(),
+                });
+                while buf.len() > MAX_BUFFERED_EVENTS {
+                    buf.pop_front();
+                }
             }
         }
         let handlers: Vec<AgentEventHandler> = lock(&self.handlers)
@@ -380,6 +387,15 @@ impl Inner {
 #[derive(Clone)]
 pub struct AgentManager(Arc<Inner>);
 
+/// A subscription stored by the manager must not own that same manager.
+pub(crate) struct WeakAgentManager(Weak<Inner>);
+
+impl WeakAgentManager {
+    pub(crate) fn upgrade(&self) -> Option<AgentManager> {
+        self.0.upgrade().map(AgentManager)
+    }
+}
+
 impl std::fmt::Debug for AgentManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AgentManager")
@@ -389,6 +405,10 @@ impl std::fmt::Debug for AgentManager {
 }
 
 impl AgentManager {
+    pub(crate) fn downgrade(&self) -> WeakAgentManager {
+        WeakAgentManager(Arc::downgrade(&self.0))
+    }
+
     /// A registry under `agent.maxConcurrentAgents = max_concurrent`.
     #[must_use]
     pub fn new(max_concurrent: usize) -> Self {

@@ -721,3 +721,225 @@ fn cleanup_forgets_finished_agents_and_the_bridge_drops_their_events() {
     assert_eq!(live.status(), AgentStatus::Stopped);
     assert!(!m.remove(&live.id()));
 }
+
+#[tokio::test]
+async fn stop_on_spawn_does_not_restart_the_agent() {
+    let rig = Rig::new(1);
+    let manager = rig.runner.manager.clone();
+    rig.runner.hub.bus().subscribe(
+        "agent.spawned",
+        Arc::new(move |e: &GatewayEvent| {
+            manager.stop(e.event.payload["agentId"].as_str().unwrap(), false, None);
+        }),
+    );
+    let turn = Rig::turn("Stop before calling the model.");
+    let agent = Agent::new(Scripted::default(), config(0), "sys", Vec::new());
+    let result = rig.runner.run(&turn, agent).await.unwrap();
+    assert_eq!(result.outcome, TurnOutcome::Cancelled);
+    let handle = rig.runner.manager.get(&result.agent_id).unwrap();
+    assert_eq!(handle.status(), AgentStatus::Stopped);
+    assert_eq!(rig.runner.manager.running_count(), 0);
+    assert!(
+        !rig.events()
+            .iter()
+            .any(|e| e.event.payload["status"] == "running")
+    );
+}
+
+#[test]
+fn late_events_do_not_recreate_removed_agent_buffers() {
+    let manager = AgentManager::new(1);
+    let handle = manager.spawn(SpawnOptions::default()).unwrap();
+    handle.start();
+    assert!(manager.remove(&handle.id()));
+    handle.next_iteration();
+    handle.fail("late failure");
+    assert!(manager.events(&handle.id(), 0).is_empty());
+    assert!(manager.list().is_empty());
+}
+
+#[tokio::test]
+async fn zero_cap_refuses_a_turn_without_events_or_model_calls() {
+    let rig = Rig::new(0);
+    let agent = Agent::new(Scripted::default(), config(0), "sys", Vec::new());
+    let error = rig.runner.run(&Rig::turn("Hi"), agent).await.unwrap_err();
+    assert_eq!(error.to_string(), "Maximum concurrent agents (0) reached");
+    assert!(rig.events().is_empty());
+    assert!(rig.runner.manager.list().is_empty());
+}
+
+#[test]
+fn workspace_stop_respects_user_and_funding_boundaries() {
+    let manager = AgentManager::new(10);
+    let spawn = |workspace: &str, user: &str, funding: &str| {
+        let handle = manager
+            .spawn(SpawnOptions {
+                workspace_id: Some(workspace.into()),
+                user_id: user.into(),
+                funding: Some(funding.into()),
+                ..SpawnOptions::default()
+            })
+            .unwrap();
+        handle.start();
+        handle
+    };
+    let selected = spawn("w", "alice", "personal");
+    let others = [
+        spawn("other", "alice", "personal"),
+        spawn("w", "bob", "personal"),
+        spawn("w", "alice", "sponsored"),
+    ];
+    assert_eq!(
+        manager.stop_workspace("w", Some("alice"), Some("personal")),
+        1
+    );
+    assert_eq!(selected.status(), AgentStatus::Stopped);
+    for handle in &others {
+        assert_eq!(handle.status(), AgentStatus::Running);
+    }
+    assert_eq!(manager.stop_workspace("missing", None, None), 0);
+    assert!(manager.events("unknown", 0).is_empty());
+    for handle in others {
+        manager.stop(&handle.id(), false, None);
+    }
+}
+
+#[test]
+fn polling_ring_preserves_cursor_order_at_capacity() {
+    let manager = AgentManager::new(1);
+    let handle = manager.spawn(SpawnOptions::default()).unwrap();
+    for iteration in 1..=205 {
+        assert_eq!(handle.next_iteration(), iteration);
+    }
+    handle.text_delta("transient");
+    let buffered = manager.events(&handle.id(), 0);
+    assert_eq!(buffered.len(), 200);
+    assert_eq!(buffered[0].event.data["iteration"], 6);
+    assert_eq!(buffered[199].event.data["iteration"], 205);
+    assert!(buffered.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+    assert_eq!(manager.events(&handle.id(), buffered[198].seq).len(), 1);
+    assert!(manager.events(&handle.id(), u64::MAX).is_empty());
+}
+
+#[tokio::test]
+async fn root_turn_throughput_benchmark_keeps_sessions_isolated() {
+    let rig = Rig::new(1);
+    let started = std::time::Instant::now();
+    for _ in 0..100 {
+        let turn = Rig::turn("Hi");
+        let agent = Agent::new(
+            Scripted::new(vec![reply("Hello", Vec::new())]),
+            config(0),
+            "sys",
+            Vec::new(),
+        );
+        let result = rig.runner.run(&turn, agent).await.unwrap();
+        assert_eq!(result.outcome, TurnOutcome::Success);
+        let replay = rig.runner.hub.bus().replay_since(&turn.session_id, None);
+        assert_eq!(replay.events.len(), 8);
+        assert!(
+            replay
+                .events
+                .iter()
+                .all(|e| e.event.session_id.as_deref() == Some(&turn.session_id))
+        );
+        assert_eq!(rig.runner.manager.running_count(), 0);
+    }
+    eprintln!("100 isolated scripted root turns: {:?}", started.elapsed());
+}
+
+struct PendingModel(Arc<tokio::sync::Notify>);
+
+impl ChatModel for PendingModel {
+    async fn complete(&self, _req: &Request) -> Result<Completion, ClassifiedError> {
+        self.0.notify_one();
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn stop_cancels_a_pending_model_call() {
+    let rig = Rig::new(1);
+    let called = Arc::new(tokio::sync::Notify::new());
+    let agent = Agent::new(
+        PendingModel(Arc::clone(&called)),
+        config(0),
+        "sys",
+        Vec::new(),
+    );
+    let turn = Rig::turn("Wait for the model.");
+    let runner = rig.runner.clone();
+    let mut task = tokio::spawn(async move { runner.run(&turn, agent).await });
+    if tokio::time::timeout(Duration::from_secs(5), called.notified())
+        .await
+        .is_err()
+    {
+        task.abort();
+        let _ = task.await;
+        panic!("model was never called");
+    }
+    let id = rig.runner.manager.list()[0].id.clone();
+    rig.runner.manager.stop(&id, false, None);
+    let result = if let Ok(result) = tokio::time::timeout(Duration::from_secs(5), &mut task).await {
+        result.unwrap().unwrap()
+    } else {
+        task.abort();
+        let _ = task.await;
+        panic!("model cancellation did not finish");
+    };
+    assert_eq!(result.outcome, TurnOutcome::Cancelled);
+    assert_eq!(result.response, STOPPED_RESPONSE);
+    assert_eq!(rig.runner.manager.running_count(), 0);
+    assert_eq!(rig.runner.manager.get(&id).unwrap().total_tokens(), 0);
+    assert_eq!(
+        rig.events()
+            .iter()
+            .filter(|e| e.kind() == "agent.completed")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn bridging_does_not_keep_the_manager_and_its_subscribers_alive() {
+    let marker = Arc::new(());
+    let weak_marker = Arc::downgrade(&marker);
+    let manager = AgentManager::new(1);
+    manager.on_event(Arc::new(move |_| {
+        let _ = &marker;
+    }));
+    let hub = Hub::new(1);
+    bridge_agent_events(&manager, &hub);
+    drop(hub);
+    drop(manager);
+    assert!(
+        weak_marker.upgrade().is_none(),
+        "manager has a subscriber ownership cycle"
+    );
+}
+
+#[test]
+fn terminal_states_cannot_be_restarted() {
+    for terminal in [
+        AgentStatus::Completed,
+        AgentStatus::Failed,
+        AgentStatus::Stopped,
+    ] {
+        let manager = AgentManager::new(1);
+        let handle = manager.spawn(SpawnOptions::default()).unwrap();
+        handle.start();
+        match terminal {
+            AgentStatus::Completed => handle.complete("done"),
+            AgentStatus::Failed => handle.fail("failed"),
+            AgentStatus::Stopped => handle.stop("stopped"),
+            _ => unreachable!(),
+        }
+        let before = manager.events(&handle.id(), 0);
+        handle.start();
+        handle.complete("late");
+        handle.fail("late");
+        assert_eq!(handle.status(), terminal);
+        assert_eq!(manager.events(&handle.id(), 0), before);
+        assert_eq!(manager.running_count(), 0);
+    }
+}
