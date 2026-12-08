@@ -1,0 +1,392 @@
+//! The gateway socket layer (`/gateway`, `/ws/browser-bridge`) over the Rust
+//! event [`Hub`]: Node's `ConnectionManager`
+//! (src/core/gateway/connection-manager.ts), the socket half of `GatewayHub`
+//! (hub.ts: routing, subscriptions, `permission.pending` hydration, per-user
+//! fan-out, resource delivery), `resource-access.ts`, `rate-limiter.ts`,
+//! `user-change-marks.ts`, `gateway-ws.ts` and `websocket.ts`.
+//!
+//! Dark until the joint cutover (c9764a53): the routes are mounted only when
+//! `OCTIPUS_RUST_DARK_GROUPS` names them ([`DARK_GROUPS_ENV`]);
+//! `native-routes.json` does not list them and Node keeps serving both.
+//! The c2s handlers (`chat.send`, rooms, documents, …) are a
+//! [`MessageHandler`] the message-handler item installs; without one a
+//! message gets Node's `NO_HANDLER` answer.
+
+mod backend;
+mod bridge;
+mod connections;
+pub mod protocol;
+mod rate_limiter;
+mod routing;
+mod ws;
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
+
+use octipus_agent::hub::Hub;
+use serde_json::Value;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::task::AbortHandle;
+
+pub use backend::{AuthUser, GatewayBackend, PgBackend};
+pub use bridge::{BrowserBridge, DEFAULT_COMMAND_TIMEOUT};
+pub(crate) use ws::{bridge_socket, gateway_socket};
+
+/// Comma list of route groups Rust serves before the cutover flips them
+/// (`gateway` = `/gateway`, `ws` = `/ws/browser-bridge`). Default empty.
+pub const DARK_GROUPS_ENV: &str = "OCTIPUS_RUST_DARK_GROUPS";
+
+/// `OCTIPUS_RUST_DARK_GROUPS` as a list: trimmed, empty entries dropped.
+#[must_use]
+pub fn parse_dark_groups(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A boxed future (the backend and handler traits are object safe).
+pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// What goes out on a socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outbound {
+    Text(String),
+    Close(u16, String),
+}
+
+/// `ConnectionContext` (protocol.ts) of an authenticated connection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConnectionContext {
+    pub connection_id: String,
+    pub user_id: String,
+    pub session_id: Option<String>,
+    pub client_type: String,
+    pub ip: String,
+    pub connected_at: i64,
+    pub last_activity_at: i64,
+    /// Event type patterns (`*`, `chat.*`, `chat.delta`), insertion ordered.
+    pub event_subscriptions: Vec<String>,
+    /// Resources granted by `subscribe` (`artifact:<id>`, `chat:inbox`, …).
+    pub resources: HashSet<String>,
+    /// Set for an `artifact_token` viewer: the one artifact it may follow.
+    pub artifact_id: Option<String>,
+    pub workspace_id: Option<String>,
+    pub scopes: Vec<String>,
+    /// The session this connection put into voice mode (`voice.set`).
+    pub voice_session_id: Option<String>,
+    /// Events held while the `permission.pending` snapshot is read.
+    pub hydration_queue: Option<Vec<Value>>,
+    pub is_admin: bool,
+    pub client_version: Option<String>,
+    /// `metadata` keys the handlers add (federation, …).
+    pub metadata: serde_json::Map<String, Value>,
+}
+
+/// Reads a user's pending permission requests and approvals:
+/// `{ requests, approvals }` of `permission.pending`.
+pub type PendingSnapshotProvider =
+    Arc<dyn Fn(String) -> BoxFut<'static, Result<Value, String>> + Send + Sync>;
+
+/// The c2s handler of every message type the hub does not answer itself
+/// (`ping`, `subscribe`, `unsubscribe`). `handle` runs the synchronous part
+/// now, in frame order; a returned future is spawned (Node calls the handler
+/// without awaiting it). An `Err` is answered with `INTERNAL_ERROR`.
+pub trait MessageHandler: Send + Sync {
+    fn handle(
+        &self,
+        gateway: &Arc<Gateway>,
+        connection_id: &str,
+        context: &ConnectionContext,
+        message: Value,
+    ) -> Option<BoxFut<'static, Result<(), String>>>;
+}
+
+/// Limits of the socket layer.
+#[derive(Clone)]
+pub struct GatewayConfig {
+    /// Connections per address that have not authenticated yet.
+    pub max_pre_auth: usize,
+    /// `AUTH_TIMEOUT_MS`.
+    pub auth_timeout: Duration,
+    /// `gateway.maxFrameBytes`, told to clients in `auth_ok`.
+    pub max_frame_bytes: Option<usize>,
+    /// `Date.now()`.
+    pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+}
+
+impl Default for GatewayConfig {
+    fn default() -> Self {
+        Self {
+            max_pre_auth: 20,
+            auth_timeout: Duration::from_secs(5),
+            max_frame_bytes: None,
+            clock: Arc::new(|| chrono::Utc::now().timestamp_millis()),
+        }
+    }
+}
+
+/// `MAX_VIEWERS_PER_ARTIFACT`.
+pub const MAX_VIEWERS_PER_ARTIFACT: usize = 50;
+/// `USER_CHANGED_CLOSE_CODE`: reconnect to pick up the account's new rights.
+pub const USER_CHANGED_CLOSE_CODE: u16 = 4004;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConnState {
+    Authenticating,
+    Active,
+    Draining,
+}
+
+struct Conn {
+    tx: UnboundedSender<Outbound>,
+    /// `readyState === OPEN`: false once a close went out.
+    open: bool,
+    ip: String,
+    state: ConnState,
+    context: Option<ConnectionContext>,
+    auth_timer: Option<AbortHandle>,
+    expiry_timer: Option<AbortHandle>,
+    workspace_hint: Option<String>,
+    artifact_viewer_only: bool,
+}
+
+impl Conn {
+    fn send(&self, frame: &str) {
+        if self.open {
+            // A send to a socket whose task ended is a no-op (Node: try/catch).
+            let _ = self.tx.send(Outbound::Text(frame.to_owned()));
+        }
+    }
+
+    fn close(&mut self, code: u16, reason: &str) {
+        if self.open {
+            self.open = false;
+            let _ = self.tx.send(Outbound::Close(code, reason.to_owned()));
+        }
+    }
+
+    fn abort_timers(&mut self) {
+        for timer in [self.auth_timer.take(), self.expiry_timer.take()]
+            .into_iter()
+            .flatten()
+        {
+            timer.abort();
+        }
+    }
+}
+
+#[derive(Default)]
+struct Registry {
+    conns: HashMap<String, Conn>,
+    /// User id → connection ids, in insertion order.
+    by_user: HashMap<String, Vec<String>>,
+    pre_auth_by_ip: HashMap<String, usize>,
+}
+
+/// `user-change-marks.ts`: a process-wide counter of account changes, so a
+/// connection that authenticated across a deactivation is closed.
+#[derive(Default)]
+pub struct UserChanges(Mutex<(u64, HashMap<String, u64>)>);
+
+impl UserChanges {
+    #[must_use]
+    pub fn mark(&self) -> u64 {
+        lock(&self.0).0
+    }
+
+    pub fn mark_user_changed(&self, user_id: &str) {
+        let mut g = lock(&self.0);
+        g.0 += 1;
+        let n = g.0;
+        g.1.insert(user_id.to_owned(), n);
+    }
+
+    #[must_use]
+    pub fn changed_since(&self, user_id: &str, mark: u64) -> bool {
+        lock(&self.0).1.get(user_id).copied().unwrap_or(0) > mark
+    }
+}
+
+/// The socket layer: connections, auth, rate limits, routing and fan-out.
+pub struct Gateway {
+    registry: Mutex<Registry>,
+    limiter: Mutex<rate_limiter::RateLimiter>,
+    backend: Arc<dyn GatewayBackend>,
+    handler: Mutex<Option<Arc<dyn MessageHandler>>>,
+    snapshot: Mutex<Option<PendingSnapshotProvider>>,
+    #[allow(clippy::type_complexity)]
+    closed_handler: Mutex<Option<Arc<dyn Fn(&ConnectionContext) + Send + Sync>>>,
+    hub: Arc<Hub>,
+    bus_token: Mutex<Option<u64>>,
+    changes: Arc<UserChanges>,
+    config: GatewayConfig,
+    me: Weak<Gateway>,
+}
+
+impl std::fmt::Debug for Gateway {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Gateway").finish_non_exhaustive()
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Every update under these locks is a single insert/remove.
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Gateway {
+    /// A gateway fanning `hub`'s user events out to its sockets.
+    #[must_use]
+    pub fn new(
+        hub: Arc<Hub>,
+        backend: Arc<dyn GatewayBackend>,
+        config: GatewayConfig,
+    ) -> Arc<Self> {
+        Self::with_changes(hub, backend, config, Arc::default())
+    }
+
+    /// [`Self::new`] sharing the process's account-change marks.
+    #[must_use]
+    pub fn with_changes(
+        hub: Arc<Hub>,
+        backend: Arc<dyn GatewayBackend>,
+        config: GatewayConfig,
+        changes: Arc<UserChanges>,
+    ) -> Arc<Self> {
+        let gw = Arc::new_cyclic(|me: &Weak<Self>| Self {
+            registry: Mutex::default(),
+            limiter: Mutex::default(),
+            backend,
+            handler: Mutex::new(None),
+            snapshot: Mutex::new(None),
+            closed_handler: Mutex::new(None),
+            hub,
+            bus_token: Mutex::new(None),
+            changes,
+            config,
+            me: me.clone(),
+        });
+        let weak = Arc::downgrade(&gw);
+        let token = gw.hub.bus().subscribe(
+            "*",
+            Arc::new(move |event| {
+                if let Some(gw) = weak.upgrade() {
+                    gw.fan_out(event);
+                }
+            }),
+        );
+        *lock(&gw.bus_token) = Some(token);
+        gw.start_sweep();
+        gw
+    }
+
+    /// The hub this gateway delivers.
+    #[must_use]
+    pub fn hub(&self) -> &Arc<Hub> {
+        &self.hub
+    }
+
+    #[must_use]
+    pub fn user_changes(&self) -> &Arc<UserChanges> {
+        &self.changes
+    }
+
+    pub fn set_message_handler(&self, handler: Arc<dyn MessageHandler>) {
+        *lock(&self.handler) = Some(handler);
+    }
+
+    pub fn set_pending_snapshot_provider(&self, provider: PendingSnapshotProvider) {
+        *lock(&self.snapshot) = Some(provider);
+    }
+
+    pub fn set_connection_closed_handler(
+        &self,
+        handler: Arc<dyn Fn(&ConnectionContext) + Send + Sync>,
+    ) {
+        *lock(&self.closed_handler) = Some(handler);
+    }
+
+    fn now(&self) -> i64 {
+        (self.config.clock)()
+    }
+
+    /// The limiter's 5-minute sweep, for as long as the gateway lives.
+    fn start_sweep(&self) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let me = self.me.clone();
+        rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_mins(5));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let Some(gw) = me.upgrade() else { return };
+                let now = gw.now();
+                lock(&gw.limiter).sweep(now);
+            }
+        });
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        if let Some(token) = lock(&self.bus_token).take() {
+            self.hub.bus().unsubscribe(token);
+        }
+    }
+}
+
+/// `new Date().toISOString()` of `ms`.
+fn iso(ms: i64) -> String {
+    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// `Intl.DateTimeFormat().resolvedOptions().timeZone`: `TZ`, else the zone
+/// `/etc/localtime` links to, else `UTC`.
+fn server_timezone() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let tz = tz.trim_start_matches(':');
+        if !tz.is_empty() {
+            return tz.to_owned();
+        }
+    }
+    std::fs::read_link("/etc/localtime")
+        .ok()
+        .and_then(|p| {
+            let p = p.to_string_lossy().into_owned();
+            p.split_once("zoneinfo/").map(|(_, zone)| zone.to_owned())
+        })
+        .unwrap_or_else(|| "UTC".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dark_groups_are_a_trimmed_comma_list() {
+        assert!(parse_dark_groups(None).is_empty());
+        assert!(parse_dark_groups(Some(" , ")).is_empty());
+        assert_eq!(parse_dark_groups(Some("gateway, ws,")), ["gateway", "ws"]);
+    }
+
+    #[test]
+    fn user_changes_compare_against_a_mark() {
+        let c = UserChanges::default();
+        let mark = c.mark();
+        assert!(!c.changed_since("u", mark));
+        c.mark_user_changed("u");
+        assert!(c.changed_since("u", mark));
+        assert!(!c.changed_since("u", c.mark()));
+        assert!(!c.changed_since("v", mark));
+    }
+}

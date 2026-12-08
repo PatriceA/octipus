@@ -33,6 +33,10 @@ Cleanup touches only the run's own session and the containers its `docker` shim 
 
 Conformance gates run from `conformance/`: `npm test`, `npm run lint`, `npm run typecheck`, `npm run coverage`.
 
+## Dark socket switch: `OCTIPUS_RUST_DARK_GROUPS`
+
+`octipus-api` serves the socket groups named in `OCTIPUS_RUST_DARK_GROUPS` (comma list, default empty) natively, without touching `native-routes.json`: `gateway` mounts `/gateway`, `ws` mounts `/ws/browser-bridge` (module `rust/crates/octipus-api/src/gateway/`). Unset, both stay proxied to Node. A dark group needs the native database; a non-upgrade request, or a configured artifact host, still goes to Node. Parity tests: `tests/gateway_protocol_parity.rs` (all 26 c2s shapes against zod), `tests/gateway_socket_parity.rs` (auth, budget, rate limit, subscriptions against Node's `GatewayHub`), `tests/gateway_ws.rs` (replays `conformance/baseline/25-gateway-ws.json` over real sockets). Re-record their fixtures with `RECORD_GATEWAY_PROTOCOL_FIXTURE=1` / `RECORD_GATEWAY_SOCKET_FIXTURE=1` only when the Node side changes.
+
 ## Pipeline walker: serial and lane paths
 
 `rust/crates/octipus-agent/src/pipeline_walk.rs` has two execution paths for plan items: the serial walker and parallel lanes (`run_lanes` / `walk_lane` / `merge_lane`, module `pipeline_lanes.rs`), merged into `rust-port` at `c737ecd9`. Lanes are the Rust side of the parallel pipeline feature that is also live in Node (`src/core/agent/pipeline-lanes.ts`, upstream `8d5b391c`). Any item that changes the walker must keep both paths equal: a gate, checkpoint, approval, decision, budget or skip rule added to one path is added to the other, with a test in `tests/pipeline_lanes.rs` next to the serial or parity test. Do not port the lane feature again; read the "Parallel plan-item lanes" section of `docs/plans/rust-port-plan.md` first.
