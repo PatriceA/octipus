@@ -411,8 +411,11 @@ fn cases(ids: &HashMap<&'static str, String>) -> Vec<Value> {
     let spaces = [
         (false, Value::Null),
         (true, Value::Null),
+        (true, json!("owner")),
         (true, json!("editor")),
         (true, json!("commenter")),
+        (true, json!("viewer")),
+        (true, json!("guest")),
     ];
     let topics = [
         "build",
@@ -424,7 +427,13 @@ fn cases(ids: &HashMap<&'static str, String>) -> Vec<Value> {
         "background",
         "vision",
         "ocr",
+        "image_generation",
+        "transcription",
+        "speech",
         "embedding",
+        "decision",
+        "",
+        "BUILD",
         "nope",
     ];
     let mut names: Vec<&str> = seeds().iter().map(|s| s.0).collect();
@@ -438,7 +447,9 @@ fn cases(ids: &HashMap<&'static str, String>) -> Vec<Value> {
         for sponsor in &sponsors {
             for (in_space, role) in &spaces {
                 for topic in topics {
-                    for (backup, fallback) in [(false, false), (true, false), (false, true)] {
+                    for (backup, fallback) in
+                        [(false, false), (true, false), (false, true), (true, true)]
+                    {
                         out.push(json!({"op": "topic", "userId": u, "topic": topic, "backup": backup,
                             "fallbackToDefault": fallback, "inSpace": in_space, "spaceRole": role, "sponsor": sponsor}));
                     }
