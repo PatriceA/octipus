@@ -254,6 +254,51 @@ pub struct NativeRoute {
     pub group: Option<&'static str>,
 }
 
+/// Routes Rust serves only while `OCTIPUS_RUST_DARK_GROUPS` names their group
+/// (the joint cutover c9764a53 moves them into [`native_routes`]). Not in
+/// `native-routes.json`: without the switch Node answers them.
+fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
+    let route = |method, path| NativeRoute {
+        method,
+        path,
+        group: Some("tasks"),
+    };
+    vec![
+        (
+            route("POST", "/api/tasks/lists"),
+            post(routes::tasks::create_list),
+        ),
+        (
+            route("PATCH", "/api/tasks/lists"),
+            patch(routes::tasks::rename_list),
+        ),
+        (
+            route("DELETE", "/api/tasks/lists"),
+            delete(routes::tasks::delete_list),
+        ),
+        (
+            route("POST", "/api/tasks/lists/move"),
+            post(routes::tasks::move_to_list),
+        ),
+        (
+            route("DELETE", "/api/tasks/{id}"),
+            delete(routes::tasks::delete),
+        ),
+        (
+            route("POST", "/api/tasks/{id}/checkout"),
+            post(routes::tasks::checkout),
+        ),
+        (
+            route("POST", "/api/tasks/{id}/release"),
+            post(routes::tasks::release),
+        ),
+        (
+            route("POST", "/api/tasks/{id}/comments"),
+            post(routes::tasks::comment),
+        ),
+    ]
+}
+
 /// The native route table: the single source of [`router`]'s native routes and
 /// of `native-routes.json`, which the conformance coverage gate reads to know
 /// which route groups must be fully covered by scenarios.
@@ -1070,7 +1115,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             .head(proxy_fallback);
         dark = dark.route(path, handler);
     }
-    let routes = native_routes();
+    let mut routes = native_routes();
+    routes.extend(
+        dark_routes()
+            .into_iter()
+            .filter(|(route, _)| route.group.is_some_and(|g| state.is_dark(g))),
+    );
     let head_paths: Vec<_> = routes
         .iter()
         .filter(|(route, _)| route.method == "HEAD")
