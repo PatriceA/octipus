@@ -9,15 +9,19 @@
 //! - `POST /{id}/notes` and `DELETE /{id}/notes/{noteId}` (`linkNote` /
 //!   `unlinkNote` of core/tasks/note-links.ts, `newNoteFor` through the
 //!   native `NoteService.save`),
-//! - `PUT /role-agents` turning a role agent off (`disableRoleHeartbeatHook`).
+//! - `PUT /role-agents` (`disableRoleHeartbeatHook`; turning a built-in
+//!   role's agent on: `ensureRoleHeartbeatHook`, the pipeline template and
+//!   `activateHeartbeatService`).
 //!
 //! Every write is told on the hub as Node's `TaskRepo` tells it
 //! (`tasks.changed { taskId }` to the owner, a personal-layer change to the
 //! caller): the repository writes of [`super::tool::Scope`] publish.
 //!
-//! Node keeps ([`super::to_node`]): turning a role agent on, and a status
-//! change of a to-do made from a note line (its tick writes the note).
-//! Every request in a space is Node's ([`super::node_scope`]).
+//! Node keeps ([`super::to_node`]): turning on the agent of a role that is
+//! not built in (plugin roles live in Node's registry), a status change of
+//! a to-do made from a note line while an embedding model is configured
+//! ([`super::note_lines`]), and every request in a space
+//! ([`super::node_scope`]).
 
 use std::sync::Arc;
 
@@ -25,6 +29,8 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use chrono::Utc;
+use octipus_agent::prompt::BUILTIN_ROLES;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -868,7 +874,7 @@ pub(crate) async fn unlink_note(
     })
 }
 
-// ── PUT /api/tasks/role-agents (off) ─────────────────────────────────────
+// ── PUT /api/tasks/role-agents ───────────────────────────────────────────
 
 /// `ROLE_NAME`: `^[a-z][a-z0-9_-]{0,63}$`.
 fn role_name(r: &str) -> bool {
@@ -880,9 +886,22 @@ fn role_name(r: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
 }
 
-/// `PUT /api/tasks/role-agents` `{ role, enabled: false }`: every heartbeat
-/// hook of the caller for that role off (`disableRoleHeartbeatHook`).
-/// Turning one on is Node's ([`super::to_node`]).
+/// `scopesSatisfy(user.scopes, required)`.
+fn scoped(user: &crate::pipeline::User, required: &str) -> bool {
+    user.scopes.is_empty()
+        || user
+            .scopes
+            .iter()
+            .any(|g| g == "api:admin" || g == required)
+}
+
+/// `PUT /api/tasks/role-agents` `{ role, enabled, pipelineTemplate? }`: on
+/// creates or re-enables the role's one heartbeat hook
+/// (`ensureRoleHeartbeatHook`), off disables every hook of the role
+/// (`disableRoleHeartbeatHook`). Node reloads its hook cache after an on;
+/// a heartbeat hook is read fresh from its table when the tick fires, so a
+/// row written here runs the same. A role that is not built in is Node's
+/// ([`super::to_node`]).
 pub(crate) async fn role_agents(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -893,20 +912,14 @@ pub(crate) async fn role_agents(
     let Some(enabled) = opt_bool(&b, "enabled")? else {
         return Err(invalid());
     };
-    opt_nullable(&b, "pipelineTemplate", 200)?;
+    let template_ref = opt_nullable(&b, "pipelineTemplate", 200)?;
     let Some(user) = &principal.user else {
         return Ok(Reply::status(
             StatusCode::UNAUTHORIZED,
             json!({ "error": "Not authenticated" }),
         ));
     };
-    // `requireScope(principal, API_SCOPES.WRITE)` (`scopesSatisfy`).
-    if !(user.scopes.is_empty()
-        || user
-            .scopes
-            .iter()
-            .any(|g| g == "api:admin" || g == "api:write"))
-    {
+    if !scoped(user, "api:write") {
         return Ok(Reply::status(
             StatusCode::FORBIDDEN,
             json!({ "error": "Write scope required to change role heartbeat settings" }),
@@ -918,18 +931,191 @@ pub(crate) async fn role_agents(
             json!({ "error": format!("Invalid role \"{role}\"") }),
         ));
     }
-    if enabled {
-        // The hand-over sends every turn-on to Node; nothing reaches here.
-        return Err(Failure::internal("role agent turn-on is Node's"));
+    let db = state.db()?;
+    if !enabled {
+        if let Err(err) = disable_role_hook(db, &user.id, role).await {
+            tracing::error!(%err, user_id = user.id, role, enabled, "tasks: role agent toggle failed");
+            return Ok(toggle_failed());
+        }
+        return Ok(Reply::ok(json!({ "role": role, "enabled": false })));
     }
-    if let Err(err) = disable_role_hook(state.db()?, &user.id, role).await {
-        tracing::error!(%err, user_id = user.id, role, enabled, "tasks: role agent toggle failed");
-        return Ok(Reply::status(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "Could not update the role agent" }),
+    if !BUILTIN_ROLES.contains(&role) {
+        // The hand-over sends every other role to Node; nothing reaches here.
+        return Err(Failure::internal(
+            "a role that is not built in reached the front",
         ));
     }
-    Ok(Reply::ok(json!({ "role": role, "enabled": false })))
+    // `Some(None)`: the agent works its tasks itself; `None`: left as it is.
+    let template = match template_ref {
+        None => None,
+        Some(None | Some("")) => Some(None),
+        Some(Some(wanted)) => match resolve_template(db, &user.id, wanted).await? {
+            Ok(id) => Some(Some(id)),
+            Err(error) => {
+                return Ok(Reply::status(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": error }),
+                ));
+            }
+        },
+    };
+    let turned_on = async {
+        let hook = ensure_role_hook(db, &user.id, role).await?;
+        if let Some(t) = &template {
+            set_role_template(db, &user.id, role, t.as_deref()).await?;
+        }
+        activate_heartbeat(&state, user).await?;
+        Ok::<_, Failure>(hook)
+    }
+    .await;
+    let hook = match turned_on {
+        Ok(hook) => hook,
+        Err(err) => {
+            tracing::error!(%err, user_id = user.id, role, enabled, "tasks: role agent toggle failed");
+            return Ok(toggle_failed());
+        }
+    };
+    let mut out = json!({ "role": role, "enabled": true, "hookId": hook });
+    if let Some(t) = template {
+        out["pipelineTemplate"] = t.map_or(Value::Null, Value::from);
+    }
+    Ok(Reply::ok(out))
+}
+
+fn toggle_failed() -> Reply {
+    Reply::status(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({ "error": "Could not update the role agent" }),
+    )
+}
+
+/// `resolveRoleTemplate(user, ref)`: the first of `listRecipes(user)` with
+/// that id or (case-insensitive, trimmed) name, refused when it needs a
+/// parameter no one can fill in for a role agent. `Ok(Err(text))`: the 400.
+async fn resolve_template(
+    db: &PgPool,
+    user: &str,
+    wanted: &str,
+) -> Result<Result<String, String>, Failure> {
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id::text, name, parameters::text FROM pipeline_templates
+          WHERE user_id = $1::uuid OR is_preset = true OR user_id IS NULL",
+    )
+    .bind(user)
+    .fetch_all(db)
+    .await?;
+    let name = js_trim(wanted).to_lowercase();
+    let Some((id, title, params)) = rows
+        .into_iter()
+        .find(|(id, n, _)| id == wanted || n.to_lowercase() == name)
+    else {
+        return Ok(Err(format!("Unknown pipeline template \"{wanted}\"")));
+    };
+    let params = params.and_then(|p| serde_json::from_str::<Value>(&p).ok());
+    let missing: Vec<String> = params
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|p| {
+            p.get("requirement").and_then(Value::as_str) != Some("optional")
+                && p.get("default").is_none()
+        })
+        .map(|p| {
+            format!(
+                "\"{}\"",
+                p.get("key").and_then(Value::as_str).unwrap_or("undefined")
+            )
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Ok(Err(format!(
+            "Pipeline template \"{title}\" needs {} filled in, which no one can do for a role agent",
+            missing.join(", ")
+        )));
+    }
+    Ok(Ok(id))
+}
+
+/// `ensureRoleHeartbeatHook`: an enabled row of the role wins (the oldest,
+/// if several), else the oldest is re-enabled and due now; none: a new
+/// enabled hook due now. The hook id.
+async fn ensure_role_hook(db: &PgPool, user: &str, role: &str) -> Result<String, Failure> {
+    // Node's one `new Date()` for both columns.
+    let now = Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let existing: Option<(String, bool)> = sqlx::query_as(
+        "SELECT id::text, is_enabled FROM hooks
+          WHERE trigger = 'heartbeat' AND user_id = $1::uuid AND trigger_config->>'role' = $2
+          ORDER BY is_enabled DESC, created_at ASC, id ASC LIMIT 1",
+    )
+    .bind(user)
+    .bind(role)
+    .fetch_optional(db)
+    .await?;
+    if let Some((id, enabled)) = existing {
+        if !enabled {
+            sqlx::query(
+                "UPDATE hooks SET is_enabled = true, next_run_at = $2::timestamptz, updated_at = $2::timestamptz WHERE id = $1::uuid",
+            )
+            .bind(&id)
+            .bind(&now)
+            .execute(db)
+            .await?;
+        }
+        return Ok(id);
+    }
+    Ok(sqlx::query_scalar(
+        "INSERT INTO hooks (user_id, name, description, trigger, trigger_config, action, action_config, is_enabled, next_run_at)
+         VALUES ($1::uuid, $3, $4, 'heartbeat', jsonb_build_object('role', $2::text), 'spawn_agent',
+                 '{\"orchestrated\": false, \"agentPrompt\": \"\"}'::jsonb, true, $5::timestamptz)
+         RETURNING id::text",
+    )
+    .bind(user)
+    .bind(role)
+    .bind(format!("Heartbeat ({role})"))
+    .bind(format!(
+        "The {role} agent: wakes on the heartbeat, checks out ready tasks assigned to the {role} role and works them."
+    ))
+    .bind(now)
+    .fetch_one(db)
+    .await?)
+}
+
+/// `setRolePipelineTemplate`: merged into every heartbeat hook of the role.
+async fn set_role_template(
+    db: &PgPool,
+    user: &str,
+    role: &str,
+    template: Option<&str>,
+) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE hooks SET trigger_config = CASE WHEN $3::text IS NULL THEN trigger_config - 'pipelineTemplate'
+               ELSE trigger_config || jsonb_build_object('pipelineTemplate', $3::text) END,
+             updated_at = date_trunc('milliseconds', clock_timestamp())
+          WHERE user_id = $1::uuid AND trigger = 'heartbeat' AND trigger_config->>'role' = $2",
+    )
+    .bind(user)
+    .bind(role)
+    .bind(template)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// `activateHeartbeatService`: an admin with the admin scope turning a role
+/// agent on switches the server's heartbeat on (`settings:changed` reaches
+/// Node's heartbeat switch).
+async fn activate_heartbeat(state: &AppState, user: &crate::pipeline::User) -> Result<(), Failure> {
+    if !user.is_admin || !scoped(user, "api:admin") {
+        return Ok(());
+    }
+    let c = crate::routes::settings::ctx(state).await?;
+    if crate::pipeline::settings::truthy(&c.get("heartbeat.enabled").await?) {
+        return Ok(());
+    }
+    c.set("heartbeat.enabled", Value::Bool(true), &user.id)
+        .await?
+        .map_err(Failure::Internal)
 }
 
 /// `disableRoleHeartbeatHook`: a disabled hook is written when there is

@@ -1032,16 +1032,18 @@ async fn next_view_checks_occurrences_in_one_query() {
     assert!(statements < 20, "{statements} statements for one next view");
 }
 
-/// Completing a to-do made from a note line owes the line its tick
-/// (`pending_checked`, Node's fallback) instead of writing the note; reopening
-/// owes the untick. Attachments are left alone.
+/// `syncNoteLines`: completing a to-do made from a note line ticks that line
+/// in the owner's note, reopening unticks it; attachments are left alone.
+/// With an embedding model the save's re-index is Node's: the tick is owed
+/// (`pending_checked`, Node's fallback, made when the note is next opened).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_completed_line_todo_owes_its_tick() {
+async fn a_completed_line_todo_ticks_its_line() {
     let (_pg, _url, db) = common::start_pg().await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO users (id, username, preferences) VALUES ('{U1}', 'u1', '{{}}');
-         INSERT INTO notes (id, user_id, slug, title, body_sha256) VALUES ('{N1}', '{U1}', 'n', 'N', 'x'),
-           ('{N3}', '{U1}', 'm', 'M', 'y');
+         INSERT INTO notes (id, user_id, slug, title, body, body_sha256) VALUES
+           ('{N1}', '{U1}', 'n', 'N', '- [ ] From a line ^todo-abc123', 'x'),
+           ('{N3}', '{U1}', 'm', 'M', '- [ ] attached', 'y');
          INSERT INTO tasks (id, user_id, title) VALUES ('{}', '{U1}', 'From a line');
          INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES
            ('{}', '{N1}', 'abc123', '{U1}'), ('{}', '{N3}', NULL, '{U1}');",
@@ -1052,9 +1054,10 @@ async fn a_completed_line_todo_owes_its_tick() {
     .execute(&db)
     .await
     .unwrap();
-    let pending = || async {
+    let state = || async {
         sqlx::query_scalar::<_, String>(
-            "SELECT coalesce(pending_checked::text, '-') FROM task_note_links ORDER BY note_id",
+            "SELECT n.body || ' ' || coalesce(l.pending_checked::text, '-')
+               FROM task_note_links l JOIN notes n ON n.id = l.note_id ORDER BY l.note_id",
         )
         .fetch_all(&db)
         .await
@@ -1062,13 +1065,30 @@ async fn a_completed_line_todo_owes_its_tick() {
     };
     let done = rust(&db, &[op("complete_task", json!({ "id": t(1) }))]).await;
     assert_eq!(done[0]["result"]["completed"], json!(true), "{done:?}");
-    assert_eq!(pending().await, ["true", "-"]);
+    assert_eq!(
+        state().await,
+        ["- [x] From a line ^todo-abc123 -", "- [ ] attached -"]
+    );
     rust(
         &db,
         &[op("update_task", json!({ "id": t(1), "status": "open" }))],
     )
     .await;
-    assert_eq!(pending().await, ["false", "-"]);
+    assert_eq!(
+        state().await,
+        ["- [ ] From a line ^todo-abc123 -", "- [ ] attached -"]
+    );
+    sqlx::raw_sql(
+        "INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('e', 'openai', 'qa', '{\"embedding\":\"primary\"}')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    rust(&db, &[op("complete_task", json!({ "id": t(1) }))]).await;
+    assert_eq!(
+        state().await,
+        ["- [ ] From a line ^todo-abc123 true", "- [ ] attached -"]
+    );
 }
 
 /// Every public mutation must scope its lookup before writing or emitting

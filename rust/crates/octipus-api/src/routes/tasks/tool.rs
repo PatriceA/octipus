@@ -9,13 +9,12 @@
 //! ranking, zone arithmetic ([`super::rank`]), the series spawn of
 //! [`crate::reminders`] and the wakeups of [`crate::task_wakeups`], which
 //! carry the consistency audit's §2.1 obligations of a close (notification
-//! rows, `markRoleHeartbeatDue`, `NOTIFY octipus_task_wakeups`).
+//! rows, `markRoleHeartbeatDue`, `NOTIFY octipus_task_wakeups`); a close or
+//! reopen ticks the note lines of the to-do ([`super::note_lines`]).
 //!
 //! Not ported (docs/handoffs/770527e1.md): a turn in a shared space (the
-//! space repos), `todos_from_note` and the note-line tick of a completion
-//! (both write the note through `NoteService`; a tick is recorded as owed,
-//! `pending_checked`, Node's own fallback, which Node makes when the note is
-//! next opened), the in-process close listeners (`notifyTaskClosed`), and
+//! space repos), `todos_from_note` (it writes the note through
+//! `NoteService`), the in-process close listeners (`notifyTaskClosed`), and
 //! the in-memory session protection level and flow label
 //! (`observeTaskProvenance`; the stored ones are read).
 //!
@@ -1654,7 +1653,7 @@ impl Scope<'_> {
             None
         };
         if let Some(checked) = ticked {
-            self.owe_note_lines(id, checked).await;
+            super::note_lines::sync(self.db, &row, checked).await;
         }
         Ok(Some(row))
     }
@@ -1787,22 +1786,6 @@ impl Scope<'_> {
         }
         tx.commit().await?;
         Ok(true)
-    }
-
-    /// `syncNoteLines`, as its fallback: each line the to-do was made from is
-    /// owed the tick (`pending_checked`), which Node makes when the note is
-    /// next opened (`healNoteLines`). Never fails the write.
-    async fn owe_note_lines(&self, task: &str, checked: bool) {
-        let owed = sqlx::query(
-            "UPDATE task_note_links SET pending_checked = $2 WHERE task_id = $1::uuid AND anchor IS NOT NULL",
-        )
-        .bind(task)
-        .bind(checked)
-        .execute(self.db)
-        .await;
-        if let Err(err) = owed {
-            tracing::error!(%err, task_id = task, "The owed tick of a note line was not recorded");
-        }
     }
 
     /// `waitingOnFor`: what `task` waits on, read in the scope.

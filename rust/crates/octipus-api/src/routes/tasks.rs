@@ -14,8 +14,9 @@
 //! `OCTIPUS_RUST_DARK_GROUPS` names `tasks` (joint cutover c9764a53).
 //! Node keeps every request acting in a space ([`node_scope`]), `?due=today`
 //! (Node answers 500 there, a recorded Node bug awaiting its upstream
-//! decision), `GET /role-agents` and turning a role agent on (the in-process
-//! role registry and hook cache), and the hand-overs of [`to_node`].
+//! decision), `GET /role-agents`, and the hand-overs of [`to_node`] (among
+//! them turning on the agent of a role that is not built in: plugins add
+//! roles to Node's in-process registry).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -28,6 +29,9 @@ use serde_json::{Map, Value, json};
 // Every dynamic SQL string below interpolates only constants of this module.
 use sqlx::{AssertSqlSafe, PgPool};
 
+use octipus_agent::prompt::BUILTIN_ROLES;
+
+use super::knowledge::embedding_on;
 use super::notes::{body_object, escapes_ok, opt_str, rows, utf16_len};
 use super::notifications::{js_parse_int, query_map};
 use crate::AppState;
@@ -131,11 +135,11 @@ const ACTIVE: [&str; 2] = ["open", "in_progress"];
 /// the pipeline. Escaped paths (Node decodes the id), query strings Node's
 /// parser might read differently, repeated query keys (Node's schema sees an
 /// array), and the reads named in the module comment go to Node. Of the dark
-/// writes ([`write`], [`upsert`]): an escaped path; turning a role agent on
-/// (`ensureRoleHeartbeatHook` reloads Node's in-process hook cache, the role
-/// registry and the heartbeat switch are Node's); and a status change of a
-/// to-do made from a note line (its tick writes the note through
-/// `NoteService`, `syncNoteLines`; plan item 3e-5e).
+/// writes ([`write`], [`upsert`]): an escaped path; turning on the agent of
+/// a role that is not built in (plugins add roles to Node's registry at run
+/// time); and, while an embedding model is configured, a status change of a
+/// to-do made from a note line (its tick saves the note, whose re-index
+/// needs that model; [`note_lines`]).
 pub(crate) async fn to_node(
     db: &PgPool,
     method: &Method,
@@ -151,13 +155,19 @@ pub(crate) async fn to_node(
     }
     let json = || serde_json::from_slice::<Value>(body).ok();
     if method == Method::PUT && rest == "/role-agents" {
-        return json().is_some_and(|b| b.get("enabled") == Some(&Value::Bool(true)));
+        return json().is_some_and(|b| {
+            b.get("enabled") == Some(&Value::Bool(true))
+                && b.get("role")
+                    .and_then(Value::as_str)
+                    .is_some_and(|r| !BUILTIN_ROLES.contains(&r))
+        });
     }
     let id = rest.strip_prefix('/').filter(|r| !r.contains('/'));
     method == Method::PATCH
         && id.is_some_and(|i| i != "lists")
         && json().is_some_and(|b| b.get("status").is_some())
         && line_todo(db, id.unwrap_or_default()).await
+        && embedding_on(db).await.unwrap_or(true)
 }
 
 /// The reads of [`to_node`].
@@ -229,6 +239,7 @@ macro_rules! scope_or_reply {
     };
 }
 
+mod note_lines;
 mod upsert;
 mod write;
 pub(crate) use upsert::{create, link_note, role_agents, unlink_note, update};

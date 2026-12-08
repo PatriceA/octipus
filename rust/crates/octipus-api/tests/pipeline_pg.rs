@@ -9392,6 +9392,236 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
     }
 }
 
+async fn line_status(
+    w: &World,
+    uri: &str,
+    headers: &[(&str, &str)],
+    status: &str,
+) -> (StatusCode, Value, Option<RouteKind>) {
+    w.call_json("PATCH", uri, headers, &json!({ "status": status }))
+        .await
+}
+
+async fn role_put(w: &World, bearer: &str, body: Value) -> (StatusCode, Value, Option<RouteKind>) {
+    w.call_json(
+        "PUT",
+        "/api/tasks/role-agents",
+        &[("authorization", bearer)],
+        &body,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One database: the note-line tick and the role turn-on, then their hand-overs.
+async fn dark_task_writes_8b_note_line_tick_and_role_turn_on() {
+    const NOTE: &str = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
+    const LINE: &str = "c6c6c6c6-c6c6-4c6c-8c6c-c6c6c6c6c6c6";
+    const BODY: &str =
+        "# Plan\n- [ ] call ^todo-abc123\n- [ ] copy ^todo-abc123\n- [ ] stray ^todo-zzz999";
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool.clone(), &["tasks"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256, tags) VALUES
+           ('{NOTE}', '{ALICE}', NULL, 'plan', 'Plan', '{BODY}', encode(sha256('{BODY}'), 'hex'), '{{keep}}');
+         INSERT INTO tasks (id, user_id, title) VALUES ('{LINE}', '{ALICE}', 'call');
+         INSERT INTO task_note_links (task_id, note_id, anchor, pending_checked) VALUES ('{LINE}', '{NOTE}', 'abc123', false);
+         INSERT INTO pipeline_templates (id, user_id, name, parameters) VALUES
+           ('c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7', '{ALICE}', 'Review Flow', '[{{\"key\": \"repo\", \"requirement\": \"optional\"}}, {{\"key\": \"depth\", \"default\": 2}}]'),
+           (gen_random_uuid(), '{ALICE}', 'Needs Input', '[{{\"key\": \"target\"}}, {{\"key\": \"scope\", \"requirement\": \"required\"}}]'),
+           (gen_random_uuid(), '{BOB}', 'Bobs', '[]');"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-root", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let note_sql = format!(
+        "SELECT concat_ws('|', body, body_sha256 = encode(sha256(body::bytea), 'hex'), tags::text,
+           (SELECT pending_checked::text FROM task_note_links WHERE task_id = '{LINE}')) FROM notes WHERE id = '{NOTE}'"
+    );
+    let note = || w.scalar(&note_sql);
+
+    // Done ticks the line (stray and copied markers come off, as a save does); the owed tick is cleared.
+    let line_uri = format!("/api/tasks/{LINE}");
+    let patch = |status: &'static str| line_status(&w, &line_uri, &alice, status);
+    let (s, got, kind) = patch("done").await;
+    assert_eq!(
+        (s, kind, &got["status"]),
+        (StatusCode::OK, None, &json!("done"))
+    );
+    assert_eq!(
+        note().await.as_deref(),
+        Some("# Plan\n- [x] call ^todo-abc123\n- [ ] copy\n- [ ] stray|t|{keep}")
+    );
+    // Reopening unticks it; a second reopen writes nothing.
+    let (s, _, _) = patch("open").await;
+    assert_eq!(s, StatusCode::OK);
+    let unticked = Some("# Plan\n- [ ] call ^todo-abc123\n- [ ] copy\n- [ ] stray|t|{keep}");
+    assert_eq!(note().await.as_deref(), unticked);
+    let (s, _, _) = patch("in_progress").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(note().await.as_deref(), unticked);
+    // A note that is gone owes nothing and fails nothing.
+    w.exec(&format!(
+        "UPDATE notes SET user_id = '{BOB}' WHERE id = '{NOTE}'"
+    ))
+    .await;
+    let (s, _, _) = patch("done").await;
+    assert_eq!(s, StatusCode::OK);
+    w.exec(&format!("UPDATE notes SET user_id = '{ALICE}' WHERE id = '{NOTE}'; UPDATE tasks SET status = 'open', completed_at = NULL WHERE id = '{LINE}'")).await;
+    // With an embedding model the save would re-index: Node's.
+    w.exec("INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('kb-embed', 'openai', 'qa', '{\"embedding\":\"primary\"}')").await;
+    let (s, _, kind) = patch("done").await;
+    assert_eq!(
+        (s, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    let (s, _, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{LINE}"),
+            &alice,
+            &json!({ "title": "call" }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind),
+        (StatusCode::OK, None),
+        "a field edit stays native"
+    );
+
+    // Role turn-on: a new enabled hook, due now; idempotent.
+    let on = |who: &'static str, body: Value| role_put(&w, who, body);
+    let (s, first, kind) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": true }),
+    )
+    .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{first}");
+    let hook = first["hookId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        first,
+        json!({ "role": "coding", "enabled": true, "hookId": hook })
+    );
+    let row_sql = format!(
+        "SELECT concat_ws('|', name, description, is_enabled, next_run_at IS NOT NULL, action, action_config::text, trigger_config::text)
+           FROM hooks WHERE id = '{hook}'"
+    );
+    let row = || w.scalar(&row_sql);
+    assert_eq!(
+        row().await.as_deref(),
+        Some(
+            "Heartbeat (coding)|The coding agent: wakes on the heartbeat, checks out ready tasks assigned to the coding role and works them.|t|t|spawn_agent|{\"agentPrompt\": \"\", \"orchestrated\": false}|{\"role\": \"coding\"}"
+        )
+    );
+    let (_, again, _) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": true }),
+    )
+    .await;
+    assert_eq!(again["hookId"], first["hookId"]);
+    // Off then on re-enables the same row.
+    let (s, _, _) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": false }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, again, _) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": true }),
+    )
+    .await;
+    assert_eq!(again["hookId"], first["hookId"]);
+    assert_eq!(
+        w.scalar(&format!("SELECT count(*)::text FROM hooks WHERE user_id = '{ALICE}' AND trigger_config->>'role' = 'coding' AND is_enabled")).await.as_deref(),
+        Some("1")
+    );
+
+    // Pipeline templates: by name (case and spaces aside), unknown, needing input, someone else's.
+    let (s, got, _) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": true, "pipelineTemplate": "  review flow " }),
+    )
+    .await;
+    assert_eq!(
+        (s, got),
+        (
+            StatusCode::OK,
+            json!({ "role": "coding", "enabled": true, "hookId": hook, "pipelineTemplate": "c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7" })
+        )
+    );
+    assert!(row().await.unwrap().ends_with(
+        "{\"role\": \"coding\", \"pipelineTemplate\": \"c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7\"}"
+    ));
+    for (wanted, error) in [
+        ("nope", "Unknown pipeline template \"nope\""),
+        ("Bobs", "Unknown pipeline template \"Bobs\""),
+        (
+            "needs input",
+            "Pipeline template \"Needs Input\" needs \"target\", \"scope\" filled in, which no one can do for a role agent",
+        ),
+    ] {
+        let (s, got, kind) = on(
+            "Bearer tok-alice",
+            json!({ "role": "coding", "enabled": true, "pipelineTemplate": wanted }),
+        )
+        .await;
+        assert_eq!(
+            (s, got, kind),
+            (StatusCode::BAD_REQUEST, json!({ "error": error }), None)
+        );
+    }
+    for cleared in [Value::Null, json!("")] {
+        let (s, got, _) = on(
+            "Bearer tok-alice",
+            json!({ "role": "coding", "enabled": true, "pipelineTemplate": cleared }),
+        )
+        .await;
+        assert_eq!(
+            (s, got),
+            (
+                StatusCode::OK,
+                json!({ "role": "coding", "enabled": true, "hookId": hook, "pipelineTemplate": null })
+            )
+        );
+    }
+    assert!(row().await.unwrap().ends_with("{\"role\": \"coding\"}"));
+    // A non-admin leaves the server's heartbeat switch alone; an admin turns it on.
+    let switch = || w.scalar("SELECT value FROM settings WHERE key = 'heartbeat.enabled'");
+    assert_eq!(switch().await, None);
+    let (s, _, _) = on(
+        "Bearer tok-root",
+        json!({ "role": "review", "enabled": true }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(switch().await.as_deref(), Some("true"));
+
+    // Without the switch both are Node's.
+    let (plain, _) = dark_world(pool, &[]);
+    for (uri, body) in [
+        (format!("/api/tasks/{LINE}"), json!({ "status": "open" })),
+        (
+            "/api/tasks/role-agents".to_owned(),
+            json!({ "role": "coding", "enabled": true }),
+        ),
+    ] {
+        let method = if body.get("role").is_some() {
+            "PUT"
+        } else {
+            "PATCH"
+        };
+        let (s, _, kind) = plain.call_json(method, &uri, &alice, &body).await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{uri}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(clippy::too_many_lines)] // One database: every 3j-3b-8b write, its push, audit and hand-over.
 async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
@@ -9611,7 +9841,8 @@ async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert!(take().is_empty());
-    // A status change of a to-do made from a note line is Node's (its tick writes the note).
+    // A status change of a to-do made from a note line is native without an
+    // embedding model (its line: dark_task_writes_8b_note_line_tick_and_role_turn_on).
     let (s, _, kind) = w
         .call_json(
             "PATCH",
@@ -9620,10 +9851,8 @@ async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
             &json!({ "status": "done" }),
         )
         .await;
-    assert_eq!(
-        (s, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((s, kind), (StatusCode::OK, None));
+    assert_eq!(take(), [ch(LINE)]);
     let (s, _, kind) = w
         .call_json(
             "PATCH",
@@ -9750,7 +9979,7 @@ async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(take().is_empty(), "links tell nobody, as in Node");
 
-    // Role agents: off natively (a disabled hook is written), on is Node's.
+    // Role agents: off natively (a disabled hook is written).
     let (s, got, kind) = w
         .call_json(
             "PUT",
@@ -9795,12 +10024,13 @@ async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
         )
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    // A role that is not built in may be a plugin's: Node's registry.
     let (s, _, kind) = w
         .call_json(
             "PUT",
             "/api/tasks/role-agents",
             &alice,
-            &json!({ "role": "coding", "enabled": true }),
+            &json!({ "role": "plugin-role", "enabled": true }),
         )
         .await;
     assert_eq!(
