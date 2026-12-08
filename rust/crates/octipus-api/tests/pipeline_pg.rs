@@ -342,13 +342,50 @@ async fn dark_room_events_reach_live_sockets_in_node_frame_shapes() {
         "{space_presence}"
     );
     let bob_ctx = gw.connections_by_user(BOB);
+    assert_eq!(bob_ctx.len(), 1, "removal must retain Bob's connection");
     assert!(
         bob_ctx.iter().all(|c| c.resources.is_empty()),
         "Bob keeps no room or space grant: {bob_ctx:?}"
     );
 
+    // Revocation also applies to REST while the revoked socket stays open.
+    // Refused writes must not persist; the remaining member can still post.
+    let messages = format!("/api/spaces/{space}/rooms/{room}/messages");
+    let bob = [("authorization", "Bearer live-bob")];
+    assert_eq!(
+        w.call("GET", &messages, &bob).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let denied = w
+        .call_json("POST", &messages, &bob, &json!({"content": "Revoked"}))
+        .await;
+    assert_eq!(denied.0, StatusCode::NOT_FOUND, "{}", denied.1);
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE session_id = $1::uuid")
+            .bind(&room)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, 1, "revoked post must not reach storage");
+    let post = w
+        .call_json(
+            "POST",
+            &messages,
+            &alice,
+            &json!({"content": "Still a member", "clientId": "c-2"}),
+        )
+        .await;
+    assert_eq!(post.0, StatusCode::CREATED, "{}", post.1);
+    let got = next_frame(&mut a, is_event("room.message")).await;
+    assert_eq!(got["event"]["payload"]["clientId"], "c-2");
+    assert_eq!(
+        got["event"]["payload"]["message"]["content"],
+        "Still a member"
+    );
+
     drop((a, b));
     server.abort();
+    let _ = server.await;
     pool.close().await;
 }
 

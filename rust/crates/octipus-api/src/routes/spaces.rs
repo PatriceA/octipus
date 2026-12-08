@@ -2962,6 +2962,42 @@ mod tests {
     }
 
     #[test]
+    fn budget_periods_cover_leap_day_and_roll_at_midnight() {
+        for (now, period, start, end) in [
+            (
+                "2024-02-29T23:59:59Z",
+                "month",
+                "2024-02-01T00:00:00+00:00",
+                "2024-03-01T00:00:00+00:00",
+            ),
+            (
+                "2024-02-29T23:59:59Z",
+                "day",
+                "2024-02-29T00:00:00+00:00",
+                "2024-03-01T00:00:00+00:00",
+            ),
+            (
+                "2024-03-01T00:00:00Z",
+                "day",
+                "2024-03-01T00:00:00+00:00",
+                "2024-03-02T00:00:00+00:00",
+            ),
+            (
+                "2025-02-28T23:59:59Z",
+                "month",
+                "2025-02-01T00:00:00+00:00",
+                "2025-03-01T00:00:00+00:00",
+            ),
+        ] {
+            let now = chrono::DateTime::parse_from_rfc3339(now).unwrap().to_utc();
+            let (s, e) = period_bounds(period, now);
+            assert_eq!(s.to_rfc3339(), start);
+            assert_eq!(e.to_rfc3339(), end);
+            assert!(s <= now && now < e);
+        }
+    }
+
+    #[test]
     fn periods_are_utc_days_and_months() {
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-31T23:00:00Z")
             .map(|d| d.to_utc())
