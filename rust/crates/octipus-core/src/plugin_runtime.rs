@@ -59,7 +59,7 @@ impl PluginRuntime {
     #[must_use]
     pub fn of(manifest: &Value) -> Option<Self> {
         match manifest.get("runtime") {
-            None | Some(Value::Null) => Some(Self::Package),
+            None => Some(Self::Package),
             Some(v) => v.as_str().and_then(Self::parse),
         }
     }
@@ -113,7 +113,9 @@ pub fn runtime_problems(manifest: &Value) -> Vec<String> {
             .collect();
         return vec![format!("runtime: one of {}", allowed.join(", "))];
     };
-    let entry = manifest.get("entry").filter(|v| !v.is_null());
+    // Like zod's `.optional()`, only an absent field is "not given"; an explicit
+    // `null` is a value and fails the field check.
+    let entry = manifest.get("entry");
     if let Some(e) = entry {
         let found = entry_field_problems(e);
         if !found.is_empty() {

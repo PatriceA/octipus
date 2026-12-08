@@ -84,11 +84,11 @@ fn malformed_runtime_and_entry_types_return_field_errors() {
 }
 
 #[test]
-fn null_required_fields_report_both_errors_and_optional_fields_stay_allowed() {
+fn missing_required_fields_report_both_errors_and_optional_fields_stay_allowed() {
     let mut m = manifest("echo.wasm");
-    m["entry"] = Value::Null;
-    m["tools"] = Value::Null;
-    m["server"] = Value::Null;
+    let o = m.as_object_mut().unwrap();
+    o.remove("entry");
+    o.remove("tools");
     assert_eq!(
         runtime_problems(&m),
         [
@@ -102,6 +102,31 @@ fn null_required_fields_report_both_errors_and_optional_fields_stay_allowed() {
     m["settings"] = json!([{"key": "region"}]);
     m["secrets"] = json!(["TOKEN"]);
     assert!(runtime_problems(&m).is_empty());
+}
+
+#[test]
+fn explicit_null_runtime_and_entry_are_field_errors_not_absent() {
+    // zod's `.optional()` accepts a missing field but refuses `null`.
+    let mut m = manifest("echo.wasm");
+    m["runtime"] = Value::Null;
+    assert_eq!(PluginRuntime::of(&m), None);
+    assert_eq!(
+        runtime_problems(&m),
+        ["runtime: one of \"package\", \"in-process\", \"wasm\""]
+    );
+    m.as_object_mut().unwrap().remove("runtime");
+    assert_eq!(PluginRuntime::of(&m), Some(PluginRuntime::Package));
+
+    for runtime in ["package", "in-process", "wasm"] {
+        let mut m = manifest("echo.wasm");
+        m["runtime"] = json!(runtime);
+        m["entry"] = Value::Null;
+        assert_eq!(
+            runtime_problems(&m),
+            ["entry: expected a string"],
+            "{runtime}"
+        );
+    }
 }
 
 #[test]
