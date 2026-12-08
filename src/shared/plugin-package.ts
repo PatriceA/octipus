@@ -311,12 +311,14 @@ export interface PluginPackageView {
 // ---------------------------------------------------------------------------
 // Runtimes (docs/PLUGIN-PACKAGES.md#runtimes, docs/plans/plugins-everything.md
 // phase 1): a package runs as a sandboxed MCP server (`package`, the default)
-// or as a trusted extension loaded into the server process (`in-process`).
+// or as a trusted extension loaded into the server process (`in-process`),
+// or as a WebAssembly component (`wasm`, wasm32-wasip2) that only the Rust
+// backend runs (docs/plans/rust-port-plan.md decision D6).
 // The fields below merge into the interfaces above.
 // ---------------------------------------------------------------------------
 
 /** How a plugin runs. */
-export const PLUGIN_RUNTIMES = ['package', 'in-process'] as const;
+export const PLUGIN_RUNTIMES = ['package', 'in-process', 'wasm'] as const;
 export type PluginRuntime = (typeof PLUGIN_RUNTIMES)[number];
 
 export interface PluginManifest {
@@ -326,6 +328,7 @@ export interface PluginManifest {
    * For `in-process`: the module (`.ts`, `.js` or `.mjs`, relative to the
    * package root) whose default export is the extension factory
    * (`(octi) => void | Promise<void>`, docs/PLUGINS.md#from-an-extension-octihook-trusted-extensions-only).
+   * For `wasm`: the `.wasm` component, the package's only code file.
    */
   entry?: string;
 }

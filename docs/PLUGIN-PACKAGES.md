@@ -75,6 +75,12 @@ way whatever runs it; `runtime` says what does:
 |---|---|---|
 | `package` (default) | An MCP server over stdio, in the sandbox ([How a package runs](#how-a-package-runs)) | An admin installs it and approves its content hash |
 | `in-process` | A [trusted extension](PLUGINS.md#from-an-extension-octihook-trusted-extensions-only) loaded into the server process (`octi.*`): it can hook the agent loop, register tools and model providers | As for `package`, plus an explicit approval to run in the server process, recorded with the content hash |
+| `wasm` | A WebAssembly component (`wasm32-wasip2`) serving MCP over WASI stdio, run by the Rust backend under `wasmtime`; no OS sandbox runner needed. The Node server installs it but never starts it | As for `package` |
+
+A wasm plugin's manifest names its component in `entry` (a `.wasm` file, the
+package's only code file) and declares `tools` as a package does; `server` is
+refused, since the runtime starts the component. `network`, `maxProtection`,
+`settings` and `secrets` keep their `package` meaning.
 
 An in-process plugin's manifest names its module instead of a server:
 

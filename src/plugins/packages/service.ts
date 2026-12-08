@@ -1427,6 +1427,7 @@ export function networkStatus(m: PluginManifest, origin?: Pick<PluginOrigin, 'so
   if (pluginRuntime(m) === 'in-process') {
     return { state: 'not_enforced', detail: 'Runs in the server process: no sandbox, so it has the server\'s network, files and data.' };
   }
+  if (pluginRuntime(m) === 'wasm') return { state: 'refused', detail: WASM_NODE_PROBLEM };
   // The host API counts as a host here: it is reached through the egress proxy (docs/PLUGIN-PACKAGES.md#host-api).
   const hosts = [...(m.network ?? []), ...((m.host ?? []).length > 0 ? ['the Octipus host API'] : [])];
   const plan = pluginSandboxPlan(origin, host);
@@ -1603,6 +1604,7 @@ export async function checkBeforeStart(server: MCPServer): Promise<string | null
 export async function checkPackageBeforeStart(name: string): Promise<string | null> {
   const row = await findRow(name);
   if (!row) return `Plugin package ${name} is not installed`;
+  if (pluginRuntime(row.manifest) === 'wasm') return WASM_NODE_PROBLEM;
   if (pluginRuntime(row.manifest) === 'package') {
     // A boundary: never started without its sandbox where one is required.
     const plan = pluginSandboxPlan(row.origin);
@@ -1712,6 +1714,9 @@ export async function checkPackageBeforeStart(name: string): Promise<string | nu
  * In-process plugins have no server: the extension system loads and unloads
  * them to match their rows (./in-process.ts).
  */
+/** Why this (Node) server never starts a `wasm` plugin: only the Rust backend runs WebAssembly components (decision D6). */
+export const WASM_NODE_PROBLEM = 'Runtime "wasm" runs only on the Rust backend; this server keeps it installed but does not start it';
+
 export async function syncPluginServers(): Promise<void> {
   // What may run changed (an install, an approval, an uninstall): pages and their store ask again (./run-check.ts).
   forgetRunChecks();
@@ -1723,6 +1728,10 @@ export async function syncPluginServers(): Promise<void> {
   const problems = new Map<string, string>();
   for (const row of rows) {
     if (pluginRuntime(row.manifest) === 'in-process') continue;
+    if (pluginRuntime(row.manifest) === 'wasm') {
+      problems.set(`${PLUGIN_SERVER_PREFIX}${row.name}`, WASM_NODE_PROBLEM);
+      continue;
+    }
     try {
       servers.push(await serverFor(row));
     } catch (err) {
