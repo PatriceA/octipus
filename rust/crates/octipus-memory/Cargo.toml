@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+chrono.workspace = true
 # Intl.Segmenter('und', { granularity: 'word' }): ICU word breaks with dictionaries, as V8.
 icu_segmenter = "2.4"
 octipus-models.workspace = true
@@ -24,7 +25,6 @@ tracing.workspace = true
 unicode-normalization = "0.1.26"
 
 [dev-dependencies]
-chrono.workspace = true
 # Node's similarities arrive as JSON text: parse them exactly.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 tokio = { workspace = true, features = ["process"] }
