@@ -105,6 +105,9 @@ pub struct RunOutcome {
     /// The output-guard flag when the reply was replaced.
     pub output_replaced: Option<&'static str>,
     pub billable_tokens: u64,
+    /// The model answered with no text; `text` is the stand-in. The root
+    /// turn then falls back to its last status message.
+    pub empty: bool,
 }
 
 /// Why a run failed.
@@ -185,6 +188,22 @@ fn fraction(n: usize, f: f64) -> usize {
     (n as f64 * f).floor() as usize
 }
 
+/// One completed model call of the loop, for usage accounting.
+#[derive(Debug, Clone)]
+pub struct ModelCall {
+    /// The loop iteration the call served (Node's `accountingMetadata.iteration`).
+    pub iteration: usize,
+    pub usage: octipus_models::Usage,
+    /// The model the provider says answered.
+    pub model: String,
+    pub request_id: Option<String>,
+}
+
+/// Awaited after every completed loop call (Node's `recordProviderUsage`,
+/// which the instrumented provider awaits before returning the answer).
+pub type UsageSink =
+    Arc<dyn Fn(ModelCall) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
+
 /// One agent: its history, tools and steering queue. A root turn is
 /// [`Agent::run`] on an agent whose system prompt is the `general` role's.
 pub struct Agent<M> {
@@ -199,6 +218,7 @@ pub struct Agent<M> {
     billable: u64,
     failures: FailureStreak,
     handle: Option<Arc<AgentHandle>>,
+    usage_sink: Option<UsageSink>,
 }
 
 impl<M> std::fmt::Debug for Agent<M> {
@@ -229,7 +249,15 @@ impl<M: ChatModel> Agent<M> {
             billable: 0,
             failures: FailureStreak::default(),
             handle: None,
+            usage_sink: None,
         }
+    }
+
+    /// Account every completed loop call through `sink`.
+    #[must_use]
+    pub fn with_usage_sink(mut self, sink: UsageSink) -> Self {
+        self.usage_sink = Some(sink);
+        self
     }
 
     /// Report through `handle` and stop when it is stopped.
@@ -474,6 +502,7 @@ impl<M: ChatModel> Agent<M> {
     /// # Errors
     /// A model error that is neither a context overflow nor a transient
     /// failure within its retries, or a call that would cross the token budget.
+    #[allow(clippy::too_many_lines)] // one port of `AgentWorker.run`'s loop
     pub async fn run(&mut self, user_message: &str) -> Result<RunOutcome, AgentError> {
         let guard = guard_input(user_message);
         let flags = guard.flags.clone();
@@ -484,6 +513,7 @@ impl<M: ChatModel> Agent<M> {
             guard_flags: flags.clone(),
             output_replaced: replaced,
             billable_tokens: billable,
+            empty: false,
         };
         if guard.action == GuardAction::Block {
             tracing::warn!(flags = ?guard.flags, "Input guard blocked message");
@@ -532,6 +562,17 @@ impl<M: ChatModel> Agent<M> {
             };
             retries = 0;
             self.report(&completion);
+            // ponytail: loop calls only; the graceful-finalize and compaction
+            // calls are not accounted yet (Node accounts every provider call).
+            if let Some(sink) = &self.usage_sink {
+                sink(ModelCall {
+                    iteration,
+                    usage: completion.usage.clone(),
+                    model: completion.model.clone(),
+                    request_id: completion.request_id.clone(),
+                })
+                .await;
+            }
             self.billable += if completion.usage.total_tokens > 0 {
                 billable_tokens(&completion.usage)
             } else {
@@ -561,22 +602,24 @@ impl<M: ChatModel> Agent<M> {
                 continue;
             }
 
-            let raw = if completion.content.is_empty() {
+            let empty = completion.content.is_empty();
+            let raw = if empty {
                 NO_RESPONSE
             } else {
-                &completion.content
+                completion.content.as_str()
             };
             let guarded = guard_output(raw, &guard.flags);
             let text = strip_swarm_scaffolding(&guarded.response);
             self.messages
                 .push(Message::assistant(text.clone(), Vec::new()));
-            return Ok(outcome(
+            let done = outcome(
                 text,
                 RunEnd::Answered,
                 iteration,
                 self.billable,
                 guarded.replaced,
-            ));
+            );
+            return Ok(RunOutcome { empty, ..done });
         }
     }
 

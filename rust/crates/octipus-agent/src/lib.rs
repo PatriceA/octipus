@@ -6,6 +6,7 @@
 //! wired to routes yet; the WebSocket gateway goes native in item c9764a53.
 
 pub mod agent_manager;
+pub mod classifier;
 mod compaction;
 mod envelope;
 mod guards;
@@ -25,6 +26,7 @@ mod prompt_consts;
 pub mod qa_gate;
 pub mod root_turn;
 mod runner;
+pub mod service;
 mod steering;
 pub mod swarm;
 mod text;
@@ -50,5 +52,5 @@ pub use guards::{
     guard_output, strip_swarm_scaffolding,
 };
 pub use model::ChatModel;
-pub use runner::{Agent, AgentError, LoopConfig, RunEnd, RunOutcome, Tool};
+pub use runner::{Agent, AgentError, LoopConfig, ModelCall, RunEnd, RunOutcome, Tool, UsageSink};
 pub use steering::Steering;

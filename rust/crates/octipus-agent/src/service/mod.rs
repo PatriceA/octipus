@@ -1,0 +1,1251 @@
+//! The agent service: what a chat message becomes (`AgentService.handleMessage`
+//! in `src/core/agent/service.ts`) and the gateway's chat entry points
+//! (`handleChatSend`, `handleChatSteer`, `handleChatInterject` and
+//! `publishSessionStats` in `src/core/gateway/message-handler.ts`).
+//!
+//! A `chat.send` steers the session's running root agent when it can, else
+//! it is answered `chat.delivery` (`queued`, `restarted`, `refused`) and runs
+//! as its own turn behind the session's earlier ones ([`SessionTurns`]). The
+//! turn checks the session, the token budget and the input guard, classifies
+//! the message ([`classify_message`]), runs the root agent
+//! ([`RootTurnRunner::spawn_admitted`] / [`RootTurnRunner::run_spawned`]),
+//! guards the answer, adds the `_Sources: …_` footer, stores the rows and is
+//! published as `chat.response` (source `rootAgent`) and `session.stats`. A
+//! side question (`chat.interject`) is answered beside the running turn.
+//!
+//! Dark: nothing routes here until the gateway cutover (item c9764a53). The
+//! root agent's prompt and tools come from a [`RootAgentFactory`]; what Node
+//! composes around the turn (memory, context hooks, plugins, spaces, rooms,
+//! commands, plan execution, the voice gate) is listed in the item handoff
+//! `docs/handoffs/b04ea41d.md`.
+
+mod store;
+mod turns;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use futures_util::future::BoxFuture;
+use octipus_models::{Message, Request};
+use serde_json::{Map, Value, json};
+use tokio::time::{Duration, Instant};
+
+pub use store::{
+    ChatStore, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError, UsageContext,
+    generation_of, usage_metadata,
+};
+pub use turns::{SessionTurns, TurnCancelled, TurnKind, TurnOptions, TurnReservation};
+
+use crate::agent_manager::{AgentStatus, SpawnRefused};
+use crate::classifier::{Classification, classify_message, js_number};
+use crate::guards::{
+    GuardAction, block_response, guard_input, guard_output, strip_swarm_scaffolding,
+};
+use crate::hub::NewEvent;
+use crate::model::ChatModel;
+use crate::persistence::{AmbientOrigin, resolve_agent_origin};
+use crate::root_turn::{
+    RootTurn, RootTurnRunner, StopOnDrop, TurnEvent, TurnEventKind, TurnExtras, TurnOutcome,
+    turn_event_to_gateway,
+};
+use crate::runner::Agent;
+use crate::swarm::{LevelDefaults, NodeBudget};
+
+/// What a turn cleared while it ran answers.
+pub const CLEARED_RESPONSE: &str = "Conversation was cleared while this turn was running.";
+
+/// Titles a turn replaces with the message (`genericTitles`).
+const GENERIC_TITLES: &[&str] = &[
+    "new chat",
+    "untitled",
+    "webchat conversation",
+    "telegram conversation",
+    "api conversation",
+    "slack conversation",
+    "teams conversation",
+];
+
+/// `isSessionControlMessage`: commands that reach a session at once.
+#[must_use]
+pub fn is_session_control_message(message: &str) -> bool {
+    let t = crate::text::js_trim(message);
+    let Some(rest) = t.strip_prefix('/') else {
+        return false;
+    };
+    let lower = rest.to_ascii_lowercase();
+    ["stop", "clear", "status", "cancel", "help"]
+        .iter()
+        .any(|c| {
+            lower.strip_prefix(c).is_some_and(|after| {
+                after.is_empty()
+                    || after.starts_with(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
+            })
+        })
+}
+
+/// `appendSources`: the `_Sources: …_` footer.
+#[must_use]
+pub fn append_sources(content: &str, sources: &[String]) -> String {
+    if sources.is_empty() {
+        return content.to_owned();
+    }
+    format!("{content}\n\n_Sources: {}_", sources.join(", "))
+}
+
+/// `sessionTokenBudget`: an explicit `context.tokenBudget` (0 = unlimited)
+/// or the install's cap.
+#[must_use]
+pub fn session_token_budget(context: &Value, default_budget: u64) -> (u64, bool) {
+    match context.get("tokenBudget").and_then(Value::as_f64) {
+        Some(v) if v.is_finite() && v >= 0.0 => {
+            // ponytail: a budget beyond 2^53 tokens saturates.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let cap = v as u64;
+            (cap, true)
+        }
+        _ => (default_budget, false),
+    }
+}
+
+/// `Number.prototype.toLocaleString()` in `en-US` for an integer.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `sessionBudgetMessage`.
+#[must_use]
+pub fn session_budget_message(used: u64, cap: u64, explicit: bool) -> String {
+    format!(
+        "Session token budget exhausted ({} / {} tokens). This is the conversation's cumulative limit, separate from the daily cap. {}You can also start a new session; that does not reset daily usage.",
+        grouped(used),
+        grouped(cap),
+        if explicit {
+            "This session has an explicit tokenBudget override; raise it to continue here. "
+        } else {
+            "An admin can raise agent.maxTokenBudget in Settings → System → Advanced configuration → Agent (0 = unlimited). "
+        }
+    )
+}
+
+/// A root agent built for one turn.
+pub struct RootAgent<M> {
+    pub agent: Agent<M>,
+    /// The model id (`swarm_nodes.model`, the agent's `model`).
+    pub model: String,
+    /// `model_config.name` of the row.
+    pub model_name: Option<String>,
+    /// The row's provider (`cost_log.metadata.provider`; prices the call).
+    pub provider: String,
+    /// The lite root prompt: the classifier topic is a routing hint there,
+    /// so the footer names it (`classifier(<topic>)`).
+    pub lite: bool,
+}
+
+/// What the factory builds a root agent from.
+#[derive(Debug)]
+pub struct TurnPlan<'a> {
+    pub session: &'a SessionRow,
+    pub user_id: &'a str,
+    pub message: &'a str,
+    pub classification: &'a Classification,
+    pub guard_flags: &'a [&'static str],
+    /// `inline` or `file`.
+    pub output_mode: &'static str,
+    /// The slot `send_status_update` writes (the empty-answer fallback).
+    pub last_status: Arc<Mutex<Option<String>>>,
+}
+
+/// Builds the root agent of a turn: model selection, prompt composition and
+/// tool registration (`runRootAgent` before the worker runs).
+pub trait RootAgentFactory: Send + Sync {
+    type Model: ChatModel + 'static;
+    /// The root agent for `plan`.
+    ///
+    /// # Errors
+    /// No agent can run (no model, …); the text is the turn's failure.
+    fn build(&self, plan: &TurnPlan<'_>) -> Result<RootAgent<Self::Model>, String>;
+}
+
+/// Answers a side question (`answerSideQuestion` without its prefix).
+pub trait SideQuestion: Send + Sync {
+    /// The persona name the reply is prefixed with (`Octipus` by default).
+    fn persona<'a>(&'a self, user_id: &'a str) -> BoxFuture<'a, String>;
+    /// The reply text.
+    ///
+    /// # Errors
+    /// The model call failed; the text is shown instead of a reply.
+    fn answer<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        content: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>>;
+}
+
+/// A [`SideQuestion`] answered by one tool-less completion on `model`.
+pub struct ModelSideQuestion<M> {
+    pub model: M,
+    pub model_id: String,
+    pub persona: String,
+}
+
+impl<M: ChatModel> SideQuestion for ModelSideQuestion<M> {
+    fn persona<'a>(&'a self, _user_id: &'a str) -> BoxFuture<'a, String> {
+        Box::pin(async move { self.persona.clone() })
+    }
+
+    fn answer<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        content: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let req = Request {
+                model: self.model_id.clone(),
+                messages: vec![
+                    Message::system(format!(
+                        "You are {}. Answer this side question briefly; the main task keeps running.",
+                        self.persona
+                    )),
+                    Message::user(content),
+                ],
+                session_id: Some(session_id.to_owned()),
+                user_id: Some(user_id.to_owned()),
+                ..Request::default()
+            };
+            self.model
+                .complete(&req)
+                .await
+                .map(|c| c.content)
+                .map_err(|e| e.message)
+        })
+    }
+}
+
+/// The service's settings.
+#[derive(Debug, Clone)]
+pub struct ServiceConfig {
+    /// `agent.maxTokenBudget` (0 = unlimited).
+    pub max_token_budget: u64,
+    /// The root node's budget defaults.
+    pub levels: LevelDefaults,
+}
+
+impl Default for ServiceConfig {
+    fn default() -> Self {
+        Self {
+            max_token_budget: 10_000_000,
+            levels: LevelDefaults::default(),
+        }
+    }
+}
+
+/// `TurnResult`: what a message was answered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageResult {
+    pub response: String,
+    pub session_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub outcome: Option<TurnOutcome>,
+    pub classification: Classification,
+    pub latency_ms: Option<u64>,
+    /// `metadata.limit`: the structured spend-budget / quota refusal.
+    pub limit: Option<Value>,
+    /// The concurrent-agent cap refused the spawn and nothing was stored.
+    pub not_started: bool,
+    pub spoken: bool,
+}
+
+impl MessageResult {
+    fn plain(
+        response: impl Into<String>,
+        session_id: Option<&str>,
+        classification: Classification,
+    ) -> Self {
+        Self {
+            response: response.into(),
+            session_id: session_id.map(str::to_owned),
+            agent_id: None,
+            outcome: None,
+            classification,
+            latency_ms: None,
+            limit: None,
+            not_started: false,
+            spoken: false,
+        }
+    }
+
+    fn failed(mut self) -> Self {
+        self.outcome = Some(TurnOutcome::Failed);
+        self
+    }
+
+    /// The JSON Node sends (`chat.response` payload `response`).
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("response".into(), json!(self.response));
+        if let Some(s) = &self.session_id {
+            m.insert("sessionId".into(), json!(s));
+        }
+        if let Some(a) = &self.agent_id {
+            m.insert("agentId".into(), json!(a));
+        }
+        if let Some(o) = self.outcome {
+            m.insert("outcome".into(), json!(o.as_str()));
+        }
+        m.insert("classification".into(), self.classification.to_json());
+        let mut meta = Map::new();
+        if let Some(l) = self.latency_ms {
+            meta.insert("latencyMs".into(), json!(l));
+        }
+        if let Some(l) = &self.limit {
+            meta.insert("limit".into(), l.clone());
+        }
+        if !meta.is_empty() {
+            m.insert("metadata".into(), Value::Object(meta));
+        }
+        if self.not_started {
+            m.insert("notStarted".into(), json!(true));
+        }
+        if self.spoken {
+            m.insert("spoken".into(), json!(true));
+        }
+        Value::Object(m)
+    }
+}
+
+/// How a message enters a turn (`handleMessage`'s optional arguments).
+#[derive(Debug, Default)]
+pub struct MessageOptions {
+    pub channel: Option<String>,
+    /// The composer's per-message `inline` / `file` override.
+    pub forced_output_mode: Option<&'static str>,
+    /// The reply is read aloud.
+    pub spoken: bool,
+    /// A place in the session's queue the caller took (a `restart` send).
+    pub reservation: Option<TurnReservation>,
+}
+
+/// `SteerAttempt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteerAttempt {
+    pub steered: bool,
+    /// A root turn runs all the same (the message would wait for it).
+    pub running: bool,
+    pub reason: Option<String>,
+}
+
+impl SteerAttempt {
+    fn no(running: bool, reason: &str) -> Self {
+        Self {
+            steered: false,
+            running,
+            reason: Some(reason.to_owned()),
+        }
+    }
+}
+
+/// The connection a chat frame came on (`ConnectionContext`).
+#[derive(Debug, Clone)]
+pub struct ChatConnection {
+    pub connection_id: String,
+    pub user_id: String,
+    /// `webchat`, `tui`, …
+    pub client_type: String,
+}
+
+/// A `chat.send` (or `chat.steer`) frame, as the protocol accepted it.
+#[derive(Debug, Clone, Default)]
+pub struct ChatSend {
+    pub session_id: String,
+    pub content: String,
+    /// `auto` (default), `steer` or `restart`.
+    pub mode: Option<String>,
+    pub turn_id: Option<String>,
+    pub spoken: bool,
+    pub output_mode: Option<String>,
+    /// The frame carries attachments or file references (never steered).
+    pub has_files: bool,
+}
+
+impl ChatSend {
+    /// From a parsed `chat.send` / `chat.steer` frame.
+    #[must_use]
+    pub fn from_frame(frame: &Value) -> Self {
+        let s = |k: &str| frame.get(k).and_then(Value::as_str).map(str::to_owned);
+        let has = |k: &str| {
+            frame
+                .get(k)
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty())
+        };
+        Self {
+            session_id: s("sessionId").unwrap_or_default(),
+            content: s("content").unwrap_or_default(),
+            mode: s("mode"),
+            turn_id: s("turnId"),
+            spoken: frame.get("spoken").and_then(Value::as_bool) == Some(true),
+            output_mode: s("outputMode"),
+            has_files: has("attachments") || has("fileRefs"),
+        }
+    }
+}
+
+/// Interjects per session per window (`INTERJECT_MAX`, `INTERJECT_WINDOW_MS`).
+const INTERJECT_MAX: usize = 5;
+const INTERJECT_WINDOW: Duration = Duration::from_secs(10);
+
+/// The agent service of one process.
+pub struct AgentService<F> {
+    pub runner: RootTurnRunner,
+    pub turns: SessionTurns,
+    store: Arc<dyn ChatStore>,
+    factory: F,
+    side: Option<Arc<dyn SideQuestion>>,
+    config: ServiceConfig,
+    interjects: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+/// Why `run_turn` did not get to an answer the normal way.
+enum TurnError {
+    /// Thrown before the turn could run (`turnFailed`'s error).
+    Failed(String),
+    /// The spawn was refused.
+    Refused(SpawnRefused),
+}
+
+impl<F: RootAgentFactory> AgentService<F> {
+    #[must_use]
+    pub fn new(runner: RootTurnRunner, store: Arc<dyn ChatStore>, factory: F) -> Self {
+        Self {
+            runner,
+            turns: SessionTurns::default(),
+            store,
+            factory,
+            side: None,
+            config: ServiceConfig::default(),
+            interjects: Mutex::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_side_question(mut self, side: Arc<dyn SideQuestion>) -> Self {
+        self.side = Some(side);
+        self
+    }
+
+    #[must_use]
+    pub fn with_config(mut self, config: ServiceConfig) -> Self {
+        self.config = config;
+        self
+    }
+
+    fn publish(
+        &self,
+        kind: &str,
+        source: impl Into<String>,
+        user_id: &str,
+        session_id: &str,
+        payload: Value,
+    ) {
+        self.runner.hub.publish_event(NewEvent::new(
+            kind,
+            source,
+            Some(user_id),
+            Some(session_id),
+            payload,
+        ));
+    }
+
+    /// `handleMessage`: one message as one turn, after the session's earlier
+    /// turns.
+    ///
+    /// # Errors
+    /// The queued turn was dropped (`/stop`) before it ran.
+    pub async fn handle_message(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        message: &str,
+        mut opts: MessageOptions,
+    ) -> Result<MessageResult, TurnCancelled> {
+        let reservation = opts.reservation.take();
+        let spoken = opts.spoken || opts.channel.as_deref() == Some("mobile-voice");
+        let mut result = self
+            .turns
+            .run(
+                session_id,
+                TurnOptions {
+                    owner: Some(user_id.to_owned()),
+                    ..TurnOptions::default()
+                },
+                reservation,
+                self.handle_inner(session_id, user_id, message, &opts),
+            )
+            .await?;
+        result.spoken = spoken;
+        Ok(result)
+    }
+
+    async fn handle_inner(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        message: &str,
+        opts: &MessageOptions,
+    ) -> MessageResult {
+        // The personal ownership gate: the user's own chat, never a room.
+        let session = match self.store.session(session_id).await {
+            Ok(Some(s)) if s.user_id == user_id && s.kind != "room" => s,
+            Ok(_) => {
+                return self
+                    .turn_failed(
+                        TurnError::Failed("Session not found".into()),
+                        session_id,
+                        message,
+                        false,
+                    )
+                    .await;
+            }
+            Err(e) => {
+                return self
+                    .turn_failed(TurnError::Failed(e), session_id, message, false)
+                    .await;
+            }
+        };
+        let mut saved = false;
+        match self
+            .run_turn(&session, user_id, message, opts, &mut saved)
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => self.turn_failed(e, &session.id, message, saved).await,
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one port of `runTurn`'s personal path
+    async fn run_turn(
+        &self,
+        session: &SessionRow,
+        user_id: &str,
+        message: &str,
+        opts: &MessageOptions,
+        saved: &mut bool,
+    ) -> Result<MessageResult, TurnError> {
+        let sid = session.id.as_str();
+        let store = &self.store;
+        let fail = TurnError::Failed;
+
+        // Auto-title a session with a generic name.
+        let title = session
+            .title
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        if title.is_empty()
+            || GENERIC_TITLES.contains(&title.as_str())
+            || title.ends_with(" conversation")
+        {
+            let auto = crate::text::js_slice(message, 0, 80).replace('\n', " ");
+            let auto = crate::text::js_trim(&auto);
+            if !auto.is_empty()
+                && let Err(err) = store.set_title(sid, auto).await
+            {
+                tracing::error!(%err, "background task failed in service");
+            }
+        }
+
+        // The session's cumulative token budget.
+        let (cap, explicit) = session_token_budget(&session.context, self.config.max_token_budget);
+        let used = u64::try_from(session.token_count).unwrap_or(0);
+        if cap > 0 {
+            if used >= cap {
+                return Ok(MessageResult::plain(
+                    session_budget_message(used, cap, explicit),
+                    Some(sid),
+                    Classification::fixed("casual", 1.0),
+                )
+                .failed());
+            }
+            // `used >= cap * 0.8`, in integers.
+            if u128::from(used) * 5 >= u128::from(cap) * 4 {
+                #[allow(clippy::cast_precision_loss)]
+                let pct = ((used as f64 / cap as f64) * 100.0).round();
+                self.runner.hub.publish_event(turn_event_to_gateway(&TurnEvent {
+                    kind: TurnEventKind::StatusUpdate,
+                    session_id: sid.to_owned(),
+                    user_id: user_id.to_owned(),
+                    data: json!({"message": format!("Token usage at {pct}% of budget"), "stage": "budget_warning"}),
+                }));
+            }
+        }
+
+        let guard = guard_input(message);
+        if guard.action == GuardAction::Block {
+            tracing::warn!(flags = ?guard.flags, session_id = sid, "Input guard blocked message");
+            let reply = block_response(guard.block_reason.unwrap_or_default());
+            for (role, content) in [("user", message), ("assistant", reply.as_str())] {
+                store
+                    .create_message(row(sid, role, content, None, json!({})), None)
+                    .await
+                    .map_err(fail)?;
+            }
+            return Ok(MessageResult::plain(
+                reply,
+                Some(sid),
+                Classification {
+                    complexity: Some("simple"),
+                    ..Classification::fixed("casual", 1.0)
+                },
+            )
+            .failed());
+        }
+
+        let mut classification = classify_message(message);
+        let output_mode = opts
+            .forced_output_mode
+            .or(classification.output_mode)
+            .unwrap_or("inline");
+        classification.output_mode = Some(output_mode);
+
+        let started = Instant::now();
+        let generation = store
+            .session(sid)
+            .await
+            .map_err(fail)?
+            .map(|s| s.generation())
+            .unwrap_or_default();
+
+        let last_status = Arc::new(Mutex::new(None));
+        let built = self
+            .factory
+            .build(&TurnPlan {
+                session,
+                user_id,
+                message,
+                classification: &classification,
+                guard_flags: &guard.flags,
+                output_mode,
+                last_status: Arc::clone(&last_status),
+            })
+            .map_err(fail)?;
+        // `runRootAgent`'s footer sources: the summary the session carries,
+        // and the classifier topic where the lite prompt routes on it.
+        let mut sources = Vec::new();
+        if session
+            .context
+            .get("checkpoint")
+            .is_some_and(|c| !c.is_null())
+        {
+            sources.push("session summary".to_owned());
+        }
+        if built.lite
+            && let Some(topic) = classification.topic
+        {
+            sources.push(format!("classifier({topic})"));
+        }
+
+        let turn = RootTurn {
+            session_id: sid.to_owned(),
+            user_id: user_id.to_owned(),
+            workspace_id: session.workspace_id.clone(),
+            message: message.to_owned(),
+            role: "general".into(),
+            model: built.model.clone(),
+            budget: NodeBudget::root(&self.config.levels),
+            spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
+        };
+        let channel = opts.channel.as_deref().unwrap_or("api");
+        let extras = TurnExtras {
+            model_name: built.model_name.clone(),
+            run_id: Some(format!("run_{}", uuid::Uuid::new_v4())),
+            origin: Some(resolve_agent_origin(
+                None,
+                "user",
+                Some(channel),
+                &AmbientOrigin::default(),
+            )),
+            last_status,
+        };
+        let handle = self
+            .runner
+            .spawn_admitted(&turn, &extras)
+            .await
+            .map_err(TurnError::Refused)?;
+        let agent_id = handle.id();
+        // Admitted from here: every early return, error or dropped (cancelled)
+        // future below stops it instead of leaving it Running in its slot.
+        let _admitted = StopOnDrop(Arc::clone(&handle));
+        // The worker stores the turn's user row once it runs.
+        let user_row = row(
+            sid,
+            "user",
+            message,
+            Some(&agent_id),
+            json!({"trigger": "user"}),
+        );
+        match store.create_message(user_row, Some(&generation)).await {
+            Ok(Some(_)) => {
+                *saved = true;
+                if let Err(err) = store.increment_message_count(sid, 0).await {
+                    tracing::error!(%err, "message count update failed");
+                }
+            }
+            Ok(None) => {
+                return Ok(MessageResult::plain(
+                    CLEARED_RESPONSE,
+                    Some(sid),
+                    classification,
+                ));
+            }
+            Err(e) => return Err(fail(e)),
+        }
+        let usage = UsageContext {
+            user_id: user_id.to_owned(),
+            session_id: sid.to_owned(),
+            agent_id: agent_id.clone(),
+            workspace_id: session.workspace_id.clone(),
+            model_name: built
+                .model_name
+                .clone()
+                .unwrap_or_else(|| built.model.clone()),
+            provider: built.provider.clone(),
+        };
+        let sink_store = Arc::clone(store);
+        let agent = built.agent.with_usage_sink(Arc::new(move |call| {
+            let (store, usage) = (Arc::clone(&sink_store), usage.clone());
+            Box::pin(async move {
+                // A database outage must not fail the answer (Node logs it too).
+                if let Err(err) = store.log_usage(&usage, &call).await {
+                    tracing::error!(%err, "Usage persistence failed");
+                }
+            })
+        }));
+        let ran = self
+            .runner
+            .run_spawned(&turn, agent, Arc::clone(&handle), &extras)
+            .await;
+        if ran.outcome == TurnOutcome::Success
+            && let Err(err) = store
+                .increment_message_count(sid, handle.billable_tokens())
+                .await
+        {
+            tracing::error!(%err, "message count update failed");
+        }
+        if ran.outcome != TurnOutcome::Success {
+            // A failed or stopped root has no sources to cite.
+            sources.clear();
+        }
+
+        let checked = guard_output(&ran.response, &guard.flags);
+        if let Some(why) = checked.replaced {
+            tracing::warn!(
+                flags = why,
+                session_id = sid,
+                "Output guard replaced rootAgent response"
+            );
+        }
+        let mut answer = strip_swarm_scaffolding(&checked.response);
+
+        let active = store.session(sid).await.map_err(fail)?;
+        if active
+            .as_ref()
+            .map(SessionRow::generation)
+            .unwrap_or_default()
+            != generation
+        {
+            return Ok(MessageResult::plain(
+                CLEARED_RESPONSE,
+                Some(sid),
+                classification,
+            ));
+        }
+        let show_sources = active
+            .as_ref()
+            .and_then(|s| s.metadata.get("showSources"))
+            .and_then(Value::as_bool)
+            != Some(false);
+        if show_sources {
+            answer = append_sources(&answer, &sources);
+        }
+        let stored = store
+            .create_message(
+                row(sid, "assistant", &answer, Some(&ran.agent_id), json!({})),
+                Some(&generation),
+            )
+            .await
+            .map_err(fail)?;
+        if stored.is_none() {
+            return Ok(MessageResult::plain(
+                CLEARED_RESPONSE,
+                Some(sid),
+                classification,
+            ));
+        }
+        if let Err(err) = store.increment_message_count(sid, 0).await {
+            tracing::error!(%err, "message count update failed");
+        }
+        Ok(MessageResult {
+            response: answer,
+            session_id: Some(sid.to_owned()),
+            agent_id: Some(ran.agent_id),
+            outcome: Some(ran.outcome),
+            classification,
+            latency_ms: Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)),
+            limit: None,
+            not_started: false,
+            spoken: false,
+        })
+    }
+
+    /// `turnFailed`: a spend-budget or quota refusal is stored and answered
+    /// with its text; anything else is "I encountered an error …".
+    async fn turn_failed(
+        &self,
+        error: TurnError,
+        session_id: &str,
+        message: &str,
+        saved: bool,
+    ) -> MessageResult {
+        let fixed = Classification::fixed("casual", 0.0);
+        let (text, code) = match error {
+            TurnError::Refused(SpawnRefused::Quota(t)) => (t, "QUOTA_EXCEEDED"),
+            TurnError::Refused(SpawnRefused::SpendBudget(t)) => (t, "SPEND_BUDGET_EXCEEDED"),
+            TurnError::Refused(SpawnRefused::Concurrency(e)) => {
+                tracing::error!(error = %e, session_id, "handleMessage failed");
+                let mut r = MessageResult::plain(
+                    format!("I encountered an error processing your message: {e}"),
+                    None,
+                    fixed,
+                )
+                .failed();
+                r.not_started = !saved;
+                return r;
+            }
+            TurnError::Failed(e) => {
+                tracing::error!(error = %e, session_id, "handleMessage failed");
+                return MessageResult::plain(
+                    format!("I encountered an error processing your message: {e}"),
+                    None,
+                    fixed,
+                )
+                .failed();
+            }
+        };
+        tracing::warn!(session_id, code, "handleMessage refused by a limit");
+        // ponytail: the structured reason (limit, spend, reset) is the
+        // provider's text only until the quota/spend providers are ported.
+        let limit = json!({"code": code});
+        let mut rows = Vec::new();
+        if !saved {
+            rows.push(row(session_id, "user", message, None, json!({})));
+        }
+        rows.push(row(
+            session_id,
+            "assistant",
+            &text,
+            None,
+            json!({"limit": limit}),
+        ));
+        for r in rows {
+            if let Err(err) = self.store.create_message(r, None).await {
+                tracing::warn!(%err, session_id, "Could not persist the limit refusal");
+                break;
+            }
+        }
+        let mut r = MessageResult::plain(text, Some(session_id), fixed).failed();
+        r.limit = Some(limit);
+        r
+    }
+
+    /// `findSteeringTarget` + `steerRunningRootAgent`: hand `content` to the
+    /// session's running root agent of `user_id`, and store it, or say why not.
+    pub async fn steer_running_root(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        content: &str,
+    ) -> SteerAttempt {
+        let running: Vec<_> = self
+            .runner
+            .manager
+            .get_by_session(session_id)
+            .into_iter()
+            .filter(|a| {
+                let c = a.context();
+                a.status() == AgentStatus::Running && c.root && !c.companion_briefing
+            })
+            .collect();
+        let any = !running.is_empty();
+        // Only the caller's own turn takes their guidance.
+        let target = running
+            .iter()
+            .filter(|a| a.context().user_id == user_id)
+            .find_map(|a| self.runner.steering(&a.id()).map(|s| (Arc::clone(a), s)));
+        // Slash commands reach the command registry, never the model.
+        if content.trim_start().starts_with('/') || is_session_control_message(content) {
+            return SteerAttempt::no(any, "A command is never steered into a running turn.");
+        }
+        if !any {
+            return SteerAttempt::no(false, "No turn is running in this session.");
+        }
+        if !running.iter().any(|a| a.context().user_id == user_id) {
+            return SteerAttempt::no(
+                true,
+                "The running turn is another member's; this message waits its turn.",
+            );
+        }
+        let Some((agent, steering)) = target else {
+            return SteerAttempt::no(true, "The running agent cannot take guidance.");
+        };
+        if guard_input(content).action == GuardAction::Block {
+            tracing::warn!(
+                session_id,
+                "Input guard blocked a steering message — routing through normal path"
+            );
+            return SteerAttempt::no(true, "The input guard blocked this message.");
+        }
+        steering.steer(Message::user(content));
+        // It finished between the check and the steer: a normal turn instead.
+        if agent.status() != AgentStatus::Running {
+            return SteerAttempt::no(false, "The running turn ended before the message arrived.");
+        }
+        let stored = self
+            .store
+            .create_message(row(session_id, "user", content, None, json!({})), None)
+            .await;
+        let counted = match stored {
+            Ok(_) => self.store.increment_message_count(session_id, 0).await,
+            Err(e) => Err(e),
+        };
+        if let Err(err) = counted {
+            tracing::error!(%err, session_id, "failed to persist steered user message");
+        }
+        SteerAttempt {
+            steered: true,
+            running: true,
+            reason: None,
+        }
+    }
+
+    /// `sessionAccessError`: `None` when the connection may use the session
+    /// (its own, or one that does not exist yet). A failed lookup refuses.
+    async fn access_error(&self, session_id: &str, user_id: &str) -> Option<&'static str> {
+        match self.store.session(session_id).await {
+            Ok(Some(s)) if s.user_id != user_id || s.kind == "room" => Some("Session not found"),
+            Ok(_) => None,
+            Err(err) => {
+                tracing::error!(%err, session_id, "session access check failed");
+                Some("Session not found")
+            }
+        }
+    }
+
+    /// Stop the session's running turn for a `restart` send (only the
+    /// caller's own turn, and only the caller's agents).
+    fn interrupt(&self, session_id: &str, user_id: &str) -> &'static str {
+        let agents = self.runner.manager.get_by_session(session_id);
+        let Some(root) = agents
+            .iter()
+            .find(|a| a.status() == AgentStatus::Running && a.context().root)
+        else {
+            return "idle";
+        };
+        if root.context().user_id != user_id {
+            return "not_yours";
+        }
+        for a in &agents {
+            if a.context().user_id == user_id {
+                self.runner.manager.stop(&a.id(), true, Some(user_id));
+            }
+        }
+        "stopped"
+    }
+
+    /// `handleChatSend` (and `handleChatSteer`, a text-only send): steer,
+    /// queue or restart, run the turn, publish `chat.response` and
+    /// `session.stats`. Frames for this connection only go to `reply`.
+    #[allow(clippy::too_many_lines)] // one port of handleChatSend
+    pub async fn chat_send(
+        &self,
+        conn: &ChatConnection,
+        send: ChatSend,
+        reply: &(dyn Fn(Value) + Sync),
+    ) {
+        let sid = send.session_id.as_str();
+        let with_turn = |mut v: Value| {
+            if let Some(t) = &send.turn_id {
+                v["turnId"] = json!(t);
+            }
+            v
+        };
+        if let Some(refused) = self.access_error(sid, &conn.user_id).await {
+            reply(with_turn(
+                json!({"type": "error", "code": "SESSION_NOT_FOUND", "message": refused, "sessionId": sid}),
+            ));
+            return;
+        }
+        let mode = send.mode.clone().unwrap_or_else(|| "auto".into());
+        let deliver = |outcome: &str, ahead: Option<usize>, reason: Option<&str>| {
+            let mut f = json!({"type": "chat.delivery", "sessionId": sid, "mode": mode, "outcome": outcome});
+            if let Some(a) = ahead {
+                f["ahead"] = json!(a);
+            }
+            if let Some(r) = reason {
+                f["reason"] = json!(r);
+            }
+            reply(with_turn(f));
+        };
+
+        let mut queued_because = None;
+        if mode == "auto" || mode == "steer" {
+            let steer = if send.has_files {
+                SteerAttempt::no(
+                    self.turns.is_running(sid),
+                    "A message with files is never steered; it runs as its own turn.",
+                )
+            } else {
+                self.steer_running_root(sid, &conn.user_id, &send.content)
+                    .await
+            };
+            if steer.steered {
+                let mut payload =
+                    json!({"role": "user", "content": send.content, "injected": true});
+                if send.spoken {
+                    payload["spoken"] = json!(true);
+                }
+                self.publish(
+                    "chat.message",
+                    format!("steer:{}", conn.connection_id),
+                    &conn.user_id,
+                    sid,
+                    payload,
+                );
+                deliver("steered", None, None);
+                return;
+            }
+            if mode == "steer" {
+                deliver("refused", None, steer.reason.as_deref());
+                return;
+            }
+            if steer.running {
+                queued_because = steer.reason;
+            }
+        }
+
+        let mut reservation = None;
+        let mut interrupted = None;
+        let mut busy_before = false;
+        if mode == "restart" && !send.content.trim_start().starts_with('/') {
+            busy_before = self.turns.is_running(sid);
+            reservation = Some(self.turns.reserve(
+                sid,
+                TurnOptions {
+                    front: true,
+                    owner: Some(conn.user_id.clone()),
+                    kind: TurnKind::Message,
+                },
+            ));
+            let outcome = self.interrupt(sid, &conn.user_id);
+            if outcome == "not_yours" {
+                reservation = None;
+            }
+            interrupted = Some(outcome);
+        }
+        if interrupted == Some("stopped") {
+            deliver("restarted", None, None);
+        } else {
+            let running = usize::from(self.turns.is_running(sid));
+            let ahead = if is_session_control_message(&send.content) {
+                0
+            } else if reservation.is_some() {
+                usize::from(busy_before)
+            } else {
+                running + self.turns.queued(sid)
+            };
+            let reason = if mode == "restart" {
+                Some(match interrupted {
+                    None => "A command is never a restart.",
+                    Some("not_yours") => {
+                        "The running turn is another member's; this message waits its turn."
+                    }
+                    _ if ahead > 0 => {
+                        "The running turn had no agent to stop yet; this message runs next."
+                    }
+                    _ => "No turn was running to restart.",
+                })
+            } else {
+                queued_because.as_deref()
+            };
+            deliver("queued", Some(ahead), reason);
+        }
+
+        let forced = match send.output_mode.as_deref() {
+            Some("inline") => Some("inline"),
+            Some("file") => Some("file"),
+            _ => None,
+        };
+        let opts = MessageOptions {
+            channel: Some(conn.client_type.clone()),
+            forced_output_mode: forced,
+            spoken: send.spoken,
+            reservation,
+        };
+        // Boxed: the turn's future (the whole agent loop) is large.
+        match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {
+            Ok(result) => {
+                let payload = with_turn(json!({"response": result.to_json()}));
+                self.publish("chat.response", "rootAgent", &conn.user_id, sid, payload);
+                self.publish_session_stats(&conn.user_id, sid).await;
+            }
+            Err(cancelled) => {
+                tracing::info!(connection_id = %conn.connection_id, session_id = sid, "Queued chat message dropped by stop");
+                reply(with_turn(
+                    json!({"type": "error", "code": "CHAT_CANCELLED", "message": cancelled.reason, "sessionId": sid}),
+                ));
+                let payload = with_turn(json!({"error": cancelled.reason, "cancelled": true}));
+                self.publish("chat.error", "rootAgent", &conn.user_id, sid, payload);
+            }
+        }
+    }
+
+    /// `publishSessionStats`: the session's usage after a turn. Best effort.
+    pub async fn publish_session_stats(&self, user_id: &str, session_id: &str) {
+        match self.store.session_stats(session_id).await {
+            Ok(s) => {
+                // ponytail: contextTokens / contextWindow (Node's in-process
+                // prompt fill) are left out until the prompt budget is ported.
+                let payload = json!({
+                    "totalTokens": s.input_tokens + s.output_tokens,
+                    "inputTokens": s.input_tokens,
+                    "outputTokens": s.output_tokens,
+                    "totalCostUsd": js_number(s.total_cost),
+                    "requestCount": s.request_count,
+                });
+                self.publish("session.stats", "rootAgent", user_id, session_id, payload);
+            }
+            Err(err) => tracing::debug!(%err, session_id, "session stats publish skipped"),
+        }
+    }
+
+    /// `allowInterject`: at most 5 side questions per session per 10 s.
+    fn allow_interject(&self, session_id: &str) -> bool {
+        let now = Instant::now();
+        let mut hits = self
+            .interjects
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let lapsed = |t: &Instant| now.duration_since(*t) >= INTERJECT_WINDOW;
+        if hits.len() > 256 {
+            hits.retain(|_, h| h.last().is_some_and(|t| !lapsed(t)));
+        }
+        let history = hits.entry(session_id.to_owned()).or_default();
+        history.retain(|t| !lapsed(t));
+        if history.len() >= INTERJECT_MAX {
+            return false;
+        }
+        history.push(now);
+        true
+    }
+
+    /// `handleChatInterject`: a side question beside the running turn,
+    /// published as a `chat.message` with `sideChannel`.
+    pub async fn chat_interject(
+        &self,
+        conn: &ChatConnection,
+        session_id: &str,
+        content: &str,
+        reply: &(dyn Fn(Value) + Sync),
+    ) {
+        if !self.allow_interject(session_id) {
+            reply(
+                json!({"type": "error", "code": "INTERJECT_RATE_LIMITED", "message": format!(
+                    "Interject rate limit hit ({INTERJECT_MAX} per {}s). Slow down.", INTERJECT_WINDOW.as_secs()
+                )}),
+            );
+            return;
+        }
+        if let Some(refused) = self.access_error(session_id, &conn.user_id).await {
+            reply(json!({"type": "error", "code": "SESSION_NOT_FOUND", "message": refused}));
+            return;
+        }
+        let Some(side) = &self.side else {
+            reply(
+                json!({"type": "error", "code": "INTERJECT_ERROR", "message": "Side questions are not configured."}),
+            );
+            return;
+        };
+        let persona = side.persona(&conn.user_id).await;
+        let text = match side.answer(session_id, &conn.user_id, content).await {
+            Ok(t) | Err(t) => t,
+        };
+        let payload = json!({"role": "assistant", "content": format!("{persona} — side question: {text}"), "sideChannel": true});
+        self.publish(
+            "chat.message",
+            format!("interject:{}", conn.connection_id),
+            &conn.user_id,
+            session_id,
+            payload,
+        );
+    }
+}
+
+fn row(
+    session_id: &str,
+    role: &'static str,
+    content: &str,
+    agent_id: Option<&str>,
+    metadata: Value,
+) -> NewMessage {
+    NewMessage {
+        session_id: session_id.to_owned(),
+        role,
+        content: content.to_owned(),
+        agent_id: agent_id.map(str::to_owned),
+        metadata,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn helpers_match_node() {
+        assert!(is_session_control_message("  /stop"));
+        assert!(is_session_control_message("/Help me"));
+        assert!(!is_session_control_message("/stopper"));
+        assert!(!is_session_control_message("stop"));
+        assert_eq!(append_sources("a", &[]), "a");
+        assert_eq!(
+            append_sources("a", &["x".into(), "y".into()]),
+            "a\n\n_Sources: x, y_"
+        );
+        assert_eq!(
+            session_token_budget(&json!({"tokenBudget": 0}), 9),
+            (0, true)
+        );
+        assert_eq!(
+            session_token_budget(&json!({"tokenBudget": -1}), 9),
+            (9, false)
+        );
+        assert_eq!(
+            session_token_budget(&json!({"tokenBudget": "5"}), 9),
+            (9, false)
+        );
+        assert_eq!(grouped(1_234_567), "1,234,567");
+        assert_eq!(grouped(999), "999");
+        assert!(session_budget_message(10, 1000, true).contains("(10 / 1,000 tokens)"));
+    }
+}

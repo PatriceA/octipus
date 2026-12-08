@@ -1,0 +1,309 @@
+//! What the agent service reads and writes of sessions and messages
+//! (`sessionRepository` / `messageRepository` / the cost tracker's session
+//! stats), behind a trait so the service runs on Postgres or on a test
+//! store.
+
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+use sqlx::{PgPool, Row};
+
+use crate::runner::ModelCall;
+
+/// The session columns a turn reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionRow {
+    pub id: String,
+    pub user_id: String,
+    pub workspace_id: Option<String>,
+    /// `chat`, `room` or `automation`.
+    pub kind: String,
+    pub title: Option<String>,
+    pub token_count: i64,
+    pub context: Value,
+    pub metadata: Value,
+}
+
+impl SessionRow {
+    /// `sessionGeneration(context)`: the conversation's clear generation.
+    #[must_use]
+    pub fn generation(&self) -> String {
+        generation_of(&self.context)
+    }
+}
+
+/// `sessionGeneration(context)`.
+#[must_use]
+pub fn generation_of(context: &Value) -> String {
+    ["conversationGeneration", "clearedAt"]
+        .iter()
+        .find_map(|k| context.get(*k).and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// A message row to insert.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewMessage {
+    pub session_id: String,
+    /// `user` or `assistant`.
+    pub role: &'static str,
+    pub content: String,
+    pub agent_id: Option<String>,
+    /// An object; `{}` when the row has none.
+    pub metadata: Value,
+}
+
+/// `costTracker.getSessionStats`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SessionStats {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub total_cost: f64,
+    pub request_count: i64,
+}
+
+/// Who a turn's model calls are billed to (Node's provider usage context).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageContext {
+    pub user_id: String,
+    pub session_id: String,
+    pub agent_id: String,
+    pub workspace_id: Option<String>,
+    /// `model_config.name` (`cost_log.model_name`).
+    pub model_name: String,
+    pub provider: String,
+}
+
+/// A store call failed.
+pub type StoreError = String;
+
+/// The session and message persistence of a turn.
+pub trait ChatStore: Send + Sync {
+    /// `sessionRepository.findById`.
+    fn session<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<SessionRow>, StoreError>>;
+    /// `sessionRepository.update(id, { title })`.
+    fn set_title<'a>(
+        &'a self,
+        id: &'a str,
+        title: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+    /// `messageRepository.create` (no generation) or `createForGeneration`:
+    /// with a generation, the row is written only while the session is still
+    /// in it, with `metadata.sessionGeneration`; `None` when it moved on.
+    fn create_message<'a>(
+        &'a self,
+        message: NewMessage,
+        generation: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<String>, StoreError>>;
+    /// `sessionRepository.incrementMessageCount(id, tokenDelta)`.
+    fn increment_message_count<'a>(
+        &'a self,
+        id: &'a str,
+        token_delta: u64,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+    /// `costTracker.getSessionStats`.
+    fn session_stats<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<SessionStats, StoreError>>;
+    /// `recordProviderUsage`: the call's `cost_log` row.
+    fn log_usage<'a>(
+        &'a self,
+        ctx: &'a UsageContext,
+        call: &'a ModelCall,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+}
+
+/// The `cost_log` metadata `recordProviderUsage` adds to the cost tracker's.
+#[must_use]
+pub fn usage_metadata(ctx: &UsageContext, call: &ModelCall) -> serde_json::Map<String, Value> {
+    let mut m = serde_json::Map::new();
+    m.insert("iteration".into(), json!(call.iteration));
+    m.insert("provider".into(), json!(ctx.provider));
+    m.insert("actualModel".into(), json!(call.model));
+    m.insert("requestId".into(), json!(call.request_id));
+    m.insert("reasoningTokens".into(), json!(call.usage.reasoning_tokens));
+    // A completed loop call; only an aborted stream is incomplete.
+    m.insert("incomplete".into(), json!(false));
+    m.insert("unattributed".into(), json!(false));
+    m
+}
+
+/// [`ChatStore`] on the Node schema.
+#[derive(Debug, Clone)]
+pub struct PgChatStore(pub PgPool);
+
+fn err(e: &sqlx::Error) -> StoreError {
+    e.to_string()
+}
+
+impl ChatStore for PgChatStore {
+    fn session<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<SessionRow>, StoreError>> {
+        Box::pin(async move {
+            // A non-UUID id is not a stored session (channel-style ids).
+            if uuid::Uuid::parse_str(id).is_err() {
+                return Ok(None);
+            }
+            let row = sqlx::query(
+                "SELECT id::text, user_id::text, workspace_id::text, kind, title, token_count::int8,
+                        coalesce(context, '{}'::jsonb)::text, coalesce(metadata, '{}'::jsonb)::text
+                   FROM sessions WHERE id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_optional(&self.0)
+            .await
+            .map_err(|e| err(&e))?;
+            let json = |t: String| serde_json::from_str(&t).unwrap_or(Value::Null);
+            Ok(row.map(|r| SessionRow {
+                id: r.get(0),
+                user_id: r.get(1),
+                workspace_id: r.get(2),
+                kind: r.get(3),
+                title: r.get(4),
+                token_count: r.get(5),
+                context: json(r.get(6)),
+                metadata: json(r.get(7)),
+            }))
+        })
+    }
+
+    fn set_title<'a>(
+        &'a self,
+        id: &'a str,
+        title: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            sqlx::query("UPDATE sessions SET title = $2, updated_at = now() WHERE id = $1::uuid")
+                .bind(id)
+                .bind(title)
+                .execute(&self.0)
+                .await
+                .map(drop)
+                .map_err(|e| err(&e))
+        })
+    }
+
+    fn create_message<'a>(
+        &'a self,
+        message: NewMessage,
+        generation: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+        Box::pin(async move {
+            const INSERT: &str =
+                "INSERT INTO messages (session_id, role, content, agent_id, metadata, created_at)
+                 VALUES ($1::uuid, $2::message_role, $3, $4, $5::jsonb, now()) RETURNING id::text";
+            let mut metadata = message.metadata;
+            let Some(generation) = generation else {
+                let id: String = sqlx::query_scalar(INSERT)
+                    .bind(&message.session_id)
+                    .bind(message.role)
+                    .bind(&message.content)
+                    .bind(&message.agent_id)
+                    .bind(metadata.to_string())
+                    .fetch_one(&self.0)
+                    .await
+                    .map_err(|e| err(&e))?;
+                return Ok(Some(id));
+            };
+            let mut tx = self.0.begin().await.map_err(|e| err(&e))?;
+            let context: Option<String> = sqlx::query_scalar(
+                "SELECT coalesce(context, '{}'::jsonb)::text FROM sessions WHERE id = $1::uuid FOR UPDATE",
+            )
+            .bind(&message.session_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| err(&e))?;
+            let context = context.map(|c| serde_json::from_str(&c).unwrap_or(Value::Null));
+            if context.is_none_or(|c| generation_of(&c) != generation) {
+                return Ok(None);
+            }
+            if let Value::Object(m) = &mut metadata {
+                m.insert("sessionGeneration".into(), json!(generation));
+            }
+            let id: String = sqlx::query_scalar(INSERT)
+                .bind(&message.session_id)
+                .bind(message.role)
+                .bind(&message.content)
+                .bind(&message.agent_id)
+                .bind(metadata.to_string())
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| err(&e))?;
+            tx.commit().await.map_err(|e| err(&e))?;
+            Ok(Some(id))
+        })
+    }
+
+    fn increment_message_count<'a>(
+        &'a self,
+        id: &'a str,
+        token_delta: u64,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            sqlx::query(
+                "UPDATE sessions SET message_count = message_count + 1, token_count = token_count + $2,
+                        updated_at = now() WHERE id = $1::uuid",
+            )
+            .bind(id)
+            .bind(i32::try_from(token_delta).unwrap_or(i32::MAX))
+            .execute(&self.0)
+            .await
+            .map(drop)
+            .map_err(|e| err(&e))
+        })
+    }
+
+    fn session_stats<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<SessionStats, StoreError>> {
+        Box::pin(async move {
+            let r = sqlx::query(
+                "SELECT coalesce(sum(input_tokens), 0)::int8, coalesce(sum(output_tokens), 0)::int8,
+                        coalesce(sum(total_cost), 0)::float8, count(*)::int8
+                   FROM cost_log WHERE session_id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(&self.0)
+            .await
+            .map_err(|e| err(&e))?;
+            Ok(SessionStats {
+                input_tokens: r.get(0),
+                output_tokens: r.get(1),
+                total_cost: r.get(2),
+                request_count: r.get(3),
+            })
+        })
+    }
+
+    fn log_usage<'a>(
+        &'a self,
+        ctx: &'a UsageContext,
+        call: &'a ModelCall,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let u = &call.usage;
+            octipus_models::registry::ModelRegistry::new(self.0.clone())
+                .log_usage_with_cost(
+                    &octipus_models::registry::UsageCall {
+                        user_id: &ctx.user_id,
+                        model_name: &ctx.model_name,
+                        input_tokens: u.input_tokens,
+                        output_tokens: u.output_tokens,
+                        provider: Some(&ctx.provider),
+                        lookup_by_model_id: false,
+                    },
+                    octipus_models::UsageOptions {
+                        session_id: Some(ctx.session_id.clone()),
+                        agent_id: Some(ctx.agent_id.clone()),
+                        request_type: Some("chat".into()),
+                        metadata: Some(usage_metadata(ctx, call)),
+                        cached_input_tokens: u.cache_read_tokens,
+                        cache_creation_tokens: Some(u.cache_creation_tokens),
+                        reported_cost: u.reported_cost.map(|c| json!(c)),
+                        usage_available: Some(u.available),
+                        workspace_id: ctx.workspace_id.clone(),
+                        // ponytail: own funding only; sponsored turns (coworking §9.1) come with their item.
+                        funding: Some(octipus_models::Funding::Own),
+                    },
+                )
+                .await
+                .map(drop)
+                .map_err(|e| err(&e))
+        })
+    }
+}
