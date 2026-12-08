@@ -5,18 +5,27 @@
 //! counters, a cancellation token, and the worker-side event emitters
 //! (`AgentWorker.emit` call sites).
 //!
-//! Persisting the agent row and its `agent_events`, quotas, spend budgets,
-//! prompt staging and tool registration belong to the spawn path the native
-//! chat routes wire up (item c9764a53); this registry is what they share.
+//! With [`crate::persistence::AgentPersistence`] attached the registry also
+//! writes what Node's manager and worker write: the `agents` row and the
+//! `agent_spawned` audit row on spawn, one `agent_events` row per buffered
+//! event (not for content-storage-off sessions), the terminal row update,
+//! the zombie-row stop and the DB cascade over `swarm_nodes.parent_node_id`.
+//! [`AgentManager::spawn_admitted`] runs the per-user quota and spend checks
+//! first. Prompt staging and tool registration stay with the spawn path of
+//! the native chat routes (item c9764a53).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
+
+use crate::persistence::AgentPersistence;
+use crate::swarm::{Activity, Workers};
 
 /// Events kept per agent for polling.
 pub const MAX_BUFFERED_EVENTS: usize = 200;
@@ -86,6 +95,7 @@ impl AgentStatus {
 }
 
 /// What a spawn needs (the registry part of Node's `SpawnOptions`).
+#[allow(clippy::struct_excessive_bools)] // Node's option flags, one each
 #[derive(Debug, Clone, Default)]
 pub struct SpawnOptions {
     pub session_id: String,
@@ -103,9 +113,26 @@ pub struct SpawnOptions {
     pub keep_chat_slot: bool,
     /// A spoken turn: its streamed text is marked `spoken`.
     pub spoken: bool,
+    /// `model_config.name` of the row the agent runs on (`metadata.modelName`).
+    pub model_name: Option<String>,
+    /// The orchestrated turn's `run_<uuid>`, stamped on every event row.
+    pub run_id: Option<String>,
+    /// `resolveAgentOrigin` (see [`crate::persistence::resolve_agent_origin`]);
+    /// `agents.source` is its `source`.
+    pub origin: Option<Value>,
+    /// The session's text stays in its own rows (federation F-D11): no
+    /// `agent_events` rows.
+    pub content_storage_off: bool,
+    /// An internal Companion handoff: events are persisted, never forwarded.
+    pub companion_briefing: bool,
+    /// `metadata.delegationDispatchId`.
+    pub delegation_dispatch_id: Option<String>,
+    /// `metadata.executionEnvironmentId` (the environment-settings recheck).
+    pub execution_environment_id: Option<String>,
 }
 
 /// The agent's context as handlers see it (`AgentContext`).
+#[allow(clippy::struct_excessive_bools)] // Node's context flags, one each
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentContext {
     pub id: String,
@@ -118,6 +145,11 @@ pub struct AgentContext {
     pub role: String,
     pub root: bool,
     pub spoken: bool,
+    pub model_name: Option<String>,
+    pub run_id: Option<String>,
+    pub content_storage_off: bool,
+    pub companion_briefing: bool,
+    pub execution_environment_id: Option<String>,
     pub status: AgentStatus,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -152,6 +184,9 @@ impl ConcurrencyLimitError {
     pub const CODE: &'static str = "CONCURRENCY_LIMIT";
 }
 
+/// Called with an agent id whenever that agent is stopped.
+pub type StopHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// A manager event subscriber.
 pub type AgentEventHandler = Arc<dyn Fn(&AgentEvent) + Send + Sync>;
 
@@ -170,6 +205,10 @@ pub struct AgentHandle {
     state: Mutex<HandleState>,
     iteration: AtomicU64,
     total_tokens: AtomicU64,
+    billable_tokens: AtomicU64,
+    /// Last event (`getActivity().lastActivity`) and the start of the current
+    /// wait on a human, a tool or a model call (`blockedSince`).
+    activity: Mutex<(Instant, Option<Instant>)>,
     cancel: CancellationToken,
     manager: Weak<Inner>,
 }
@@ -219,10 +258,41 @@ impl AgentHandle {
         self.total_tokens.fetch_add(n, Ordering::Relaxed);
     }
 
+    /// The spend proxy so far (`billableTokensUsed`).
+    #[must_use]
+    pub fn billable_tokens(&self) -> u64 {
+        self.billable_tokens.load(Ordering::Relaxed)
+    }
+
+    pub fn set_billable_tokens(&self, n: u64) {
+        self.billable_tokens.store(n, Ordering::Relaxed);
+    }
+
+    /// The worker is blocked (on a human, a tool, a model call) or no longer.
+    pub fn set_blocked(&self, blocked: bool) {
+        let mut a = lock(&self.activity);
+        a.1 = if blocked {
+            a.1.or(Some(Instant::now()))
+        } else {
+            None
+        };
+    }
+
+    /// `getActivity()`, for the orphan reaper.
+    #[must_use]
+    pub fn activity(&self) -> Activity {
+        let a = lock(&self.activity);
+        Activity {
+            last_activity: a.0,
+            blocked_since: a.1,
+        }
+    }
+
     /// Emit a worker event: buffered for polling (except streamed text) and
     /// handed to the manager's subscribers.
     pub fn emit(&self, kind: AgentEventKind, data: Value) {
         let agent_id = self.id();
+        lock(&self.activity).0 = Instant::now();
         if let Some(manager) = self.manager.upgrade() {
             manager.dispatch(&AgentEvent {
                 kind,
@@ -290,6 +360,7 @@ impl AgentHandle {
         if self.set_status(AgentStatus::Completed, true) {
             self.emit(AgentEventKind::StatusChange, json!({"status": "completed"}));
             self.emit(AgentEventKind::Complete, json!({"result": result}));
+            self.persist_terminal(AgentStatus::Completed, None);
         }
     }
 
@@ -298,6 +369,7 @@ impl AgentHandle {
         if self.set_status(AgentStatus::Failed, true) {
             self.emit(AgentEventKind::StatusChange, json!({"status": "failed"}));
             self.emit(AgentEventKind::Error, json!({"error": error}));
+            self.persist_terminal(AgentStatus::Failed, Some(error));
         }
     }
 
@@ -313,8 +385,25 @@ impl AgentHandle {
                 json!({"result": format!("Agent stopped: {reason}"), "stopped": true, "reason": reason}),
             );
             tracing::info!(agent_id = %self.id(), reason, "Agent stopped");
+            self.persist_terminal(AgentStatus::Stopped, None);
         }
         self.cancel.cancel();
+        // Node's `stop()` releases the agent's permission waits as unapproved.
+        if let Some(manager) = self.manager.upgrade() {
+            manager.run_stop_hook(&self.id());
+        }
+    }
+
+    /// The worker's final `agents` update and audit row (`updateStatus`,
+    /// `logAgentCompleted` / `logAgentFailed`; a stop is not audited).
+    fn persist_terminal(&self, status: AgentStatus, error: Option<&str>) {
+        if let Some(persist) = self
+            .manager
+            .upgrade()
+            .and_then(|m| m.persist.get().cloned())
+        {
+            persist.terminal(self, status, error);
+        }
     }
 
     fn info(&self, now: DateTime<Utc>) -> AgentInfo {
@@ -349,18 +438,30 @@ struct Inner {
     next_handler: AtomicU64,
     event_seq: AtomicU64,
     max_concurrent: AtomicUsize,
+    persist: OnceLock<AgentPersistence>,
+    /// Called with the agent id when an agent is stopped, in memory or as a
+    /// zombie row (`getPermissionManager().cancelWaits`).
+    stop_hook: OnceLock<StopHook>,
 }
 
 impl Inner {
+    fn run_stop_hook(&self, agent_id: &str) {
+        if let Some(hook) = self.stop_hook.get() {
+            hook(agent_id);
+        }
+    }
+
     fn dispatch(&self, event: &AgentEvent) {
-        // Streamed text is transient: forwarded, never buffered.
+        // Streamed text is transient: forwarded, never buffered or persisted.
         let streamed = event.data.get("type").and_then(Value::as_str) == Some("text_delta");
+        let ctx;
         {
             let mut r = lock(&self.registry);
             // A late worker callback must not recreate state after removal.
-            if !r.agents.contains_key(&event.agent_id) {
+            let Some(agent) = r.agents.get(&event.agent_id) else {
                 return;
-            }
+            };
+            ctx = agent.context();
             if !streamed {
                 let seq = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
                 let buf = r.buffers.entry(event.agent_id.clone()).or_default();
@@ -372,6 +473,17 @@ impl Inner {
                     buf.pop_front();
                 }
             }
+        }
+        // These rows outlive a session whose text stays in its own rows.
+        if !streamed
+            && !ctx.content_storage_off
+            && let Some(persist) = self.persist.get()
+        {
+            persist.event(event, &ctx);
+        }
+        // Internal handoff text stays in the audit trail, out of chat streams.
+        if ctx.companion_briefing {
+            return;
         }
         let handlers: Vec<AgentEventHandler> = lock(&self.handlers)
             .iter()
@@ -418,7 +530,28 @@ impl AgentManager {
             next_handler: AtomicU64::new(0),
             event_seq: AtomicU64::new(0),
             max_concurrent: AtomicUsize::new(max_concurrent),
+            persist: OnceLock::new(),
+            stop_hook: OnceLock::new(),
         }))
+    }
+
+    /// Write rows through `persist` from now on (once; later calls are
+    /// ignored and return `false`).
+    #[must_use = "false: persistence was already attached"]
+    pub fn set_persistence(&self, persist: AgentPersistence) -> bool {
+        self.0.persist.set(persist).is_ok()
+    }
+
+    /// The attached persistence, if any.
+    #[must_use]
+    pub fn persistence(&self) -> Option<&AgentPersistence> {
+        self.0.persist.get()
+    }
+
+    /// Run `hook(agent_id)` whenever an agent is stopped (once; the
+    /// permission manager's `cancel_waits`).
+    pub fn set_stop_hook(&self, hook: StopHook) -> bool {
+        self.0.stop_hook.set(hook).is_ok()
     }
 
     /// `agent.maxConcurrentAgents` changed.
@@ -460,19 +593,24 @@ impl AgentManager {
             state: Mutex::new(HandleState {
                 context: AgentContext {
                     id: id.clone(),
-                    session_id: opts.session_id,
-                    user_id: opts.user_id,
-                    workspace_id: opts.workspace_id,
-                    funding: opts.funding,
-                    topic: opts.topic,
-                    model: opts.model,
+                    session_id: opts.session_id.clone(),
+                    user_id: opts.user_id.clone(),
+                    workspace_id: opts.workspace_id.clone(),
+                    funding: opts.funding.clone(),
+                    topic: opts.topic.clone(),
+                    model: opts.model.clone(),
                     role: if opts.role.is_empty() {
                         "general".into()
                     } else {
-                        opts.role
+                        opts.role.clone()
                     },
                     root: opts.root,
                     spoken: opts.spoken,
+                    model_name: opts.model_name.clone(),
+                    run_id: opts.run_id.clone(),
+                    content_storage_off: opts.content_storage_off,
+                    companion_briefing: opts.companion_briefing,
+                    execution_environment_id: opts.execution_environment_id.clone(),
                     status: AgentStatus::Idle,
                     created_at: now,
                     updated_at: now,
@@ -482,14 +620,50 @@ impl AgentManager {
             }),
             iteration: AtomicU64::new(0),
             total_tokens: AtomicU64::new(0),
+            billable_tokens: AtomicU64::new(0),
+            activity: Mutex::new((Instant::now(), None)),
             cancel: CancellationToken::new(),
             manager: Arc::downgrade(&self.0),
         });
-        if let Some(parent) = opts.parent_agent_id {
-            r.children.entry(parent).or_default().insert(id.clone());
+        if let Some(parent) = &opts.parent_agent_id {
+            r.children
+                .entry(parent.clone())
+                .or_default()
+                .insert(id.clone());
         }
         r.agents.insert(id, Arc::clone(&handle));
+        drop(r);
+        if let Some(persist) = self.0.persist.get() {
+            persist.spawned(&handle.context(), opts);
+        }
         Ok(handle)
+    }
+
+    /// `spawnReserved`'s admission: a real user's concurrent-agent quota and
+    /// spend budgets are checked before the agent exists, then [`Self::spawn`].
+    /// A spend check that fails for another reason (DB hiccup, table not
+    /// migrated) does not block, as in Node.
+    ///
+    /// # Errors
+    /// The global cap, the quota or a paused spend budget refused the spawn.
+    pub async fn spawn_admitted(
+        &self,
+        opts: SpawnOptions,
+        admission: &dyn SpawnAdmission,
+    ) -> Result<Arc<AgentHandle>, SpawnRefused> {
+        if is_real_user_id(&opts.user_id) {
+            if let Err(reason) = admission.concurrent_agents(&opts.user_id).await {
+                return Err(SpawnRefused::Quota(reason));
+            }
+            match admission.spend(&opts).await {
+                Ok(()) => {}
+                Err(SpendCheck::Exceeded(reason)) => return Err(SpawnRefused::SpendBudget(reason)),
+                Err(SpendCheck::Unavailable(err)) => {
+                    tracing::warn!(%err, user_id = %opts.user_id, "spend budget check unavailable (not blocking)");
+                }
+            }
+        }
+        self.spawn(opts).map_err(SpawnRefused::Concurrency)
     }
 
     /// Slots a new pipeline lane may use: the cap minus admitted agents,
@@ -543,10 +717,18 @@ impl AgentManager {
         self.matching(|c| c.user_id == user_id)
     }
 
-    /// Stop an agent; with `cascade`, every in-memory descendant too.
-    /// An unknown id is a zombie DB row in Node, marked stopped by the
-    /// caller that owns the agent repository.
+    /// Stop an agent; with `cascade`, every in-memory descendant, then every
+    /// `swarm_nodes` descendant (cross-process zombies) in the background.
+    /// An unknown id is a zombie DB row: marked stopped, and its permission
+    /// waits released.
     pub fn stop(&self, agent_id: &str, cascade: bool, actor_user_id: Option<&str>) {
+        self.stop_inner(agent_id, cascade, actor_user_id);
+        if cascade && let Some(persist) = self.0.persist.get() {
+            persist.cascade_from_db(agent_id);
+        }
+    }
+
+    fn stop_inner(&self, agent_id: &str, cascade: bool, actor_user_id: Option<&str>) {
         if let Some(agent) = self.get(agent_id) {
             let reason = match actor_user_id {
                 Some(actor) => format!("user_stop:{actor}"),
@@ -554,13 +736,95 @@ impl AgentManager {
                 None => "system_stop".into(),
             };
             agent.stop(&reason);
+        } else {
+            if let Some(persist) = self.0.persist.get() {
+                persist.zombie_stopped(agent_id);
+            }
+            self.0.run_stop_hook(agent_id);
         }
         if cascade {
             let children = lock(&self.0.registry).children.remove(agent_id);
             for child in children.into_iter().flatten() {
-                self.stop(&child, true, None);
+                self.stop_inner(&child, true, None);
             }
         }
+    }
+
+    /// `stopAll`: stop every running agent and wait (bounded) until none
+    /// runs. `silence_listeners` drops the subscribers first — for process
+    /// shutdown only; the live `/stop-all` keeps them.
+    pub async fn stop_all(&self, timeout: Duration, silence_listeners: bool) -> StopAllResult {
+        if silence_listeners {
+            lock(&self.0.handlers).clear();
+        }
+        let agents: Vec<Arc<AgentHandle>> =
+            lock(&self.0.registry).agents.values().cloned().collect();
+        let mut stopped = 0;
+        for agent in &agents {
+            if !agent.status().is_terminal() {
+                agent.stop("stopped");
+                stopped += 1;
+                tracing::info!(agent_id = %agent.id(), "Agent stopped during shutdown");
+            }
+        }
+        let deadline = Instant::now() + timeout;
+        let running = || agents.iter().filter(|a| !a.status().is_terminal()).count();
+        let mut left = running();
+        while left > 0 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            left = running();
+        }
+        if left > 0 {
+            tracing::warn!(
+                count = left,
+                "Agents still running after stop — shutdown continuing without them"
+            );
+        }
+        if let Some(persist) = self.0.persist.get() {
+            persist.flush().await;
+        }
+        StopAllResult {
+            stopped,
+            still_running: left,
+        }
+    }
+
+    /// `security.executionEnvironments` changed from `previous` to `current`:
+    /// stop (cascading, as the owner) every running agent whose environment
+    /// was disabled or edited, and every legacy agent (no environment id)
+    /// that `newly_matches` an environment now. Returns how many stopped.
+    pub fn recheck_environments(
+        &self,
+        current: &[Value],
+        previous: &[Value],
+        newly_matches: impl Fn(&AgentContext) -> bool,
+    ) -> usize {
+        let find = |list: &[Value], id: &str| {
+            list.iter()
+                .find(|e| e.get("id").and_then(Value::as_str) == Some(id))
+                .cloned()
+        };
+        let mut count = 0;
+        for c in self.matching(|c| c.status == AgentStatus::Running) {
+            let stop = match &c.context().execution_environment_id {
+                None => newly_matches(&c.context()),
+                Some(id) => {
+                    let next = find(current, id);
+                    let enabled = next
+                        .as_ref()
+                        .and_then(|n| n.get("enabled"))
+                        .and_then(Value::as_bool)
+                        == Some(true);
+                    !enabled || next != find(previous, id)
+                }
+            };
+            if stop {
+                let ctx = c.context();
+                self.stop(&ctx.id, true, Some(&ctx.user_id));
+                count += 1;
+            }
+        }
+        count
     }
 
     /// Stop (if running) and forget an agent.
@@ -681,5 +945,66 @@ impl AgentManager {
             tracing::info!(count = removed.len(), "Cleaned up old agents");
         }
         removed.len()
+    }
+}
+
+/// What `stop_all` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopAllResult {
+    pub stopped: usize,
+    pub still_running: usize,
+}
+
+/// Node's `isRealUserId`: a UUID (system jobs use names like `system`).
+#[must_use]
+pub fn is_real_user_id(user_id: &str) -> bool {
+    uuid::Uuid::try_parse(user_id).is_ok_and(|_| user_id.len() == 36)
+}
+
+/// A spend check's failure (`checkSpend`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpendCheck {
+    /// `SpendBudgetExceededError`: refuses the spawn.
+    Exceeded(String),
+    /// Anything else: logged, not blocking.
+    Unavailable(String),
+}
+
+/// Why `spawn_admitted` refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SpawnRefused {
+    #[error(transparent)]
+    Concurrency(ConcurrencyLimitError),
+    /// `QuotaExceededError`.
+    #[error("{0}")]
+    Quota(String),
+    /// `SpendBudgetExceededError`.
+    #[error("{0}")]
+    SpendBudget(String),
+}
+
+/// The per-user checks before a spawn (`getQuotaManager().willExceed(user,
+/// 'concurrentAgents', 1)` and `checkSpend`). The security crate supplies
+/// the database-backed implementation.
+pub trait SpawnAdmission: Send + Sync {
+    /// `Err(reason)` when one more agent would exceed the user's quota.
+    fn concurrent_agents<'a>(
+        &'a self,
+        user_id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), String>>;
+    fn spend<'a>(
+        &'a self,
+        opts: &'a SpawnOptions,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), SpendCheck>>;
+}
+
+/// The orphan reaper's view of the registry (node id = agent id).
+impl Workers for AgentManager {
+    fn activity(&self, id: &str) -> Option<Activity> {
+        self.get(id).map(|a| a.activity())
+    }
+
+    fn stop(&self, id: &str) {
+        Self::stop(self, id, true, None);
     }
 }
