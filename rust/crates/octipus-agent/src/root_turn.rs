@@ -235,6 +235,9 @@ pub struct TurnExtras {
     /// (`metadata.lastStatusMessage`), written by that tool while the turn
     /// runs: the answer when the agent ends with an empty reply.
     pub last_status: Arc<Mutex<Option<String>>>,
+    /// The turn's lane (`agents.topic`, the session's `currentTopic`);
+    /// `general` when unset.
+    pub topic: Option<String>,
 }
 
 /// `humanizeProviderError` (`src/core/errors/humanize.ts`): a provider
@@ -468,7 +471,7 @@ impl RootTurnRunner {
             session_id: turn.session_id.clone(),
             user_id: turn.user_id.clone(),
             workspace_id: turn.workspace_id.clone(),
-            topic: "general".into(),
+            topic: extras.topic.clone().unwrap_or_else(|| "general".into()),
             model: turn.model.clone(),
             role: turn.role.clone(),
             root: true,

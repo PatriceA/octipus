@@ -33,9 +33,9 @@ use octipus_agent::hub::{GatewayEvent, Hub};
 use octipus_agent::narration::{NarrationPersona, NarrationSource, install_narration_bridge};
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events, humanize_provider_error};
 use octipus_agent::service::{
-    AgentService, ChatConnection, ChatSend, ChatStore, MessageOptions, ModelSideQuestion,
-    NewMessage, RootAgent, RootAgentFactory, SessionRow, SessionStats, StoreError, TurnOptions,
-    TurnPlan, UsageContext,
+    AgentService, ChatConnection, ChatSend, ChatStore, ComposingFactory, MessageCursor,
+    MessageOptions, ModelSideQuestion, NewMessage, RootAgent, RootAgentFactory, RootModel,
+    SessionRow, SessionStats, StoreError, TurnOptions, TurnPlan, UsageContext,
 };
 use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, ModelCall};
 use octipus_models::{ClassifiedError, Completion, Dialect, Provider, Request, Role, Usage};
@@ -63,23 +63,6 @@ fn node_turns() -> Value {
         &std::fs::read_to_string(manifest().join("tests/agent_service_node_turns.json")).unwrap(),
     )
     .unwrap()
-}
-
-/// Node's frames with the two `session.stats` keys the root prompt
-/// composition sets (`contextTokens`/`contextWindow`, Node's
-/// `recordContextFill` of the composed prompt) removed: they measure Node's
-/// composed prompt, which item c9da4a2d ports. Asserted present first, so
-/// the cut is visible and goes away with that item.
-fn without_context_fill(frames: &[Value]) -> Vec<Value> {
-    let mut frames = frames.to_vec();
-    for f in &mut frames {
-        if f.pointer("/event/type") == Some(&json!("session.stats")) {
-            let p = f["event"]["payload"].as_object_mut().unwrap();
-            assert!(p.remove("contextTokens").unwrap().is_u64());
-            assert_eq!(p.remove("contextWindow"), Some(json!(128_000)));
-        }
-    }
-    frames
 }
 
 // ── the conformance fake provider (as tests/root_turn_runtime.rs runs it) ──
@@ -157,27 +140,36 @@ fn config() -> LoopConfig {
     }
 }
 
-/// Builds the root agent on the fake provider (the lite prompt, no tools).
-struct FakeFactory(String);
-
-impl RootAgentFactory for FakeFactory {
-    type Model = Provider;
-    fn build(&self, _plan: &TurnPlan<'_>) -> Result<RootAgent<Provider>, String> {
-        let provider = Provider::new(
-            "openai",
-            Dialect::OpenAi,
-            format!("{}/v1", self.0),
-            Some("k".into()),
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(RootAgent {
-            agent: Agent::new(provider, config(), "You are Octipus.", Vec::new()),
-            model: "fake-model".into(),
-            model_name: Some("custom-openai fake-model".into()),
-            provider: "custom-openai".into(),
-            lite: true,
-        })
-    }
+/// The root as Node composes it on the fake provider's model row (lite,
+/// 128k window), on a fresh install. The recording's workspace root did not
+/// exist yet, so its prompt carried the bare `WORKSPACE:` line: a missing
+/// root of the same length gives the same sizes, and with them Node's
+/// `session.stats` `contextTokens`.
+fn composing(url: &str) -> ComposingFactory<Provider> {
+    let url = url.to_owned();
+    let root = PathBuf::from(format!("/nonexistent/{}", "w".repeat(135)));
+    ComposingFactory::new(
+        move |_| {
+            Ok(RootModel {
+                client: Provider::new(
+                    "openai",
+                    Dialect::OpenAi,
+                    format!("{url}/v1"),
+                    Some("k".into()),
+                )
+                .map_err(|e| e.to_string())?,
+                config: config(),
+                model: "fake-model".into(),
+                model_name: Some("custom-openai fake-model".into()),
+                provider: "custom-openai".into(),
+                lite: true,
+                context_window: Some(128_000),
+            })
+        },
+        move |_| root.clone(),
+        Vec::new(),
+        Vec::new(),
+    )
 }
 
 /// A model answering from a script; a call may wait for `gate` first.
@@ -238,6 +230,7 @@ impl RootAgentFactory for ScriptedFactory {
             model_name: None,
             provider: "custom-openai".into(),
             lite: false,
+            composed: None,
         })
     }
 }
@@ -318,7 +311,7 @@ impl ChatStore for MemStore {
         &'a self,
         mut message: NewMessage,
         generation: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<MessageCursor>, StoreError>> {
         let current = self
             .sessions
             .lock()
@@ -341,10 +334,31 @@ impl ChatStore for MemStore {
             let id = out.map(|m| {
                 let mut all = self.messages.lock().unwrap();
                 all.push(m);
-                format!("m{}", all.len())
+                MessageCursor {
+                    id: format!("m{}", all.len()),
+                    created_at: String::new(),
+                }
             });
             Ok(id)
         })
+    }
+    fn patch_context_if_generation<'a>(
+        &'a self,
+        id: &'a str,
+        generation: &'a str,
+        patch: serde_json::Map<String, Value>,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let hit = sessions
+            .get_mut(id)
+            .filter(|(s, _)| s.generation() == generation)
+            .map(|(s, _)| {
+                for (k, v) in patch {
+                    s.context[k] = v;
+                }
+            })
+            .is_some();
+        Box::pin(async move { Ok(hit) })
     }
     fn increment_message_count<'a>(
         &'a self,
@@ -601,17 +615,14 @@ fn agent_id(frames: &[Value]) -> String {
 #[tokio::test]
 async fn replays_the_node_recorded_chat_send_turn() {
     let fx = node_turns();
-    let want = normalize(
-        &without_context_fill(fx["chat"]["in"].as_array().unwrap()),
-        &[],
-    );
+    let want = normalize(fx["chat"]["in"].as_array().unwrap(), &[]);
     // chat.delivery, twelve events: the runner's nine, two narrations,
     // chat.response, and session.stats after it.
     assert_eq!(want.len(), 14);
     // Twice, each on a fresh hub and registry: the replay is deterministic.
     for run in 0..2 {
         let fake = Fake::start().await;
-        let rig = Rig::new(FakeFactory(fake.url.clone()), 4);
+        let rig = Rig::new(composing(&fake.url), 4);
         let mut send = fx["chat"]["send"].clone();
         send["sessionId"] = json!(SESSION);
         rig.send(send).await;
@@ -636,9 +647,17 @@ async fn replays_the_node_recorded_chat_send_turn() {
         // The rows the turn stored (the user row is the worker's).
         let rows = rig.store.rows();
         assert_eq!(rows.len(), 2);
+        let user = &rows[0].2;
         assert_eq!(
-            (rows[0].0.as_str(), rows[0].2.clone()),
-            ("user", json!({"trigger": "user", "sessionGeneration": ""}))
+            (rows[0].0.as_str(), &user["trigger"]),
+            ("user", &json!("user"))
+        );
+        assert_eq!(user["promptComposition"]["totals"]["tokens"], 6976);
+        assert!(
+            user["promptContext"]
+                .as_str()
+                .unwrap()
+                .starts_with("CURRENT DATE & TIME: ")
         );
         assert_eq!(
             rows[1].1,
@@ -662,14 +681,11 @@ async fn replays_the_node_recorded_chat_send_turn() {
 #[tokio::test]
 async fn replays_the_node_recorded_steer_into_a_running_turn() {
     let fx = node_turns();
-    let want = normalize(
-        &without_context_fill(fx["steered"]["in"].as_array().unwrap()),
-        &[],
-    );
+    let want = normalize(fx["steered"]["in"].as_array().unwrap(), &[]);
     assert_eq!(want.len(), 18);
     for run in 0..2 {
         let fake = Fake::start_with(fx["script"].to_string()).await;
-        let rig = Rig::new(FakeFactory(fake.url.clone()), 4);
+        let rig = Rig::new(composing(&fake.url), 4);
         let with_session = |frame: &Value| {
             let mut f = frame.clone();
             f["sessionId"] = json!(SESSION);
@@ -700,14 +716,26 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
             assert_eq!(g, w, "run {run}: a frame differs from Node's");
         }
         // Node's rows: the steer is its own user row, between the turn's.
+        // The recorder drops the composition keys (their clocks differ per
+        // run); the turn's user row must carry them.
         let rows: Vec<Value> = rig
             .store
             .rows()
             .into_iter()
-            .map(|(role, content, metadata)| {
+            .map(|(role, content, mut metadata)| {
+                if let Some(m) = metadata.as_object_mut() {
+                    let composed = m.remove("promptComposition").is_some();
+                    let context = m.remove("promptContext").is_some();
+                    assert_eq!(composed, context, "run {run}: {content}");
+                }
                 json!({"role": role, "content": content, "metadata": metadata})
             })
             .collect();
+        assert_eq!(
+            rig.store.rows()[0].2["promptComposition"]["totals"]["tokens"],
+            6937,
+            "run {run}"
+        );
         assert_eq!(Value::Array(rows), fx["steered"]["rows"], "run {run}");
         // Node's provider saw the held call, then the replan on the steer.
         let usage = rig.store.usage.lock().unwrap().clone();

@@ -6,10 +6,11 @@
 //! `octipus-rust-test=1` and removed when the test ends) and compares the
 //! session's `messages`, `sessions`, `swarm_nodes`, `agents` and `cost_log` rows with Node's
 //! (`rows` in `tests/agent_service_fixture.json`) after the conformance
-//! normalization. What the root prompt composition and the worker's
-//! transcript store add (the user row's `promptComposition` /
-//! `promptContext`, the session's `context` and `native_conversation`) is not
-//! written by this item and is left out; see `docs/handoffs/b04ea41d.md`.
+//! normalization, the root composed by [`ComposingFactory`]: the user row's
+//! `promptContext` / `promptComposition`, the session's `context`
+//! (`staticPrompt`, `toolGroups`) and `native_conversation`, and the lane as
+//! the agent's `topic` included. The workspace root has the length of the
+//! recording's, so the composition's sizes are Node's.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -31,10 +32,9 @@ use octipus_agent::hub::Hub;
 use octipus_agent::persistence::AgentPersistence;
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events};
 use octipus_agent::service::{
-    AgentService, ChatConnection, ChatSend, ChatStore, PgChatStore, RootAgent, RootAgentFactory,
-    TurnPlan,
+    AgentService, ChatConnection, ChatSend, ChatStore, ComposingFactory, PgChatStore, RootModel,
 };
-use octipus_agent::{Agent, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
+use octipus_agent::{DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
 use octipus_models::{Dialect, Provider};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -116,33 +116,62 @@ fn normalize(table: &[Value], labels: &[(&str, &str)], drop: &[&str]) -> Vec<Str
     out
 }
 
-struct FakeFactory(String);
-
-impl RootAgentFactory for FakeFactory {
-    type Model = Provider;
-    fn build(&self, _plan: &TurnPlan<'_>) -> Result<RootAgent<Provider>, String> {
-        let provider = Provider::new(
-            "openai",
-            Dialect::OpenAi,
-            format!("{}/v1", self.0),
-            Some("k".into()),
-        )
-        .map_err(|e| e.to_string())?;
-        let config = LoopConfig {
+/// The conformance fake provider's model row, as `PATCH /models` leaves it
+/// (lite tier, 128k window).
+fn fake_model(url: &str) -> Result<RootModel<Provider>, String> {
+    let client = Provider::new(
+        "openai",
+        Dialect::OpenAi,
+        format!("{url}/v1"),
+        Some("k".into()),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(RootModel {
+        client,
+        config: LoopConfig {
             model: "fake-model".into(),
             max_iterations: 10,
             context_window: 128_000,
             max_token_budget: 0,
             tool_output_soft_cap: DEFAULT_TOOL_OUTPUT_SOFT_CAP,
             retry_backoff: Duration::from_millis(1),
-        };
-        Ok(RootAgent {
-            agent: Agent::new(provider, config, "You are Octipus.", Vec::new()),
-            model: "fake-model".into(),
-            model_name: Some("custom-openai fake-model".into()),
-            provider: "custom-openai".into(),
-            lite: true,
-        })
+        },
+        model: "fake-model".into(),
+        model_name: Some("custom-openai fake-model".into()),
+        provider: "custom-openai".into(),
+        lite: true,
+        context_window: Some(128_000),
+    })
+}
+
+/// Clock readings as the conformance snapshot masks them: time keys
+/// (`measuredAt`, `createdAt`, `timestamp`) and dates inside text.
+fn mask_clocks(v: &mut Value) {
+    let http = regex::Regex::new(
+        r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT\b",
+    )
+    .unwrap();
+    let iso = regex::Regex::new(
+        r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?\b",
+    )
+    .unwrap();
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m.iter_mut() {
+                if ["measuredAt", "createdAt", "timestamp"].contains(&k.as_str()) && x.is_string() {
+                    *x = json!("<time>");
+                } else {
+                    mask_clocks(x);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(mask_clocks),
+        Value::String(t) => {
+            *t = iso
+                .replace_all(&http.replace_all(t, "<http-date>"), "<ts>")
+                .into_owned();
+        }
+        _ => {}
     }
 }
 
@@ -194,7 +223,24 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     let persistence = AgentPersistence::attach(pool.clone(), &manager).unwrap();
     let runner = RootTurnRunner::new(hub, manager).with_pool(pool.clone());
     let store: Arc<dyn ChatStore> = Arc::new(PgChatStore(pool.clone()));
-    let service = AgentService::new(runner, store, FakeFactory(url.trim().to_owned()));
+    // The recording's workspace root: `<work>/workspace/users/<user>/…`,
+    // its `<work>` 70 characters long (Node measured the listing at 1035).
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().display().to_string();
+    let work = format!("{base}/{}", "w".repeat(69 - base.len()));
+    let files = PathBuf::from(format!(
+        "{work}/workspace/users/{U}/workspaces/default/files"
+    ));
+    std::fs::create_dir_all(&files).unwrap();
+    let url = url.trim().to_owned();
+    let factory = ComposingFactory::new(
+        move |_| fake_model(&url),
+        move |_| files.clone(),
+        Vec::new(),
+        // A fresh install, as recorded: no module on, no capability.
+        Vec::new(),
+    );
+    let service = AgentService::new(runner, store, factory);
     let replies = Mutex::new(Vec::new());
     let mut send = fx["chat"]["send"].clone();
     send["sessionId"] = json!(S);
@@ -224,7 +270,29 @@ async fn a_chat_send_turn_writes_nodes_rows() {
         .await
         .unwrap();
 
-    let labels = [
+    let ids: Vec<(String, String)> =
+        sqlx::query_as("SELECT role::text, id::text FROM messages WHERE session_id = $1::uuid")
+            .bind(S)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let node_id = |role: &str| {
+        fx["rows"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["role"] == role)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let msg_labels: Vec<(String, String)> = ids
+        .iter()
+        .map(|(role, id)| (id.clone(), node_id(role)))
+        .collect();
+    let mut labels = vec![
+        (work.as_str(), "<work>"),
         (agent.as_str(), "<hex>"),
         (S, "<uuid:220>"),
         (U, "<user>"),
@@ -232,9 +300,10 @@ async fn a_chat_send_turn_writes_nodes_rows() {
         (W, "<ws>"),
         ("<uuid:135>", "<ws>"),
     ];
+    labels.extend(msg_labels.iter().map(|(a, b)| (a.as_str(), b.as_str())));
     let node = |t: &str| fx["rows"][t].as_array().unwrap().clone();
 
-    // messages: equal but the user row's prompt composition (not written here).
+    // messages: equal, the user row's prompt context and composition included.
     let mut got = rows(
         &pool,
         &format!("SELECT * FROM messages WHERE session_id = '{S}'"),
@@ -244,29 +313,32 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     for t in [&mut got, &mut want] {
         for r in t.iter_mut() {
             r["id"] = json!("<uuid>");
+            mask_clocks(r);
         }
     }
-    let skip = ["metadata.promptComposition", "metadata.promptContext"];
     assert_eq!(
-        normalize(&got, &labels, &skip),
-        normalize(&want, &labels, &skip)
-    );
-    // Node's user row carries both; nothing else of the rows differs.
-    let user_meta = &node("messages")
-        .into_iter()
-        .find(|r| r["role"] == "user")
-        .unwrap()["metadata"];
-    assert!(
-        user_meta.get("promptComposition").is_some() && user_meta.get("promptContext").is_some()
+        normalize(&got, &labels, &[]),
+        normalize(&want, &labels, &[])
     );
 
-    // sessions: equal but the prompt composition's context and the worker's
-    // native transcript.
-    let got = rows(&pool, &format!("SELECT * FROM sessions WHERE id = '{S}'")).await;
-    let skip = ["context", "native_conversation"];
+    // sessions: equal, the composed context and the native conversation
+    // snapshot included; its prefix fingerprint is masked as Node's is.
+    let mut got = rows(&pool, &format!("SELECT * FROM sessions WHERE id = '{S}'")).await;
+    let fp = got[0]["native_conversation"]["prefixFingerprint"]
+        .as_str()
+        .unwrap();
+    assert!(
+        fp.len() == 32 && fp.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{fp}"
+    );
+    got[0]["native_conversation"]["prefixFingerprint"] = json!("<hex>");
+    let mut want = node("sessions");
+    for t in [&mut got, &mut want] {
+        t.iter_mut().for_each(mask_clocks);
+    }
     assert_eq!(
-        normalize(&got, &labels, &skip),
-        normalize(&node("sessions"), &labels, &skip)
+        normalize(&got, &labels, &[]),
+        normalize(&want, &labels, &[])
     );
 
     // The root swarm node: equal, tokens included.
@@ -277,10 +349,9 @@ async fn a_chat_send_turn_writes_nodes_rows() {
         normalize(&node("swarm_nodes"), &labels, &[])
     );
 
-    // agents: equal but `topic`, Node's model lane (`everyday`), which the
-    // root's model selection sets (not ported here; Rust writes `general`).
+    // agents: equal, the lane (`everyday`) as the topic included.
     let got = rows(&pool, "SELECT * FROM agents").await;
-    let skip = ["topic", "duration_ms"];
+    let skip = ["duration_ms"];
     assert_eq!(
         normalize(&got, &labels, &skip),
         normalize(&node("agents"), &labels, &skip)

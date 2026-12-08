@@ -19,6 +19,7 @@
 //! commands, plan execution, the voice gate) is listed in the item handoff
 //! `docs/handoffs/b04ea41d.md`.
 
+pub mod compose;
 mod store;
 mod turns;
 
@@ -30,9 +31,12 @@ use octipus_models::{Message, Request};
 use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
 
+pub use compose::{
+    ComposeInput, ComposedRoot, ComposingFactory, RootModel, compose_root, default_persona_block,
+};
 pub use store::{
-    ChatStore, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError, UsageContext,
-    generation_of, usage_metadata,
+    ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
+    UsageContext, generation_of, usage_metadata,
 };
 pub use turns::{SessionTurns, TurnCancelled, TurnKind, TurnOptions, TurnReservation};
 
@@ -147,6 +151,12 @@ pub struct RootAgent<M> {
     /// The lite root prompt: the classifier topic is a routing hint there,
     /// so the footer names it (`classifier(<topic>)`).
     pub lite: bool,
+    /// The composed prompt and tools ([`compose_root`]): the turn then stores
+    /// `promptContext` / `promptComposition` with the user row, the session's
+    /// `toolGroups` / `staticPrompt` and native conversation snapshot, the
+    /// lane as the agent's topic and the prompt fill for `session.stats`.
+    /// `None` (a test factory): none of those are written.
+    pub composed: Option<ComposedRoot>,
 }
 
 /// What the factory builds a root agent from.
@@ -157,8 +167,11 @@ pub struct TurnPlan<'a> {
     pub message: &'a str,
     pub classification: &'a Classification,
     pub guard_flags: &'a [&'static str],
-    /// `inline` or `file`.
+    /// `inline` or `file`, and whether the composer forced it.
     pub output_mode: &'static str,
+    pub output_forced: bool,
+    /// The reply is read aloud (the spoken-reply directive).
+    pub spoken: bool,
     /// The slot `send_status_update` writes (the empty-answer fallback).
     pub last_status: Arc<Mutex<Option<String>>>,
 }
@@ -414,7 +427,13 @@ pub struct AgentService<F> {
     side: Option<Arc<dyn SideQuestion>>,
     config: ServiceConfig,
     interjects: Mutex<HashMap<String, Vec<Instant>>>,
+    /// `recordContextFill`: the last composed prompt's tokens and the model's
+    /// window per session, for `session.stats`.
+    context_fills: Mutex<HashMap<String, (u64, Option<u64>)>>,
 }
+
+/// Sessions whose prompt fill is kept (`MAX_TRACKED_SESSIONS`).
+const MAX_TRACKED_FILLS: usize = 200;
 
 /// Why `run_turn` did not get to an answer the normal way.
 enum TurnError {
@@ -435,7 +454,24 @@ impl<F: RootAgentFactory> AgentService<F> {
             side: None,
             config: ServiceConfig::default(),
             interjects: Mutex::default(),
+            context_fills: Mutex::default(),
         }
+    }
+
+    /// `recordContextFill`.
+    fn record_context_fill(&self, session_id: &str, tokens: u64, window: Option<u64>) {
+        let mut fills = self
+            .context_fills
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // ponytail: Node evicts its oldest entry; any entry goes here once full.
+        if fills.len() >= MAX_TRACKED_FILLS
+            && !fills.contains_key(session_id)
+            && let Some(k) = fills.keys().next().cloned()
+        {
+            fills.remove(&k);
+        }
+        fills.insert(session_id.to_owned(), (tokens, window));
     }
 
     #[must_use]
@@ -637,9 +673,23 @@ impl<F: RootAgentFactory> AgentService<F> {
                 classification: &classification,
                 guard_flags: &guard.flags,
                 output_mode,
+                output_forced: opts.forced_output_mode.is_some(),
+                spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
                 last_status: Arc::clone(&last_status),
             })
             .map_err(fail)?;
+        // The conversation's sticky tool groups and frozen static prompt,
+        // before the worker runs (`runRootAgent`).
+        if let Some(c) = built
+            .composed
+            .as_ref()
+            .filter(|c| !c.context_patch.is_empty())
+            && let Err(err) = store
+                .patch_context_if_generation(sid, &generation, c.context_patch.clone())
+                .await
+        {
+            tracing::warn!(%err, session_id = sid, "Could not record the conversation's static prompt; the next turn rebuilds it");
+        }
         // `runRootAgent`'s footer sources: the summary the session carries,
         // and the classifier topic where the lite prompt routes on it.
         let mut sources = Vec::new();
@@ -677,6 +727,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 &AmbientOrigin::default(),
             )),
             last_status,
+            topic: built.composed.as_ref().map(|c| c.lane.to_owned()),
         };
         let handle = self
             .runner
@@ -687,20 +738,31 @@ impl<F: RootAgentFactory> AgentService<F> {
         // Admitted from here: every early return, error or dropped (cancelled)
         // future below stops it instead of leaving it Running in its slot.
         let _admitted = StopOnDrop(Arc::clone(&handle));
-        // The worker stores the turn's user row once it runs.
-        let user_row = row(
-            sid,
-            "user",
-            message,
-            Some(&agent_id),
-            json!({"trigger": "user"}),
-        );
-        match store.create_message(user_row, Some(&generation)).await {
-            Ok(Some(_)) => {
+        // The worker stores the turn's user row once it runs, with what its
+        // request carried before the message (`addUserMessage`).
+        let mut user_meta = json!({"trigger": "user"});
+        let user_at = chrono::Utc::now();
+        if let Some(c) = &built.composed {
+            if !c.prompt_context().is_empty() {
+                user_meta["promptContext"] = json!(c.prompt_context());
+            }
+            let composition = c.measure(message, user_at);
+            if let Some(tokens) = composition
+                .pointer("/totals/tokens")
+                .and_then(Value::as_u64)
+            {
+                self.record_context_fill(sid, tokens, c.context_window);
+            }
+            user_meta["promptComposition"] = composition;
+        }
+        let user_row = row(sid, "user", message, Some(&agent_id), user_meta);
+        let user_cursor = match store.create_message(user_row, Some(&generation)).await {
+            Ok(Some(cursor)) => {
                 *saved = true;
                 if let Err(err) = store.increment_message_count(sid, 0).await {
                     tracing::error!(%err, "message count update failed");
                 }
+                cursor
             }
             Ok(None) => {
                 return Ok(MessageResult::plain(
@@ -710,7 +772,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 ));
             }
             Err(e) => return Err(fail(e)),
-        }
+        };
         let usage = UsageContext {
             user_id: user_id.to_owned(),
             session_id: sid.to_owned(),
@@ -786,12 +848,47 @@ impl<F: RootAgentFactory> AgentService<F> {
             )
             .await
             .map_err(fail)?;
-        if stored.is_none() {
+        let Some(answer_cursor) = stored else {
             return Ok(MessageResult::plain(
                 CLEARED_RESPONSE,
                 Some(sid),
                 classification,
             ));
+        };
+        // The worker's native conversation snapshot, acknowledged up to the
+        // answer row (`AgentWorker.run`, `acknowledgeProviderTurn`).
+        if let Some(c) = built
+            .composed
+            .as_ref()
+            .filter(|_| ran.outcome == TurnOutcome::Success)
+        {
+            let at = |t: chrono::DateTime<chrono::Utc>| {
+                t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            };
+            // ponytail: the request's user message and the final answer; the
+            // tool calls between them stay out until the runner hands its
+            // transcript back.
+            let snapshot = json!({
+                "generation": generation,
+                "model": built.model,
+                "modelName": built.model_name,
+                "lane": c.lane,
+                "ownerAgentId": ran.agent_id,
+                "acknowledged": {"id": answer_cursor.id, "createdAt": answer_cursor.created_at},
+                "prefixFingerprint": c.prefix_fingerprint(),
+                "messages": [
+                    {"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id},
+                    {"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())},
+                ],
+            });
+            let mut patch = Map::new();
+            patch.insert("nativeConversation".into(), snapshot);
+            if let Err(err) = store
+                .patch_context_if_generation(sid, &generation, patch)
+                .await
+            {
+                tracing::warn!(%err, session_id = sid, "native conversation snapshot not stored");
+            }
         }
         if let Err(err) = store.increment_message_count(sid, 0).await {
             tracing::error!(%err, "message count update failed");
@@ -1124,15 +1221,25 @@ impl<F: RootAgentFactory> AgentService<F> {
     pub async fn publish_session_stats(&self, user_id: &str, session_id: &str) {
         match self.store.session_stats(session_id).await {
             Ok(s) => {
-                // ponytail: contextTokens / contextWindow (Node's in-process
-                // prompt fill) are left out until the prompt budget is ported.
-                let payload = json!({
+                let mut payload = json!({
                     "totalTokens": s.input_tokens + s.output_tokens,
                     "inputTokens": s.input_tokens,
                     "outputTokens": s.output_tokens,
                     "totalCostUsd": js_number(s.total_cost),
                     "requestCount": s.request_count,
                 });
+                let fill = self
+                    .context_fills
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(session_id)
+                    .copied();
+                if let Some((tokens, window)) = fill {
+                    payload["contextTokens"] = json!(tokens);
+                    if let Some(w) = window {
+                        payload["contextWindow"] = json!(w);
+                    }
+                }
                 self.publish("session.stats", "rootAgent", user_id, session_id, payload);
             }
             Err(err) => tracing::debug!(%err, session_id, "session stats publish skipped"),
