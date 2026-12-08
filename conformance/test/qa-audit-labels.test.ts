@@ -110,6 +110,26 @@ describe('QA: audit label ties', () => {
     }
   });
 
+  it('terminates on a reference ring refinement cannot split and stays order independent', () => {
+    // Every id is structurally identical, so only individualisation can break the tie; it must terminate.
+    const ring = [1, 2, 3, 4].map((n) => ({ id: uuid(n), next: uuid((n % 4) + 1) }));
+    const expected = norm({ links: ring }).tables;
+    for (const order of permutations(ring)) assert.deepEqual(norm({ links: order }).tables, expected);
+    const twoPairs = [1, 2, 3, 4].map((n) => ({ id: uuid(n), next: uuid(n % 2 ? n + 1 : n - 1) }));
+    assert.notDeepEqual(norm({ links: twoPairs }).tables, expected, 'one 4-ring and two 2-rings stay distinct');
+  });
+
+  // Documented ceiling in normalizeTables: labels of ids symmetric in an earlier snapshot are fixed by that snapshot's
+  // physical row order, so a later snapshot that tells them apart (one of two created notes deleted) can flip labels.
+  // todo keeps the reproduction running without failing the suite until the owner item lands a fix.
+  it('numbers a later snapshot independently of the earlier snapshot row order', { todo: 'cross-snapshot ceiling, see docs/handoffs/f4c12844.md' }, () => {
+    const created = [1, 2].flatMap((n) => [200, 201].map((status, i) => ({ id: uuid(100 + n * 2 + i), path: `/api/notes/${uuid(n)}`, status })));
+    const deleted = { id: uuid(200), path: `/api/notes/${uuid(1)}`, status: 404 };
+    const later = (first: Row[]) => norm({ audit_log: [...created, deleted] }, norm({ audit_log: first }).ids).tables;
+    const expected = later(created);
+    for (const order of permutations(created)) assert.deepEqual(later(order), expected);
+  });
+
   it('benchmarks 100 isolated four-row normalizations without a flaky timing threshold', (t) => {
     const rows = fixture(2);
     const start = performance.now();
