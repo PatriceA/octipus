@@ -646,13 +646,107 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
     send_frame(&mut a, json!({"type": "session.stop", "sessionId": room})).await;
     assert_eq!(next_frame(&mut a, is_error).await["code"], "NO_HANDLER");
 
+    // A real message in another room is neither a read marker nor a catch-up
+    // cursor for this room. Even the owner must respect the room boundary.
+    let other = w
+        .call_json(
+            "POST",
+            &format!("/api/spaces/{space}/rooms"),
+            &alice,
+            &json!({"title": "Other room", "visibility": "space"}),
+        )
+        .await;
+    assert_eq!(other.0, StatusCode::CREATED, "{}", other.1);
+    let other_id = other.1["id"].as_str().unwrap();
+    let secret = w
+        .call_json(
+            "POST",
+            &format!("/api/spaces/{space}/rooms/{other_id}/messages"),
+            &alice,
+            &json!({"content": "Other room only"}),
+        )
+        .await;
+    assert_eq!(secret.0, StatusCode::CREATED, "{}", secret.1);
+    let foreign_message = &secret.1["messageId"];
+    send_frame(
+        &mut a,
+        json!({"type": "room.read", "roomId": room, "messageId": foreign_message}),
+    )
+    .await;
+    assert_eq!(next_frame(&mut a, is_error).await["code"], "INVALID_INPUT");
+    send_frame(
+        &mut a,
+        json!({"type": "room.subscribe", "roomId": room, "afterMessageId": foreign_message}),
+    )
+    .await;
+    let catchup = next_frame(&mut a, |f| f["type"] == "room.catchup").await;
+    assert_eq!(catchup["messages"], json!([]));
+    assert_eq!(catchup["hasMore"], false);
+
+    // A burst arrives without waiting for replies. The per-connection queue
+    // must preserve post order, including across asynchronous database work.
+    let began = Instant::now();
+    for i in 0..16 {
+        send_frame(
+            &mut a,
+            json!({"type": "room.post", "roomId": room, "content": format!("Burst {i}"), "clientId": format!("burst-{i}")}),
+        )
+        .await;
+    }
+    for i in 0..16 {
+        let posted = next_frame(&mut a, |f| f["type"] == "room.posted").await;
+        assert_eq!(posted["clientId"], format!("burst-{i}"));
+    }
+    eprintln!("room.post burst: 16 acknowledged in {:?}", began.elapsed());
+
+    // Revocation through REST must also invalidate the already-authenticated
+    // c2s connection. No reconnect, fresh context, or hand-granted resource.
+    let removed = w
+        .call(
+            "DELETE",
+            &format!("/api/spaces/{space}/members/{BOB}"),
+            &alice,
+        )
+        .await;
+    assert_eq!(removed.0, StatusCode::OK, "{}", removed.1);
+    next_frame(&mut b, is_event("room.removed")).await;
+    for (frame, code) in [
+        (
+            json!({"type": "room.post", "roomId": room, "content": "Revoked write"}),
+            "NOT_FOUND",
+        ),
+        (
+            json!({"type": "room.read", "roomId": room, "messageId": message_id}),
+            "NOT_FOUND",
+        ),
+        (
+            json!({"type": "room.subscribe", "roomId": room}),
+            "FORBIDDEN",
+        ),
+        (
+            json!({"type": "space.subscribe", "spaceId": space}),
+            "FORBIDDEN",
+        ),
+        (json!({"type": "room.typing", "roomId": room}), "FORBIDDEN"),
+        (
+            json!({"type": "room.cancel_queued", "roomId": room, "messageId": message_id}),
+            "NOT_FOUND",
+        ),
+    ] {
+        send_frame(&mut b, frame.clone()).await;
+        assert_eq!(next_frame(&mut b, is_error).await["code"], code, "{frame}");
+    }
+
     let stored: i64 =
         sqlx::query_scalar("SELECT count(*) FROM messages WHERE session_id = $1::uuid")
             .bind(&room)
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(stored, 2, "the two plain posts only");
+    assert_eq!(
+        stored, 18,
+        "two plain posts plus the ordered burst; revoked post refused"
+    );
 
     drop((a, b));
     server.abort();

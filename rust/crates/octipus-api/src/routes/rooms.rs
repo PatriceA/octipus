@@ -2398,6 +2398,36 @@ mod tests {
     }
 
     #[test]
+    fn queue_commands_match_whole_tokens_and_js_whitespace() {
+        for content in [
+            "/status",
+            "/STOP queue",
+            "/cancel\tall",
+            "\u{feff}/Clear\u{a0}now",
+            "/compact",
+        ] {
+            assert!(
+                QUEUE_COMMANDS.contains(&command_name(content).as_str()),
+                "{content:?}"
+            );
+        }
+        for content in [
+            "/",
+            "/help",
+            "/stopper",
+            "/status-now",
+            "/cancelled",
+            "/clearance",
+            "/compaction",
+        ] {
+            assert!(
+                !QUEUE_COMMANDS.contains(&command_name(content).as_str()),
+                "{content:?}"
+            );
+        }
+    }
+
+    #[test]
     fn message_view_keeps_only_known_metadata() {
         let row: MessageRow = (
             "m".into(),
