@@ -576,7 +576,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 .failed());
             }
             // `used >= cap * 0.8`, in integers.
-            if used * 5 >= cap * 4 {
+            if u128::from(used) * 5 >= u128::from(cap) * 4 {
                 #[allow(clippy::cast_precision_loss)]
                 let pct = ((used as f64 / cap as f64) * 100.0).round();
                 self.runner.hub.publish_event(turn_event_to_gateway(&TurnEvent {

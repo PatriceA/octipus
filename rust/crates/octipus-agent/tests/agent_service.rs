@@ -1084,3 +1084,296 @@ fn fixture_matches_the_conformance_baselines() {
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn interject_window_expires_at_ten_seconds_and_is_session_local() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(vec![
+            "side answer".to_owned();
+            7
+        ]))),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(Scripted::default()), 4);
+    let service = rig.service.with_side_question(Arc::new(ModelSideQuestion {
+        model: model.clone(),
+        model_id: "fake-model".into(),
+        persona: "Octipus".into(),
+    }));
+    let rig = Rig { service, ..rig };
+    let other = "other-session";
+    rig.store.add_session(other, USER);
+    for _ in 0..5 {
+        rig.service
+            .chat_interject(&Rig::<ScriptedFactory>::conn(), SESSION, "q", &rig.reply())
+            .await;
+    }
+    tokio::time::advance(Duration::from_millis(9_999)).await;
+    rig.service
+        .chat_interject(&Rig::<ScriptedFactory>::conn(), SESSION, "q", &rig.reply())
+        .await;
+    assert_eq!(model.seen.lock().unwrap().len(), 5);
+    assert_eq!(
+        rig.replies.lock().unwrap().last().unwrap()["code"],
+        "INTERJECT_RATE_LIMITED"
+    );
+    rig.service
+        .chat_interject(
+            &Rig::<ScriptedFactory>::conn(),
+            other,
+            "other q",
+            &rig.reply(),
+        )
+        .await;
+    tokio::time::advance(Duration::from_millis(1)).await;
+    rig.service
+        .chat_interject(&Rig::<ScriptedFactory>::conn(), SESSION, "q", &rig.reply())
+        .await;
+    let seen = model.seen.lock().unwrap();
+    assert_eq!(seen.len(), 7);
+    assert_eq!(seen[5].session_id.as_deref(), Some(other));
+    assert_eq!(seen[6].session_id.as_deref(), Some(SESSION));
+    assert!(seen.iter().all(|r| r.user_id.as_deref() == Some(USER)));
+    assert_eq!(
+        rig.published()
+            .iter()
+            .filter(|e| e["type"] == "chat.message")
+            .count(),
+        7
+    );
+}
+
+#[tokio::test]
+async fn token_budget_boundaries_admit_warn_and_refuse_without_extra_model_calls() {
+    for (used, cap, warn, refused) in [
+        (799, 1_000, false, false),
+        (800, 1_000, true, false),
+        (999, 1_000, true, false),
+        (1_000, 1_000, false, true),
+        (1_001, 1_000, false, true),
+        (-1, 1_000, false, false),
+        (1_001, 0, false, false),
+    ] {
+        let model = Scripted {
+            replies: Arc::new(Mutex::new(VecDeque::from(["answer".to_owned()]))),
+            ..Scripted::default()
+        };
+        let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+        rig.store.with(SESSION, |s| {
+            s.token_count = used;
+            s.context = json!({"tokenBudget": cap});
+            s.metadata = json!({"showSources": false});
+        });
+        let result = rig
+            .service
+            .handle_message(SESSION, USER, "hello", MessageOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            model.seen.lock().unwrap().len(),
+            usize::from(!refused),
+            "used={used}, cap={cap}"
+        );
+        assert_eq!(
+            rig.published()
+                .iter()
+                .any(|e| e["payload"]["stage"] == "budget_warning"),
+            warn,
+            "used={used}, cap={cap}"
+        );
+        if refused {
+            assert!(
+                result
+                    .response
+                    .starts_with("Session token budget exhausted")
+            );
+            assert!(rig.store.rows().is_empty());
+        } else {
+            assert_eq!(result.response, "answer");
+            assert_eq!(rig.store.rows().len(), 2);
+        }
+    }
+}
+
+#[test]
+fn chat_send_parsing_handles_missing_invalid_and_empty_optional_fields() {
+    for frame in [
+        json!({}),
+        json!({"sessionId": 5, "content": null, "mode": [], "turnId": false, "spoken": "true", "attachments": {}, "fileRefs": []}),
+    ] {
+        let send = ChatSend::from_frame(&frame);
+        assert!(send.session_id.is_empty());
+        assert!(send.content.is_empty());
+        assert!(send.mode.is_none());
+        assert!(send.turn_id.is_none());
+        assert!(!send.spoken);
+        assert!(!send.has_files);
+    }
+    for field in ["attachments", "fileRefs"] {
+        let mut frame = json!({"sessionId": SESSION, "content": "", "spoken": true, "turnId": "t", "outputMode": "voice"});
+        frame[field] = json!([{"path": "a"}]);
+        let send = ChatSend::from_frame(&frame);
+        assert_eq!(send.session_id, SESSION);
+        assert!(send.has_files);
+        assert!(send.spoken);
+        assert_eq!(send.turn_id.as_deref(), Some("t"));
+        assert_eq!(send.output_mode.as_deref(), Some("voice"));
+    }
+}
+
+#[tokio::test]
+async fn queued_turns_preserve_fifo_while_another_session_can_finish() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let gate = Arc::new(Notify::new());
+        let model = Scripted {
+            replies: Arc::new(Mutex::new(VecDeque::from([
+                "first".to_owned(), "independent".to_owned(), "second".to_owned(),
+            ]))),
+            gate: Some(Arc::clone(&gate)),
+            ..Scripted::default()
+        };
+        let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+        rig.store.add_session("other-session", USER);
+        for sid in [SESSION, "other-session"] {
+            rig.store.with(sid, |s| s.metadata = json!({"showSources": false}));
+        }
+        let first = rig.send(json!({"sessionId": SESSION, "content": "first input", "mode": "queue", "turnId": "first"}));
+        let queued_and_independent = async {
+            while model.seen.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            let second = rig.send(json!({"sessionId": SESSION, "content": "second input", "mode": "queue", "turnId": "second"}));
+            tokio::pin!(second);
+            assert!(futures_util::poll!(&mut second).is_pending());
+            assert_eq!(rig.service.turns.queued(SESSION), 1);
+            rig.send(json!({"sessionId": "other-session", "content": "independent input", "mode": "queue", "turnId": "other"})).await;
+            assert_eq!(model.seen.lock().unwrap().len(), 2);
+            assert!(!rig.published().iter().any(|e| e["type"] == "chat.response" && e["sessionId"] == SESSION));
+            gate.notify_one();
+            second.await;
+        };
+        tokio::join!(first, queued_and_independent);
+        let replies = rig.replies.lock().unwrap().clone();
+        assert_eq!(replies.len(), 3);
+        assert_eq!(replies[1], json!({"type": "chat.delivery", "sessionId": SESSION, "mode": "queue", "outcome": "queued", "ahead": 1, "turnId": "second"}));
+        let rows = rig.store.messages.lock().unwrap();
+        let same_session: Vec<_> = rows.iter().filter(|r| r.session_id == SESSION)
+            .map(|r| (r.role, r.content.as_str())).collect();
+        assert_eq!(same_session, [("user", "first input"), ("assistant", "first"), ("user", "second input"), ("assistant", "second")]);
+        assert!(!rig.service.turns.is_running(SESSION));
+        assert_eq!(rig.service.turns.queued(SESSION), 0);
+        let responses: Vec<_> = rig.published().into_iter()
+            .filter(|e| e["type"] == "chat.response")
+            .map(|e| e["payload"]["response"]["response"].clone()).collect();
+        assert_eq!(responses, [json!("independent"), json!("first"), json!("second")]);
+    }).await.expect("turns deadlocked");
+}
+
+#[tokio::test]
+async fn inaccessible_sessions_never_reach_the_model_or_write_messages() {
+    let model = Scripted::default(); // any model call panics: no replies scripted
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    rig.store.add_session("foreign", "other-user");
+    rig.store.add_session("room", USER);
+    rig.store.with("room", |s| s.kind = "room".into());
+    for sid in ["missing", "foreign", "room"] {
+        let r = rig
+            .service
+            .handle_message(sid, USER, "private question", MessageOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            r.response,
+            "I encountered an error processing your message: Session not found"
+        );
+        assert!(r.agent_id.is_none());
+        assert!(r.session_id.is_none());
+        if sid == "missing" {
+            continue; // gateway allows new ids; creation is deferred to resolveSession owner
+        }
+        rig.send(json!({"sessionId": sid, "content": "private question", "turnId": sid}))
+            .await;
+        assert_eq!(
+            rig.replies.lock().unwrap().last().unwrap()["code"],
+            "SESSION_NOT_FOUND"
+        );
+        assert!(!rig.service.turns.is_running(sid));
+    }
+    assert!(model.seen.lock().unwrap().is_empty());
+    assert!(rig.store.rows().is_empty());
+    assert!(rig.published().is_empty());
+}
+
+#[tokio::test]
+async fn budget_warning_arithmetic_does_not_overflow_on_large_valid_limits() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["answer".to_owned()]))),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    let service = rig
+        .service
+        .with_config(octipus_agent::service::ServiceConfig {
+            max_token_budget: u64::MAX,
+            ..Default::default()
+        });
+    let rig = Rig { service, ..rig };
+    rig.store.with(SESSION, |s| s.token_count = i64::MAX / 2);
+    let r = rig
+        .service
+        .handle_message(SESSION, USER, "hello", MessageOptions::default())
+        .await
+        .unwrap();
+    assert!(r.response.starts_with("answer"));
+    assert_eq!(model.seen.lock().unwrap().len(), 1);
+    assert!(
+        !rig.published()
+            .iter()
+            .any(|e| e["payload"]["stage"] == "budget_warning")
+    );
+}
+
+#[tokio::test]
+async fn benchmark_in_memory_chat_send_completion() {
+    // Diagnostic timings, no flaky wall-clock assertion. Provider/network/DB
+    // are excluded; full-stack Node-vs-Rust latency remains a cutover gate.
+    const TURNS: usize = 100;
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(vec!["answer".to_owned(); TURNS]))),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    rig.store
+        .with(SESSION, |s| s.metadata = json!({"showSources": false}));
+    let mut timings = Vec::new();
+    for i in 0..TURNS {
+        let start = std::time::Instant::now();
+        rig.send(json!({"sessionId": SESSION, "content": "hello", "turnId": format!("bench-{i}")}))
+            .await;
+        timings.push(start.elapsed());
+    }
+    assert_eq!(model.seen.lock().unwrap().len(), TURNS);
+    assert_eq!(rig.store.rows().len(), TURNS * 2);
+    assert_eq!(
+        rig.published()
+            .iter()
+            .filter(|e| e["type"] == "chat.response")
+            .count(),
+        TURNS
+    );
+    assert_eq!(
+        rig.published()
+            .iter()
+            .filter(|e| e["type"] == "session.stats")
+            .count(),
+        TURNS
+    );
+    let total: Duration = timings.iter().sum();
+    timings.sort();
+    eprintln!(
+        "chat.send in-memory benchmark: turns={TURNS} total_us={} median_us={} p95_us={}",
+        total.as_micros(),
+        timings[TURNS / 2].as_micros(),
+        timings[TURNS * 95 / 100].as_micros()
+    );
+}
