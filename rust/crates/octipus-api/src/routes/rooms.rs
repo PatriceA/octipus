@@ -1806,6 +1806,66 @@ pub(crate) fn to_node(
 mod tests {
     use super::*;
 
+    #[test]
+    fn queue_handover_matches_whole_command_and_route() {
+        let headers = json_headers();
+        let path = ["space", "rooms", "room", "messages"];
+        for command in ["status", "cancel", "stop", "clear", "compact"] {
+            let body = json!({"content": format!("\u{feff}/{} queue", command.to_uppercase())})
+                .to_string();
+            assert!(to_node(&Method::POST, &path, &headers, body.as_bytes()));
+            let body = json!({"content": format!("/{command}x")}).to_string();
+            assert!(!to_node(&Method::POST, &path, &headers, body.as_bytes()));
+        }
+        for bytes in [b"null".as_slice(), b"[]", b"{", b"{}"] {
+            assert!(!to_node(&Method::POST, &path, &headers, bytes));
+        }
+        let body = br#"{"content":"@octipus"}"#;
+        assert!(!to_node(&Method::GET, &path, &headers, body));
+        assert!(!to_node(
+            &Method::POST,
+            &["space", "rooms", "room", "members"],
+            &headers,
+            body
+        ));
+    }
+
+    #[test]
+    fn message_metadata_rejects_bad_shapes_and_preserves_valid_actions() {
+        let view = |metadata| {
+            message_view(
+                (
+                    "m".into(),
+                    "r".into(),
+                    "assistant".into(),
+                    "hi".into(),
+                    None,
+                    None,
+                    "t".into(),
+                    Some(crate::routes::spaces::Jsonb(metadata)),
+                ),
+                None,
+            )
+        };
+        let invalid = view(json!({
+            "clientId": 1, "replyTo": null, "requesterId": [], "addressed": "true",
+            "unprompted": false, "agent": 1, "kind": "other",
+            "inlineUiAction": {"blockId": "b", "name": "n", "context": []},
+            "companion": {"ownerUserId": "u", "ownerName": 1, "name": "n"}
+        }));
+        assert_eq!(invalid["metadata"], json!({}));
+        assert_eq!(invalid["authorName"], Value::Null);
+        let valid = json!({
+            "kind": "progress", "unprompted": true, "agent": true,
+            "clientId": "c", "replyTo": "m", "requesterId": "u", "addressed": false,
+            "inlineUiAction": {"blockId": "b", "name": "n", "context": {"value": 0}},
+            "companion": {"ownerUserId": "u", "ownerName": "o", "name": "n",
+                          "appearance": {"form": "ink", "color": "blue"}}
+        });
+        assert_eq!(view(valid.clone())["metadata"], valid);
+        assert_eq!(view(Value::Null)["metadata"], json!({}));
+    }
+
     fn json_headers() -> HeaderMap {
         let mut h = HeaderMap::new();
         h.insert(

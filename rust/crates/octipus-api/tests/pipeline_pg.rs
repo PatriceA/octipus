@@ -28,6 +28,63 @@ use tower::ServiceExt;
 
 const PASSWORD: &str = "test-only";
 
+#[tokio::test]
+async fn dark_spaces_create_atomically_and_hide_rooms_from_nonmembers() {
+    let (_pg, pool) = start().await;
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_dark_groups(vec!["spaces".into(), "rooms".into()])
+        .with_native(Native::new(pool.clone(), Env::default()));
+    let w = World {
+        pool: pool.clone(),
+        app: router(Arc::new(state)),
+    };
+    seed(&w).await;
+    w.session("dark-alice", ALICE, 3_600_000, 0).await;
+    w.session("dark-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer dark-alice")];
+    let bob = [("authorization", "Bearer dark-bob")];
+    let began = Instant::now();
+    let made = w
+        .call_json("POST", "/api/spaces", &alice, &json!({"name": "QA shared"}))
+        .await;
+    assert_eq!((made.0, made.2), (StatusCode::CREATED, None), "{}", made.1);
+    let id = made.1["id"].as_str().unwrap();
+    let path = format!("/api/spaces/{id}");
+    let rooms = w.call("GET", &format!("{path}/rooms"), &alice).await;
+    assert_eq!(rooms.0, StatusCode::OK, "{}", rooms.1);
+    let room = rooms.1["rooms"].as_array().unwrap().first().unwrap();
+    assert_eq!(room["title"], "General");
+    assert_eq!(room["unreadCount"], 0);
+    for uri in [
+        &path,
+        &format!("{path}/rooms"),
+        &format!("{path}/rooms/{}/messages", room["id"].as_str().unwrap()),
+    ] {
+        assert_eq!(
+            w.call("GET", uri, &bob).await.0,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+    let before = w.scalar("SELECT count(*)::text FROM workspaces").await;
+    for name in ["", "   ", &"x".repeat(121)] {
+        let bad = w
+            .call_json("POST", "/api/spaces", &alice, &json!({"name": name}))
+            .await;
+        assert!(bad.0.is_client_error(), "{}", bad.1);
+        assert_eq!(
+            w.scalar("SELECT count(*)::text FROM workspaces").await,
+            before
+        );
+    }
+    eprintln!(
+        "dark spaces create/list/isolation benchmark: {:?}",
+        began.elapsed()
+    );
+    pool.close().await;
+}
+
 fn docker(args: &[&str]) -> String {
     let mut cmd = Command::new("docker");
     if args.first() == Some(&"run") {

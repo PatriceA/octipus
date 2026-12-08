@@ -2839,6 +2839,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn guest_scope_limits_apply_before_deduplication() {
+        let room = "5c5c5c5c-5c5c-4c5c-8c5c-5c5c5c5c5c5c";
+        for key in ["rooms", "folders"] {
+            let value = if key == "rooms" { room } else { "client" };
+            assert!(parse_guest_scope(&json!({key: vec![value; 100]})).is_ok());
+            assert!(parse_guest_scope(&json!({key: vec![value; 101]})).is_err());
+        }
+        assert!(parse_guest_scope(&json!({"folders": ["x".repeat(512)]})).is_ok());
+        assert!(parse_guest_scope(&json!({"folders": ["x".repeat(513)]})).is_err());
+    }
+
+    #[test]
+    fn guest_scope_rejects_malformed_and_traversal_inputs() {
+        for input in [
+            json!(false),
+            json!([]),
+            json!({"unexpected": []}),
+            json!({"rooms": null}),
+            json!({"rooms": [1]}),
+            json!({"folders": [""]}),
+            json!({"folders": ["."]}),
+            json!({"folders": ["client/../private"]}),
+            json!({"folders": ["client/./private"]}),
+            json!({"folders": ["client\u{0000}private"]}),
+        ] {
+            assert!(parse_guest_scope(&input).is_err(), "{input}");
+            assert_eq!(
+                stored_guest_scope("guest", Some(&input)),
+                Some(GuestScope::default())
+            );
+        }
+        let folders = vec!["client".to_owned()];
+        for path in ["private/client/a", "clients/a", "CLIENT/a"] {
+            assert!(!path_in_folders(path, &folders), "{path}");
+        }
+    }
+
+    #[test]
+    fn body_string_boundaries_count_utf16_and_reject_wrong_types() {
+        for (value, valid) in [
+            (json!("😀"), true),
+            (json!("😀x"), false),
+            (json!(""), false),
+            (Value::Null, false),
+            (json!(2), false),
+        ] {
+            let body = json!({"title": value}).as_object().unwrap().clone();
+            assert_eq!(string(&body, "title", (1, 2), true).is_ok(), valid);
+        }
+        let body = Map::new();
+        assert_eq!(string(&body, "title", (1, 2), false).ok(), Some(None));
+        assert!(string(&body, "title", (1, 2), true).is_err());
+        for body in ["null", "[]", "{", "{\"title\":\"ok\",\"extra\":true}"] {
+            assert!(object(&Bytes::copy_from_slice(body.as_bytes()), &["title"]).is_err());
+        }
+    }
+
+    #[test]
     fn roles_follow_nodes_grant_table() {
         assert!(can(Some("owner"), "manage_space"));
         assert!(can(Some("editor"), "run_agent_write"));
