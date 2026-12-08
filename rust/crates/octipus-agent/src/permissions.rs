@@ -582,6 +582,7 @@ impl PermissionManager {
         owner: Option<&str>,
         admin: bool,
     ) -> Result<Option<Settled>, sqlx::Error> {
+        type Row = (String, String, String, Option<String>, String, String);
         let status = if approved { "approved" } else { "denied" };
         let mut sql = String::from(
             "UPDATE permission_requests SET status = $2, resolved_by = $3::uuid, resolved_at = now(), resolution = $4
@@ -600,9 +601,12 @@ impl PermissionManager {
         if owner.is_some() {
             sql.push_str(" AND user_id::text = $5");
         }
+        // The audit details ride on the update: nothing fallible may follow
+        // the commit, or the waiter would never hear the answer.
         sql.push(' ');
         sql.push_str(RETURNING);
-        let mut q = sqlx::query_as::<_, Settled>(sqlx::AssertSqlSafe(sql))
+        sql.push_str(", skill_id, action");
+        let mut q = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql))
             .bind(request_id)
             .bind(status)
             .bind(resolved_by)
@@ -610,17 +614,13 @@ impl PermissionManager {
         if let Some(owner) = owner {
             q = q.bind(owner);
         }
-        let row = q.fetch_optional(&self.pool).await?;
-        let Some(row) = row else {
+        let Some((id, user, agent, session, tool_id, action)) =
+            q.fetch_optional(&self.pool).await?
+        else {
             return Ok(None);
         };
+        let row: Settled = (id, user, agent, session);
         self.emit_resolved(std::slice::from_ref(&row), status);
-        // The row is re-read for the audit details Node logs.
-        let (tool_id, action): (String, String) =
-            sqlx::query_as("SELECT skill_id, action FROM permission_requests WHERE id::text = $1")
-                .bind(request_id)
-                .fetch_one(&self.pool)
-                .await?;
         let details = if approved {
             json!({"toolId": tool_id, "action": action, "resolvedBy": resolved_by})
         } else {

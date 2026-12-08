@@ -373,6 +373,16 @@ impl AgentHandle {
         }
     }
 
+    /// Mark the future driving this agent as live until the guard drops;
+    /// [`AgentManager::stop_all`] waits for it, not for the status flip.
+    #[must_use = "the worker counts as live only while the guard is held"]
+    pub fn worker(&self) -> WorkerGuard {
+        if let Some(m) = self.manager.upgrade() {
+            m.workers.send_modify(|n| *n += 1);
+        }
+        WorkerGuard(self.manager.clone())
+    }
+
     /// `AgentWorker.stop(reason)`: the terminal events once, then abort.
     pub fn stop(&self, reason: &str) {
         if self.set_status(AgentStatus::Stopped, true) {
@@ -442,6 +452,9 @@ struct Inner {
     /// Called with the agent id when an agent is stopped, in memory or as a
     /// zombie row (`getPermissionManager().cancelWaits`).
     stop_hook: OnceLock<StopHook>,
+    /// Live worker futures ([`WorkerGuard`]s), stopped or not: Node's
+    /// `isSettling` over `agents` and `retiring`.
+    workers: tokio::sync::watch::Sender<usize>,
 }
 
 impl Inner {
@@ -532,6 +545,7 @@ impl AgentManager {
             max_concurrent: AtomicUsize::new(max_concurrent),
             persist: OnceLock::new(),
             stop_hook: OnceLock::new(),
+            workers: tokio::sync::watch::Sender::new(0),
         }))
     }
 
@@ -767,21 +781,29 @@ impl AgentManager {
                 tracing::info!(agent_id = %agent.id(), "Agent stopped during shutdown");
             }
         }
-        let deadline = Instant::now() + timeout;
-        let running = || agents.iter().filter(|a| !a.status().is_terminal()).count();
-        let mut left = running();
-        while left > 0 && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            left = running();
-        }
+        // `stop` flips the status at once; the worker futures settle later.
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut live = self.0.workers.subscribe();
+        let _ = tokio::time::timeout_at(deadline, live.wait_for(|n| *n == 0)).await;
+        let left = *self.0.workers.borrow();
         if left > 0 {
             tracing::warn!(
                 count = left,
+                timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
                 "Agents still running after stop — shutdown continuing without them"
             );
         }
         if let Some(persist) = self.0.persist.get() {
-            persist.flush().await;
+            // ponytail: fixed grace past the deadline so the terminal rows of
+            // workers that settled just in time still land; a stuck pool
+            // cannot hold shutdown beyond it.
+            let flush_by = deadline.max(tokio::time::Instant::now() + STOP_ALL_FLUSH_GRACE);
+            if tokio::time::timeout_at(flush_by, persist.flush())
+                .await
+                .is_err()
+            {
+                tracing::warn!("Agent rows not flushed before shutdown deadline");
+            }
         }
         StopAllResult {
             stopped,
@@ -945,6 +967,21 @@ impl AgentManager {
             tracing::info!(count = removed.len(), "Cleaned up old agents");
         }
         removed.len()
+    }
+}
+
+/// How long `stop_all` waits for queued rows when its own deadline is spent.
+const STOP_ALL_FLUSH_GRACE: Duration = Duration::from_millis(500);
+
+/// Held by the future driving an agent ([`AgentHandle::worker`]).
+#[derive(Debug)]
+pub struct WorkerGuard(Weak<Inner>);
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        if let Some(m) = self.0.upgrade() {
+            m.workers.send_modify(|n| *n = n.saturating_sub(1));
+        }
     }
 }
 

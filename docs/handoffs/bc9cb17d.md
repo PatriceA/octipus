@@ -157,3 +157,25 @@ Final resource verification: all 16 stage gate runs have `cleanup=ok`; `docker p
 ### Parked testing follow-ups
 
 - Conformance lockfile installation reported one critical audit finding. No dependency upgrade was attempted in this bounded persistence item; this is not a Rust `cargo deny` finding.
+
+## Address review (code review of df9a6f91)
+
+Two blocking findings fixed.
+
+1. `AgentManager::stop_all` waited on the status flip, which `AgentHandle::stop` performs at once, so it returned before the worker futures had settled; the persistence flush that followed had no bound. `AgentHandle::worker()` now returns a `WorkerGuard` that the driving future holds (`RootTurnRunner::run` takes one next to `StopOnDrop`). The manager counts live guards in a `tokio::sync::watch` channel, and `stop_all` waits until that count reaches zero or the deadline passes. This matches Node's `isSettling` over `agents` and `retiring`, so removed agents whose worker is still running are counted too. `still_running` reports live workers. The flush is bounded by `max(deadline, now + 500 ms)` and logs a warning when it times out.
+2. `PermissionManager::settle` re-read `skill_id, action` with a `?`-propagated SELECT after the UPDATE had committed. If that SELECT failed, the waiter was never settled and the audit row was never written, although the `resolved` event had already gone out. Both columns now come back in the UPDATE's `RETURNING` clause, so no fallible step follows the commit.
+
+Regressions in `tests/agent_persist_pg.rs`:
+- `stop_all_waits_for_worker_futures_not_the_status_flip`: a worker that cleans up for 150 ms after cancellation must have settled before `stop_all` returns; a worker that never settles is reported as `still_running = 1` within the bound. It fails on the previous code, which returned at once.
+- `stop_all_bounds_the_persistence_flush`: the pool points at a TCP server that never answers, so every row write hangs; `stop_all(100 ms)` must return in under 3 s. The previous code waited out the 60 s acquire timeout.
+- `permission_answer_reaches_the_waiter_when_post_commit_work_fails`: with `audit_log` renamed, the approval still reaches its waiter and the row is `approved`. This guards the post-commit path. The removed SELECT cannot be made to fail on its own, so this test passes on the old code as well.
+
+| Command (from rust/) | Exit | Evidence |
+| --- | ---: | --- |
+| `cargo nextest run -p octipus-agent --test agent_persist_pg --no-fail-fast` | 0 | 18 run, 18 passed |
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo nextest run -p octipus-agent -p octipus-db --no-fail-fast` | 0 | 377 run, 377 passed, 10 skipped |
+
+HEAD has moved past the last `## Gate record` (df9a6f91), so a full workspace gate must be rerun under D11.

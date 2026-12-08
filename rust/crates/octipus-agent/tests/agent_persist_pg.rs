@@ -1641,3 +1641,86 @@ async fn permission_round_trip_matches_node() {
     }
     assert!(pm.pending_requests(U1).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn stop_all_waits_for_worker_futures_not_the_status_flip() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let manager = AgentManager::new(4);
+    let agent = manager.spawn(turn_options()).unwrap();
+    agent.start();
+    let settled = Arc::new(AtomicBool::new(false));
+    let worker = agent.worker();
+    let (cancel, done) = (agent.cancelled(), Arc::clone(&settled));
+    let task = tokio::spawn(async move {
+        cancel.cancelled().await;
+        // Cleanup after the abort, while the status already reads stopped.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        done.store(true, Ordering::SeqCst);
+        drop(worker);
+    });
+    let r = manager.stop_all(Duration::from_secs(5), false).await;
+    assert_eq!((r.stopped, r.still_running), (1, 0));
+    assert!(
+        settled.load(Ordering::SeqCst),
+        "returned before the worker settled"
+    );
+    task.await.unwrap();
+
+    // A worker that never settles is reported, and the wait stays bounded.
+    let stuck = manager.spawn(turn_options()).unwrap();
+    stuck.start();
+    let _held = stuck.worker();
+    let started = std::time::Instant::now();
+    let r = manager.stop_all(Duration::from_millis(100), false).await;
+    assert_eq!((r.stopped, r.still_running), (1, 1));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn stop_all_bounds_the_persistence_flush() {
+    // A server that accepts and never answers: every row write hangs.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accept = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = listener.accept().await {
+            held.push(sock);
+        }
+    });
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_mins(1))
+        .connect_lazy(&format!("postgres://u:p@127.0.0.1:{port}/db"))
+        .unwrap();
+    let manager = AgentManager::new(4);
+    let _persist = AgentPersistence::attach(pool, &manager).unwrap();
+    let agent = manager.spawn(turn_options()).unwrap();
+    agent.start();
+    let started = std::time::Instant::now();
+    let r = manager.stop_all(Duration::from_millis(100), true).await;
+    assert_eq!((r.stopped, r.still_running), (1, 0));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "flush waited {:?}",
+        started.elapsed()
+    );
+    accept.abort();
+}
+
+#[tokio::test]
+async fn permission_answer_reaches_the_waiter_when_post_commit_work_fails() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let id = pm.request_approval(permission_request("a1")).await.unwrap();
+    // The audit write after the commit fails; the waiter must still hear.
+    exec(&pool, "ALTER TABLE audit_log RENAME TO audit_log_off").await;
+    assert!(pm.approve(&id, U1, Some("ok")).await.unwrap());
+    let answer = tokio::time::timeout(
+        Duration::from_secs(5),
+        pm.wait_for_approval(&id, Some("a1"), None, None),
+    )
+    .await
+    .expect("waiter left hanging");
+    assert_eq!(answer, (true, Some("ok".into())));
+    let status = rows(&pool, "SELECT status FROM permission_requests").await;
+    assert_eq!(status, [json!({"status": "approved"})]);
+}
