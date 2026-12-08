@@ -10,9 +10,23 @@
  * Deleted with src/ in phase 6.
  */
 import { readFileSync } from 'node:fs';
+import type { AgentSponsor } from '@/core/types';
+import type { SpaceRole } from '@/db/schema/organizations';
+
+/** Shapes emitted by `cases()` in resolve_pg.rs; JSON nulls stand for absent. */
+interface Scope {
+  inSpace?: boolean;
+  spaceRole?: SpaceRole | null;
+  sponsor?: AgentSponsor | null;
+}
+type Case =
+  | (Scope & { op: 'topic'; userId?: string | null; topic: string; backup?: boolean; fallbackToDefault?: boolean })
+  | (Scope & { op: 'name'; userId: string; name: string })
+  | { op: 'visible' | 'visibleById' | 'registered'; userId: string; name: string }
+  | { op: 'forUser'; userId: string };
 
 const [, , casesPath] = process.argv;
-const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as any[];
+const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as Case[];
 
 const { initializeDb, closeDb } = await import('@/db/postgres');
 const { initializeStorage } = await import('@/db/storage');
@@ -23,13 +37,13 @@ initializeStorage({ mode: 'embedded' });
 const registry = getModelRegistry();
 
 const name = (row: { name: string } | null) => row?.name ?? null;
-async function run(c: any): Promise<unknown> {
-  const scope = { inSpace: c.inSpace, spaceRole: c.spaceRole ?? undefined, sponsor: c.sponsor ?? null };
+const scopeOf = (c: Scope) => ({ inSpace: c.inSpace, spaceRole: c.spaceRole ?? undefined, sponsor: c.sponsor ?? null });
+async function run(c: Case): Promise<unknown> {
   switch (c.op) {
     case 'topic':
-      return name(await resolveModel({ userId: c.userId ?? undefined, topic: c.topic, backup: c.backup, fallbackToDefault: c.fallbackToDefault, ...scope }));
+      return name(await resolveModel({ userId: c.userId ?? undefined, topic: c.topic, backup: c.backup, fallbackToDefault: c.fallbackToDefault, ...scopeOf(c) }));
     case 'name':
-      return name(await resolveModel({ userId: c.userId, name: c.name, ...scope }));
+      return name(await resolveModel({ userId: c.userId, name: c.name, ...scopeOf(c) }));
     case 'visible':
       return name(await registry.getModelVisibleTo(c.name, c.userId));
     case 'visibleById':
@@ -39,7 +53,7 @@ async function run(c: any): Promise<unknown> {
     case 'registered':
       return isRegisteredModel(c.name, c.userId);
     default:
-      throw new Error(`unknown op ${c.op}`);
+      throw new Error(`unknown op ${(c as { op: string }).op}`);
   }
 }
 
