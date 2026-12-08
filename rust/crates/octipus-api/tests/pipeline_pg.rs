@@ -9564,6 +9564,66 @@ async fn dark_task_write_boundaries_reject_invalid_inputs_without_side_effects()
     assert_eq!(published.load(Ordering::SeqCst), 0);
 }
 
+#[tokio::test]
+async fn dark_admin_checkout_waits_on_other_owners_blockers_and_children() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const BLOCKED: &str = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
+    const BLOCKER: &str = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
+    const PARENT: &str = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3";
+    const CHILD: &str = "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4";
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool, &["tasks", "gateway"]);
+    seed(&w).await;
+    // All Alice's: an admin reaches them by id, so they block the admin's claim as Node's `scope()` does.
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, title, blocked_by) VALUES
+           ('{BLOCKER}', '{ALICE}', 'Blocker', '{{}}'),
+           ('{BLOCKED}', '{ALICE}', 'Blocked', ARRAY['{BLOCKER}']::uuid[]),
+           ('{PARENT}', '{ALICE}', 'Parent', '{{}}');
+         INSERT INTO tasks (id, user_id, title, parent_id) VALUES ('{CHILD}', '{ALICE}', 'Child', '{PARENT}')"
+    ))
+    .await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer tok-admin")];
+    let published = Arc::new(AtomicUsize::new(0));
+    let sink = Arc::clone(&published);
+    state.gateway().unwrap().hub().bus().subscribe(
+        "*",
+        Arc::new(move |_| {
+            sink.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+
+    for (task, waiting) in [
+        (
+            BLOCKED,
+            json!({ "blockers": [{ "id": BLOCKER, "title": "Blocker" }], "openChildren": 0 }),
+        ),
+        (PARENT, json!({ "blockers": [], "openChildren": 1 })),
+    ] {
+        let (s, body, kind) = w
+            .call_json(
+                "POST",
+                &format!("/api/tasks/{task}/checkout"),
+                &auth,
+                &json!({}),
+            )
+            .await;
+        assert_eq!((s, kind), (StatusCode::CONFLICT, None), "{body}");
+        assert_eq!(body["reason"], "blocked", "{body}");
+        assert_eq!(body["waiting"], waiting, "{body}");
+        assert_eq!(
+            w.scalar(&format!(
+                "SELECT status || '|' || coalesce(checked_out_by, '-') FROM tasks WHERE id = '{task}'"
+            ))
+            .await
+            .as_deref(),
+            Some("open|-")
+        );
+    }
+    assert_eq!(published.load(Ordering::SeqCst), 0);
+}
+
 /// `(status, body, kind)` of [`World::call`].
 trait Parts3 {
     fn into_parts3(self) -> (StatusCode, Value, Option<RouteKind>);

@@ -435,3 +435,20 @@ worktree, excluding the scanner and its parent, exited 0 with
 `{"worktreeProcessPids": []}`. All three stage gate runs report cleanup ok.
 No stage-created container or process remains; arena containers were untouched.
 Retained logs remain under ignored `rust/target/gate-runs/`.
+
+## Address Review (item 194bd4ae): admin checkout dependency scope
+
+Code Review at `e7f994a0` returned fix-first: an admin's `POST /api/tasks/{id}/checkout` on another user's task ignored that user's active blockers and open children, because `not_waiting()` and `waiting_on_for()` kept the owner rule `user_id = $1` while Node reads both through `this.scope(t)` (`rows(t, { byId: true })`), which drops the owner rule for an admin but keeps the workspace rule.
+
+Fix in `rust/crates/octipus-api/src/routes/tasks/tool.rs`: `not_waiting` became a `Scope` method using `by_id_owner()` on the blocker and child aliases, and `waiting_on_for` uses `by_id_owner()` too. Non-admin scopes (the agent tool and non-admin HTTP callers) keep `user_id = $1`; the workspace predicate is unchanged.
+
+Regression `dark_admin_checkout_waits_on_other_owners_blockers_and_children` (`tests/pipeline_pg.rs`): an admin claims Alice's task blocked by Alice's open task, and Alice's parent with an open child; each answers 409 `reason: blocked` with the expected `waiting` body, the task stays `open` with no holder, and no gateway event is published. Without the fix the test fails (admin got 200 and the task went `in_progress`).
+
+| Command (from `rust/`) | Exit | Evidence |
+| --- | ---: | --- |
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `scripts/gate-run.sh start -- cargo nextest run -p octipus-api --no-fail-fast -j 8` | 0 | 460 passed, 2 skipped; cleanup ok; includes `tasks_parity rust_matches_node` |
+
+Full workspace gate not rerun here (D11: HEAD moved, so Testing/QA reruns it once). `native-routes.json` and conformance baselines unchanged.

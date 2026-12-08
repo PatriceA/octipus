@@ -662,6 +662,22 @@ impl Scope<'_> {
         }
     }
 
+    /// `taskNotWaiting` read through the by-id scope (`this.scope(t)`): an
+    /// admin's blockers and children count whoever owns them.
+    fn not_waiting(&self) -> String {
+        let (b, c) = (in_workspace("b"), in_workspace("c"));
+        let (ob, oc) = (
+            self.by_id_owner().replace("t.", "b."),
+            self.by_id_owner().replace("t.", "c."),
+        );
+        format!(
+            "NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(t.blocked_by) AND b.id <> t.id
+            AND b.status IN ('open', 'in_progress') AND {ob} AND {b})
+         AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id AND c.id <> t.id
+            AND c.status IN ('open', 'in_progress') AND {oc} AND {c})"
+        )
+    }
+
     /// A user's zone (`resolveUserTimezone` without an override).
     async fn zone(&self) -> R<String> {
         Ok(resolve_tz(self.db, self.user, None).await?)
@@ -1238,17 +1254,6 @@ fn lease_free(n: u8) -> String {
     )
 }
 
-/// `taskNotWaiting` in the personal scope.
-fn not_waiting() -> String {
-    let (b, c) = (in_workspace("b"), in_workspace("c"));
-    format!(
-        "NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(t.blocked_by) AND b.id <> t.id
-            AND b.status IN ('open', 'in_progress') AND b.user_id = $1::uuid AND {b})
-         AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id AND c.id <> t.id
-            AND c.status IN ('open', 'in_progress') AND c.user_id = $1::uuid AND {c})"
-    )
-}
-
 /// `taskOccurrenceStarted`.
 const OCCURRENCE_STARTED: &str = "(t.repeat IS NULL OR t.due_at IS NULL OR
     (t.due_at AT TIME ZONE (CASE WHEN t.repeat->>'tz' ~ '^[A-Za-z][A-Za-z0-9_/+-]*$' THEN t.repeat->>'tz' ELSE 'UTC' END))::date
@@ -1691,7 +1696,8 @@ impl Scope<'_> {
         let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT {ROW_JSON} FROM tasks t
               WHERE (t.parent_id = $3::uuid OR t.id = ANY($4::uuid[])) AND t.status IN ('open', 'in_progress')
-                AND t.user_id = $1::uuid AND {IN_WORKSPACE}"
+                AND {} AND {IN_WORKSPACE}",
+            self.by_id_owner()
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -1799,7 +1805,7 @@ impl Scope<'_> {
                 AND (t.checked_out_by = $4 OR ({} AND {}))
              RETURNING {ROW_JSON}",
             lease_free(4),
-            not_waiting()
+            self.not_waiting()
         )))
         .bind(self.user)
         .bind(self.ws)
