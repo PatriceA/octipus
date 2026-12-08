@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { GatewayWSClient, type WsFrame } from '../../scripts/e2e/ws-client.ts';
 import { diff } from '../src/compare.ts';
 import { canonicalWsFrames, normalize } from '../src/normalize.ts';
+import { checkPresenceIdentity } from '../src/remote-link-scenario.ts';
 
 type Frame = { dir: string; data: Record<string, unknown> };
 const baseline = JSON.parse(readFileSync(new URL('../baseline/41-remote-link.json', import.meta.url), 'utf8')) as {
@@ -57,6 +58,27 @@ describe('QA: federated presence identity and lifecycle', () => {
     }
     const error = { type: 'remote.event', event: { type: 'error', code: 'FORBIDDEN', detail: 'keep-this' } };
     assert.deepEqual(normalize(error, { replace }), error);
+  });
+
+  it('checks raw presence identity against the host member list before normalization masks it', () => {
+    const expected = { userId: '11111111-2222-4333-8444-555555555555', instanceId: 'abcd2345efghijklmnopqrstuv', handleName: 'conformance-user' };
+    const member = { userId: expected.userId, username: 'conformance-user [B:abcd2345efgh]' };
+    assert.equal(checkPresenceIdentity([member], expected), '[B:abcd2345efgh]');
+    for (const [label, members] of [
+      ['raw member uuid', [{ ...member, userId: '11111111-2222-4333-8444-555555555556' }]],
+      ['host admin uuid', [{ ...member, userId: '99999999-2222-4333-8444-555555555555' }]],
+      ['badge suffix', [{ ...member, username: 'conformance-user [B:abcd2345efgx]' }]],
+      ['short badge', [{ ...member, username: 'conformance-user [B:abcd2345]' }]],
+      ['handle name', [{ ...member, username: 'other-user [B:abcd2345efgh]' }]],
+      ['place', [{ ...member, where: { kind: 'room' } }]],
+      ['extra member', [member, { userId: '99999999-2222-4333-8444-555555555555', username: 'fed_host_admin' }]],
+      ['no member', []],
+    ] as const) {
+      assert.throws(() => checkPresenceIdentity(members as never, expected), /^Error: presence members/, label);
+    }
+    // Both mutations survive as different raw values but normalize identically: only the raw check catches them.
+    const masked = (userId: string, badge: string) => normalize({ userId, username: `conformance-user ${badge}` }, { replace: [[badge, '[B:<fed-visitor-badge>]']] });
+    assert.deepEqual(masked(expected.userId, '[B:abcd2345efgh]'), masked('99999999-2222-4333-8444-555555555555', '[B:abcd2345efgx]'));
   });
 
   it('benchmarks 1000 isolated presence comparisons without a timing threshold', (t) => {

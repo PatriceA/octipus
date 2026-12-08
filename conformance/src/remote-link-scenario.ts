@@ -54,6 +54,24 @@ async function hostCall(origin: string, method: string, path: string, body: unkn
   return { status: res.status, data, cookie: res.headers.get('set-cookie') ?? '' };
 }
 
+/** This install's member as the host's own member list shows it, read before any presence frame. */
+export interface ExpectedRemoteMember { userId: string; instanceId: string; handleName: string }
+
+/**
+ * The raw (pre-normalization) identity check of a forwarded space.presence: exactly one member, the host's id
+ * for this install's member, no place, and `<handle name> [B:<first 12 chars of this install's instance id>]`.
+ * Returns the badge literal to canonicalize, or throws. Normalization later masks both values, so only this
+ * check sees a wrong member id or a changed badge suffix.
+ */
+export function checkPresenceIdentity(members: Array<{ userId?: unknown; username?: unknown; where?: unknown }>, expected: ExpectedRemoteMember): string {
+  const badge = `[B:${expected.instanceId.slice(0, 12)}]`;
+  const [member] = members;
+  check(/^[a-z2-7]{26}$/.test(expected.instanceId) && members.length === 1 && member.where === undefined
+    && member.userId === expected.userId && member.username === `${expected.handleName} ${badge}`,
+  `presence members ${JSON.stringify(members)}, expected ${JSON.stringify(expected)}`);
+  return badge;
+}
+
 export async function testRemoteLink(runner: TestRunner, client: APIClient): Promise<void> {
   const { startStack, peerReplace } = await import('./run.ts');
   let host: Stack | undefined;
@@ -61,6 +79,7 @@ export async function testRemoteLink(runner: TestRunner, client: APIClient): Pro
   let remoteSpaceId = '';
   let hostSpaceId = '';
   let memberHandle = '';
+  let hostToken = '';
   let ws: GatewayWSClient | undefined;
   try {
     // Joining needs this install's own identity; vault-native left an undecryptable stand-in under its reserved name.
@@ -78,6 +97,7 @@ export async function testRemoteLink(runner: TestRunner, client: APIClient): Pro
       const reg = await hostCall(origin, 'POST', '/auth/register', { username: 'fed_host_admin', password: 'FedHostPassword1' });
       const token = (reg.data.token as string | undefined) ?? reg.cookie.match(/session_token=([^;]+)/)?.[1];
       check(reg.status < 300 && Boolean(token), `host register: ${reg.status} ${JSON.stringify(reg.data)}`);
+      hostToken = token as string;
       const space = await hostCall(origin, 'POST', '/spaces', { name: 'conf-fed-host' }, token);
       check(space.status === 201, `host space: ${space.status} ${JSON.stringify(space.data)}`);
       hostSpaceId = String(space.data.id ?? '');
@@ -117,6 +137,13 @@ export async function testRemoteLink(runner: TestRunner, client: APIClient): Pro
       try {
         await sub.connect();
         await sub.waitFor((f) => f.type === 'permission.pending', 5_000);
+        // The expected member comes from the host's member list (host admin, unrecorded), not from the presence frame.
+        const listed = await hostCall((host as Stack).backend.origin, 'GET', `/spaces/${hostSpaceId}/members`, undefined, hostToken);
+        const remoteMembers = ((listed.data.members ?? []) as Array<{ userId?: string; remote?: boolean; instanceId?: string }>).filter((m) => m.remote);
+        const [handleName, visitorLabel = ''] = memberHandle.replace(/^~/, '').split('@');
+        const expected = { userId: String(remoteMembers[0]?.userId ?? ''), instanceId: String(remoteMembers[0]?.instanceId ?? ''), handleName };
+        check(listed.status === 200 && remoteMembers.length === 1 && expected.instanceId.startsWith(visitorLabel) && visitorLabel.length === 8,
+          `host members: ${listed.status} ${JSON.stringify(listed.data)} for ${memberHandle}`);
         sub.send({ type: 'remote.frame', remoteSpaceId, frame: { type: 'space.subscribe' } });
         const remote = (f: WsFrame) => f.type === 'remote.event';
         // Host order: `subscribed`, then publishSpacePresence (room-handlers.ts spaceSubscribe). Both are awaited by
@@ -127,16 +154,10 @@ export async function testRemoteLink(runner: TestRunner, client: APIClient): Pro
         const inner = (presence.event as { type?: string; event?: { type?: string; payload?: { spaceId?: string; members?: Array<{ userId?: string; username?: string | null; where?: unknown }> } } } | undefined);
         check(presence.remoteSpaceId === remoteSpaceId && inner?.type === 'event' && inner.event?.type === 'space.presence', JSON.stringify(presence));
         const payload = inner?.event?.payload;
-        // Isolation: only this install's member is online in the host space (the host admin has no socket), with no place.
-        const members = payload?.members ?? [];
-        check(payload?.spaceId === hostSpaceId && members.length === 1 && members[0].where === undefined && typeof members[0].userId === 'string', JSON.stringify(payload));
-        // The host shows a remote member as `<username> [B:<12-char badge of this install>]` (host-ops.ts FI5); the
-        // badge's first 8 characters are this install's label in the member handle. Only that literal is replaced.
-        // The username is the handle's name part (`~<name>@<label>`).
-        const [handleName, visitorLabel = ''] = memberHandle.replace(/^~/, '').split('@');
-        const badge = /^(.+) \[B:([a-z2-7]{12})\]$/.exec(members[0].username ?? '');
-        check(badge?.[1] === handleName && badge[2].startsWith(visitorLabel) && visitorLabel.length === 8, `presence username ${members[0].username} for ${memberHandle}`);
-        peerReplace.push([`[B:${(badge as RegExpExecArray)[2]}]`, '[B:<fed-visitor-badge>]']);
+        // Isolation: only this install's member is online in the host space (the host admin has no socket), with no
+        // place; its id and full badge (host-ops.ts FI5) must equal the host's member list before normalization.
+        check(payload?.spaceId === hostSpaceId, JSON.stringify(payload));
+        peerReplace.push([checkPresenceIdentity(payload?.members ?? [], expected), '[B:<fed-visitor-badge>]']);
         // No further frame for this subscription before the close (one presence per subscribe).
         const gone = sub.waitFor(remote, 5_000).then((f) => `extra frame ${JSON.stringify(f)}`, (err: Error) => err.message);
         sub.close();
