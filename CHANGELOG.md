@@ -9,6 +9,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
+  `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
+  has no `server`. This server installs such a package but never starts it
+  (the plugin card says why); the Rust backend runs it under `wasmtime`. Both
+  backends now accept the same manifests.
+
 - **`OCTIPUS_CHANNELS=off` keeps outside chat channels disconnected.** With the
   variable set (trimmed, case-insensitive), Telegram, Slack, Teams, WhatsApp and
   email adapters never connect, neither at startup nor on a settings reload, and

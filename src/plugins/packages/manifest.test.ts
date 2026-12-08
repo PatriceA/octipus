@@ -116,5 +116,17 @@ describe('plugin manifest', () => {
       }
       expect(problems({ ...IN_PROCESS, name: 'audit-log' })).toEqual([expect.stringMatching(/^name: an in-process plugin's name/)]);
     });
+
+    test('wasm needs a .wasm entry and tools, refuses server, and keeps the package fields', () => {
+      const { server: _s, ...noServer } = FIXTURE;
+      const WASM = { ...noServer, name: 'echo-wasm', runtime: 'wasm', entry: 'echo.wasm' };
+      const m = parseManifest({ ...WASM, network: ['api.example.com'] });
+      expect([m.runtime, m.entry, m.server, Object.keys(m.tools ?? {}).length > 0, m.network]).toEqual(['wasm', 'echo.wasm', undefined, true, ['api.example.com']]);
+      expect(problems({ ...WASM, server: FIXTURE.server })).toEqual([expect.stringMatching(/^server: a wasm plugin/)]);
+      expect(problems({ ...WASM, entry: undefined })).toEqual([expect.stringMatching(/^entry: required for runtime "wasm"/)]);
+      expect(problems({ ...WASM, entry: 'dist/plugin.mjs' })).toEqual([expect.stringMatching(/^entry: for runtime "wasm"/)]);
+      expect(problems({ ...WASM, tools: undefined })).toEqual([expect.stringMatching(/^tools: required/)]);
+      expect(problems({ ...IN_PROCESS, entry: 'plugin.wasm' })).toEqual([expect.stringMatching(/^entry: for runtime "in-process"/)]);
+    });
   });
 });
