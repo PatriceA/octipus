@@ -365,11 +365,11 @@ pub fn release_worktree(id: &str) {
 
 /// Releases ownership unless disarmed: a failed or cancelled (dropped)
 /// `create_worktree` must not leave a LIVE entry the reaper skips forever.
-struct OwnerGuard<'a>(Option<&'a str>);
+struct OwnerGuard(Option<String>);
 
-impl Drop for OwnerGuard<'_> {
+impl Drop for OwnerGuard {
     fn drop(&mut self) {
-        if let Some(id) = self.0 {
+        if let Some(id) = &self.0 {
             release_worktree(id);
         }
     }
@@ -431,22 +431,30 @@ pub async fn create_worktree(
         })?;
     // Owned before git creates it, so no reaper sees a half-born worktree.
     live().insert(id.to_owned(), root.clone());
-    let mut owner = OwnerGuard(Some(id));
+    let owner = OwnerGuard(Some(id.to_owned()));
     fs::write(pid_file(&root, id), std::process::id().to_string())
         .map_err(|e| format!("cannot write owner pid: {e}"))?;
-    must(
-        &top,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            &branch,
-            path_str(&path)?,
-            &base_sha,
-        ],
-        Mode::Mutate,
-    )
-    .await?;
+    // `worktree add` forks `git reset --hard` for the checkout; dropping the
+    // command would SIGKILL only the parent and orphan that reset mid-write,
+    // still holding the new worktree's index lock. So the add runs in its own
+    // task that also owns the guard: a cancelled create lets git finish and
+    // releases ownership only once nothing writes the tree any more.
+    let args = [
+        "worktree".to_owned(),
+        "add".to_owned(),
+        "-b".to_owned(),
+        branch.clone(),
+        path_str(&path)?.to_owned(),
+        base_sha.clone(),
+    ];
+    let git_top = top.clone();
+    let (added, mut owner) = tokio::spawn(async move {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        (must(&git_top, &args, Mode::Mutate).await, owner)
+    })
+    .await
+    .map_err(|e| format!("git worktree add task failed: {e}"))?;
+    added?;
     if link_node_modules {
         link_shim(&top, &path).await;
     }

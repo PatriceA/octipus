@@ -584,42 +584,79 @@ fn cwd_override_accepts_only_direct_children_of_root() {
     );
 }
 
-/// Drive `create_worktree` until git has created the tree, then drop the
-/// future without polling it again (a cancelled child spawn).
-async fn cancel_after_git_add(repo: &Path, root: &Path, id: &str) -> PathBuf {
-    use std::future::Future;
-    use std::task::{Context, Poll, Waker};
-    let path = root.join(id);
+/// Commit `gate.txt` under a smudge filter that holds every checkout of it:
+/// the filter writes to the `started` FIFO, then blocks until a line is
+/// written to `release`. A `git worktree add` (its forked `reset --hard`)
+/// therefore stays in flight, holding the new tree's index lock, for exactly
+/// as long as the test wants, with no timing involved.
+fn gate_checkout(repo: &Path) -> (PathBuf, PathBuf) {
+    let base = repo.parent().unwrap();
+    let (started, release) = (base.join("started"), base.join("release"));
+    for fifo in [&started, &release] {
+        let ok = Command::new("mkfifo").arg(fifo).status().unwrap().success();
+        assert!(ok, "mkfifo {}", fifo.display());
+    }
+    std::fs::write(repo.join(".gitattributes"), "gate.txt filter=gate\n").unwrap();
+    std::fs::write(repo.join("gate.txt"), "gate\n").unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-q", "-m", "gate"]);
+    let smudge = format!(
+        "echo > '{}'; read _ < '{}'; cat",
+        started.display(),
+        release.display()
+    );
+    git(repo, &["config", "filter.gate.smudge", &smudge]);
+    (started, release)
+}
+
+/// Drop `create_worktree` while git is checking the tree out (a cancelled
+/// child spawn), then let git finish and wait until ownership is released.
+async fn cancel_mid_checkout(
+    repo: &Path,
+    root: &Path,
+    id: &str,
+    gate: &(PathBuf, PathBuf),
+) -> PathBuf {
+    let (started, release) = gate.clone();
     let mut fut = Box::pin(create_worktree(repo, id, Some(root), false, None));
-    let mut cx = Context::from_waker(Waker::noop());
-    let added = || {
-        Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(&path)
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
-    for _ in 0..1000 {
-        if path.join(".git").exists() && added() {
+    let wait = started.clone();
+    let mut entered = tokio::task::spawn_blocking(move || std::fs::read(wait));
+    tokio::select! {
+        r = &mut fut => {
+            // Unblock the FIFO reader so the runtime can shut down.
+            std::fs::write(&started, "").unwrap();
+            panic!("create finished before the checkout gate: {r:?}");
+        }
+        r = &mut entered => { r.unwrap().unwrap(); }
+    }
+    drop(fut);
+    // git still writes the tree: the reaper must keep treating it as owned.
+    // Read before releasing the gate so a failure leaves no git blocked.
+    let owned = (
+        is_worktree_live(id),
+        root.join(format!("{id}.pid")).exists(),
+    );
+    tokio::task::spawn_blocking(move || std::fs::write(release, "go\n"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(owned, (true, true), "{id} released while git still runs");
+    // Wait for a state, not a duration: ownership goes once git has exited.
+    for _ in 0..6000 {
+        if !is_worktree_live(id) {
             break;
         }
-        assert!(
-            matches!(fut.as_mut().poll(&mut cx), Poll::Pending),
-            "create finished before cancel"
-        );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(added(), "git never created {}", path.display());
-    assert!(is_worktree_live(id));
-    drop(fut);
-    path
+    root.join(id)
 }
 
 #[tokio::test]
 async fn cancelled_create_releases_ownership_and_tree_is_recoverable() {
     let (_t, repo, root) = setup();
-    let clean = cancel_after_git_add(&repo, &root, "cancel1").await;
-    let worked = cancel_after_git_add(&repo, &root, "cancel2").await;
+    let gate = gate_checkout(&repo);
+    let clean = cancel_mid_checkout(&repo, &root, "cancel1", &gate).await;
+    let worked = cancel_mid_checkout(&repo, &root, "cancel2", &gate).await;
     for id in ["cancel1", "cancel2"] {
         assert!(!is_worktree_live(id), "{id} still owned");
         assert!(!root.join(format!("{id}.pid")).exists(), "{id} pid kept");
