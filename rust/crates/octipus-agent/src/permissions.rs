@@ -301,6 +301,10 @@ impl PermissionManager {
         )
         .await;
         if stopped() {
+            // Unlike Node's prepared Promise, the prepared Rust receiver
+            // does not poll the stop token. Expire the durable request here
+            // before discarding it, so it cannot remain in the approval queue.
+            self.expire_request(&request_id).await;
             self.settle_wait(&request_id, false, None);
             lock(&self.state).prepared.remove(&request_id);
             return Err(ApprovalError::StoppedWhileCreating);

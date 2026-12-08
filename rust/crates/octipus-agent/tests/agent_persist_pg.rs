@@ -1009,6 +1009,354 @@ async fn boot_tables(pool: &PgPool) -> Value {
 
 const OLDER_THAN: Duration = Duration::from_mins(10);
 
+fn permission_request(agent: &str) -> ApprovalRequest {
+    ApprovalRequest {
+        user_id: U1.into(),
+        agent_id: agent.into(),
+        tool_id: "shell".into(),
+        action: "execute".into(),
+        session_id: Some(S.into()),
+        args: json!({"command": "pwd"}),
+        ..ApprovalRequest::default()
+    }
+}
+
+#[tokio::test]
+async fn spawn_admission_short_circuits_quota_and_preserves_capacity() {
+    struct Admission {
+        calls: Mutex<Vec<&'static str>>,
+        reject_quota: bool,
+    }
+    impl SpawnAdmission for Admission {
+        fn concurrent_agents<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push("quota");
+                if self.reject_quota {
+                    Err("quota".into())
+                } else {
+                    Ok(())
+                }
+            })
+        }
+        fn spend<'a>(&'a self, _: &'a SpawnOptions) -> BoxFuture<'a, Result<(), SpendCheck>> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push("spend");
+                Ok(())
+            })
+        }
+    }
+    let manager = AgentManager::new(1);
+    let denied = Admission {
+        calls: Mutex::default(),
+        reject_quota: true,
+    };
+    assert_eq!(
+        manager
+            .spawn_admitted(turn_options(), &denied)
+            .await
+            .unwrap_err(),
+        SpawnRefused::Quota("quota".into())
+    );
+    assert_eq!(*denied.calls.lock().unwrap(), ["quota"]);
+    assert!(manager.list().is_empty());
+    let allowed = Admission {
+        calls: Mutex::default(),
+        reject_quota: false,
+    };
+    let first = manager
+        .spawn_admitted(turn_options(), &allowed)
+        .await
+        .unwrap();
+    assert_eq!(*allowed.calls.lock().unwrap(), ["quota", "spend"]);
+    // A created worker occupies the last slot even before it starts running.
+    assert!(matches!(
+        manager.spawn_admitted(turn_options(), &allowed).await,
+        Err(SpawnRefused::Concurrency(_))
+    ));
+    assert_eq!(manager.list().len(), 1);
+    first.stop("release slot");
+    let replacement = manager
+        .spawn_admitted(turn_options(), &allowed)
+        .await
+        .unwrap();
+    replacement.stop("done");
+    assert_eq!(manager.running_count(), 0);
+}
+
+#[tokio::test]
+async fn permission_waits_keep_agent_blocked_until_last_scoped_resolution() {
+    let (_pg, pool) = migrated().await;
+    let manager = AgentManager::new(4);
+    let agent = manager.spawn(turn_options()).unwrap();
+    agent.start();
+    let pm = PermissionManager::new(pool.clone());
+    bridge_permissions(&pm, &Hub::new(100), Some(&manager));
+    let states = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&states);
+    pm.on_wait_state_change(Arc::new(move |_, waiting, _| {
+        sink.lock().unwrap().push(waiting);
+    }));
+    let first = pm
+        .request_approval(permission_request(&agent.id()))
+        .await
+        .unwrap();
+    let second = pm
+        .request_approval(permission_request(&agent.id()))
+        .await
+        .unwrap();
+    let foreign = pm
+        .request_approval(ApprovalRequest {
+            user_id: U2.into(),
+            ..permission_request("foreign")
+        })
+        .await
+        .unwrap();
+    assert!(
+        Workers::activity(&manager, &agent.id())
+            .unwrap()
+            .blocked_since
+            .is_some()
+    );
+    assert!(!pm.approve(&first, U2, None).await.unwrap());
+    assert!(pm.approve(&first, U1, Some("allowed")).await.unwrap());
+    assert_eq!(
+        pm.wait_for_approval(&first, Some(&agent.id()), None, None)
+            .await,
+        (true, Some("allowed".into()))
+    );
+    assert!(
+        Workers::activity(&manager, &agent.id())
+            .unwrap()
+            .blocked_since
+            .is_some()
+    );
+    assert_eq!(
+        pm.expire_for_user_in_session(U1, "not-a-session")
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(pm.expire_for_user_in_session(U1, S).await.unwrap(), 1);
+    assert_eq!(
+        pm.wait_for_approval(&second, Some(&agent.id()), None, None)
+            .await,
+        (false, None)
+    );
+    assert!(
+        Workers::activity(&manager, &agent.id())
+            .unwrap()
+            .blocked_since
+            .is_none()
+    );
+    assert_eq!(pm.pending_requests(U2).await.unwrap()[0].id, foreign);
+    assert_eq!(pm.expire_for_user(U2).await.unwrap(), 1);
+    assert_eq!(
+        pm.wait_for_approval(&foreign, Some("foreign"), None, None)
+            .await,
+        (false, None)
+    );
+    assert_eq!(*states.lock().unwrap(), [true, true, false, false]);
+    assert!(pm.pending_requests(U1).await.unwrap().is_empty());
+    agent.complete("done");
+}
+
+#[tokio::test]
+async fn permission_cancel_timeout_invalid_ids_and_expiry_fail_closed() {
+    use tokio_util::sync::CancellationToken;
+
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert!(
+        pm.request_approval(ApprovalRequest {
+            cancel: Some(cancelled.clone()),
+            ..permission_request("stopped")
+        })
+        .await
+        .is_err()
+    );
+    assert!(pm.pending_requests(U1).await.unwrap().is_empty());
+    for (agent, cancel, timeout) in [
+        ("cancel", Some(&cancelled), None),
+        ("timeout", None, Some(Duration::from_millis(1))),
+    ] {
+        let id = pm
+            .request_approval(permission_request(agent))
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                pm.wait_for_approval(&id, Some(agent), cancel, timeout)
+            )
+            .await
+            .unwrap(),
+            (false, None)
+        );
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM permission_requests WHERE id::text = $1")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "expired");
+        assert!(!pm.approve(&id, U1, None).await.unwrap());
+    }
+    for id in ["", "not-a-uuid", "' OR true --", U2] {
+        assert_eq!(
+            pm.respond_view(id, U1, true, None).await.unwrap(),
+            json!({"error": "Permission request not found or already resolved"})
+        );
+    }
+    let id = pm
+        .request_approval(permission_request("expired-deadline"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE permission_requests SET expires_at = now() - interval '1 second' WHERE id::text = $1")
+        .bind(&id).execute(&pool).await.unwrap();
+    assert!(pm.pending_requests(U1).await.unwrap().is_empty());
+    assert!(!pm.approve(&id, U1, None).await.unwrap());
+    assert!(pm.deny(&id, U1, Some("expired")).await.unwrap());
+    assert_eq!(
+        pm.wait_for_approval(&id, Some("expired-deadline"), None, None)
+            .await,
+        (false, Some("expired".into()))
+    );
+}
+
+#[tokio::test]
+async fn permission_admin_respects_shared_workspace_and_expiry_scope() {
+    let (_pg, pool) = migrated().await;
+    const SHARED: &str = "00000000-0000-4000-8000-0000000000b2";
+    const SHARED_SESSION: &str = "00000000-0000-4000-8000-0000000000c2";
+    exec(&pool, &format!(
+        "INSERT INTO workspaces (id, user_id, kind, name, slug, files_dir) VALUES ('{SHARED}', NULL, 'shared', 'Shared', 'shared', '/w/shared');
+         INSERT INTO sessions (id, user_id, channel_type, channel_id, workspace_id) VALUES ('{SHARED_SESSION}', '{U1}', 'webchat', 'shared', '{SHARED}');"
+    )).await;
+    let pm = PermissionManager::new(pool.clone());
+    let personal = pm
+        .request_approval(permission_request("personal"))
+        .await
+        .unwrap();
+    let stamped = pm
+        .request_approval(ApprovalRequest {
+            workspace_id: Some(SHARED.into()),
+            ..permission_request("stamped")
+        })
+        .await
+        .unwrap();
+    let inherited = pm
+        .request_approval(ApprovalRequest {
+            session_id: Some(SHARED_SESSION.into()),
+            ..permission_request("inherited")
+        })
+        .await
+        .unwrap();
+    assert!(
+        pm.resolve_as_admin(&personal, true, U2, "admin")
+            .await
+            .unwrap()
+    );
+    for id in [&stamped, &inherited] {
+        assert!(!pm.resolve_as_admin(id, true, U2, "admin").await.unwrap());
+        assert!(!pm.resolve_as_admin(id, false, U2, "admin").await.unwrap());
+    }
+    assert_eq!(
+        pm.expire_for_user_in_workspace(U2, SHARED).await.unwrap(),
+        0
+    );
+    assert_eq!(
+        pm.expire_for_user_in_workspace(U1, SHARED).await.unwrap(),
+        2
+    );
+    assert_eq!(
+        pm.expire_for_user_in_workspace(U1, SHARED).await.unwrap(),
+        0
+    );
+    for (id, agent) in [(&stamped, "stamped"), (&inherited, "inherited")] {
+        assert_eq!(
+            pm.wait_for_approval(id, Some(agent), None, None).await,
+            (false, None)
+        );
+    }
+    assert_eq!(
+        pm.wait_for_approval(&personal, Some("personal"), None, None)
+            .await,
+        (true, Some("admin".into()))
+    );
+}
+
+#[tokio::test]
+async fn permission_cancel_during_creation_expires_row_without_notifying_clients() {
+    use tokio_util::sync::CancellationToken;
+
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let cancel = CancellationToken::new();
+    let on_wait = cancel.clone();
+    pm.on_wait_state_change(Arc::new(move |_, waiting, _| {
+        if waiting {
+            on_wait.cancel();
+        }
+    }));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&requests);
+    pm.on_request(Arc::new(move |r| sink.lock().unwrap().push(r.clone())));
+    assert!(
+        pm.request_approval(ApprovalRequest {
+            cancel: Some(cancel),
+            ..permission_request("cancel-during-create")
+        })
+        .await
+        .is_err()
+    );
+    assert!(requests.lock().unwrap().is_empty());
+    let statuses: Vec<String> = sqlx::query_scalar("SELECT status FROM permission_requests")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        statuses,
+        ["expired"],
+        "stopped request must not remain answerable"
+    );
+    assert!(pm.pending_requests(U1).await.unwrap().is_empty());
+}
+
+/// A measured batch, with no machine-speed threshold: semantic assertions
+/// stay deterministic while the duration can be compared on the same host.
+#[tokio::test]
+async fn permission_batch_benchmark_and_competing_answers_settle_once() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let started = std::time::Instant::now();
+    for _ in 0..16 {
+        let id = pm
+            .request_approval(permission_request("batch"))
+            .await
+            .unwrap();
+        let (approve, deny) = tokio::join!(
+            pm.approve(&id, U1, Some("yes")),
+            pm.deny(&id, U1, Some("no"))
+        );
+        let (approve, deny) = (approve.unwrap(), deny.unwrap());
+        assert_ne!(approve, deny, "exactly one durable answer wins");
+        assert_eq!(
+            pm.wait_for_approval(&id, Some("batch"), None, None).await,
+            (approve, Some(if approve { "yes" } else { "no" }.into()))
+        );
+    }
+    println!(
+        "permission batch: 16 request/racing-resolve/wait flows in {:?}",
+        started.elapsed()
+    );
+    let resolutions: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action::text IN ('permission_granted', 'permission_denied')")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(resolutions, 16);
+    assert!(pm.pending_requests(U1).await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn boot_reconciles_a_crashed_ledger_like_node() {
     let (pg_node, node_pool) = migrated().await;
