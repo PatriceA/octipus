@@ -206,3 +206,26 @@ Tested source blobs (all other Rust files equal the base HEAD):
 - `conformance/package-lock.json`: `npm ci --ignore-scripts` reported
   `1 critical severity vulnerability`. No audit details were requested and
   no dependency versions were changed in this item.
+
+## Address Review — 2026-12-08
+
+Both blocking findings from the Code Review at `42c81ac0` are fixed.
+
+1. **Browser-bridge account-change registration race** (`ws.rs`, `run_bridge`). The handler checked `changed_since` and only then tracked the socket, so an account change marked after the check but swept before `track` left an authenticated bridge socket open. `BrowserBridge::track_unless_changed` (`bridge.rs`) now tracks first and re-checks afterwards, untracking and closing with 4004 when the user changed. This is the order `connections.rs` already uses for `/gateway`. Regression: `gateway::ws::tests::a_bridge_socket_is_never_left_untracked_across_an_account_change` covers a change before admission (refused, nothing left to sweep) and after admission (the sweep closes it). The exact interleaving between check and track cannot be injected without a test seam, so the test pins the invariant rather than the race itself.
+2. **Detached writer after the cleanup timeout** (`ws.rs`, `run_gateway` and `run_bridge`). `timeout(1 s, writer)` dropped the `JoinHandle` on expiry, which detaches the task; a peer that stopped reading kept the writer and its socket alive. Both handlers now call `finish_writer`, which aborts the writer after the 1 s grace and awaits the abort. Regression: `gateway::ws::tests::a_stalled_writer_is_aborted_after_the_grace` (paused clock) asserts that the stalled task and what it holds are dropped.
+
+The review's failed changed-crate gate (`rust/target/gate-runs/20261208T120834Z-696399-12644/`, exit 100, `failed_rollback_stops_queued_merges`) is kept as failed evidence. The test did not fail in the run below.
+
+### Gate record — Address Review
+
+All commands ran from `rust/`, on the working tree on top of `42c81ac0` (this commit).
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | — |
+| `cargo clippy -p octipus-api --all-targets --all-features -- -D warnings` | 0 | — |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo nextest run -p octipus-api -E 'test(/gateway\|ws::tests\|bridge/)'` | 0 | 14 passed, 420 skipped |
+| `scripts/gate-run.sh start -- cargo nextest run -p octipus-api -p octipus-agent --no-fail-fast` (run `20261208T121616Z-1061009-13053`) | 0 | 721 passed, 9 skipped; cleanup=ok |
+
+After the run, no process referenced the worktree. The full workspace suite was not rerun because only `octipus-api` changed; the post-merge gate covers it.

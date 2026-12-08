@@ -134,9 +134,24 @@ impl BrowserBridge {
         json!({ "connected": s.socket.is_some(), "extensionInfo": s.info, "pendingCommands": s.pending.len() })
     }
 
-    /// `trackUserSocket` after the account-change re-check.
-    pub(crate) fn track(&self, socket: u64, user_id: &str, tx: UnboundedSender<Outbound>) {
+    /// `trackUserSocket`, then the account-change re-check. Tracking first
+    /// closes the window where a change marked after the check sweeps before
+    /// the socket is tracked (as `connections.rs` registers before checking).
+    /// Returns false, untracked, when `user_id` changed since `mark`.
+    pub(crate) fn track_unless_changed(
+        &self,
+        socket: u64,
+        user_id: &str,
+        tx: UnboundedSender<Outbound>,
+        changes: &super::UserChanges,
+        mark: u64,
+    ) -> bool {
         lock(&self.by_user).insert(socket, (user_id.to_owned(), tx));
+        if changes.changed_since(user_id, mark) {
+            self.untrack(socket);
+            return false;
+        }
+        true
     }
 
     pub(crate) fn untrack(&self, socket: u64) {

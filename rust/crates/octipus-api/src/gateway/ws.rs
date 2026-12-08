@@ -144,7 +144,7 @@ async fn run_gateway(gw: Arc<Gateway>, socket: WebSocket, ip: String, workspace:
     // Let a pending close frame out; the writer ends once the gateway's
     // sender is gone with the connection.
     if !writer_done {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), writer).await;
+        finish_writer(writer).await;
     }
     tracing::debug!(connection_id = id, ?code, "Gateway WS connection closed");
 }
@@ -203,12 +203,11 @@ async fn run_bridge(
             close(&tx, 4001, "Invalid authentication token");
             return None;
         }
-        if let Some(user) = &user {
-            if gw.changes.changed_since(user, mark) {
-                close(&tx, USER_CHANGED_CLOSE_CODE, "Account changed");
-                return None;
-            }
-            bridge.track(socket_id, user, tx.clone());
+        if let Some(user) = &user
+            && !bridge.track_unless_changed(socket_id, user, tx.clone(), &gw.changes, mark)
+        {
+            close(&tx, USER_CHANGED_CLOSE_CODE, "Account changed");
+            return None;
         }
         tracing::info!(
             ?user,
@@ -264,6 +263,67 @@ async fn run_bridge(
     }
     drop(tx);
     if !writer_done {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), writer).await;
+        finish_writer(writer).await;
+    }
+}
+
+/// How long a closing socket's writer may take to flush its close frame.
+const WRITER_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Let a pending close frame out, then abort the writer: dropping the handle
+/// on timeout would detach it, and a peer that stops reading would keep the
+/// task and its socket alive.
+async fn finish_writer(mut writer: tokio::task::JoinHandle<()>) {
+    if tokio::time::timeout(WRITER_GRACE, &mut writer)
+        .await
+        .is_err()
+    {
+        writer.abort();
+        let _ = writer.await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gateway::{BrowserBridge, UserChanges};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_writer_is_aborted_after_the_grace() {
+        let (guard, released) = tokio::sync::oneshot::channel::<()>();
+        let writer = tokio::spawn(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        });
+        finish_writer(writer).await;
+        // The task, and what it held (the socket), is gone.
+        assert!(released.await.is_err());
+    }
+
+    #[test]
+    fn a_bridge_socket_is_never_left_untracked_across_an_account_change() {
+        let (bridge, changes) = (BrowserBridge::default(), UserChanges::default());
+        // Changed between the token check (mark) and tracking: refused, untracked.
+        let mark = changes.mark();
+        changes.mark_user_changed("u");
+        let (tx, _rx) = unbounded_channel();
+        assert!(!bridge.track_unless_changed(1, "u", tx, &changes, mark));
+        assert_eq!(bridge.close_user_sockets("u", 4004, "x"), 0);
+        // Changed after admission: the sweep finds the socket.
+        let mark = changes.mark();
+        let (tx, mut rx) = unbounded_channel();
+        assert!(bridge.track_unless_changed(2, "u", tx, &changes, mark));
+        changes.mark_user_changed("u");
+        assert_eq!(
+            bridge.close_user_sockets("u", USER_CHANGED_CLOSE_CODE, "Account changed"),
+            1
+        );
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(Outbound::Close(
+                USER_CHANGED_CLOSE_CODE,
+                "Account changed".into()
+            ))
+        );
     }
 }
