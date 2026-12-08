@@ -40,6 +40,7 @@ use super::spaces::{
     string, user_labels,
 };
 use crate::AppState;
+use crate::gateway::{BoxFut, ConnectionContext, Gateway, MessageHandler};
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
 
@@ -645,48 +646,8 @@ pub(crate) async fn post(
                 ));
             }
             let access = require_room(&sp, &actor, &id, &room_id).await?;
-            if !can(Some(&access.role), "comment") {
-                return refuse(
-                    "forbidden_role",
-                    format!("Your role ({}) cannot post in this room", access.role),
-                );
-            }
-            assert_space_open(&sp, &access.room.workspace_id).await?;
-            if content.is_empty() {
-                return refuse("invalid_input", "A post needs text");
-            }
-            let mut metadata = Map::new();
-            if let Some(cid) = &client_id {
-                metadata.insert("clientId".into(), json!(cid));
-            }
-            metadata.insert("addressed".into(), json!(false));
-            let mut c = sp.db.acquire().await?;
-            let row: MessageRow = sqlx::query_as(AssertSqlSafe(format!(
-                "INSERT INTO messages AS m (session_id, role, content, author_user_id, metadata, created_at)
-                 VALUES ($1::uuid, 'user', $2, $3::uuid, $4::jsonb, now()) RETURNING {}",
-                message_cols()
-            )))
-            .bind(&room_id)
-            .bind(content)
-            .bind(&actor)
-            .bind(Value::Object(metadata).to_string())
-            .fetch_one(&mut *c)
-            .await?;
-            sqlx::query(
-                "UPDATE sessions SET message_count = message_count + 1, token_count = token_count + 0,
-                   updated_at = now() WHERE id = $1::uuid",
-            )
-            .bind(&room_id)
-            .execute(&mut *c)
-            .await?;
-            set_read_position(&mut c, &room_id, &actor, &row.0).await?;
-            let message_id = row.0.clone();
-            let message = views(&mut c, vec![row])
-                .await?
-                .into_iter()
-                .next()
-                .unwrap_or(Value::Null);
-            fan_out(&sp, &mut c, &access.room, &actor, &message).await;
+            let (message_id, message) =
+                store_post(&sp, &access, &actor, content, client_id.as_deref()).await?;
             let mut body = json!({ "messageId": message_id, "message": message });
             if let Some(cid) = client_id {
                 body["clientId"] = json!(cid);
@@ -695,6 +656,61 @@ pub(crate) async fn post(
         }
         .await,
     )
+}
+
+/// `postRoomMessage` of a post nobody asked the agent in, after the access
+/// read: stored, read position moved, fanned out. `(message id, view)`.
+async fn store_post(
+    sp: &Sp<'_>,
+    access: &Access,
+    actor: &str,
+    content: &str,
+    client_id: Option<&str>,
+) -> Out<(String, Value)> {
+    if !can(Some(&access.role), "comment") {
+        return refuse(
+            "forbidden_role",
+            format!("Your role ({}) cannot post in this room", access.role),
+        );
+    }
+    assert_space_open(sp, &access.room.workspace_id).await?;
+    if content.is_empty() {
+        return refuse("invalid_input", "A post needs text");
+    }
+    let room_id = &access.room.id;
+    let mut metadata = Map::new();
+    if let Some(cid) = client_id {
+        metadata.insert("clientId".into(), json!(cid));
+    }
+    metadata.insert("addressed".into(), json!(false));
+    let mut c = sp.db.acquire().await?;
+    let row: MessageRow = sqlx::query_as(AssertSqlSafe(format!(
+        "INSERT INTO messages AS m (session_id, role, content, author_user_id, metadata, created_at)
+         VALUES ($1::uuid, 'user', $2, $3::uuid, $4::jsonb, now()) RETURNING {}",
+        message_cols()
+    )))
+    .bind(room_id)
+    .bind(content)
+    .bind(actor)
+    .bind(Value::Object(metadata).to_string())
+    .fetch_one(&mut *c)
+    .await?;
+    sqlx::query(
+        "UPDATE sessions SET message_count = message_count + 1, token_count = token_count + 0,
+           updated_at = now() WHERE id = $1::uuid",
+    )
+    .bind(room_id)
+    .execute(&mut *c)
+    .await?;
+    set_read_position(&mut c, room_id, actor, &row.0).await?;
+    let message_id = row.0.clone();
+    let message = views(&mut c, vec![row])
+        .await?
+        .into_iter()
+        .next()
+        .unwrap_or(Value::Null);
+    fan_out(sp, &mut c, &access.room, actor, &message).await;
+    Ok((message_id, message))
 }
 
 /// `fanOutMessage` + `notifyRoomMessage` of a member's plain post (no
@@ -1765,6 +1781,452 @@ pub(crate) async fn publish_space_presence(sp: &Sp<'_>, ws: &str) -> Out<()> {
             ),
         );
     }
+    Ok(())
+}
+
+// ── gateway frames (src/core/gateway/room-handlers.ts) ───────────────────
+
+/// `ROOM_FRAME_TYPES`.
+const ROOM_FRAMES: [&str; 7] = [
+    "space.subscribe",
+    "room.subscribe",
+    "room.unsubscribe",
+    "room.post",
+    "room.read",
+    "room.typing",
+    "room.cancel_queued",
+];
+
+type FrameQueues = Arc<std::sync::Mutex<std::collections::HashMap<String, FrameTx>>>;
+type FrameTx = tokio::sync::mpsc::UnboundedSender<(ConnectionContext, Value)>;
+
+/// The c2s handler of the dark gateway for space and room frames
+/// (`handleRoomFrame`). Every other type gets Node's `NO_HANDLER` until the
+/// message-handler item (d402553c) installs the full dispatcher.
+pub(crate) struct RoomFrames {
+    state: std::sync::Weak<AppState>,
+    /// Per connection, the frames waiting: one worker each runs them in
+    /// arrival order (Node's per-connection promise chain) and exits when
+    /// its queue is empty.
+    queues: FrameQueues,
+}
+
+impl RoomFrames {
+    pub(crate) fn new(state: &Arc<AppState>) -> Self {
+        Self {
+            state: Arc::downgrade(state),
+            queues: FrameQueues::default(),
+        }
+    }
+}
+
+fn queues_of(
+    q: &FrameQueues,
+) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, FrameTx>> {
+    q.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl MessageHandler for RoomFrames {
+    fn handle(
+        &self,
+        gateway: &Arc<Gateway>,
+        connection_id: &str,
+        context: &ConnectionContext,
+        message: Value,
+    ) -> Option<BoxFut<'static, Result<(), String>>> {
+        let kind = message["type"].as_str().unwrap_or_default();
+        if !ROOM_FRAMES.contains(&kind) {
+            gateway.send_to_connection(
+                connection_id,
+                &frame_error(
+                    "NO_HANDLER",
+                    &format!("No handler for message type: {kind}"),
+                ),
+            );
+            return None;
+        }
+        let mut queues = queues_of(&self.queues);
+        if let Some(tx) = queues.get(connection_id)
+            && tx.send((context.clone(), message.clone())).is_ok()
+        {
+            return None;
+        }
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        // A fresh receiver is open: the send cannot fail.
+        let _ = tx.send((context.clone(), message));
+        queues.insert(connection_id.to_owned(), tx);
+        drop(queues);
+        tokio::spawn(drain_frames(
+            self.state.clone(),
+            Arc::clone(&self.queues),
+            Arc::clone(gateway),
+            connection_id.to_owned(),
+            rx,
+        ));
+        None
+    }
+}
+
+/// Run one connection's frames in order; leave when none is waiting.
+async fn drain_frames(
+    state: std::sync::Weak<AppState>,
+    queues: FrameQueues,
+    gw: Arc<Gateway>,
+    id: String,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<(ConnectionContext, Value)>,
+) {
+    loop {
+        let next = match rx.try_recv() {
+            Ok(next) => next,
+            Err(_) => {
+                // Checked again under the lock `handle` sends under: no
+                // frame lands in a queue nobody drains.
+                let mut q = queues_of(&queues);
+                match rx.try_recv() {
+                    Ok(next) => next,
+                    Err(_) => {
+                        q.remove(&id);
+                        return;
+                    }
+                }
+            }
+        };
+        let Some(state) = state.upgrade() else { return };
+        run_frame(&state, &gw, &id, &next.0, &next.1).await;
+    }
+}
+
+fn frame_error(code: &str, message: &str) -> Value {
+    json!({ "type": "error", "code": code, "message": message })
+}
+
+/// `runFrame`: a `SpaceError` becomes its code, anything else `ROOM_ERROR`.
+async fn run_frame(state: &AppState, gw: &Gateway, id: &str, ctx: &ConnectionContext, m: &Value) {
+    let out = async {
+        let sp = Sp::new(state).await?;
+        let field = |k: &str| m[k].as_str().unwrap_or_default().to_owned();
+        match m["type"].as_str().unwrap_or_default() {
+            "space.subscribe" => space_subscribe(&sp, gw, id, ctx, &field("spaceId")).await,
+            "room.subscribe" => {
+                let after = m["afterMessageId"].as_str().map(str::to_owned);
+                room_subscribe(&sp, gw, id, ctx, &field("roomId"), after).await
+            }
+            "room.unsubscribe" => room_unsubscribe(&sp, gw, id, &field("roomId")).await,
+            "room.post" => room_post(&sp, gw, id, ctx, m).await,
+            "room.read" => room_read(&sp, ctx, &field("roomId"), &field("messageId")).await,
+            "room.typing" => room_typing(&sp, gw, id, ctx, &field("roomId")).await,
+            "room.cancel_queued" => room_cancel_queued(&sp, gw, id, ctx, &field("roomId")).await,
+            _ => Ok(()),
+        }
+    }
+    .await;
+    match out {
+        Ok(()) => {}
+        Err(Refusal::Space(code, message)) => {
+            let code = if code == "not_found" {
+                "NOT_FOUND".to_owned()
+            } else {
+                code.to_uppercase()
+            };
+            gw.send_to_connection(id, &frame_error(&code, &message));
+        }
+        Err(Refusal::Reply(_)) => {
+            gw.send_to_connection(id, &frame_error("ROOM_ERROR", "Room frame failed"));
+        }
+        Err(Refusal::Fail(err)) => {
+            tracing::error!(%err, connection_id = id, kind = m["type"].as_str(), "Room frame failed");
+            gw.send_to_connection(id, &frame_error("ROOM_ERROR", &err.to_string()));
+        }
+    }
+}
+
+fn forbidden(gw: &Gateway, id: &str, resource: &str) {
+    gw.send_to_connection(
+        id,
+        &frame_error(
+            "FORBIDDEN",
+            &format!("Not allowed to subscribe to {resource}"),
+        ),
+    );
+}
+
+/// `setPresenceWhere`: the place this connection is in (a room of `ws`), or
+/// none; then `ws`'s presence goes out.
+async fn set_presence_where(
+    sp: &Sp<'_>,
+    gw: &Gateway,
+    id: &str,
+    ws: Option<&str>,
+    room: Option<&str>,
+) -> Out<()> {
+    gw.with_context(id, |c| match room {
+        Some(room) => {
+            let at = chrono::Utc::now().timestamp_millis();
+            c.metadata.insert(
+                "presenceWhere".into(),
+                json!({ "kind": "room", "id": room, "spaceId": ws, "at": at }),
+            );
+        }
+        None => {
+            c.metadata.remove("presenceWhere");
+        }
+    });
+    match ws {
+        Some(ws) => publish_space_presence(sp, ws).await,
+        None => Ok(()),
+    }
+}
+
+async fn space_subscribe(
+    sp: &Sp<'_>,
+    gw: &Gateway,
+    id: &str,
+    ctx: &ConnectionContext,
+    ws: &str,
+) -> Out<()> {
+    let resource = format!("space:{ws}");
+    if membership_of(sp, &ctx.user_id, ws).await?.is_none() {
+        forbidden(gw, id, &resource);
+        return Ok(());
+    }
+    gw.with_context(id, |c| c.resources.insert(resource.clone()));
+    gw.send_to_connection(
+        id,
+        &json!({ "type": "subscribed", "resources": [resource] }),
+    );
+    publish_space_presence(sp, ws).await
+}
+
+// ponytail: Node keeps an in-process membership version per subscribe so
+// `room.typing` can skip the database; Rust reads the access on every typing
+// frame instead (same answer, one query more). The turn strip (`room.turn`
+// snapshot) is Node's queue until the cutover: Rust's is always empty.
+async fn room_subscribe(
+    sp: &Sp<'_>,
+    gw: &Gateway,
+    id: &str,
+    ctx: &ConnectionContext,
+    room: &str,
+    after: Option<String>,
+) -> Out<()> {
+    let resource = format!("room:{room}");
+    let mut c = sp.db.acquire().await?;
+    let Some(access) = room_access(&mut c, sp.hosts(), &ctx.user_id, room).await? else {
+        forbidden(gw, id, &resource);
+        return Ok(());
+    };
+    gw.with_context(id, |x| x.resources.insert(resource.clone()));
+    // Read again now that the connection is in the resource: an access change
+    // that pruned the room's subscribers in between did not see it.
+    if room_access(&mut c, sp.hosts(), &ctx.user_id, room)
+        .await?
+        .is_none()
+    {
+        gw.with_context(id, |x| x.resources.remove(&resource));
+        forbidden(gw, id, &resource);
+        return Ok(());
+    }
+    gw.send_to_connection(
+        id,
+        &json!({ "type": "subscribed", "resources": [resource] }),
+    );
+    if let Some(after) = after.filter(|a| !a.is_empty()) {
+        let page = read_room_messages(&mut c, room, None, Some(after), Some(200)).await?;
+        gw.send_to_connection(
+            id,
+            &json!({ "type": "room.catchup", "roomId": room, "messages": page["messages"], "hasMore": page["hasMore"] }),
+        );
+    }
+    drop(c);
+    set_presence_where(sp, gw, id, Some(&access.room.workspace_id), Some(room)).await?;
+    publish_room_presence(sp, room).await
+}
+
+async fn room_unsubscribe(sp: &Sp<'_>, gw: &Gateway, id: &str, room: &str) -> Out<()> {
+    let resource = format!("room:{room}");
+    let Some((true, where_space)) = gw.with_context(id, |c| {
+        let removed = c.resources.remove(&resource);
+        let here = c.metadata.get("presenceWhere").and_then(|w| {
+            (w.get("kind").and_then(Value::as_str) == Some("room")
+                && w.get("id").and_then(Value::as_str) == Some(room))
+            .then(|| w.get("spaceId").and_then(Value::as_str).map(str::to_owned))
+        });
+        (removed, here)
+    }) else {
+        return Ok(());
+    };
+    if let Some(where_space) = where_space {
+        let mut c = sp.db.acquire().await?;
+        let ws = load_room(&mut c, room)
+            .await?
+            .map(|r| r.workspace_id)
+            .or(where_space);
+        drop(c);
+        set_presence_where(sp, gw, id, ws.as_deref(), None).await?;
+    }
+    publish_room_presence(sp, room).await
+}
+
+/// The parts of a post Node's agent, queue or federation handle until the
+/// cutover: a post to the agent (addressed, a view answer, `@`, a view
+/// marker), a queue command, and a post of another install's member.
+fn post_needs_node(ctx: &ConnectionContext, m: &Value, content: &str) -> bool {
+    if ctx.client_type == "peer" {
+        return true;
+    }
+    if content.starts_with('/') {
+        return QUEUE_COMMANDS.contains(&command_name(content).as_str());
+    }
+    m["addressed"] == Value::Bool(true)
+        || m.get("inlineUi").is_some()
+        || content.contains('@')
+        || content.contains("octi-ui")
+}
+
+async fn room_post(
+    sp: &Sp<'_>,
+    gw: &Gateway,
+    id: &str,
+    ctx: &ConnectionContext,
+    m: &Value,
+) -> Out<()> {
+    let room = m["roomId"].as_str().unwrap_or_default();
+    let content = js_trim(m["content"].as_str().unwrap_or_default());
+    let client_id = m["clientId"].as_str();
+    if post_needs_node(ctx, m, content) {
+        // ponytail: dark only. Node's agent queue and federation guard own
+        // these until the cutover (c9764a53); the HTTP route hands them to
+        // Node, a socket frame cannot be handed over.
+        return refuse(
+            "unavailable",
+            "This post needs the agent queue, which this server does not run yet",
+        );
+    }
+    let mut c = sp.db.acquire().await?;
+    let access = room_access(&mut c, sp.hosts(), &ctx.user_id, room).await?;
+    drop(c);
+    let Some(access) = access else {
+        if content.starts_with('/') {
+            gw.send_to_connection(id, &frame_error("NOT_FOUND", "Room not found"));
+            return Ok(());
+        }
+        return refuse("not_found", "Room not found");
+    };
+    // Node's key order: `{ type, roomId, messageId, clientId?, commandResult? }`.
+    let command = content.starts_with('/');
+    let message_id = if command {
+        String::new()
+    } else {
+        store_post(sp, &access, &ctx.user_id, content, client_id)
+            .await?
+            .0
+    };
+    let mut posted = json!({ "type": "room.posted", "roomId": room, "messageId": message_id });
+    if let Some(cid) = client_id {
+        posted["clientId"] = json!(cid);
+    }
+    if command {
+        posted["commandResult"] = json!(run_room_command(content));
+    }
+    gw.send_to_connection(id, &posted);
+    Ok(())
+}
+
+/// `markRoomRead` + `room.read`.
+async fn room_read(sp: &Sp<'_>, ctx: &ConnectionContext, room: &str, message: &str) -> Out<()> {
+    let mut c = sp.db.acquire().await?;
+    if room_access(&mut c, sp.hosts(), &ctx.user_id, room)
+        .await?
+        .is_none()
+    {
+        return refuse("not_found", "Room not found");
+    }
+    if !is_uuid(message) {
+        return refuse("invalid_input", "Unknown message");
+    }
+    let found: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM messages WHERE id = $1::uuid AND session_id = $2::uuid LIMIT 1",
+    )
+    .bind(message)
+    .bind(room)
+    .fetch_optional(&mut *c)
+    .await?;
+    if found.is_none() {
+        return refuse("invalid_input", "Unknown message");
+    }
+    set_read_position(&mut c, room, &ctx.user_id, message).await?;
+    publish_room_event(
+        sp,
+        room,
+        "room.read",
+        json!({ "roomId": room, "userId": ctx.user_id, "messageId": message }),
+    );
+    Ok(())
+}
+
+async fn room_typing(
+    sp: &Sp<'_>,
+    gw: &Gateway,
+    id: &str,
+    ctx: &ConnectionContext,
+    room: &str,
+) -> Out<()> {
+    let resource = format!("room:{room}");
+    // The live context: a prune since this frame was queued counts.
+    if !gw
+        .with_context(id, |c| c.resources.contains(&resource))
+        .unwrap_or(false)
+    {
+        gw.send_to_connection(id, &frame_error("FORBIDDEN", "Subscribe to the room first"));
+        return Ok(());
+    }
+    let mut c = sp.db.acquire().await?;
+    if load_room(&mut c, room).await?.is_none() {
+        return Ok(());
+    }
+    if room_access(&mut c, sp.hosts(), &ctx.user_id, room)
+        .await?
+        .is_none()
+    {
+        drop(c);
+        prune_room_subscription(sp, id, room);
+        return Ok(());
+    }
+    let labels = user_labels(&mut c, std::slice::from_ref(&ctx.user_id)).await?;
+    let username = labels.into_iter().next().map(|(_, name, _)| name);
+    publish_room_event(
+        sp,
+        room,
+        "room.typing",
+        json!({ "roomId": room, "userId": ctx.user_id, "username": username }),
+    );
+    Ok(())
+}
+
+/// `room.cancel_queued`: Rust holds no queued turn until the cutover, so
+/// every request a member may see is "not waiting".
+async fn room_cancel_queued(
+    sp: &Sp<'_>,
+    gw: &Gateway,
+    id: &str,
+    ctx: &ConnectionContext,
+    room: &str,
+) -> Out<()> {
+    let mut c = sp.db.acquire().await?;
+    if room_access(&mut c, sp.hosts(), &ctx.user_id, room)
+        .await?
+        .is_none()
+    {
+        gw.send_to_connection(id, &frame_error("NOT_FOUND", "Room not found"));
+        return Ok(());
+    }
+    gw.send_to_connection(
+        id,
+        &frame_error(
+            "NOT_QUEUED",
+            "That request is not waiting (it already started, finished, or is not yours)",
+        ),
+    );
     Ok(())
 }
 

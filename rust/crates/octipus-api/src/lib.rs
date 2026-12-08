@@ -1048,9 +1048,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             ..gateway::GatewayConfig::default()
         };
         let hub = octipus_agent::hub::Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS);
-        let _ = state
-            .gateway
-            .set(gateway::Gateway::new(hub, backend, config));
+        let gw = gateway::Gateway::new(hub, backend, config);
+        // Space and room frames (3j-3b-4); the other c2s types stay
+        // `NO_HANDLER` until the message-handler item (d402553c).
+        gw.set_message_handler(Arc::new(routes::rooms::RoomFrames::new(&state)));
+        let _ = state.gateway.set(gw);
     }
     let mut dark = Router::new();
     if dark_gateway {

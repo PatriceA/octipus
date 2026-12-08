@@ -407,6 +407,537 @@ async fn dark_room_events_reach_live_sockets_in_node_frame_shapes() {
     pool.close().await;
 }
 
+/// Sends one c2s frame.
+async fn send_frame(ws: &mut Ws, frame: Value) {
+    ws.send(WsMessage::Text(frame.to_string().into()))
+        .await
+        .unwrap();
+}
+
+/// The real room c2s frames on the dark `/gateway` (`room-handlers.ts`),
+/// in the order and with the answers of the `gateway-native` scenario's
+/// room and space tests, plus a second member who sees the events.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One ordered frame sequence, as the scenario runs it.
+async fn dark_room_frames_answer_like_node_room_handlers() {
+    let (_pg, pool) = start().await;
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let app = router(Arc::clone(&state));
+    let gw = Arc::clone(state.gateway().expect("dark gateway with a database"));
+    let w = World {
+        pool: pool.clone(),
+        app: app.clone(),
+    };
+    seed(&w).await;
+    w.session("frames-alice", ALICE, 3_600_000, 0).await;
+    w.session("frames-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer frames-alice")];
+    let made = w
+        .call_json("POST", "/api/spaces", &alice, &json!({"name": "Frames"}))
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    let space = made.1["id"].as_str().unwrap().to_owned();
+    let created = w
+        .call_json(
+            "POST",
+            &format!("/api/spaces/{space}/rooms"),
+            &alice,
+            &json!({"title": "Gateway room", "visibility": "space"}),
+        )
+        .await;
+    assert_eq!(created.0, StatusCode::CREATED, "{}", created.1);
+    let room = created.1["id"].as_str().unwrap().to_owned();
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{space}', '{BOB}', 'editor')"
+    ))
+    .await;
+    let missing = "00000000-0000-4000-8000-00000000dead";
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut a, a_id) = gateway_login(addr, "frames-alice").await;
+    let (mut b, _) = gateway_login(addr, "frames-bob").await;
+    let is_error = |f: &Value| f["type"] == "error";
+
+    // space.subscribe: a foreign space is refused, a member's is acknowledged
+    // and followed by space.presence.
+    send_frame(
+        &mut a,
+        json!({"type": "space.subscribe", "spaceId": missing}),
+    )
+    .await;
+    let err = next_frame(&mut a, is_error).await;
+    assert_eq!(
+        err,
+        json!({"type": "error", "code": "FORBIDDEN", "message": format!("Not allowed to subscribe to space:{missing}")})
+    );
+    send_frame(&mut a, json!({"type": "space.subscribe", "spaceId": space})).await;
+    let ack = next_frame(&mut a, |f| f["type"] == "subscribed").await;
+    assert_eq!(ack["resources"], json!([format!("space:{space}")]));
+    let sp = next_frame(&mut a, is_event("space.presence")).await;
+    assert_eq!(
+        shape(&sp),
+        shape(&node_room_frame("space.presence")),
+        "{sp}"
+    );
+
+    // room frames, the scenario's order.
+    send_frame(&mut a, json!({"type": "room.subscribe", "roomId": missing})).await;
+    assert_eq!(next_frame(&mut a, is_error).await["code"], "FORBIDDEN");
+    send_frame(&mut a, json!({"type": "room.typing", "roomId": room})).await;
+    assert_eq!(
+        next_frame(&mut a, is_error).await,
+        json!({"type": "error", "code": "FORBIDDEN", "message": "Subscribe to the room first"})
+    );
+    send_frame(&mut a, json!({"type": "room.subscribe", "roomId": room})).await;
+    let ack = next_frame(&mut a, |f| f["type"] == "subscribed").await;
+    assert_eq!(ack["resources"], json!([format!("room:{room}")]));
+    let presence = next_frame(&mut a, is_event("room.presence")).await;
+    assert_eq!(
+        shape(&presence),
+        shape(&node_room_frame("room.presence")),
+        "{presence}"
+    );
+    let ctx = gw.with_context(&a_id, |c| c.clone()).unwrap();
+    assert_eq!(ctx.metadata["presenceWhere"]["id"], room.as_str());
+    assert_eq!(ctx.metadata["presenceWhere"]["spaceId"], space.as_str());
+    send_frame(&mut b, json!({"type": "room.subscribe", "roomId": room})).await;
+    next_frame(&mut b, |f| f["type"] == "subscribed").await;
+
+    send_frame(
+        &mut a,
+        json!({"type": "room.post", "roomId": room, "content": "  Hello room ", "clientId": "gw-post-1"}),
+    )
+    .await;
+    // `room.message` goes out while the post is stored, before the poster's
+    // `room.posted` (Node: `postRoomMessage` fans out, then the reply).
+    for ws in [&mut a, &mut b] {
+        let got = next_frame(ws, is_event("room.message")).await;
+        assert_eq!(
+            shape(&got),
+            shape(&node_room_frame("room.message")),
+            "{got}"
+        );
+        assert_eq!(got["event"]["payload"]["message"]["content"], "Hello room");
+    }
+    let posted = next_frame(&mut a, |f| f["type"] == "room.posted").await;
+    assert_eq!(posted["clientId"], "gw-post-1");
+    assert_eq!(posted["roomId"], room.as_str());
+    let message_id = posted["messageId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        posted.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["type", "roomId", "messageId", "clientId"]
+    );
+
+    send_frame(
+        &mut a,
+        json!({"type": "room.post", "roomId": room, "content": "/help", "clientId": "gw-post-2"}),
+    )
+    .await;
+    let command = next_frame(&mut a, |f| f["type"] == "room.posted").await;
+    assert_eq!(command["messageId"], "");
+    assert!(command["commandResult"].is_string(), "{command}");
+    assert_eq!(
+        command.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["type", "roomId", "messageId", "clientId", "commandResult"]
+    );
+
+    // An agent-bound post is refused, not stored (Node's queue owns it).
+    send_frame(
+        &mut a,
+        json!({"type": "room.post", "roomId": room, "content": "hi", "addressed": true}),
+    )
+    .await;
+    assert_eq!(next_frame(&mut a, is_error).await["code"], "UNAVAILABLE");
+
+    send_frame(
+        &mut a,
+        json!({"type": "room.read", "roomId": room, "messageId": message_id}),
+    )
+    .await;
+    let read = next_frame(&mut b, is_event("room.read")).await;
+    assert_eq!(
+        read["event"]["payload"],
+        json!({"roomId": room, "userId": ALICE, "messageId": message_id})
+    );
+    send_frame(
+        &mut a,
+        json!({"type": "room.read", "roomId": room, "messageId": missing}),
+    )
+    .await;
+    assert_eq!(
+        next_frame(&mut a, is_error).await,
+        json!({"type": "error", "code": "INVALID_INPUT", "message": "Unknown message"})
+    );
+
+    send_frame(&mut a, json!({"type": "room.typing", "roomId": room})).await;
+    let typing = next_frame(&mut b, is_event("room.typing")).await;
+    assert_eq!(
+        typing["event"]["payload"],
+        json!({"roomId": room, "userId": ALICE, "username": "alice"})
+    );
+
+    send_frame(
+        &mut a,
+        json!({"type": "room.cancel_queued", "roomId": room, "messageId": message_id}),
+    )
+    .await;
+    assert_eq!(next_frame(&mut a, is_error).await["code"], "NOT_QUEUED");
+
+    send_frame(
+        &mut a,
+        json!({"type": "room.post", "roomId": room, "content": "Second post", "clientId": "gw-post-3"}),
+    )
+    .await;
+    next_frame(&mut a, |f| {
+        f["type"] == "room.posted" && f["clientId"] == "gw-post-3"
+    })
+    .await;
+    send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
+    send_frame(
+        &mut a,
+        json!({"type": "room.subscribe", "roomId": room, "afterMessageId": message_id}),
+    )
+    .await;
+    let catchup = next_frame(&mut a, |f| f["type"] == "room.catchup").await;
+    assert_eq!(catchup["roomId"], room.as_str());
+    assert_eq!(catchup["hasMore"], false);
+    let messages = catchup["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{catchup}");
+    assert_eq!(messages[0]["content"], "Second post");
+
+    // Unsubscribed for good: Alice gets no later room event, Bob still does.
+    send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
+    send_frame(&mut a, json!({"type": "ping"})).await;
+    next_frame(&mut a, |f| f["type"] == "pong").await;
+    assert!(
+        !gw.with_context(&a_id, |c| c.resources.contains(&format!("room:{room}")))
+            .unwrap()
+    );
+    send_frame(&mut b, json!({"type": "room.typing", "roomId": room})).await;
+    next_frame(&mut b, is_event("room.typing")).await;
+    let leaked = tokio::time::timeout(Duration::from_millis(300), async {
+        loop {
+            if let Some(Ok(WsMessage::Text(t))) = a.next().await {
+                let f: Value = serde_json::from_str(&t).unwrap();
+                if is_event("room.typing")(&f) {
+                    return f;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(leaked.is_err(), "unsubscribed Alice received {leaked:?}");
+
+    // Other c2s types keep Node's answer until d402553c.
+    send_frame(&mut a, json!({"type": "session.stop", "sessionId": room})).await;
+    assert_eq!(next_frame(&mut a, is_error).await["code"], "NO_HANDLER");
+
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE session_id = $1::uuid")
+            .bind(&room)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, 2, "the two plain posts only");
+
+    drop((a, b));
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
+/// Node's room socket of `40-gateway-native.json` (the "room frames" test)
+/// replayed through the dark Rust gateway and rooms over a real database:
+/// the same frames in, after the conformance normalization. The
+/// `permission.pending` snapshot provider is the message handler's
+/// (d402553c); an empty one stands in, as Node's was empty there.
+#[tokio::test]
+#[allow(clippy::too_many_lines, clippy::items_after_statements)] // One recorded socket, step by step.
+async fn dark_room_frames_replay_the_node_recorded_socket() {
+    let (_pg, pool) = start().await;
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let app = router(Arc::clone(&state));
+    let gw = Arc::clone(state.gateway().unwrap());
+    gw.set_pending_snapshot_provider(Arc::new(|_| {
+        Box::pin(async { Ok(json!({"requests": [], "approvals": []})) })
+    }));
+    let w = World {
+        pool: pool.clone(),
+        app: app.clone(),
+    };
+    seed(&w).await;
+    // The recorded user: an admin named `conformance_user` (`<uuid:2>`).
+    w.exec(&format!(
+        "UPDATE users SET username = 'conformance_user' WHERE id = '{ADMIN}'"
+    ))
+    .await;
+    w.session("replay-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer replay-admin")];
+    let made = w
+        .call_json("POST", "/api/spaces", &admin, &json!({"name": "Gateway"}))
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    let space = made.1["id"].as_str().unwrap().to_owned();
+    let created = w
+        .call_json(
+            "POST",
+            &format!("/api/spaces/{space}/rooms"),
+            &admin,
+            &json!({"title": "Gateway room", "visibility": "space"}),
+        )
+        .await;
+    assert_eq!(created.0, StatusCode::CREATED, "{}", created.1);
+    let room = created.1["id"].as_str().unwrap().to_owned();
+    let missing = "3f3f3f3f-3f3f-4f3f-8f3f-3f3f3f3f3f3f";
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
+        .await
+        .unwrap();
+    let mut got: Vec<Value> = vec![];
+    async fn step(ws: &mut Ws, got: &mut Vec<Value>, out: Value, until: impl Fn(&Value) -> bool) {
+        ws.send(WsMessage::Text(out.to_string().into()))
+            .await
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match tokio::time::timeout_at(deadline, ws.next())
+                .await
+                .expect("frame within 5 s")
+            {
+                Some(Ok(WsMessage::Text(t))) => {
+                    let v: Value = serde_json::from_str(&t).unwrap();
+                    let done = until(&v);
+                    got.push(v);
+                    if done {
+                        return;
+                    }
+                }
+                Some(Ok(_)) => {}
+                other => panic!("socket ended: {other:?}"),
+            }
+        }
+    }
+    let kind = |k: &'static str| move |f: &Value| f["type"] == k;
+    let event = |k: &'static str| move |f: &Value| f["type"] == "event" && f["event"]["type"] == k;
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "auth", "method": "session_token", "clientType": "webchat",
+        "clientVersion": "1.0.0", "credentials": {"token": "replay-admin"}}),
+        kind("auth_ok"),
+    )
+    .await;
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "subscribe", "patterns": ["*"]}),
+        kind("permission.pending"),
+    )
+    .await;
+    // The scenario's frames, in its order.
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "room.subscribe", "roomId": missing}),
+        kind("error"),
+    )
+    .await;
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "room.typing", "roomId": room}),
+        kind("error"),
+    )
+    .await;
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "room.subscribe", "roomId": room}),
+        kind("subscribed"),
+    )
+    .await;
+    step(&mut ws, &mut got, json!({"type": "room.post", "roomId": room, "content": "Hello room", "clientId": "gw-post-1"}), kind("room.posted")).await;
+    let first = got.last().unwrap()["messageId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "room.post", "roomId": room, "content": "/help", "clientId": "gw-post-2"}),
+        kind("room.posted"),
+    )
+    .await;
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "room.read", "roomId": room, "messageId": first}),
+        event("room.read"),
+    )
+    .await;
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "room.typing", "roomId": room}),
+        event("room.typing"),
+    )
+    .await;
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "room.cancel_queued", "roomId": room, "messageId": first}),
+        kind("error"),
+    )
+    .await;
+    step(&mut ws, &mut got, json!({"type": "room.post", "roomId": room, "content": "Second post", "clientId": "gw-post-3"}), kind("room.posted")).await;
+    let second = got.last().unwrap()["messageId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ws.send(WsMessage::Text(
+        json!({"type": "room.unsubscribe", "roomId": room})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    step(
+        &mut ws,
+        &mut got,
+        json!({"type": "room.subscribe", "roomId": room, "afterMessageId": first}),
+        kind("room.catchup"),
+    )
+    .await;
+    // The two room.presence frames (one per subscribe) come after their replies.
+    while got.iter().filter(|f| event("room.presence")(f)).count() < 2 {
+        step(&mut ws, &mut got, json!({"type": "ping"}), kind("pong")).await;
+    }
+    ws.close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
+        code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Normal,
+        reason: "".into(),
+    }))
+    .await
+    .unwrap();
+    let closed = loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(WsMessage::Close(f))) => break f.map_or(1005, |f| u16::from(f.code)),
+            Some(Ok(WsMessage::Text(t))) => got.push(serde_json::from_str(&t).unwrap()),
+            Some(Ok(_)) => {}
+            other => panic!("no close echo: {other:?}"),
+        }
+    };
+
+    // The conformance normalization, as far as these frames need it: ids by
+    // role, times, random ids and client ids, the server's zone.
+    let uuids = [
+        (ADMIN, 2),
+        (room.as_str(), 8),
+        (missing, 9),
+        (first.as_str(), 19),
+        (second.as_str(), 24),
+    ];
+    fn norm(v: &Value, uuids: &[(&str, u32)]) -> Value {
+        match v {
+            Value::String(s) => {
+                let mut s = s.clone();
+                for (id, n) in uuids {
+                    s = s.replace(id, &format!("<uuid:{n}>"));
+                }
+                let hex = |len| s.len() == len && s.bytes().all(|c| c.is_ascii_hexdigit());
+                if hex(24) || (s.starts_with("<id:") && s.ends_with('>')) {
+                    json!("<id>")
+                } else if hex(32) {
+                    json!("<hex>")
+                } else {
+                    json!(s)
+                }
+            }
+            Value::Array(a) => Value::Array(a.iter().map(|x| norm(x, uuids)).collect()),
+            Value::Object(m) => Value::Object(
+                m.iter()
+                    .collect::<std::collections::BTreeMap<_, _>>()
+                    .into_iter()
+                    .map(|(k, x)| {
+                        let x = match k.as_str() {
+                            "timestamp" | "createdAt" | "serverTime" => json!("<time>"),
+                            "serverTimezone" => json!("<tz>"),
+                            "clientId" => json!("<id>"),
+                            _ => norm(x, uuids),
+                        };
+                        (k.clone(), x)
+                    })
+                    .collect(),
+            ),
+            _ => v.clone(),
+        }
+    }
+    let recorded = {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../conformance/baseline/40-gateway-native.json");
+        let b: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        b["ws"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s.to_string().contains("room.catchup"))
+            .unwrap()["frames"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let sorted = |frames: Vec<Value>| {
+        let mut v: Vec<String> = frames.iter().map(|f| norm(f, &uuids).to_string()).collect();
+        v.sort();
+        v
+    };
+    let want: Vec<Value> = recorded
+        .iter()
+        .filter(|f| f["dir"] == "in")
+        .map(|f| f["data"].clone())
+        .collect();
+    // The ping barriers are this replay's own (the recorder keeps no pong).
+    got.retain(|f| f["type"] != "pong");
+    assert_eq!(sorted(got), sorted(want));
+    let close = recorded.iter().find(|f| f["dir"] == "close").unwrap();
+    assert_eq!(u64::from(closed), close["data"]["code"].as_u64().unwrap());
+
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
 fn docker(args: &[&str]) -> String {
     let mut cmd = Command::new("docker");
     if args.first() == Some(&"run") {
