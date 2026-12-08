@@ -7883,10 +7883,14 @@ async fn pair_redeem_validation_preserves_code_and_expiry_refuses_session() {
 /// A front with `OCTIPUS_RUST_DARK_GROUPS=<groups>`, and its state (the
 /// gateway's hub is built by `router` when `gateway` is dark).
 fn dark_world(pool: PgPool, groups: &[&str]) -> (World, Arc<AppState>) {
+    dark_world_env(pool, groups, Env::default())
+}
+
+fn dark_world_env(pool: PgPool, groups: &[&str], env: Env) -> (World, Arc<AppState>) {
     let state = Arc::new(
         AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
             .unwrap()
-            .with_native(Native::new(pool.clone(), Env::default()))
+            .with_native(Native::new(pool.clone(), env))
             .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect()),
     );
     let app = router(Arc::clone(&state));
@@ -8285,6 +8289,161 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
             (s, kind),
             (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
             "{method} {uri}"
+        );
+    }
+}
+
+/// 3j-3b-8c: the personal-scope notes merge, revision restore and proposal
+/// decisions, and the mounted-skill reload, answered by Rust behind the dark
+/// switch. Node publishes no gateway event for any of them (the notes routes
+/// refuse with 404 before any write in the personal scope; `reloadExternal`
+/// only rescans), so neither does Rust. A request in a space stays Node's,
+/// and without the switch every one of them is Node's.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One isolated world walks every dark op and both switch states.
+async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_switch() {
+    use std::sync::Mutex;
+    const NOTE: &str = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
+    const MISSING: &str = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
+    let home = tempfile::tempdir().unwrap();
+    let (_pg, pool) = start().await;
+    let env: Env = [("HOME".to_owned(), home.path().to_str().unwrap().to_owned())]
+        .into_iter()
+        .collect();
+    let (w, state) = dark_world_env(pool.clone(), &["notes", "skills", "gateway"], env);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO notes (id, user_id, workspace_id, title, slug, body, body_sha256)
+         VALUES ('{NOTE}', '{ALICE}', '{WS_A}', 'Alpha', 'alpha', 'one', encode(sha256('one'::bytea), 'hex'));"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let admin = [("authorization", "Bearer tok-admin")];
+    let space = [alice[0], ("x-octipus-workspace", SPACE)];
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    state
+        .gateway()
+        .expect("a dark gateway")
+        .hub()
+        .bus()
+        .subscribe(
+            "*",
+            Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
+        );
+    let body_before = w
+        .scalar(&format!("SELECT body FROM notes WHERE id = '{NOTE}'"))
+        .await;
+    let merge = format!("/api/notes/{NOTE}/merge");
+    let ops = [
+        merge.clone(),
+        format!("/api/notes/{NOTE}/revisions/{MISSING}/restore"),
+        format!("/api/notes/proposals/{MISSING}/accept"),
+        format!("/api/notes/proposals/{MISSING}/reject"),
+    ];
+    let edit = json!({ "base": "one\ntwo\n", "text": "one\ntwo\nthree\n" });
+
+    // Personal scope: the space-only 404, natively; anonymous: 401.
+    for uri in &ops {
+        let (s, body, kind) = w.call_json("POST", uri, &alice, &edit).await;
+        assert_eq!(
+            (s, kind, body),
+            (StatusCode::NOT_FOUND, None, json!({ "error": "Not found" })),
+            "{uri}"
+        );
+        let (s, _, kind) = w.call_json("POST", uri, &[], &edit).await;
+        assert_eq!((s, kind), (StatusCode::UNAUTHORIZED, None), "{uri}");
+    }
+    // Merge: the body schema answers first.
+    for bad in [
+        json!({ "base": "a" }),
+        json!({ "base": 1, "text": "b" }),
+        json!([]),
+    ] {
+        let (s, _, kind) = w.call_json("POST", &merge, &alice, &bad).await;
+        assert_eq!((s, kind), (StatusCode::UNPROCESSABLE_ENTITY, None), "{bad}");
+    }
+    // A body that is not JSON, and every request in a space, are Node's.
+    let (s, _, kind, _) = w
+        .call(
+            "POST",
+            &merge,
+            &[
+                alice[0],
+                ("content-type", "text/plain"),
+                ("content-length", "0"),
+            ],
+        )
+        .await;
+    assert_eq!(
+        (s, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    for uri in &ops {
+        let (s, _, kind) = w.call_json("POST", uri, &space, &edit).await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{uri}"
+        );
+    }
+    assert_eq!(
+        w.scalar(&format!("SELECT body FROM notes WHERE id = '{NOTE}'"))
+            .await,
+        body_before
+    );
+
+    // Mounted skills: admin only; a reload picks up a skill mounted since the first scan.
+    let id = "external:agents-user:qa-dark:SKILL";
+    let (s, _, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let bundle = home.path().join(".agents/skills/qa-dark");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(
+        bundle.join("SKILL.md"),
+        "---\nname: QA dark\ndescription: Dark reload fixture\n---\nBody\n",
+    )
+    .unwrap();
+    let (s, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &alice).await;
+    assert_eq!((s, kind), (StatusCode::FORBIDDEN, None));
+    let (s, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &[]).await;
+    assert_eq!((s, kind), (StatusCode::UNAUTHORIZED, None));
+    let (s, _, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "no rescan before the reload");
+    let (s, body, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!(
+        (s, kind, body),
+        (StatusCode::OK, None, json!({ "reloaded": true }))
+    );
+    let (s, body, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(
+        (s, body["name"].as_str()),
+        (StatusCode::OK, Some("QA dark"))
+    );
+    assert!(
+        events.lock().unwrap().is_empty(),
+        "Node publishes nothing here"
+    );
+
+    // Without the switch every one of these is Node's.
+    let (plain, _) = dark_world(pool, &[]);
+    for uri in ops
+        .iter()
+        .map(String::as_str)
+        .chain(["/api/skills/reload-mounted"])
+    {
+        let who = if uri.starts_with("/api/skills") {
+            &admin
+        } else {
+            &alice
+        };
+        let (s, _, kind) = plain.call_json("POST", uri, who, &edit).await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{uri}"
         );
     }
 }
