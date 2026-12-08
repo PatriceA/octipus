@@ -312,6 +312,7 @@ impl RootTurnRunner {
         // A dropped (aborted) turn future must not leave the agent Running
         // and holding a concurrency slot.
         let _guard = StopOnDrop(Arc::clone(&handle));
+        let _worker = handle.worker();
         Ok(self
             .drive(turn, agent.with_handle(Arc::clone(&handle)), &handle)
             .await)

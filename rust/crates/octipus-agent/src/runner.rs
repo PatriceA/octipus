@@ -254,6 +254,17 @@ impl<M: ChatModel> Agent<M> {
         if handle.context().root && !completion.content.is_empty() {
             handle.text_delta(&completion.content);
         }
+        // The model's prose, cut to 1000 UTF-16 units, for post-mortems.
+        if !completion.content.trim().is_empty() {
+            let units: Vec<u16> = completion.content.encode_utf16().collect();
+            handle.emit(
+                crate::agent_manager::AgentEventKind::Thought,
+                serde_json::json!({
+                    "text": String::from_utf16_lossy(&units[..units.len().min(1000)]),
+                    "truncated": units.len() > 1000,
+                }),
+            );
+        }
     }
 
     /// Run `work` unless the handle is stopped first.
@@ -422,6 +433,12 @@ impl<M: ChatModel> Agent<M> {
     /// a context overflow is compacted, a transient error is retried with
     /// backoff. `None` means "go round the loop again".
     async fn call_model(&mut self, retries: &mut u32) -> Result<Option<Completion>, AgentError> {
+        if let Some(handle) = &self.handle {
+            handle.emit(
+                crate::agent_manager::AgentEventKind::Thought,
+                serde_json::json!({"model": self.config.model, "messageCount": self.messages.len()}),
+            );
+        }
         match self.unless_stopped(self.complete()).await? {
             Ok(c) => Ok(Some(c)),
             Err(e) if is_fatal_connection(&e) => Err(e.into()),
@@ -520,6 +537,9 @@ impl<M: ChatModel> Agent<M> {
             } else {
                 (self.request_tokens() + estimate_tokens(&completion.content)) as u64
             };
+            if let Some(handle) = &self.handle {
+                handle.set_billable_tokens(self.billable);
+            }
 
             // Replan before acting on a reply chosen without the new guidance.
             if self.steering.pending() {

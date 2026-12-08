@@ -1,0 +1,113 @@
+{
+  "node": {
+    "released": 1,
+    "stale": 1,
+    "deleted": 1,
+    "reaped": 2,
+    "uncollectedDetached": 1,
+    "stopped": [
+      "forgot",
+      "lost-old",
+      "zombie"
+    ],
+    "resumed": {
+      "roots": 1,
+      "reconciled": 1
+    }
+  },
+  "tables": {
+    "agents": [
+      {
+        "completed_at": "<time>",
+        "error": "Stale: backend restarted while agent was running",
+        "id": "a-run",
+        "status": "failed"
+      },
+      {
+        "completed_at": null,
+        "error": null,
+        "id": "a-done",
+        "status": "completed"
+      }
+    ],
+    "agent_events": [
+      {
+        "agent_id": "a-run",
+        "type": "thought"
+      }
+    ],
+    "permission_requests": [
+      {
+        "id": "00000000-0000-4000-8000-0000000000e1",
+        "status": "expired"
+      },
+      {
+        "id": "00000000-0000-4000-8000-0000000000e2",
+        "status": "approved"
+      }
+    ],
+    "swarm_nodes": [
+      {
+        "completed_at": "<time>",
+        "error": "detached_parent_terminated_without_collect",
+        "id": "forgot",
+        "status": "cancelled"
+      },
+      {
+        "completed_at": "<time>",
+        "error": "orphaned_stale",
+        "id": "lost-old",
+        "status": "cancelled"
+      },
+      {
+        "completed_at": "<time>",
+        "error": "orphaned_stale",
+        "id": "zombie",
+        "status": "cancelled"
+      },
+      {
+        "completed_at": null,
+        "error": null,
+        "id": "lost",
+        "status": "running"
+      },
+      {
+        "completed_at": null,
+        "error": null,
+        "id": "root",
+        "status": "completed"
+      }
+    ],
+    "run_events": [
+      {
+        "event": "reconcile",
+        "parent_subject_id": "root",
+        "payload": {
+          "reason": "orphaned_at_resume",
+          "status": "cancelled"
+        },
+        "subject_id": "lost-old"
+      },
+      {
+        "event": "spawn",
+        "parent_subject_id": "root",
+        "payload": {
+          "depth": 1,
+          "role": "research",
+          "topicPath": "root/a"
+        },
+        "subject_id": "lost"
+      },
+      {
+        "event": "spawn",
+        "parent_subject_id": "root",
+        "payload": {
+          "depth": 1,
+          "role": "research",
+          "topicPath": "root/d"
+        },
+        "subject_id": "lost-old"
+      }
+    ]
+  }
+}
