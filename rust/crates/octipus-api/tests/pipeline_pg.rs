@@ -16,6 +16,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
+use futures_util::{SinkExt, StreamExt};
 use octipus_agent::swarm::ChildStatus;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, RouteKind, native_route_table, router};
@@ -24,6 +25,7 @@ use octipus_security::crypto::sha256_hex;
 use octipus_security::tokens::{hash_api_token, session_cache_key, user_sessions_key};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tower::ServiceExt;
 
 const PASSWORD: &str = "test-only";
@@ -135,6 +137,218 @@ async fn dark_space_budget_reads_stamped_warned_and_paused() {
             assert!(at.ends_with('Z') && at.len() == 24, "{key}: {at}");
         }
     }
+    pool.close().await;
+}
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Keys and value kinds of a frame, without its values.
+fn shape(v: &Value) -> Value {
+    match v {
+        // The baseline stores the event `timestamp` normalized to `<time>`.
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| {
+                    let x = if k == "timestamp" {
+                        json!("time")
+                    } else {
+                        shape(x)
+                    };
+                    (k.clone(), x)
+                })
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.first().map(shape).into_iter().collect()),
+        Value::String(_) => json!("string"),
+        Value::Number(_) => json!("number"),
+        Value::Bool(_) => json!("bool"),
+        Value::Null => Value::Null,
+    }
+}
+
+/// The first `type: event` frame of `kind` Node recorded in `40-gateway-native.json`.
+fn node_room_frame(kind: &str) -> Value {
+    fn find(v: &Value, kind: &str) -> Option<Value> {
+        match v {
+            Value::Object(m)
+                if m.get("type") == Some(&json!("event")) && m["event"]["type"] == kind =>
+            {
+                Some(v.clone())
+            }
+            Value::Object(m) => m.values().find_map(|x| find(x, kind)),
+            Value::Array(a) => a.iter().find_map(|x| find(x, kind)),
+            _ => None,
+        }
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../conformance/baseline/40-gateway-native.json");
+    find(
+        &serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap(),
+        kind,
+    )
+    .unwrap()
+}
+
+/// Signs `token` in on the dark `/gateway`; returns the socket and its connection id.
+async fn gateway_login(addr: SocketAddr, token: &str) -> (Ws, String) {
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
+        .await
+        .unwrap();
+    let auth = json!({"type": "auth", "method": "session_token", "clientType": "webchat",
+        "clientVersion": "1.0.0", "credentials": {"token": token}});
+    ws.send(WsMessage::Text(auth.to_string().into()))
+        .await
+        .unwrap();
+    let ok = next_frame(&mut ws, |f| f["type"] == "auth_ok").await;
+    (ws, ok["connectionId"].as_str().unwrap().to_owned())
+}
+
+/// The next text frame matching `want`, skipping others, within 5 s.
+async fn next_frame(ws: &mut Ws, want: impl Fn(&Value) -> bool) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match tokio::time::timeout_at(deadline, ws.next())
+            .await
+            .expect("frame within 5 s")
+        {
+            Some(Ok(WsMessage::Text(t))) => {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                if want(&v) {
+                    return v;
+                }
+            }
+            Some(Ok(_)) => {}
+            other => panic!("socket ended: {other:?}"),
+        }
+    }
+}
+
+fn is_event(kind: &'static str) -> impl Fn(&Value) -> bool {
+    move |f| f["type"] == "event" && f["event"]["type"] == kind
+}
+
+/// Live delivery through the Rust Hub: real sockets on the dark `/gateway`,
+/// writes on the dark spaces/rooms routes. `room.subscribe` is the c2s
+/// handler of d402553c, so the test grants `room:`/`space:` on the context
+/// the way that handler does.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One ordered post → leave → presence sequence.
+async fn dark_room_events_reach_live_sockets_in_node_frame_shapes() {
+    let (_pg, pool) = start().await;
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let app = router(Arc::clone(&state));
+    let gw = Arc::clone(state.gateway().expect("dark gateway with a database"));
+    let w = World {
+        pool: pool.clone(),
+        app: app.clone(),
+    };
+    seed(&w).await;
+    w.session("live-alice", ALICE, 3_600_000, 0).await;
+    w.session("live-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer live-alice")];
+    let made = w
+        .call_json("POST", "/api/spaces", &alice, &json!({"name": "Live"}))
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    let space = made.1["id"].as_str().unwrap().to_owned();
+    let rooms = w
+        .call("GET", &format!("/api/spaces/{space}/rooms"), &alice)
+        .await;
+    let room = rooms.1["rooms"][0]["id"].as_str().unwrap().to_owned();
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{space}', '{BOB}', 'editor')"
+    ))
+    .await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut a, a_id) = gateway_login(addr, "live-alice").await;
+    let (mut b, b_id) = gateway_login(addr, "live-bob").await;
+    for id in [&a_id, &b_id] {
+        gw.with_context(id, |ctx| {
+            ctx.resources.insert(format!("room:{room}"));
+            ctx.resources.insert(format!("space:{space}"));
+        })
+        .unwrap();
+    }
+
+    // A plain post: `room.message` to both subscribers, Node's frame shape.
+    let post = w
+        .call_json(
+            "POST",
+            &format!("/api/spaces/{space}/rooms/{room}/messages"),
+            &alice,
+            &json!({"content": "Hello room", "clientId": "c-1"}),
+        )
+        .await;
+    assert_eq!(post.0, StatusCode::CREATED, "{}", post.1);
+    let node_message = shape(&node_room_frame("room.message"));
+    for ws in [&mut a, &mut b] {
+        let got = next_frame(ws, is_event("room.message")).await;
+        assert_eq!(shape(&got), node_message, "{got}");
+        assert_eq!(got["event"]["sessionId"], room.as_str());
+        assert_eq!(got["event"]["payload"]["message"]["content"], "Hello room");
+        assert_eq!(got["event"]["payload"]["clientId"], "c-1");
+    }
+
+    // Bob leaves the space: his socket loses the room (`room.removed`),
+    // Alice sees presence without him, in Node's shapes.
+    let removed = w
+        .call(
+            "DELETE",
+            &format!("/api/spaces/{space}/members/{BOB}"),
+            &alice,
+        )
+        .await;
+    assert_eq!(removed.0, StatusCode::OK, "{}", removed.1);
+    assert_eq!(removed.1, json!({"success": true}));
+    let gone = next_frame(&mut b, is_event("room.removed")).await;
+    assert_eq!(
+        gone["event"]["payload"],
+        json!({"roomId": room, "reason": "You no longer have access to this room."})
+    );
+    assert_eq!(gone["event"]["sessionId"], room.as_str());
+    let presence = next_frame(&mut a, is_event("room.presence")).await;
+    assert_eq!(
+        shape(&presence),
+        shape(&node_room_frame("room.presence")),
+        "{presence}"
+    );
+    assert_eq!(
+        presence["event"]["payload"],
+        json!({"roomId": room, "members": [{"userId": ALICE, "username": "alice"}]})
+    );
+    let space_presence = next_frame(&mut a, is_event("space.presence")).await;
+    assert_eq!(
+        space_presence["event"]["payload"],
+        json!({"spaceId": space, "members": [{"userId": ALICE, "username": "alice"}]})
+    );
+    assert!(
+        space_presence["event"].get("sessionId").is_none(),
+        "{space_presence}"
+    );
+    let bob_ctx = gw.connections_by_user(BOB);
+    assert!(
+        bob_ctx.iter().all(|c| c.resources.is_empty()),
+        "Bob keeps no room or space grant: {bob_ctx:?}"
+    );
+
+    drop((a, b));
+    server.abort();
     pool.close().await;
 }
 
