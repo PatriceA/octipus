@@ -284,7 +284,7 @@ pub const STOPPED_RESPONSE: &str =
     "Task was stopped. Would you like to adjust the request or start something new?";
 
 /// Stops a root agent whose turn future was dropped before it finished.
-struct StopOnDrop(Arc<AgentHandle>);
+pub(crate) struct StopOnDrop(pub(crate) Arc<AgentHandle>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
@@ -606,7 +606,7 @@ impl RootTurnRunner {
             {
                 // `send_status_update` as the last word: the user still gets it.
                 let mut response = outcome.text;
-                if response.trim().is_empty()
+                if (outcome.empty || response.trim().is_empty())
                     && let Some(last) = extras
                         .last_status
                         .lock()

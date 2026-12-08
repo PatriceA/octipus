@@ -44,7 +44,7 @@ use crate::hub::NewEvent;
 use crate::model::ChatModel;
 use crate::persistence::{AmbientOrigin, resolve_agent_origin};
 use crate::root_turn::{
-    RootTurn, RootTurnRunner, TurnEvent, TurnEventKind, TurnExtras, TurnOutcome,
+    RootTurn, RootTurnRunner, StopOnDrop, TurnEvent, TurnEventKind, TurnExtras, TurnOutcome,
     turn_event_to_gateway,
 };
 use crate::runner::Agent;
@@ -681,6 +681,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             .await
             .map_err(TurnError::Refused)?;
         let agent_id = handle.id();
+        // Admitted from here: every early return, error or dropped (cancelled)
+        // future below stops it instead of leaving it Running in its slot.
+        let _admitted = StopOnDrop(Arc::clone(&handle));
         // The worker stores the turn's user row once it runs.
         let user_row = row(
             sid,
@@ -697,17 +700,13 @@ impl<F: RootAgentFactory> AgentService<F> {
                 }
             }
             Ok(None) => {
-                handle.stop("system_stop");
                 return Ok(MessageResult::plain(
                     CLEARED_RESPONSE,
                     Some(sid),
                     classification,
                 ));
             }
-            Err(e) => {
-                handle.stop("system_stop");
-                return Err(fail(e));
-            }
+            Err(e) => return Err(fail(e)),
         }
         let ran = self
             .runner
@@ -847,8 +846,13 @@ impl<F: RootAgentFactory> AgentService<F> {
     }
 
     /// `findSteeringTarget` + `steerRunningRootAgent`: hand `content` to the
-    /// session's running root agent, and store it, or say why not.
-    pub async fn steer_running_root(&self, session_id: &str, content: &str) -> SteerAttempt {
+    /// session's running root agent of `user_id`, and store it, or say why not.
+    pub async fn steer_running_root(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        content: &str,
+    ) -> SteerAttempt {
         let running: Vec<_> = self
             .runner
             .manager
@@ -860,8 +864,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             })
             .collect();
         let any = !running.is_empty();
+        // Only the caller's own turn takes their guidance.
         let target = running
             .iter()
+            .filter(|a| a.context().user_id == user_id)
             .find_map(|a| self.runner.steering(&a.id()).map(|s| (Arc::clone(a), s)));
         // Slash commands reach the command registry, never the model.
         if content.trim_start().starts_with('/') || is_session_control_message(content) {
@@ -869,6 +875,12 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         if !any {
             return SteerAttempt::no(false, "No turn is running in this session.");
+        }
+        if !running.iter().any(|a| a.context().user_id == user_id) {
+            return SteerAttempt::no(
+                true,
+                "The running turn is another member's; this message waits its turn.",
+            );
         }
         let Some((agent, steering)) = target else {
             return SteerAttempt::no(true, "The running agent cannot take guidance.");
@@ -904,11 +916,15 @@ impl<F: RootAgentFactory> AgentService<F> {
     }
 
     /// `sessionAccessError`: `None` when the connection may use the session
-    /// (its own, or one that does not exist yet).
+    /// (its own, or one that does not exist yet). A failed lookup refuses.
     async fn access_error(&self, session_id: &str, user_id: &str) -> Option<&'static str> {
         match self.store.session(session_id).await {
             Ok(Some(s)) if s.user_id != user_id || s.kind == "room" => Some("Session not found"),
-            _ => None,
+            Ok(_) => None,
+            Err(err) => {
+                tracing::error!(%err, session_id, "session access check failed");
+                Some("Session not found")
+            }
         }
     }
 
@@ -976,7 +992,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                     "A message with files is never steered; it runs as its own turn.",
                 )
             } else {
-                self.steer_running_root(sid, &send.content).await
+                self.steer_running_root(sid, &conn.user_id, &send.content)
+                    .await
             };
             if steer.steered {
                 let mut payload =

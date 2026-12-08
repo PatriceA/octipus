@@ -105,6 +105,9 @@ pub struct RunOutcome {
     /// The output-guard flag when the reply was replaced.
     pub output_replaced: Option<&'static str>,
     pub billable_tokens: u64,
+    /// The model answered with no text; `text` is the stand-in. The root
+    /// turn then falls back to its last status message.
+    pub empty: bool,
 }
 
 /// Why a run failed.
@@ -474,6 +477,7 @@ impl<M: ChatModel> Agent<M> {
     /// # Errors
     /// A model error that is neither a context overflow nor a transient
     /// failure within its retries, or a call that would cross the token budget.
+    #[allow(clippy::too_many_lines)] // one port of `AgentWorker.run`'s loop
     pub async fn run(&mut self, user_message: &str) -> Result<RunOutcome, AgentError> {
         let guard = guard_input(user_message);
         let flags = guard.flags.clone();
@@ -484,6 +488,7 @@ impl<M: ChatModel> Agent<M> {
             guard_flags: flags.clone(),
             output_replaced: replaced,
             billable_tokens: billable,
+            empty: false,
         };
         if guard.action == GuardAction::Block {
             tracing::warn!(flags = ?guard.flags, "Input guard blocked message");
@@ -561,22 +566,24 @@ impl<M: ChatModel> Agent<M> {
                 continue;
             }
 
-            let raw = if completion.content.is_empty() {
+            let empty = completion.content.is_empty();
+            let raw = if empty {
                 NO_RESPONSE
             } else {
-                &completion.content
+                completion.content.as_str()
             };
             let guarded = guard_output(raw, &guard.flags);
             let text = strip_swarm_scaffolding(&guarded.response);
             self.messages
                 .push(Message::assistant(text.clone(), Vec::new()));
-            return Ok(outcome(
+            let done = outcome(
                 text,
                 RunEnd::Answered,
                 iteration,
                 self.billable,
                 guarded.replaced,
-            ));
+            );
+            return Ok(RunOutcome { empty, ..done });
         }
     }
 

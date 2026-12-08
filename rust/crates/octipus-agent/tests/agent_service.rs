@@ -209,6 +209,10 @@ impl RootAgentFactory for ScriptedFactory {
 struct MemStore {
     sessions: Mutex<HashMap<String, (SessionRow, i64)>>,
     messages: Mutex<Vec<NewMessage>>,
+    /// Every session lookup fails (a database error).
+    fail_lookup: std::sync::atomic::AtomicBool,
+    /// A message write waits for this first (never released: it hangs).
+    stall_writes: Mutex<Option<Arc<Notify>>>,
 }
 
 impl MemStore {
@@ -253,7 +257,13 @@ impl ChatStore for MemStore {
             .unwrap()
             .get(id)
             .map(|(s, _)| s.clone());
-        Box::pin(async move { Ok(s) })
+        let fail = self.fail_lookup.load(std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async move {
+            if fail {
+                return Err("connection refused".into());
+            }
+            Ok(s)
+        })
     }
     fn set_title<'a>(
         &'a self,
@@ -282,12 +292,18 @@ impl ChatStore for MemStore {
             }
             None => Some(message),
         };
-        let id = out.map(|m| {
-            let mut all = self.messages.lock().unwrap();
-            all.push(m);
-            format!("m{}", all.len())
-        });
-        Box::pin(async move { Ok(id) })
+        let stall = self.stall_writes.lock().unwrap().clone();
+        Box::pin(async move {
+            if let Some(n) = stall {
+                n.notified().await;
+            }
+            let id = out.map(|m| {
+                let mut all = self.messages.lock().unwrap();
+                all.push(m);
+                format!("m{}", all.len())
+            });
+            Ok(id)
+        })
     }
     fn increment_message_count<'a>(
         &'a self,
@@ -718,7 +734,10 @@ async fn a_steer_reaches_the_running_root_and_is_stored() {
         }
         rig.send(json!({"type": "chat.steer", "sessionId": SESSION, "content": "Keep going.", "mode": "steer"})).await;
         // A command is never steered, nor is a send with files.
-        let attempt = rig.service.steer_running_root(SESSION, "/status").await;
+        let attempt = rig
+            .service
+            .steer_running_root(SESSION, USER, "/status")
+            .await;
         assert_eq!(
             attempt.reason.as_deref(),
             Some("A command is never steered into a running turn.")
@@ -1375,5 +1394,129 @@ async fn benchmark_in_memory_chat_send_completion() {
         total.as_micros(),
         timings[TURNS / 2].as_micros(),
         timings[TURNS * 95 / 100].as_micros()
+    );
+}
+
+#[tokio::test]
+async fn a_failed_session_lookup_refuses_send_and_interject() {
+    let model = Scripted::default(); // any model call panics
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    rig.store
+        .fail_lookup
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    rig.send(json!({"sessionId": SESSION, "content": "hello"}))
+        .await;
+    rig.service
+        .chat_interject(
+            &Rig::<ScriptedFactory>::conn(),
+            SESSION,
+            "quick?",
+            &rig.reply(),
+        )
+        .await;
+    let codes: Vec<_> = rig
+        .replies
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r["code"].clone())
+        .collect();
+    assert_eq!(
+        codes,
+        [json!("SESSION_NOT_FOUND"), json!("SESSION_NOT_FOUND")]
+    );
+    assert!(model.seen.lock().unwrap().is_empty());
+    assert!(rig.store.rows().is_empty());
+}
+
+#[tokio::test]
+async fn another_users_running_root_is_never_steered() {
+    let rig = Rig::new(ScriptedFactory(Scripted::default()), 4);
+    let other = rig
+        .service
+        .runner
+        .manager
+        .spawn(SpawnOptions {
+            session_id: SESSION.into(),
+            user_id: "other-user".into(),
+            root: true,
+            ..SpawnOptions::default()
+        })
+        .unwrap();
+    other.start();
+    let attempt = rig
+        .service
+        .steer_running_root(SESSION, USER, "Change course.")
+        .await;
+    assert!(!attempt.steered);
+    assert!(attempt.running);
+    assert_eq!(
+        attempt.reason.as_deref(),
+        Some("The running turn is another member's; this message waits its turn.")
+    );
+    assert!(rig.store.rows().is_empty());
+    other.stop("system_stop");
+}
+
+#[tokio::test]
+async fn a_turn_cancelled_while_storing_its_user_row_stops_its_agent() {
+    let rig = Rig::new(ScriptedFactory(Scripted::default()), 1);
+    *rig.store.stall_writes.lock().unwrap() = Some(Arc::new(Notify::new()));
+    let turn = rig
+        .service
+        .handle_message(SESSION, USER, "hello", MessageOptions::default());
+    // The user-row write never returns: the turn is dropped mid-await.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), turn)
+            .await
+            .is_err()
+    );
+    let agents = rig.service.runner.manager.get_by_session(SESSION);
+    assert_eq!(agents.len(), 1);
+    assert!(agents[0].status().is_terminal(), "{:?}", agents[0].status());
+    // Its slot is free again: the next turn is admitted (max 1 agent).
+    *rig.store.stall_writes.lock().unwrap() = None;
+    assert!(
+        rig.service
+            .runner
+            .manager
+            .spawn(SpawnOptions {
+                session_id: SESSION.into(),
+                user_id: USER.into(),
+                ..SpawnOptions::default()
+            })
+            .is_ok()
+    );
+}
+
+/// Like [`ScriptedFactory`], but `send_status_update` already wrote `status`.
+struct StatusFactory(Scripted, &'static str);
+
+impl RootAgentFactory for StatusFactory {
+    type Model = Scripted;
+    fn build(&self, plan: &TurnPlan<'_>) -> Result<RootAgent<Scripted>, String> {
+        *plan.last_status.lock().unwrap() = Some(self.1.to_owned());
+        ScriptedFactory(self.0.clone()).build(plan)
+    }
+}
+
+#[tokio::test]
+async fn an_empty_answer_falls_back_to_the_last_status_message() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([String::new()]))),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(StatusFactory(model, "Report saved to notes."), 4);
+    rig.store
+        .with(SESSION, |s| s.metadata = json!({"showSources": false}));
+    let r = rig
+        .service
+        .handle_message(SESSION, USER, "hello there", MessageOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(r.response, "Report saved to notes.");
+    assert_eq!(
+        rig.store.rows().last().map(|r| (r.0.clone(), r.1.clone())),
+        Some(("assistant".into(), "Report saved to notes.".into()))
     );
 }
