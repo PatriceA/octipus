@@ -382,6 +382,24 @@ async fn dark_room_events_reach_live_sockets_in_node_frame_shapes() {
         got["event"]["payload"]["message"]["content"],
         "Still a member"
     );
+    // Alice already holds c-2, so the Hub publish is done: Bob's still-open
+    // socket must get no `room.message` for it within a bounded window.
+    let leaked = tokio::time::timeout(Duration::from_millis(500), async {
+        loop {
+            match b.next().await {
+                Some(Ok(WsMessage::Text(text))) => {
+                    let frame: Value = serde_json::from_str(&text).unwrap();
+                    if is_event("room.message")(&frame) {
+                        return frame;
+                    }
+                }
+                Some(Ok(_)) => {}
+                other => panic!("revoked socket must stay open: {other:?}"),
+            }
+        }
+    })
+    .await;
+    assert!(leaked.is_err(), "revoked Bob received {leaked:?}");
 
     drop((a, b));
     server.abort();
