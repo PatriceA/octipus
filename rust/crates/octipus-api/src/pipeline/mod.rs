@@ -19,7 +19,7 @@
 
 pub mod audit;
 pub mod auth;
-mod client_ip;
+pub(crate) mod client_ip;
 pub mod guards;
 pub(crate) mod settings;
 pub mod workspace;

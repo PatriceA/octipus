@@ -17,6 +17,7 @@
 
 pub mod cron;
 pub mod data_host;
+pub mod gateway;
 mod host_schema;
 mod native;
 pub mod notes_tool;
@@ -159,6 +160,12 @@ pub struct AppState {
     upstream: proxy::Upstream,
     web_dist: Option<PathBuf>,
     native: Option<pipeline::Native>,
+    /// Route groups served natively before the cutover lists them
+    /// (`OCTIPUS_RUST_DARK_GROUPS`, [`gateway::DARK_GROUPS_ENV`]).
+    dark_groups: Vec<String>,
+    /// The socket layer, built by [`router`] when a dark group needs it.
+    gateway: std::sync::OnceLock<Arc<gateway::Gateway>>,
+    bridge: Arc<gateway::BrowserBridge>,
 }
 
 impl AppState {
@@ -178,7 +185,43 @@ impl AppState {
             upstream: proxy::Upstream::new(upstream)?,
             web_dist,
             native: None,
+            dark_groups: gateway::parse_dark_groups(
+                std::env::var(gateway::DARK_GROUPS_ENV).ok().as_deref(),
+            ),
+            gateway: std::sync::OnceLock::new(),
+            bridge: Arc::default(),
         })
+    }
+
+    /// Replace the dark groups read from the environment.
+    #[must_use]
+    pub fn with_dark_groups(mut self, groups: Vec<String>) -> Self {
+        self.dark_groups = groups;
+        self
+    }
+
+    /// Serve the dark socket routes through this gateway instead of one
+    /// over the database.
+    #[must_use]
+    pub fn with_gateway(self, gateway: Arc<gateway::Gateway>) -> Self {
+        let _ = self.gateway.set(gateway);
+        self
+    }
+
+    /// The socket layer, once [`router`] built it.
+    #[must_use]
+    pub fn gateway(&self) -> Option<&Arc<gateway::Gateway>> {
+        self.gateway.get()
+    }
+
+    /// The browser extension bridge of `/ws/browser-bridge`.
+    #[must_use]
+    pub fn browser_bridge(&self) -> &Arc<gateway::BrowserBridge> {
+        &self.bridge
+    }
+
+    fn is_dark(&self, group: &str) -> bool {
+        self.dark_groups.iter().any(|g| g == group)
     }
 
     /// Serve the native `/api` route groups from this database; without it
@@ -992,6 +1035,30 @@ pub fn native_registry(routes: &[NativeRoute]) -> serde_json::Value {
 /// `into_make_service_with_connect_info::<SocketAddr>()`: the proxy needs the
 /// TCP peer for `X-Forwarded-For`.
 pub fn router(state: Arc<AppState>) -> Router {
+    let dark_gateway = state.is_dark("gateway");
+    let dark_ws = state.is_dark("ws");
+    if (dark_gateway || dark_ws) && state.gateway.get().is_none() && state.native.is_some() {
+        let backend = Arc::new(gateway::PgBackend::new(&state));
+        let max_frame_bytes = std::env::var("GATEWAY_MAX_FRAME_BYTES")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(262_144);
+        let config = gateway::GatewayConfig {
+            max_frame_bytes: Some(max_frame_bytes),
+            ..gateway::GatewayConfig::default()
+        };
+        let hub = octipus_agent::hub::Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS);
+        let _ = state
+            .gateway
+            .set(gateway::Gateway::new(hub, backend, config));
+    }
+    let mut dark = Router::new();
+    if dark_gateway {
+        dark = dark.route("/gateway", get(gateway::gateway_socket));
+    }
+    if dark_ws {
+        dark = dark.route("/ws/browser-bridge", get(gateway::bridge_socket));
+    }
     let routes = native_routes();
     let head_paths: Vec<_> = routes
         .iter()
@@ -1020,6 +1087,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             };
             r.route(route.path, handler)
         })
+        .merge(dark)
         .fallback(fallback)
         // A native path still proxies its undeclared methods: Node owns them.
         .method_not_allowed_fallback(proxy_fallback)

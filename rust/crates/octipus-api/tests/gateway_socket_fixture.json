@@ -1,0 +1,2880 @@
+[
+  {
+    "opened": "a",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "a": [
+        {
+          "type": "error",
+          "code": "AUTH_REQUIRED",
+          "message": "First message must be auth"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "a": [
+        {
+          "type": "error",
+          "code": "INVALID_MESSAGE",
+          "message": "Invalid JSON"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "a": [
+        {
+          "type": "error",
+          "code": "INVALID_MESSAGE",
+          "message": "Invalid message: method — Invalid option: expected one of \"session_token\"|\"api_key\"|\"artifact_token\""
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "a": [
+        {
+          "type": "auth_error",
+          "reason": "Invalid or expired session"
+        }
+      ]
+    },
+    "closes": {
+      "a": [
+        4001,
+        "Invalid or expired session"
+      ]
+    },
+    "audit": [
+      {
+        "originalType": "gateway.auth.failure",
+        "ip": "1.1.1.1",
+        "reason": "Invalid or expired session"
+      }
+    ],
+    "count": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "opened": "b",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "b": [
+        {
+          "type": "auth_error",
+          "reason": "Missing token"
+        }
+      ]
+    },
+    "closes": {
+      "b": [
+        4001,
+        "Missing token"
+      ]
+    },
+    "audit": [
+      {
+        "originalType": "gateway.auth.failure",
+        "ip": "1.1.1.1",
+        "reason": "Missing token"
+      }
+    ],
+    "count": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "opened": "d",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "d": [
+        {
+          "type": "auth_error",
+          "reason": "Unknown workspace"
+        }
+      ]
+    },
+    "closes": {
+      "d": [
+        4001,
+        "Unknown workspace"
+      ]
+    },
+    "audit": [
+      {
+        "originalType": "gateway.auth.failure",
+        "ip": "1.1.1.2",
+        "reason": "Unknown workspace"
+      }
+    ],
+    "count": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "opened": "e",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "e": [
+        {
+          "type": "auth_error",
+          "reason": "Only artifact viewers sign in on the artifact host"
+        }
+      ]
+    },
+    "closes": {
+      "e": [
+        4001,
+        "Only artifact viewers sign in on the artifact host"
+      ]
+    },
+    "audit": [
+      {
+        "originalType": "gateway.auth.failure",
+        "ip": "1.1.1.2",
+        "reason": "Only artifact viewers sign in on the artifact host"
+      }
+    ],
+    "count": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "opened": "f",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "f": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ]
+    },
+    "closes": {
+      "f": [
+        4001,
+        "Auth timeout"
+      ]
+    },
+    "audit": [],
+    "count": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "opened": "c",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "auth_ok",
+          "connectionId": "<conn:c>",
+          "userId": "u1",
+          "capabilities": [
+            "chat",
+            "subscribe",
+            "commands",
+            "ping",
+            "agent.stop",
+            "session.stop",
+            "admin"
+          ],
+          "serverTime": "<time>",
+          "serverTimezone": "<tz>"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [
+      {
+        "originalType": "gateway.auth.success",
+        "userId": "u1",
+        "connectionId": "<conn:c>",
+        "method": "session_token",
+        "clientType": "webchat",
+        "ip": "1.1.1.4",
+        "trustLevel": "user"
+      }
+    ],
+    "count": [
+      1,
+      1,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      1,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "pong",
+          "serverTime": "<time>"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      1,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: command"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      1,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: auth"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      1,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "INVALID_MESSAGE",
+          "message": "Invalid message: sessionId — Invalid UUID",
+          "sessionId": "x",
+          "turnId": "t1"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      1,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "INVALID_MESSAGE",
+          "message": "Invalid JSON"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      1,
+      0
+    ]
+  },
+  {
+    "opened": "g1",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      2,
+      1,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "auth_ok",
+          "connectionId": "<conn:g1>",
+          "userId": "u2",
+          "capabilities": [
+            "chat",
+            "subscribe",
+            "commands",
+            "ping",
+            "agent.stop",
+            "session.stop"
+          ],
+          "serverTime": "<time>",
+          "serverTimezone": "<tz>"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [
+      {
+        "originalType": "gateway.auth.success",
+        "userId": "u2",
+        "connectionId": "<conn:g1>",
+        "method": "session_token",
+        "clientType": "webchat",
+        "ip": "2.2.2.2",
+        "trustLevel": "user"
+      }
+    ],
+    "count": [
+      2,
+      2,
+      0
+    ]
+  },
+  {
+    "opened": "g2",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      2,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "g2": [
+        {
+          "type": "auth_ok",
+          "connectionId": "<conn:g2>",
+          "userId": "u2",
+          "capabilities": [
+            "chat",
+            "subscribe",
+            "commands",
+            "ping",
+            "agent.stop",
+            "session.stop"
+          ],
+          "serverTime": "<time>",
+          "serverTimezone": "<tz>"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [
+      {
+        "originalType": "gateway.auth.success",
+        "userId": "u2",
+        "connectionId": "<conn:g2>",
+        "method": "session_token",
+        "clientType": "webchat",
+        "ip": "2.2.2.2",
+        "trustLevel": "user"
+      }
+    ],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "opened": "g3",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      4,
+      3,
+      1
+    ]
+  },
+  {
+    "frames": {
+      "g3": [
+        {
+          "type": "auth_error",
+          "reason": "Too many connections"
+        }
+      ]
+    },
+    "closes": {
+      "g3": [
+        4001,
+        "Too many connections"
+      ]
+    },
+    "audit": [
+      {
+        "originalType": "gateway.auth.failure",
+        "ip": "2.2.2.2",
+        "reason": "Too many connections"
+      },
+      {
+        "originalType": "gateway.connection.rejected",
+        "userId": "u2",
+        "reason": "user_budget"
+      }
+    ],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "opened": "h",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      4,
+      3,
+      1
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {
+      "h": [
+        4004,
+        "Account changed"
+      ]
+    },
+    "audit": [
+      {
+        "originalType": "gateway.connection.close",
+        "userId": "u3",
+        "connectionId": "<conn:h>",
+        "clientType": "webchat",
+        "duration": 0,
+        "reason": "Account changed"
+      }
+    ],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "RATE_LIMITED",
+          "message": "Rate limited. Retry after 60s"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [
+      {
+        "originalType": "gateway.rate_limit.hit",
+        "userId": "u1",
+        "action": "room.typing",
+        "connectionId": "<conn:c>"
+      }
+    ],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: chat.send"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "RATE_LIMITED",
+          "message": "Rate limited. Retry after 60s",
+          "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+          "turnId": "t30"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [
+      {
+        "originalType": "gateway.rate_limit.hit",
+        "userId": "u1",
+        "action": "chat.send",
+        "connectionId": "<conn:c>"
+      }
+    ],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "NO_HANDLER",
+          "message": "No handler for message type: room.typing"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.response",
+            "source": "test",
+            "userId": "u1",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "n": 2
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.response",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "n": 4
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ],
+      "g2": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.response",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "n": 4
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "error",
+          "code": "FORBIDDEN",
+          "message": "Not allowed to subscribe to artifact:abc"
+        },
+        {
+          "type": "error",
+          "code": "FORBIDDEN",
+          "message": "Not allowed to subscribe to room:x"
+        },
+        {
+          "type": "error",
+          "code": "FORBIDDEN",
+          "message": "Not allowed to subscribe to chat:other"
+        },
+        {
+          "type": "subscribed",
+          "resources": [
+            "chat:inbox"
+          ]
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "c": [
+        {
+          "type": "room.catchup",
+          "roomId": "r",
+          "messages": [],
+          "hasMore": false
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "permission.pending",
+          "requests": [
+            {
+              "requestId": "r1",
+              "toolId": "t",
+              "action": "a",
+              "toolName": "n",
+              "args": {}
+            }
+          ],
+          "approvals": []
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "subscribed",
+          "resources": [
+            "chat:inbox"
+          ]
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "permission.request",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "requestId": "r1"
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "permission.request",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "requestId": "r2"
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "agent.approval_required",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "requestId": "q1"
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "permission.resolved",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "requestId": "r0"
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.response",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "n": 6
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ],
+      "g2": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.response",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "n": 6
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g2": [
+        {
+          "type": "permission.pending",
+          "requests": [
+            {
+              "requestId": "r1",
+              "toolId": "t",
+              "action": "a",
+              "toolName": "n",
+              "args": {}
+            }
+          ],
+          "approvals": [
+            {
+              "requestId": "q1",
+              "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+              "summary": "s",
+              "question": "q"
+            }
+          ]
+        },
+        {
+          "type": "event",
+          "event": {
+            "type": "permission.request",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "requestId": "r2"
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        },
+        {
+          "type": "event",
+          "event": {
+            "type": "permission.resolved",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "requestId": "r0"
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g2": [
+        {
+          "type": "error",
+          "code": "PENDING_SNAPSHOT_FAILED",
+          "message": "Could not read your pending permission requests"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "error",
+          "code": "PENDING_SNAPSHOT_FAILED",
+          "message": "Could not read your pending permission requests"
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "voice.speak",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "text": "hi"
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.delta",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "agentId": "ag",
+              "delta": "Hello",
+              "iteration": 1
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        },
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.response",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "n": 7
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ],
+      "g2": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.delta",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "agentId": "ag",
+              "delta": "Hello",
+              "iteration": 1
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        },
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.response",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "n": 7
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.delta",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "agentId": "ag",
+              "delta": "late",
+              "iteration": 1
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ],
+      "g2": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.delta",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "agentId": "ag",
+              "delta": "late",
+              "iteration": 1
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {
+      "g1": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.delta",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "agentId": "ag",
+              "delta": "x",
+              "iteration": 2
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ],
+      "g2": [
+        {
+          "type": "event",
+          "event": {
+            "type": "chat.delta",
+            "source": "test",
+            "userId": "u2",
+            "sessionId": "123e4567-e89b-12d3-a456-426614174000",
+            "payload": {
+              "agentId": "ag",
+              "delta": "x",
+              "iteration": 2
+            },
+            "id": "<id>",
+            "timestamp": "<ts>"
+          }
+        }
+      ]
+    },
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      3,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {
+      "g1": [
+        4004,
+        "Account changed"
+      ],
+      "g2": [
+        4004,
+        "Account changed"
+      ]
+    },
+    "audit": [
+      {
+        "originalType": "gateway.connection.close",
+        "userId": "u2",
+        "connectionId": "<conn:g1>",
+        "clientType": "webchat",
+        "duration": 60040,
+        "reason": "Account changed"
+      },
+      {
+        "originalType": "gateway.connection.close",
+        "userId": "u2",
+        "connectionId": "<conn:g2>",
+        "clientType": "webchat",
+        "duration": 60040,
+        "reason": "Account changed"
+      }
+    ],
+    "count": [
+      1,
+      1,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [
+      {
+        "originalType": "gateway.connection.close",
+        "userId": "u1",
+        "connectionId": "<conn:c>",
+        "clientType": "webchat",
+        "duration": 60040,
+        "reason": "code:1000"
+      }
+    ],
+    "count": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "opened": "p0",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "opened": "p1",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      2,
+      0,
+      2
+    ]
+  },
+  {
+    "opened": "p2",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      3,
+      0,
+      3
+    ]
+  },
+  {
+    "opened": "p3",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      4,
+      0,
+      4
+    ]
+  },
+  {
+    "opened": "p4",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      5,
+      0,
+      5
+    ]
+  },
+  {
+    "opened": "p5",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      6,
+      0,
+      6
+    ]
+  },
+  {
+    "opened": "p6",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      7,
+      0,
+      7
+    ]
+  },
+  {
+    "opened": "p7",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      8,
+      0,
+      8
+    ]
+  },
+  {
+    "opened": "p8",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      9,
+      0,
+      9
+    ]
+  },
+  {
+    "opened": "p9",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      10,
+      0,
+      10
+    ]
+  },
+  {
+    "opened": "p10",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      11,
+      0,
+      11
+    ]
+  },
+  {
+    "opened": "p11",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      12,
+      0,
+      12
+    ]
+  },
+  {
+    "opened": "p12",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      13,
+      0,
+      13
+    ]
+  },
+  {
+    "opened": "p13",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      14,
+      0,
+      14
+    ]
+  },
+  {
+    "opened": "p14",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      15,
+      0,
+      15
+    ]
+  },
+  {
+    "opened": "p15",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      16,
+      0,
+      16
+    ]
+  },
+  {
+    "opened": "p16",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      17,
+      0,
+      17
+    ]
+  },
+  {
+    "opened": "p17",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      18,
+      0,
+      18
+    ]
+  },
+  {
+    "opened": "p18",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      19,
+      0,
+      19
+    ]
+  },
+  {
+    "opened": "p19",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      20,
+      0,
+      20
+    ]
+  },
+  {
+    "opened": null,
+    "frames": {},
+    "closes": {},
+    "audit": [
+      {
+        "originalType": "gateway.connection.rejected",
+        "ip": "9.9.9.9",
+        "reason": "pre_auth_budget"
+      }
+    ],
+    "count": [
+      20,
+      0,
+      20
+    ]
+  },
+  {
+    "frames": {
+      "p0": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p1": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p2": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p3": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p4": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p5": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p6": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p7": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p8": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p9": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p10": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p11": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p12": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p13": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p14": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p15": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p16": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p17": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p18": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ],
+      "p19": [
+        {
+          "type": "auth_error",
+          "reason": "Authentication timeout (5s)"
+        }
+      ]
+    },
+    "closes": {
+      "p0": [
+        4001,
+        "Auth timeout"
+      ],
+      "p1": [
+        4001,
+        "Auth timeout"
+      ],
+      "p2": [
+        4001,
+        "Auth timeout"
+      ],
+      "p3": [
+        4001,
+        "Auth timeout"
+      ],
+      "p4": [
+        4001,
+        "Auth timeout"
+      ],
+      "p5": [
+        4001,
+        "Auth timeout"
+      ],
+      "p6": [
+        4001,
+        "Auth timeout"
+      ],
+      "p7": [
+        4001,
+        "Auth timeout"
+      ],
+      "p8": [
+        4001,
+        "Auth timeout"
+      ],
+      "p9": [
+        4001,
+        "Auth timeout"
+      ],
+      "p10": [
+        4001,
+        "Auth timeout"
+      ],
+      "p11": [
+        4001,
+        "Auth timeout"
+      ],
+      "p12": [
+        4001,
+        "Auth timeout"
+      ],
+      "p13": [
+        4001,
+        "Auth timeout"
+      ],
+      "p14": [
+        4001,
+        "Auth timeout"
+      ],
+      "p15": [
+        4001,
+        "Auth timeout"
+      ],
+      "p16": [
+        4001,
+        "Auth timeout"
+      ],
+      "p17": [
+        4001,
+        "Auth timeout"
+      ],
+      "p18": [
+        4001,
+        "Auth timeout"
+      ],
+      "p19": [
+        4001,
+        "Auth timeout"
+      ]
+    },
+    "audit": [],
+    "count": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "opened": "p21",
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  },
+  {
+    "frames": {},
+    "closes": {},
+    "audit": [],
+    "count": [
+      1,
+      0,
+      1
+    ]
+  }
+]

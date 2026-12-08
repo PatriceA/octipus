@@ -1,0 +1,269 @@
+//! The upgrade handlers: `/gateway` (`gateway-ws.ts`) and
+//! `/ws/browser-bridge` (`websocket.ts`). A request that is not a WebSocket
+//! upgrade, or arrives before the gateway exists, goes to Node unchanged.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::response::Response;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use super::{Gateway, Outbound, USER_CHANGED_CLOSE_CODE};
+use crate::{AppState, RouteKind, proxy_fallback};
+
+/// The query parameter `name` of `uri`'s query, URL-decoded.
+fn query_param(query: Option<&str>, name: &str) -> Option<String> {
+    serde_urlencoded::from_str::<Vec<(String, String)>>(query.unwrap_or_default())
+        .ok()?
+        .into_iter()
+        .find_map(|(k, v)| (k == name).then_some(v))
+}
+
+/// Take the upgrade out of `req`, or give the request back.
+async fn upgrade(
+    state: &Arc<AppState>,
+    req: Request,
+) -> Result<(WebSocketUpgrade, axum::http::request::Parts, Arc<Gateway>), Request> {
+    let Some(gw) = state.gateway.get().cloned() else {
+        return Err(req);
+    };
+    if gw.backend.hand_to_node().await {
+        return Err(req);
+    }
+    let (mut parts, body) = req.into_parts();
+    match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Ok(up) => Ok((up, parts, gw)),
+        Err(_) => Err(Request::from_parts(parts, body)),
+    }
+}
+
+/// Writes what the gateway sends; returns after a close went out or the
+/// socket failed.
+async fn write(
+    mut sink: futures_util::stream::SplitSink<WebSocket, Message>,
+    mut rx: UnboundedReceiver<Outbound>,
+) {
+    while let Some(out) = rx.recv().await {
+        let sent = match out {
+            Outbound::Text(t) => sink.send(Message::Text(t.into())).await,
+            Outbound::Close(code, reason) => {
+                let _ = sink
+                    .send(Message::Close(Some(CloseFrame {
+                        code,
+                        reason: reason.into(),
+                    })))
+                    .await;
+                return;
+            }
+        };
+        if sent.is_err() {
+            return;
+        }
+    }
+    // The client closed: flush the close reply tungstenite queued.
+    let _ = sink.close().await;
+}
+
+/// `GET /gateway`.
+pub(crate) async fn gateway_socket(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let (up, parts, gw) = match upgrade(&state, req).await {
+        Ok(v) => v,
+        Err(req) => return proxy_fallback(State(state), req).await,
+    };
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(a)| a.ip());
+    let ip = gw.backend.client_ip(&parts.headers, peer).await;
+    let workspace = query_param(parts.uri.query(), "workspace");
+    let up = match gw.config.max_frame_bytes {
+        Some(max) => up.max_message_size(max).max_frame_size(max),
+        None => up,
+    };
+    let mut res = up.on_upgrade(move |socket| run_gateway(gw, socket, ip, workspace));
+    res.extensions_mut().insert(RouteKind::Native);
+    res
+}
+
+async fn run_gateway(gw: Arc<Gateway>, socket: WebSocket, ip: String, workspace: Option<String>) {
+    let (mut sink, mut stream) = socket.split();
+    let (tx, rx) = unbounded_channel();
+    // ponytail: the artifact host is Node's (`hand_to_node`), so a socket
+    // here is never artifact-viewer-only.
+    let Some(id) = gw.open(tx.clone(), &ip, workspace, false) else {
+        let _ = sink
+            .send(Message::Close(Some(CloseFrame {
+                code: 4003,
+                reason: "Connection rejected".into(),
+            })))
+            .await;
+        return;
+    };
+    tracing::debug!(connection_id = id, ip, "Gateway WS connection opened");
+    let mut writer = tokio::spawn(write(sink, rx));
+    let mut writer_done = false;
+    let (mut code, mut reason) = (None, None);
+    loop {
+        tokio::select! {
+            // The server closed (auth error, timeout, account change): done.
+            _ = &mut writer => {
+                writer_done = true;
+                break;
+            }
+            frame = stream.next() => match frame {
+                Some(Ok(Message::Text(t))) => gw.handle_message(&id, t.as_str()).await,
+                Some(Ok(Message::Binary(b))) => gw.handle_message(&id, &String::from_utf8_lossy(&b)).await,
+                Some(Ok(Message::Close(f))) => {
+                    if let Some(f) = f {
+                        code = Some(f.code);
+                        reason = Some(f.reason.to_string());
+                    } else {
+                        code = Some(1005);
+                    }
+                    break;
+                }
+                Some(Ok(_)) => {}
+                Some(Err(err)) => {
+                    // Over `maxFrameBytes` (or a protocol error): 1009 as Bun's maxPayload.
+                    tracing::debug!(%err, connection_id = id, "Gateway WS read failed");
+                    let _ = tx.send(Outbound::Close(1009, "Message too big".into()));
+                    code = Some(1009);
+                    break;
+                }
+                None => break,
+            },
+        }
+    }
+    gw.handle_close(&id, code, reason.as_deref());
+    drop(tx);
+    // Let a pending close frame out; the writer ends once the gateway's
+    // sender is gone with the connection.
+    if !writer_done {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), writer).await;
+    }
+    tracing::debug!(connection_id = id, ?code, "Gateway WS connection closed");
+}
+
+static BRIDGE_SOCKETS: AtomicU64 = AtomicU64::new(1);
+
+/// `GET /ws/browser-bridge`.
+pub(crate) async fn bridge_socket(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let (up, parts, gw) = match upgrade(&state, req).await {
+        Ok(v) => v,
+        Err(req) => return proxy_fallback(State(state), req).await,
+    };
+    let token = query_param(parts.uri.query(), "token");
+    let bridge = Arc::clone(&state.bridge);
+    let mut res = up.on_upgrade(move |socket| run_bridge(gw, bridge, socket, token));
+    res.extensions_mut().insert(RouteKind::Native);
+    res
+}
+
+fn close(tx: &UnboundedSender<Outbound>, code: u16, reason: &str) {
+    let _ = tx.send(Outbound::Close(code, reason.to_owned()));
+}
+
+async fn run_bridge(
+    gw: Arc<Gateway>,
+    bridge: Arc<super::BrowserBridge>,
+    socket: WebSocket,
+    token: Option<String>,
+) {
+    let (sink, mut stream) = socket.split();
+    let (tx, rx) = unbounded_channel();
+    let mut writer = tokio::spawn(write(sink, rx));
+    let mut writer_done = false;
+    let socket_id = BRIDGE_SOCKETS.fetch_add(1, Ordering::Relaxed);
+    let authed = async {
+        let Some(token) = token.filter(|t| !t.is_empty()) else {
+            close(&tx, 4001, "Missing authentication token");
+            return None;
+        };
+        let mark = gw.changes.mark();
+        // An API token (revocable, per user), else the legacy master key.
+        let user = match gw.backend.validate_api_token(&token).await {
+            Ok(Some(u)) => Some(u.id),
+            Ok(None) => None,
+            Err(err) => {
+                tracing::error!(%err, "Browser bridge: token check failed");
+                None
+            }
+        };
+        if user.is_none()
+            && !gw
+                .backend
+                .master_key()
+                .is_some_and(|k| octipus_security::crypto::secure_compare(&token, &k))
+        {
+            close(&tx, 4001, "Invalid authentication token");
+            return None;
+        }
+        if let Some(user) = &user {
+            if gw.changes.changed_since(user, mark) {
+                close(&tx, USER_CHANGED_CLOSE_CODE, "Account changed");
+                return None;
+            }
+            bridge.track(socket_id, user, tx.clone());
+        }
+        tracing::info!(
+            ?user,
+            "Browser bridge: WebSocket connected, awaiting handshake"
+        );
+        let _ = tx.send(Outbound::Text(json!({ "type": "ready" }).to_string()));
+        Some(user)
+    }
+    .await;
+    if let Some(user) = authed {
+        loop {
+            let frame = tokio::select! {
+                _ = &mut writer => {
+                    writer_done = true;
+                    break;
+                }
+                frame = stream.next() => frame,
+            };
+            let text = match frame {
+                Some(Ok(Message::Text(t))) => t.as_str().to_owned(),
+                Some(Ok(Message::Binary(b))) => String::from_utf8_lossy(&b).into_owned(),
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                Some(Ok(_)) => continue,
+            };
+            let parsed: Value = match serde_json::from_str(&text) {
+                Ok(v) => v,
+                Err(err) => {
+                    tracing::warn!(error = %err, "Browser bridge: failed to parse message");
+                    continue;
+                }
+            };
+            match parsed["type"].as_str() {
+                Some("connect") => {
+                    bridge.register(
+                        socket_id,
+                        tx.clone(),
+                        super::bridge::connect_info(&parsed, user.as_deref()),
+                    );
+                    let _ = tx.send(Outbound::Text(json!({ "type": "connected" }).to_string()));
+                }
+                Some("result") => {
+                    bridge.result(&parsed["id"], parsed.get("result"), parsed.get("error"));
+                }
+                Some("tab_update") => bridge.tab_update(parsed.get("tab")),
+                Some("ping") => {
+                    let _ = tx.send(Outbound::Text(json!({ "type": "pong" }).to_string()));
+                }
+                _ => {}
+            }
+        }
+        bridge.untrack(socket_id);
+        bridge.disconnect();
+    }
+    drop(tx);
+    if !writer_done {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), writer).await;
+    }
+}

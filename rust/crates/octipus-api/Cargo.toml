@@ -14,7 +14,10 @@ octipus-security.workspace = true
 octipus-models.workspace = true
 octipus-tools = { path = "../octipus-tools" }
 octipus-rag = { path = "../octipus-rag" }
-axum.workspace = true
+# The gateway sockets fan out the agent runtime's event hub.
+octipus-agent = { path = "../octipus-agent" }
+axum = { workspace = true, features = ["ws"] }
+futures-util.workspace = true
 chrono.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "server", "http1"] }
@@ -42,10 +45,8 @@ whoami = "2"
 yaml-rust2 = "0.13"
 
 [dev-dependencies]
-octipus-agent = { path = "../octipus-agent" }
-axum = { workspace = true, features = ["ws"] }
-futures-util.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["process", "test-util"] }
 tokio-tungstenite.workspace = true
 
 [lints]
