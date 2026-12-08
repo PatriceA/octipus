@@ -1672,3 +1672,38 @@ async fn an_empty_answer_falls_back_to_the_last_status_message() {
         Some(("assistant".into(), "Report saved to notes.".into()))
     );
 }
+
+#[tokio::test]
+async fn a_final_answer_takes_precedence_over_the_last_status_message() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["Final answer.".to_owned()]))),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(StatusFactory(model.clone(), "Still working."), 1);
+    rig.store
+        .with(SESSION, |s| s.metadata = json!({"showSources": false}));
+    rig.send(json!({"sessionId": SESSION, "content": "hello there", "turnId": "final"}))
+        .await;
+    let responses: Vec<_> = rig
+        .published()
+        .into_iter()
+        .filter(|e| e["type"] == "chat.response")
+        .map(|e| e["payload"]["response"]["response"].clone())
+        .collect();
+    assert_eq!(responses, [json!("Final answer.")]);
+    let rows = rig.store.rows();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].0, "assistant");
+    assert_eq!(rows[1].1, "Final answer.");
+    assert_eq!(model.seen.lock().unwrap().len(), 1);
+    assert!(!rig.service.turns.is_running(SESSION));
+    assert_eq!(rig.service.turns.queued(SESSION), 0);
+    assert!(
+        rig.service
+            .runner
+            .manager
+            .get_by_session(SESSION)
+            .iter()
+            .all(|agent| agent.status().is_terminal())
+    );
+}

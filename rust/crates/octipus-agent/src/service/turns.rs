@@ -335,4 +335,72 @@ mod tests {
         drop(d);
         assert!(!turns.is_running("s"));
     }
+
+    #[tokio::test]
+    async fn cancelling_all_messages_keeps_background_and_other_sessions() {
+        let turns = SessionTurns::default();
+        let running = turns.reserve("s", TurnOptions::default());
+        let mut message = turns.reserve("s", TurnOptions::default());
+        let mut front = turns.reserve(
+            "s",
+            TurnOptions {
+                front: true,
+                owner: Some("owner".into()),
+                ..TurnOptions::default()
+            },
+        );
+        let mut background = turns.reserve(
+            "s",
+            TurnOptions {
+                kind: TurnKind::Background,
+                ..TurnOptions::default()
+            },
+        );
+        let other_running = turns.reserve("other", TurnOptions::default());
+        let mut other_waiter = turns.reserve("other", TurnOptions::default());
+
+        assert_eq!(turns.cancel_queued("missing", None, None), 0);
+        assert_eq!(turns.cancel_queued("s", None, Some("explicit stop")), 2);
+        for waiter in [&mut message, &mut front] {
+            assert_eq!(
+                waiter.ready().await.unwrap_err(),
+                TurnCancelled {
+                    session_id: "s".into(),
+                    reason: "explicit stop".into(),
+                }
+            );
+        }
+        assert_eq!(turns.cancel_queued("s", None, None), 0);
+        assert_eq!(turns.queued("s"), 1);
+        assert_eq!(turns.queued("other"), 1);
+        assert!(futures_util::poll!(Box::pin(background.ready())).is_pending());
+        assert!(futures_util::poll!(Box::pin(other_waiter.ready())).is_pending());
+        drop(running);
+        background.ready().await.unwrap();
+        drop(background);
+        assert!(!turns.is_running("s"));
+        assert!(turns.is_running("other"));
+        drop(other_running);
+        other_waiter.ready().await.unwrap();
+        drop(other_waiter);
+        assert!(!turns.is_running("other"));
+    }
+
+    #[tokio::test]
+    async fn dropping_a_cancelled_waiter_never_releases_the_active_turn() {
+        let turns = SessionTurns::default();
+        let active = turns.reserve("s", TurnOptions::default());
+        let cancelled = turns.reserve("s", TurnOptions::default());
+        assert_eq!(turns.cancel_queued("s", None, None), 1);
+        let mut next = turns.reserve("s", TurnOptions::default());
+        // Drop before consuming the cancellation sent on the oneshot.
+        drop(cancelled);
+        assert!(turns.is_running("s"));
+        assert_eq!(turns.queued("s"), 1);
+        assert!(futures_util::poll!(Box::pin(next.ready())).is_pending());
+        drop(active);
+        next.ready().await.unwrap();
+        drop(next);
+        assert!(!turns.is_running("s"));
+    }
 }
