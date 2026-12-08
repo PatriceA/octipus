@@ -218,7 +218,9 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
                 )
                 .await
             }
-            Group::Tasks => tasks::to_node(&parts.method, &rest, parts.uri.query()),
+            Group::Tasks => {
+                tasks::to_node(&native.db, &parts.method, &rest, parts.uri.query()).await
+            }
             Group::RecurringTasks => {
                 recurring_tasks::to_node(
                     &native.db,
