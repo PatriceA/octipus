@@ -465,3 +465,182 @@ async fn dark_swarm_refused_and_missing_cancels_leave_rows_unchanged() {
     pool.close().await;
     drop(pg);
 }
+
+/// The swarm parity script: every read and cancel answer, refusals included,
+/// with the tree as `seed` leaves it. Cancels run last-but-reads so the
+/// cascade, a repeated cancel and the admin bypass are all answered.
+fn swarm_ops() -> Vec<(&'static str, String, &'static str)> {
+    let list = |s: &str| format!("/swarm/nodes?rootSessionId={s}");
+    let node = |id: &str| format!("/swarm/nodes/{id}");
+    let cancel = |id: &str| format!("/swarm/nodes/{id}/cancel");
+    vec![
+        ("GET", list(CHAT), "alice"),
+        ("GET", list(CHAT), "admin"),
+        ("GET", list(CHAT), "bob"),
+        ("GET", list(SPACE_CHAT), "admin"),
+        ("GET", list("nope"), "alice"),
+        ("GET", list(""), "alice"),
+        ("GET", node("n-b"), "alice"),
+        ("GET", node("n-root"), "admin"),
+        ("GET", node("n-b"), "bob"),
+        ("GET", node("n-space"), "admin"),
+        ("GET", node("nope"), "alice"),
+        ("POST", cancel("n-a"), "bob"),
+        ("POST", cancel("n-space"), "admin"),
+        ("POST", cancel("nope"), "alice"),
+        ("POST", cancel("n-root"), "alice"),
+        ("POST", cancel("n-root"), "alice"),
+        ("POST", cancel("n-b"), "admin"),
+        ("GET", node("n-root"), "alice"),
+        ("GET", list(CHAT), "alice"),
+    ]
+}
+
+/// The swarm and agent rows a cancel touches; write stamps reduced to set/unset.
+async fn swarm_rows(pool: &PgPool) -> Value {
+    let text: String = sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+           'swarm', (SELECT jsonb_agg(jsonb_build_object('id', id, 'status', status, 'error', error,
+              'completedAt', completed_at IS NOT NULL) ORDER BY id) FROM swarm_nodes),
+           'agents', (SELECT jsonb_agg(jsonb_build_object('id', id, 'status', status, 'error', error) ORDER BY id) FROM agents))::text",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn swarm_peer(url: &str, ops: &[(&str, String, &str)]) -> Vec<Value> {
+    let users = |u: &str| match u {
+        "alice" => json!({ "id": ALICE, "username": "alice", "isAdmin": false }),
+        "bob" => json!({ "id": BOB, "username": "bob", "isAdmin": false }),
+        _ => json!({ "id": ADMIN, "username": "root", "isAdmin": true }),
+    };
+    let ops: Vec<Value> = ops
+        .iter()
+        .map(|(m, p, u)| json!({ "method": m, "path": p, "user": users(u) }))
+        .collect();
+    let root = common::repo();
+    let home = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(root.join("node_modules/.bin/tsx"))
+        .arg("--import")
+        .arg(root.join("scripts/md-loader.mjs"))
+        .arg(root.join("rust/crates/octipus-api/tests/swarm-peer.ts"))
+        .arg(Value::Array(ops).to_string())
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home.path())
+        .env("TMPDIR", "/tmp")
+        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env(
+            "SESSION_SECRET",
+            "test-only-session-secret-0123456789abcdef",
+        )
+        .env("NODE_ENV", "test")
+        .env("TZ", "UTC")
+        .env("LOG_LEVEL", "fatal")
+        .env("STORAGE_MODE", "external")
+        .env("DATABASE_URL", url)
+        .output()
+        .expect("the repository's node_modules (tsx) is required");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "swarm peer failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
+}
+
+/// A fresh `completedAt` (the cancel's write stamp) becomes `<stamp>` when it
+/// has Node's `toISOString` shape; any other shape stays and differs.
+fn mask_stamps(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m.iter_mut() {
+                let iso = x.as_str().is_some_and(|s| {
+                    chrono::DateTime::parse_from_rfc3339(s).is_ok()
+                        && s.len() == 24
+                        && s.ends_with('Z')
+                });
+                if k == "completedAt" && iso {
+                    *x = json!("<stamp>");
+                } else {
+                    mask_stamps(x);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(mask_stamps),
+        _ => {}
+    }
+}
+
+fn swarm_fixture() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/swarm.json")
+}
+
+/// The Rust answers and resulting rows for `swarm_ops` on a fresh seed.
+async fn rust_swarm_run(pool: &PgPool) -> Value {
+    let app = app(pool, &["swarm"]);
+    let mut answers = vec![];
+    for (m, p, u) in swarm_ops() {
+        let (s, body) = call(&app, m, &format!("/api{p}"), Some(u)).await;
+        answers.push(json!({ "status": s.as_u16(), "body": body }));
+    }
+    let mut run = json!({ "answers": answers, "rows": swarm_rows(pool).await });
+    mask_stamps(&mut run);
+    run
+}
+
+/// Successful detail and cancel, refusals and the rows a cancel leaves, equal
+/// to Node's `swarmRoutes` on the same seeded database (restored in between).
+/// `fixtures/swarm.json` is Node's result (`RECORD_SWARM_FIXTURE=1`).
+#[tokio::test]
+async fn dark_swarm_answers_equal_node() {
+    let (pg, url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        // Fixed stamps so the recorded fixture does not move with the clock.
+        "UPDATE swarm_nodes SET created_at = '2026-01-02T03:04:05.678Z';
+         CREATE TABLE snap_swarm AS SELECT * FROM swarm_nodes; CREATE TABLE snap_agents AS SELECT * FROM agents;",
+    )
+    .await;
+    let from_rust = rust_swarm_run(&pool).await;
+    exec(
+        &pool,
+        "DELETE FROM swarm_nodes; INSERT INTO swarm_nodes SELECT * FROM snap_swarm;
+         DELETE FROM agents; INSERT INTO agents SELECT * FROM snap_agents;",
+    )
+    .await;
+    let answers = swarm_peer(&url, &swarm_ops());
+    let mut from_node = json!({ "answers": answers, "rows": swarm_rows(&pool).await });
+    mask_stamps(&mut from_node);
+    pool.close().await;
+    drop(pg);
+    if std::env::var_os("RECORD_SWARM_FIXTURE").is_some() {
+        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
+        text.push('\n');
+        std::fs::write(swarm_fixture(), text).unwrap();
+    }
+    let ops = swarm_ops();
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(
+            from_rust["answers"][i], from_node["answers"][i],
+            "op {i} differs from Node: {op:?}"
+        );
+    }
+    assert_eq!(from_rust["rows"], from_node["rows"]);
+    let recorded: Value = serde_json::from_str(
+        &std::fs::read_to_string(swarm_fixture())
+            .expect("fixtures/swarm.json (record with RECORD_SWARM_FIXTURE=1)"),
+    )
+    .unwrap();
+    assert_eq!(
+        from_node, recorded,
+        "Node moved away from the recorded fixture"
+    );
+}
