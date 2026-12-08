@@ -85,6 +85,59 @@ async fn dark_spaces_create_atomically_and_hide_rooms_from_nonmembers() {
     pool.close().await;
 }
 
+/// Review finding: `extract(epoch …)` is NUMERIC on Postgres 14+, so a
+/// stamped `warned_at` / `paused_at` failed the float decode with HTTP 500.
+#[tokio::test]
+async fn dark_space_budget_reads_stamped_warned_and_paused() {
+    let (_pg, pool) = start().await;
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_dark_groups(vec!["spaces".into(), "rooms".into()])
+        .with_native(Native::new(pool.clone(), Env::default()));
+    let w = World {
+        pool: pool.clone(),
+        app: router(Arc::new(state)),
+    };
+    seed(&w).await;
+    w.session("budget-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer budget-alice")];
+    let made = w
+        .call_json("POST", "/api/spaces", &alice, &json!({"name": "Budgeted"}))
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    let id = made.1["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/spaces/{id}/budget");
+    for kind in ["space", "space_member"] {
+        let put = w
+            .call_json(
+                "PUT",
+                &path,
+                &alice,
+                &json!({"kind": kind, "period": "month", "limitUsd": 10}),
+            )
+            .await;
+        assert_eq!(put.0, StatusCode::OK, "{kind}: {}", put.1);
+    }
+    w.exec(&format!(
+        "UPDATE spend_budgets SET warned_at = now(), paused_at = now() WHERE scope_kind = 'space' AND scope_ref = '{id}';
+         INSERT INTO space_member_notices (workspace_id, user_id, period, warned_at, paused_at)
+           VALUES ('{id}', '{ALICE}', 'month', now(), now())"
+    ))
+    .await;
+    let got = w.call("GET", &path, &alice).await;
+    assert_eq!(got.0, StatusCode::OK, "{}", got.1);
+    let budgets = got.1["budgets"].as_array().unwrap();
+    assert_eq!(budgets.len(), 2, "{}", got.1);
+    for b in budgets {
+        assert_eq!(b["state"], "paused", "{b}");
+        for key in ["warnedAt", "pausedAt"] {
+            let at = b[key].as_str().unwrap_or_else(|| panic!("{key}: {b}"));
+            assert!(at.ends_with('Z') && at.len() == 24, "{key}: {at}");
+        }
+    }
+    pool.close().await;
+}
+
 fn docker(args: &[&str]) -> String {
     let mut cmd = Command::new("docker");
     if args.first() == Some(&"run") {

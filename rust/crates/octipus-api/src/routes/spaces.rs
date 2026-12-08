@@ -2008,8 +2008,8 @@ async fn space_budget_statuses(db: &PgPool, ws: &str, member: &str) -> Out<Vec<V
     );
     let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT b.id::text, b.user_id::text, b.scope_kind, b.scope_ref, b.period, b.limit_usd::text, b.warn_ratio::text,
-           extract(epoch FROM COALESCE(n.warned_at, CASE WHEN b.scope_kind = 'space' THEN b.warned_at END)) * 1000,
-           extract(epoch FROM COALESCE(n.paused_at, CASE WHEN b.scope_kind = 'space' THEN b.paused_at END)) * 1000,
+           (extract(epoch FROM COALESCE(n.warned_at, CASE WHEN b.scope_kind = 'space' THEN b.warned_at END)) * 1000)::float8,
+           (extract(epoch FROM COALESCE(n.paused_at, CASE WHEN b.scope_kind = 'space' THEN b.paused_at END)) * 1000)::float8,
            {}
          FROM spend_budgets b
          LEFT JOIN space_member_notices n ON b.scope_kind = 'space_member'
