@@ -603,7 +603,7 @@ const QUEUE_COMMANDS: [&str; 5] = ["status", "cancel", "stop", "clear", "compact
 
 /// The command name of a `/…` post, lowercased (`runRoomCommand`).
 fn command_name(content: &str) -> String {
-    let head = js_trim(content).split_whitespace().next().unwrap_or("");
+    let head = js_trim(content).split(js::js_space).next().unwrap_or("");
     head.get(1..).unwrap_or("").to_lowercase()
 }
 
@@ -2403,6 +2403,7 @@ mod tests {
             "/status",
             "/STOP queue",
             "/cancel\tall",
+            "/stop\u{feff}queue",
             "\u{feff}/Clear\u{a0}now",
             "/compact",
         ] {
@@ -2419,6 +2420,7 @@ mod tests {
             "/cancelled",
             "/clearance",
             "/compaction",
+            "/stop\u{85}queue",
         ] {
             assert!(
                 !QUEUE_COMMANDS.contains(&command_name(content).as_str()),

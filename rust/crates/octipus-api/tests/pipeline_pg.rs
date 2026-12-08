@@ -555,6 +555,25 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
         ["type", "roomId", "messageId", "clientId", "commandResult"]
     );
 
+    // JavaScript's command separator includes BOM, but excludes NEL. Queue
+    // commands cannot bypass the dark-mode refusal through Unicode spacing.
+    send_frame(
+        &mut a,
+        json!({"type": "room.post", "roomId": room, "content": "/stop\u{feff}queue"}),
+    )
+    .await;
+    assert_eq!(next_frame(&mut a, is_error).await["code"], "UNAVAILABLE");
+    send_frame(
+        &mut a,
+        json!({"type": "room.post", "roomId": room, "content": "/stop\u{85}queue"}),
+    )
+    .await;
+    let nel = next_frame(&mut a, |f| f["type"] == "room.posted").await;
+    assert_eq!(
+        nel["commandResult"],
+        "/stop\u{85}queue is not available in a room. Type /help for the room's commands."
+    );
+
     // An agent-bound post is refused, not stored (Node's queue owns it).
     send_frame(
         &mut a,
