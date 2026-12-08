@@ -1,38 +1,60 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import { type NativeRegistry, httpOperations } from '../src/coverage.ts';
 
+type Api = { paths: Record<string, Record<string, { tags: string[] }>> };
 const root = resolve(import.meta.dirname, '../..');
-const api: { paths: Record<string, Record<string, { tags: string[] }>> } = JSON.parse(readFileSync(resolve(root, 'contract/openapi.json'), 'utf8'));
-const registry: NativeRegistry = JSON.parse(readFileSync(resolve(root, 'rust/crates/octipus-api/native-routes.json'), 'utf8'));
+// The handoff records the proxy table at the gate commit. Read contract and
+// registry from that commit so later approved native flips do not rewrite history.
+const GATE = '7942b88f15b61f15c20a69411bcfdd9ef1bccf0f';
+function atGate(path: string): string {
+  try {
+    return execFileSync('git', ['show', `${GATE}:${path}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  } catch (error) {
+    throw new Error(`cannot read ${path} at gate commit ${GATE}: ${(error as Error).message}`);
+  }
+}
+const api: Api = JSON.parse(atGate('contract/openapi.json'));
+const registry: NativeRegistry = JSON.parse(atGate('rust/crates/octipus-api/native-routes.json'));
+const live: NativeRegistry = JSON.parse(readFileSync(resolve(root, 'rust/crates/octipus-api/native-routes.json'), 'utf8'));
 const handoff = readFileSync(resolve(root, 'docs/handoffs/05b0b511.md'), 'utf8');
 const shape = (path: string) => path.replace(/\{[^}]+\}/g, '{}');
 
 // Match complete route templates. A native filesystem/shell tool execution
 // must not turn every toolId into a native operation in the proxy inventory.
-function inventory(reg: NativeRegistry) {
+function inventory(reg: NativeRegistry, contract: Api = api) {
   const native = new Set(reg.routes.map((r) => `${r.method.toUpperCase()} ${shape(r.path)}`));
-  return httpOperations(api).map((op) => {
+  return httpOperations(contract).map((op) => {
     const [method, path] = op.split(' ');
-    const tag: string = api.paths[path][method.toLowerCase()].tags[0];
+    const tag: string = contract.paths[path][method.toLowerCase()].tags[0];
     return { op, tag, native: native.has(`${method} ${shape(path)}`) };
   });
 }
 
 function documented(text: string) {
-  const groups = new Map<string, { native: number; total: number; owner?: string }>();
+  // owners holds one entry per table row of a group (continuation rows included); undefined = row without owner.
+  const groups = new Map<string, { native: number; total: number; owner?: string; owners: (string | undefined)[] }>();
   const counts = (value: string) => [...value.matchAll(/`?([a-z_][\w.-]*)`? (\d+)/g)];
   const full = text.split('### Fully native (15 groups)')[1]?.split('### Partly native')[0] ?? '';
-  for (const [, tag, n] of counts(full)) groups.set(tag, { native: Number(n), total: Number(n) });
+  for (const [, tag, n] of counts(full)) groups.set(tag, { native: Number(n), total: Number(n), owners: [] });
   const partial = text.split('### Partly native (10 groups)')[1]?.split('### Fully proxied')[0] ?? '';
+  let last: string | undefined;
   for (const row of partial.split('\n')) {
+    const owner = row.split('|').at(-2)?.match(/`([a-f0-9]{8})`/)?.[1];
+    if (/^\| +\| +\|/.test(row)) {
+      // Continuation row: further proxied ops of the group above, with their own owner.
+      assert.ok(last, `continuation row without a group: ${row}`);
+      groups.get(last)?.owners.push(owner);
+      continue;
+    }
     const match = row.match(/^\| ([\w.-]+) \| (\d+)\/(\d+) \|/);
     if (!match) continue;
-    const owner = row.split('|').at(-2)?.match(/`([a-f0-9]{8})`/)?.[1];
-    groups.set(match[1], { native: Number(match[2]), total: Number(match[3]), owner });
+    last = match[1];
+    groups.set(last, { native: Number(match[2]), total: Number(match[3]), owner, owners: [owner] });
   }
   const deferred = text.split('### Fully proxied, explicitly deferred')[1]?.split('## Gate record')[0] ?? '';
   for (const row of deferred.split('\n')) {
@@ -40,7 +62,7 @@ function documented(text: string) {
     if (!owner) continue;
     for (const [, tag, n] of counts(row.split('|')[1] ?? row)) {
       assert.ok(!groups.has(tag), `duplicate documented group: ${tag}`);
-      groups.set(tag, { native: 0, total: Number(n), owner });
+      groups.set(tag, { native: 0, total: Number(n), owner, owners: [owner] });
     }
   }
   return groups;
@@ -59,7 +81,7 @@ function mismatches(text: string, reg = registry) {
     const doc = docs.get(tag);
     if (!doc) return [`${tag}: undocumented`];
     if (value.native !== doc.native || value.total !== doc.total) return [`${tag}: count mismatch`];
-    return value.native < value.total && !doc.owner ? [`${tag}: missing owner`] : [];
+    return value.native < value.total && (doc.owners.length === 0 || doc.owners.some((o) => !o)) ? [`${tag}: missing owner`] : [];
   }).concat([...docs.keys()].filter((tag) => !actual.has(tag)).map((tag) => `${tag}: unknown group`));
 }
 
@@ -79,6 +101,19 @@ test('gate inventory detects removed routes, missing owners and unknown document
   assert.ok(mismatches(handoff.replace('| channels 8 | `f3d28736`', '| channels 8 | missing')).includes('channels: undocumented'));
   assert.ok(mismatches(handoff.replace('companion 19,', 'invented 1, companion 19,')).includes('invented: unknown group'));
   assert.ok(mismatches(handoff.replaceAll('| `2f82d1dd` 4h |', '| missing |')).includes('vault: missing owner'));
+});
+
+test('continuation rows carry their own deferred owner', () => {
+  const continuation = '| | | exchange export/install/preview/registry, 7 proposals ops | `2f82d1dd` 4h |';
+  assert.ok(handoff.includes(continuation));
+  assert.deepEqual(documented(handoff).get('skills')?.owners, ['c9764a53', '2f82d1dd']);
+  const stripped = handoff.replace(continuation, '| | | exchange export/install/preview/registry, 7 proposals ops | missing |');
+  assert.deepEqual(mismatches(stripped), ['skills: missing owner']);
+});
+
+test('live registry keeps every gate-native operation native', () => {
+  const now = new Set(inventory(live).filter((op) => op.native).map((op) => op.op));
+  assert.deepEqual(inventory(registry).filter((op) => op.native && !now.has(op.op)).map((op) => op.op), []);
 });
 
 test('tool execution specializations leave generic execution and other methods proxied', () => {
