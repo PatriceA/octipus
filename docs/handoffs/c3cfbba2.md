@@ -282,3 +282,55 @@ Parked verification follow-ups (no new runtime work in this item):
 - `rust/crates/octipus-agent/tests/pipeline_lanes.rs:651`: the 20-second queued
   merge poll failed under default-parallel load. Preserve this failure and
   investigate timing in its owner scope; bounded full verification passed.
+
+## Replacement item 194bd4ae (3j-3b-8r) — Implementation stage, 2026-12-08
+
+Item `194bd4ae` replaces `c3cfbba2`, whose lane hit Octipus known issue #49
+(`resumeLanes` no-op). The slice was not re-implemented: lane
+`octipus/lane-194bd4ae-864218c2` merged `backup/lane-c3cfbba2` in
+`ff427a37`, so it contains `a80168fc` and `1239747b` unchanged. A
+fast-forward was impossible because `rust-port` had moved on (3j-3b-4).
+
+The only conflict was `router()` in `rust/crates/octipus-api/src/lib.rs`:
+`rust-port` gained `dark_api_routes()` (spaces, rooms; mounted on the dark
+router) while the slice added `dark_routes()` (the eight task writes; merged
+into the native route fold when `tasks` is dark). The path sets are disjoint,
+so the resolution keeps both mechanisms unchanged. `native-routes.json` and
+`conformance/baseline/` are unchanged (`git diff --stat b430853c ff427a37`
+lists only the slice's seven files).
+
+### Gate record (HEAD `ff427a37`)
+
+| Command (from `rust/` unless noted) | Exit | Evidence |
+| --- | ---: | --- |
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `scripts/gate-run.sh start -- cargo nextest run --workspace --no-fail-fast -j 8`, run `20261208T190631Z-3839756-11608` | 100 | 1900 run, 1899 passed, 1 failed, 43 skipped; cleanup ok. Failure: `octipus-api::cron_interop node_with_workers_on_consumes_the_same_topic` ("Node did not claim the due hook", 68 s) while a release build ran beside it. Not task code. |
+| `scripts/gate-run.sh start -- cargo nextest run -p octipus-api --test cron_interop --no-fail-fast`, run `20261208T192159Z-4129923-8345` | 0 | 6 run, 6 passed |
+| `scripts/gate-run.sh start -- cargo nextest run --workspace --no-fail-fast -j 8`, run `20261208T194139Z-35745-10972` (unloaded) | 0 | 1900 run, 1900 passed, 43 skipped, 694.7 s; cleanup ok |
+| `cargo build --release --bin octipus` | 0 | Finished release profile |
+| from `conformance/`: `npm ci --ignore-scripts`; from `mcp-server/`: `npm ci --ignore-scripts`, `npm run build` | 0 | setup for the compare |
+| from `conformance/`: `CONFORMANCE_TARGET=rust CONFORMANCE_START_CMD='OCTIPUS_RUST_DARK_GROUPS=tasks <lane>/conformance/scripts/start-rust-front.sh' TMPDIR=/tmp/octi-qa-194bd4ae-864218c2-xxxxxxxxxxxxxx ../rust/scripts/gate-run.sh start -- npm run compare`, run `20261208T193616Z-7926-27803` | 1 | 52 of 53 equal; `35-tasks-native.json` zero diff. Only `32-settings-native.json` differs (known red, host binary discovery, owned by its parked item). |
+| the `python3 -c` diagnostic from the Testing stage above, from `conformance/` | 0 | `{"settingsOutsideDiscovery": 0, "baselineDiscovered": 3360, "runDiscovered": 3431, "tasksDifferences": 0}` |
+
+Compare setup notes (environment, not this item): two earlier dark compares
+exited 1 with `35-tasks-native.json` already zero diff, but
+`46-documents-native.json` differing. With `TMPDIR` under
+`/home/patrice/.octipus/` (run `20261208T192356Z-4143122-15560`) the scan
+folder fixtures sit inside a hidden directory, which the scan-folder rule
+rejects (1514 differences). With `/home/patrice/octi-scratch/…` (run
+`20261208T193034Z-4172523-17427`) the two scan folders listed in swapped
+order (10 differences): Node orders scan folders by `label`
+(`src/db/repositories/scan-folders.ts:34`) and one label is the scratch
+path itself, so its place relative to "Scanner" depends on how `TMPDIR` is
+spelled. A 45-character `TMPDIR` under `/tmp` reproduces the baseline.
+
+## Parked follow-ups
+
+- `conformance/` scenario 46-documents-native: its list order depends on the `TMPDIR` spelling (label = scratch path vs "Scanner"); the compare needs a 45-character, non-hidden `TMPDIR` that sorts after "Scanner", e.g. under `/tmp`.
+- `rust/crates/octipus-api/tests/cron_interop.rs:267` `node_with_workers_on_consumes_the_same_topic`: timed out under concurrent build load ("Node did not claim the due hook"); passes isolated and in the unloaded full run.
+
+Review and QA verdicts for the eight-write slice follow in their stages.
+Remaining MOVE-WITH-3j scope stays with `63c346fe`, `772f08d8`, `39d40ef0`.
+No containers of this stage remain.
