@@ -175,6 +175,38 @@ fn mask_clocks(v: &mut Value) {
     }
 }
 
+// The fixture measures a 70-unit workspace prefix. Keep its temporary
+// parent inside the short checkout, independently of command-scoped TMPDIR.
+fn fixture_workspace_prefix(base: &std::path::Path) -> Result<String, String> {
+    let base = base.display().to_string();
+    let width = base.encode_utf16().count();
+    let padding = 69_usize.checked_sub(width).ok_or_else(|| {
+        format!("fixture workspace parent uses {width} UTF-16 units; maximum is 69")
+    })?;
+    Ok(format!("{base}/{}", "w".repeat(padding)))
+}
+
+#[test]
+fn fixture_workspace_padding_handles_unicode_and_rejects_long_parents() {
+    for base in [
+        "/".to_owned(),
+        "/🙂".to_owned(),
+        format!("/{}", "w".repeat(67)),
+        format!("/{}", "w".repeat(68)),
+    ] {
+        let work = fixture_workspace_prefix(std::path::Path::new(&base)).unwrap();
+        assert_eq!(work.encode_utf16().count(), 70);
+        assert!(work.starts_with(&base));
+    }
+    for width in [70, 1024] {
+        let base = format!("/{}", "w".repeat(width - 1));
+        assert_eq!(
+            fixture_workspace_prefix(std::path::Path::new(&base)).unwrap_err(),
+            format!("fixture workspace parent uses {width} UTF-16 units; maximum is 69")
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_chat_send_turn_writes_nodes_rows() {
     let fx: Value = serde_json::from_str(
@@ -225,9 +257,11 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     let store: Arc<dyn ChatStore> = Arc::new(PgChatStore(pool.clone()));
     // The recording's workspace root: `<work>/workspace/users/<user>/…`,
     // its `<work>` 70 characters long (Node measured the listing at 1035).
-    let tmp = tempfile::tempdir().unwrap();
-    let base = tmp.path().display().to_string();
-    let work = format!("{base}/{}", "w".repeat(69 - base.len()));
+    let tmp = tempfile::Builder::new()
+        .prefix("w")
+        .tempdir_in(repo_root().canonicalize().unwrap())
+        .unwrap();
+    let work = fixture_workspace_prefix(tmp.path()).unwrap();
     let files = PathBuf::from(format!(
         "{work}/workspace/users/{U}/workspaces/default/files"
     ));
