@@ -308,3 +308,160 @@ async fn dark_gateway_routes_read_the_rust_socket_layer() {
     );
     pool.close().await;
 }
+
+#[tokio::test]
+async fn dark_swarm_list_caps_at_500_newest_and_keeps_detail() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "DELETE FROM swarm_nodes WHERE root_session_id = '{CHAT}';
+         INSERT INTO swarm_nodes (id, root_session_id, user_id, depth, kind, role, topic_path,
+             model, status, token_cap, wall_clock_cap_ms, fan_out_cap, brief_hash, created_at)
+         SELECT 'boundary-' || n, '{CHAT}', '{ALICE}', 0, 'root', 'general', 'everyday',
+             'm', 'running', 100, 1000, 6, 'h',
+             '2020-01-01T00:00:00Z'::timestamptz + n * interval '1 second'
+         FROM generate_series(0, 500) AS n;"
+        ),
+    )
+    .await;
+    let app = app(&pool, &["swarm"]);
+    let started = std::time::Instant::now();
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/swarm/nodes?rootSessionId={CHAT}"),
+        Some("alice"),
+    )
+    .await;
+    eprintln!(
+        "benchmark: list 501 seeded nodes: {:?} (observational)",
+        started.elapsed()
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let nodes = body["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 500);
+    for (index, node) in nodes.iter().enumerate() {
+        assert_eq!(node["id"], format!("boundary-{}", 500 - index));
+    }
+    // The limit applies only to the list, never the detail endpoint.
+    assert_eq!(
+        call(&app, "GET", "/api/swarm/nodes/boundary-0", Some("alice"))
+            .await
+            .1["node"]["id"],
+        "boundary-0"
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn dark_swarm_cancel_cycle_is_bounded_and_repeatable() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        "UPDATE swarm_nodes SET parent_node_id = 'n-b' WHERE id = 'n-root'",
+    )
+    .await;
+    let app = app(&pool, &["swarm"]);
+    let started = std::time::Instant::now();
+    for _ in 0..2 {
+        let (status, body) = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            call(
+                &app,
+                "POST",
+                "/api/swarm/nodes/n-root/cancel",
+                Some("alice"),
+            ),
+        )
+        .await
+        .expect("cyclic graph cancel must terminate");
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            json!({
+                "cancelled": true, "nodeId": "n-root",
+                "descendantIds": ["n-a", "n-b"], "stoppedLive": 3
+            })
+        );
+    }
+    eprintln!(
+        "benchmark: two cyclic tree cancels: {:?} (observational)",
+        started.elapsed()
+    );
+    let completed: (String, Option<String>) =
+        sqlx::query_as("SELECT status::text, error FROM swarm_nodes WHERE id = 'n-b'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(completed, ("completed".into(), None));
+    let untouched: String =
+        sqlx::query_scalar("SELECT status::text FROM swarm_nodes WHERE id = 'n-space'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(untouched, "running");
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn dark_swarm_refused_and_missing_cancels_leave_rows_unchanged() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let snapshot = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT row_to_json(n)::text FROM swarm_nodes n ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let before = snapshot().await;
+    let app = app(&pool, &["swarm"]);
+    for (id, token, status, error) in [
+        (
+            "n-root",
+            Some("bob"),
+            StatusCode::NOT_FOUND,
+            "Not authorized",
+        ),
+        (
+            "n-space",
+            Some("admin"),
+            StatusCode::NOT_FOUND,
+            "Not authorized",
+        ),
+        (
+            "missing",
+            Some("alice"),
+            StatusCode::OK,
+            "Swarm node not found",
+        ),
+        ("n-root", None, StatusCode::UNAUTHORIZED, "Unauthorized"),
+    ] {
+        let (actual, body) = call(
+            &app,
+            "POST",
+            &format!("/api/swarm/nodes/{id}/cancel"),
+            token,
+        )
+        .await;
+        assert_eq!(actual, status, "{body}");
+        // Anonymous errors belong to shared authentication middleware.
+        if token.is_some() {
+            assert_eq!(body, json!({ "error": error }));
+        }
+        assert_eq!(snapshot().await, before);
+    }
+    let agent: String = sqlx::query_scalar("SELECT status::text FROM agents WHERE id = 'n-a'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(agent, "running");
+    pool.close().await;
+    drop(pg);
+}
