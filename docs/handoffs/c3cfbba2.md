@@ -334,3 +334,104 @@ spelled. A 45-character `TMPDIR` under `/tmp` reproduces the baseline.
 Review and QA verdicts for the eight-write slice follow in their stages.
 Remaining MOVE-WITH-3j scope stays with `63c346fe`, `772f08d8`, `39d40ef0`.
 No containers of this stage remain.
+
+## Replacement item 194bd4ae — scoped review and QA, 2026-12-08
+
+Scope: the eight personal task writes and `ff427a37`'s router merge only.
+No additional runtime code was ported. This is not acceptance of the remaining
+MOVE-WITH-3j operations or the overall Rust port.
+
+### Scoped review
+
+Reviewed the merged task handlers, shared scope/claim changes, asynchronous
+hand-over and both dark-route registration mechanisms. No blocking finding
+in this slice. Both `git merge-base --is-ancestor a80168fc HEAD` and the same
+command for `1239747b` exited 0 at base HEAD `5bdcbb0c`. The merge retains both
+disjoint route sets; the added integration test exercises them together.
+The agent tool retains `admin: false`; admin by-id access does not relax the
+workspace filter or list ownership. Active recurring deletes remain proxied.
+
+### Test addition
+
+`rust/crates/octipus-api/tests/pipeline_pg.rs` adds
+`dark_task_writes_coexist_with_space_and_room_routes`. On its own migrated,
+throwaway PostgreSQL database it enables `tasks`, `spaces`, `rooms`, and
+`gateway` together, creates a space and personal list, reads the default room,
+and checks authentication and invalid-name rejection. Separate routers over
+that test's database prove that spaces/rooms cannot enable task writes and
+tasks cannot enable spaces/rooms. Refused/proxied list requests leave the
+single accepted list intact. No shared mutable fixture or timing threshold.
+
+Existing imported tests already cover the three schema unit tests, UTF-16
+boundaries, malformed inputs, ownership/admin scope, all eight writes, audit
+rows, Node event-frame parity, no-op event suppression, recurring-delete
+hand-over and an observational 100-request no-op move benchmark. These are
+retained rather than duplicated. No runtime fix was needed.
+
+### Gate record — QA
+
+Base HEAD `5bdcbb0c`, plus the test addition above. Cargo commands run from
+this lane's `rust/`; npm commands run from `conformance/`.
+The new test changes the tested tree, so the workspace gate is repeated once.
+Tested `pipeline_pg.rs` SHA-256:
+`fc0deb3408a5f47c2e077edba380e726b56f1a05af71aac41b12c3584db55016`.
+
+| Command | Exit | Evidence |
+| --- | ---: | --- |
+| `scripts/gate-run.sh start -- env -u TMPDIR -u TEMP -u TMP OCTIPUS_LANE_ID=194bd4ae-864218c2 cargo nextest run -p octipus-api --no-fail-fast -j 8` | 0 | Baseline run `20261208T195504Z-279203-17926`: 458 run, 458 passed, 2 skipped, 262.374 s; cleanup ok |
+| `scripts/gate-run.sh start -- env -u TMPDIR -u TEMP -u TMP OCTIPUS_LANE_ID=194bd4ae-864218c2 cargo nextest run -p octipus-api --test pipeline_pg dark_task_writes_coexist --no-fail-fast --success-output immediate` | 0 | Run `20261208T195806Z-369906-27911`: 1 run, 1 passed, 70 filtered/skipped, 16.000 s; cleanup ok |
+| `cargo fmt --all --check` | 0 | Final check clean; initial check exited 1 on formatting of the new test, corrected with `cargo fmt --all` (exit 0) |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile, 15.15 s |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `npm test` | 0 | 394 tests, 394 passed, 0 failed |
+| `npm run lint` | 0 | 93 files checked, no fixes |
+| `npm run typecheck` | 0 | tsc completed |
+| `npm run coverage` | 0 | HTTP 635/797 (79.7%); WS 26/26 + 24/24; MCP 88/88; native-group ratchet passed |
+| `git diff --check` | 0 | Clean |
+
+Full final-tree workspace gate:
+`scripts/gate-run.sh start -- env -u TMPDIR -u TEMP -u TMP OCTIPUS_LANE_ID=194bd4ae-864218c2 cargo nextest run --workspace --no-fail-fast -j 8`,
+run `20261208T200030Z-482491-30737`, actual runner exit **0**:
+**1,901 run, 1,901 passed (2 slow), 43 skipped, 890.023 seconds; cleanup ok**.
+`scripts/gate-run.sh wait <id> 30` returned 124 while it was running; the
+completed `wait <id> 1` returned 0. No failed test, retry or exclusion.
+
+Retained dark compare evidence is reused from the Implementation gate above:
+run `20261208T193616Z-7926-27803`, actual compare exit 1, 52/53 equal and
+`35-tasks-native.json` zero diff. Runtime code and baselines did not change
+in QA. The documented read-only `python3 -c` recording assertion was rerun
+here, exit 0: `tasksDifferences: 0`, `settingsOutsideDiscovery: 0`, discovery
+counts 3360 baseline / 3431 run. This checks retained files, not a fresh
+backend compare, and does not make the full compare green.
+
+`git diff b430853c -- rust/crates/octipus-api/native-routes.json` exited 0
+with empty output; conformance baselines are also unchanged. Proxy ownership
+remains unchanged. The settings discovery difference and the previously
+recorded load-sensitive cron/lane failures remain with their parked owners.
+No new scope was added, no push or GitHub action occurred.
+
+Contract coverage above measures scenario inventory, not instrumented Rust
+line/branch coverage; no Rust line/branch coverage was collected. npm emitted
+the existing `Unknown env config "store-dir"` warning and Node's localStorage
+experimental warning; negative-case harness tests printed expected failures
+while their assertions passed.
+
+Octipus command/file result delivery was delayed during baseline collection
+(one batched call returned after 241 seconds). No policy refusal occurred.
+Native local tools collected logs and continued verification; pending calls
+eventually returned successfully and registered Octipus tools were resumed.
+
+### QA verdict and cleanup
+
+**PASS for the eight-write slice and router merge.** Both required commits are
+ancestors, the bounded Rust gate is green, the retained task recording has zero
+diff, review and QA verdicts are recorded here, and `native-routes.json` is
+unchanged. The full conformance compare remains red on the explicitly parked
+settings-discovery issue; this verdict does not claim that broader gate passed.
+
+`docker ps -a --filter label=octipus.lane=194bd4ae-864218c2 --format '{{.Names}}'`
+exited 0 with empty output. A read-only `/proc/*/cmdline` scan for this
+worktree, excluding the scanner and its parent, exited 0 with
+`{"worktreeProcessPids": []}`. All three stage gate runs report cleanup ok.
+No stage-created container or process remains; arena containers were untouched.
+Retained logs remain under ignored `rust/target/gate-runs/`.

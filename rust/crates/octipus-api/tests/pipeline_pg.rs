@@ -31,6 +31,85 @@ use tower::ServiceExt;
 const PASSWORD: &str = "test-only";
 
 #[tokio::test]
+async fn dark_task_writes_coexist_with_space_and_room_routes() {
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool.clone(), &["tasks", "spaces", "rooms", "gateway"]);
+    seed(&w).await;
+    w.session("combined-alice", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer combined-alice")];
+
+    // Both sides of the router merge must work in the same application.
+    let (status, space, kind) = w
+        .call_json("POST", "/api/spaces", &auth, &json!({ "name": "Combined" }))
+        .await;
+    assert_eq!((status, kind), (StatusCode::CREATED, None), "{space}");
+    let rooms_uri = format!("/api/spaces/{}/rooms", space["id"].as_str().unwrap());
+    let rooms = w.call("GET", &rooms_uri, &auth).await;
+    assert_eq!((rooms.0, rooms.2), (StatusCode::OK, None), "{}", rooms.1);
+    assert_eq!(rooms.1["rooms"][0]["title"], "General");
+    let (status, list, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &auth,
+            &json!({ "name": "Personal" }),
+        )
+        .await;
+    assert_eq!(
+        (status, list, kind),
+        (StatusCode::OK, json!({ "name": "Personal" }), None)
+    );
+
+    // Invalid requests still pass through authentication and validation.
+    let denied = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &[],
+            &json!({ "name": "Denied" }),
+        )
+        .await;
+    assert_eq!((denied.0, denied.2), (StatusCode::UNAUTHORIZED, None));
+    let invalid = w
+        .call_json("POST", "/api/tasks/lists", &auth, &json!({ "name": "" }))
+        .await;
+    assert_eq!(
+        (invalid.0, invalid.2),
+        (StatusCode::UNPROCESSABLE_ENTITY, None)
+    );
+
+    // Enabling one mechanism cannot enable the other mechanism's routes.
+    let (spaces_only, _) = dark_world(pool.clone(), &["spaces", "rooms", "gateway"]);
+    let proxied = spaces_only
+        .call_json("POST", "/api/tasks/lists", &auth, &json!({ "name": "Off" }))
+        .await;
+    assert_eq!(
+        (proxied.0, proxied.2),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    let (tasks_only, _) = dark_world(pool, &["tasks", "gateway"]);
+    let proxied = tasks_only
+        .call_json("POST", "/api/spaces", &auth, &json!({ "name": "Off" }))
+        .await;
+    assert_eq!(
+        (proxied.0, proxied.2),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    let proxied = tasks_only.call("GET", &rooms_uri, &auth).await;
+    assert_eq!(
+        (proxied.0, proxied.2),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM task_lists")
+            .await
+            .as_deref(),
+        Some("1"),
+        "refused and proxied writes must not create personal lists"
+    );
+}
+
+#[tokio::test]
 async fn dark_spaces_create_atomically_and_hide_rooms_from_nonmembers() {
     let (_pg, pool) = start().await;
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
