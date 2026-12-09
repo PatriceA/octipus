@@ -318,3 +318,104 @@ New test `routes::voice::telephony::tests::lenient_decoders_match_node` holds 18
 | `scripts/gate-run.sh start -- cargo nextest run -p octipus-api --no-fail-fast` | 0 | run `20261209T131112Z-1453144-29366`: 505 passed, 2 skipped; cleanup ok |
 
 No conformance compare or full-workspace rerun (D11: implementation-scoped change, one crate). `docker ps -a --filter label=octipus.lane=` empty (`OCTIPUS_LANE_ID` unset). Partial close unchanged: criterion 1 belongs to `c3815e7e`. Voice stays dark; `native-routes.json`, baselines and `src/` unchanged. No push.
+
+## Testing: decoder consumers and Unicode parity (2026-12-09)
+
+Tested implementation `214308b3`; added three tests and fixed two bugs in
+`rust/crates/octipus-api/src/routes/voice/telephony.rs`, committed as
+`9b4dcb0e288efa6e5ffc90803b9f6b29f798cc8f`. No push or GitHub actions.
+
+### Tests and findings
+
+- `base64_unicode_uses_low_utf16_bytes`: seven cases cover Unicode letters,
+  surrogate pairs, Unicode whose low byte is padding, empty decoding, and
+  early padding. Node 26.13.0 `Buffer.from(input, "base64")` supplied expected
+  bytes. Medium parity bug fixed: Rust previously filtered Unicode scalar
+  values; Node decodes low bytes of UTF-16 code units. For example
+  `QUJDŁRA==` must produce `4142430110`, not `41424344`.
+- `telnyx_spoken_actions_use_lenient_client_state`: ten parser/decoder
+  integration cases cover both spoken-event types, listen/hangup/stream,
+  discarded punctuation, padding termination, missing padding and empty input.
+  Expected actions recorded from Node's real `TelnyxProvider.parseWebhook`.
+- `plivo_malformed_paths_cannot_produce_signatures`: five invalid paths and
+  two successful Unicode/double-escaped signatures. Expected signatures
+  recorded by invoking the real Node `plivoV3Signature` with public test data.
+  Medium parity bug fixed: Node throws `URIError: URI malformed`; Rust
+  previously generated a signature over the raw malformed path. Signature
+  generation now returns `None`, so verification refuses it.
+- Corrected the existing decoder table: invalid path expectations are `None`.
+  This supersedes the earlier handoff's incorrect claim that Node falls back
+  to signing the raw path. Direct Node invocation demonstrated the exception;
+  it was not inferred from source inspection.
+
+Both new defect regressions were run before fixes: targeted suite exited 100
+with **12 passed, 2 failed**, reproducing the Unicode bytes mismatch and
+malformed-path signature generation. Same command after fixes exited 0 with
+**14 passed**. Inputs are fixed, test state local, no external service needed.
+
+### Gate record
+
+Code commit: `9b4dcb0e288efa6e5ffc90803b9f6b29f798cc8f`.
+Commands from this worktree's `rust/` unless stated. Scoped gates follow the
+explicit next-stage instruction: no full-workspace or conformance comparison.
+
+| Command | Exit | Evidence |
+| --- | --- | --- |
+| `cargo fmt --all --check` | 0 | All invocations, including final tree. |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Final run `20261209T131817Z-1704313-8514`; cleanup ok. Initial baseline run `20261209T131433Z-1552597-13373` also exited 0. Intermediate run `20261209T131742Z-1697972-15693` exited 101: `clippy::question_mark` and `clippy::doc_markdown`; both corrected. |
+| `cargo deny check` | 0 | Runs `20261209T131444Z-1560770-27408` and `20261209T131742Z-1698010-13608`: `advisories ok, bans ok, licenses ok, sources ok`; cleanup ok. |
+| `cargo nextest run -p octipus-api --lib voice::telephony --no-fail-fast` | 100, then 0 | Red: 12 passed, 2 failed. Green: 14 passed, 295 filtered out. |
+| `env TMPDIR=/home/patrice/.octipus/worktrees/lane-bb22d6cb-50e30551/.q TEMP=/home/patrice/.octipus/worktrees/lane-bb22d6cb-50e30551/.q cargo nextest run -p octipus-api --no-fail-fast` | 0 | Final detached run `20261209T132015Z-1780411-21119`: **508 passed, 2 skipped**, 85.388 s; real exit collected through `scripts/gate-run.sh wait 20261209T132015Z-1780411-21119 1`; cleanup ok. |
+| `cargo nextest run -p octipus-api --test proxy_edges proxy_keep_alive_throughput_benchmark --success-output immediate` | 0 | 1 passed, 6 filtered out; `proxy keep-alive: 100 complete requests in 55.289387ms`. Diagnostic sample, no performance claim or timing threshold. |
+| `npm run coverage` (`conformance/`) | 0 | HTTP 679/797 (85.2%); WS c2s 26/26, s2c 24/24; MCP 88/88. No Rust line/branch coverage collected. Warning: `Unknown env config "store-dir".` |
+| `git diff --check` (root) | 0 | No whitespace errors. |
+
+Long runs used `scripts/gate-run.sh start -- <command>`; status/wait distinguish
+the supervisor's successful launch from the command's actual exit. Wait 124
+means still running, not a test failure.
+
+### Failed launch configuration and recovery
+
+Existing suite ran before writing tests. Two baseline invocations of
+`cargo nextest run -p octipus-api --no-fail-fast` exited 100, each **463 passed,
+42 failed, 2 skipped**. Logs:
+`20261209T131424Z-1539923-544`, `20261209T131602Z-1619759-9810`.
+Both used command-owned temporary paths that disappeared after detached launch;
+errors included `No such file or directory`. Setting TMPDIR/TEMP in the outer
+shell tool's env argument did not override its private scratch handling.
+First run was already finished when `scripts/gate-run.sh stop` inspected it;
+its real exit remained 100, cleanup ok.
+
+Passing TMPDIR/TEMP through `env` inside the gate command fixed lifetime.
+First attempt used absolute worktree `rust/target/qa-bb22d6cb-scratch`:
+`env TMPDIR=/home/patrice/.octipus/worktrees/lane-bb22d6cb-50e30551/rust/target/qa-bb22d6cb-scratch TEMP=/home/patrice/.octipus/worktrees/lane-bb22d6cb-50e30551/rust/target/qa-bb22d6cb-scratch cargo nextest run -p octipus-api --no-fail-fast`.
+Run `20261209T131759Z-1698586-5309` exited 100: **507 passed, 1 failed,
+2 skipped**, 87.774 s. Exact failure:
+`Error: listen EINVAL: invalid argument /home/patrice/.octipus/worktrees/lane-bb22d6cb-50e30551/rust/target/qa-bb22d6cb-scratch/tsx-1000/1703631.pipe`
+in `routes::skill_registry::tests::node_loader_parity`.
+Shortening persistent scratch to `.q` fixed the Unix-socket path limit.
+Final full crate run passed that test and every other enabled test.
+No unrelated product changes made to address launch mistakes.
+
+Cleanup: all listed gate runs report `cleanup=ok`; both
+`docker ps -a --filter label=octipus.lane=lane-bb22d6cb-50e30551` and
+`docker ps -a --filter label=octipus-rust-test=1` returned no containers.
+Process inspection found no remaining process referencing this worktree.
+Removed only stage-owned `.q` and `rust/target/qa-bb22d6cb-scratch`.
+Gate logs retained under `rust/target/gate-runs/`.
+
+### Decisions preserved / parked follow-ups
+
+Approved partial close remains: criterion 1 belongs to `c3815e7e`; coordinator
+must ensure `c3815e7e` gates `c9764a53`. Criteria 2 and scoped 3 pass.
+Voice stays dark; `native-routes.json`, baselines and `src/` unchanged.
+Deferred runtime remains with `59173bd0`; full-workspace narration issue
+remains with `700073d6`.
+
+- Malformed Plivo path error transport: Node signature function throws, Rust
+  represents failure as `None` and verifier returns false. This stage proves
+  rejection at signature boundary; it did not measure HTTP error-response
+  parity for malformed webhook URLs. Check under cutover parity work before
+  claiming exact status/body parity.
+- Existing above-ceiling body-limit status and UTF-16 counting deviations stay
+  parked as previously recorded. No new plan item or settled decision reopened.
