@@ -1580,7 +1580,8 @@ mod tests {
     use super::*;
 
     /// Expected values recorded from Node 26 (`Buffer.from(s, 'base64')`
-    /// as hex, `decodeURIComponent` with a throw mapped to the raw path).
+    /// as hex; `decodeURIComponent` throwing on a malformed path maps to
+    /// `None`, so signature verification rejects the request).
     #[test]
     fn lenient_decoders_match_node() {
         let hex = |b: Vec<u8>| {
