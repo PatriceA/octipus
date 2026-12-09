@@ -417,3 +417,159 @@ async fn rust_matches_the_recorded_fixture() {
     let env = env().await;
     assert_eq!(rust_all(&env).await, recorded());
 }
+
+/// A read must not provision the files root, even for a loaded workspace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn absent_workspace_root_returns_an_empty_graph_without_creating_directories() {
+    let env = env().await;
+    let paths = WorkspacePaths {
+        root: s(&env.base().join("data")),
+        additional: vec![],
+    };
+    let root = env
+        .base()
+        .join(format!("data/users/{U2}/workspaces/w2/files"));
+    assert!(!root.exists());
+    let graph = load_repo_graph(&env.db, &paths, U2, Some(W2))
+        .await
+        .unwrap();
+    assert!(graph.repos.is_empty());
+    assert!(graph.nodes.is_empty());
+    assert!(graph.edges.is_empty());
+    assert!(graph.ambiguous_packages.is_empty());
+    assert!(!root.exists(), "loading must not provision a workspace");
+    // Default and explicit empty workspace ids must keep the same scope.
+    let default = load_repo_graph(&env.db, &paths, U2, None).await.unwrap();
+    let empty = load_repo_graph(&env.db, &paths, U2, Some(""))
+        .await
+        .unwrap();
+    assert_eq!(default.repos.len(), 1);
+    assert_eq!(default.repos[0].id, empty.repos[0].id);
+}
+
+/// Keep stored values (including milliseconds and nullable fields), and
+/// derive graph nodes from exactly the rows visible to this workspace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stored_metadata_and_nodes_survive_loading() {
+    let env = env().await;
+    sqlx::query(
+        "UPDATE workspace_repos SET remote_url = 'https://example.test/alpha.git',
+         default_branch = 'trunk', kind = 'library', languages = ARRAY['Rust', 'TypeScript']::text[],
+         repo_map = 'stored map', has_agents_md = true,
+         last_scanned_at = '2026-01-02T03:04:05.123Z'::timestamptz
+         WHERE id = 'a0000000-0000-4000-8000-000000000001'",
+    )
+    .execute(&env.db)
+    .await
+    .unwrap();
+    let paths = WorkspacePaths {
+        root: s(&env.base().join("data")),
+        additional: vec![],
+    };
+    let graph = load_repo_graph(&env.db, &paths, U1, None).await.unwrap();
+    assert_eq!(graph.repos.len(), 2);
+    let alpha = &graph.repos[0];
+    assert_eq!(alpha.name, "alpha");
+    assert_eq!(
+        alpha.root_path,
+        s(&env
+            .base()
+            .join(format!("data/users/{U1}/workspaces/default/files/alpha")))
+    );
+    assert_eq!(
+        alpha.remote_url.as_deref(),
+        Some("https://example.test/alpha.git")
+    );
+    assert_eq!(alpha.default_branch.as_deref(), Some("trunk"));
+    assert_eq!(alpha.kind, "library");
+    assert_eq!(alpha.languages, ["Rust", "TypeScript"]);
+    assert_eq!(alpha.package_name.as_deref(), Some("alpha-pkg"));
+    assert_eq!(alpha.map_text.as_deref(), Some("stored map"));
+    assert!(alpha.has_agents_md);
+    assert_eq!(
+        alpha.last_scanned_at.as_deref(),
+        Some("2026-01-02T03:04:05.123Z")
+    );
+    let alias = &graph.repos[1];
+    assert!(alias.remote_url.is_none());
+    assert!(alias.default_branch.is_none());
+    assert!(alias.package_name.is_none());
+    assert!(alias.map_text.is_none());
+    assert!(alias.last_scanned_at.is_none());
+    assert_eq!(graph.nodes.len(), graph.repos.len());
+    for (node, repo) in graph.nodes.iter().zip(&graph.repos) {
+        assert_eq!(node.id, repo.id);
+        assert_eq!(node.name, repo.name);
+        assert_eq!(node.package_name, repo.package_name);
+        assert_eq!(node.dependencies.len(), repo.dependencies.len());
+        for (actual, expected) in node.dependencies.iter().zip(&repo.dependencies) {
+            assert_eq!(actual.name, expected.name);
+            assert_eq!(actual.version, expected.version);
+            assert_eq!(actual.manifest, expected.manifest);
+        }
+    }
+    assert_eq!(graph.edges.len(), 1);
+    assert_eq!(graph.edges[0].from, alias.id);
+    assert_eq!(graph.edges[0].to, alpha.id);
+    assert!(graph.ambiguous_packages.is_empty());
+}
+
+/// A stored row and a symlink cannot keep a repo visible after its marker
+/// disappears. Compare changed state live, without rewriting the fixture.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_repository_markers_and_dangling_links_match_node() {
+    let env = env().await;
+    let files = env
+        .base()
+        .join(format!("data/users/{U1}/workspaces/default/files"));
+    symlink(files.join("missing-target"), files.join("dangling")).unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_repos (user_id, name, root_path)
+         VALUES ($1::uuid, 'dangling', $2)",
+    )
+    .bind(U1)
+    .bind(s(&files.join("dangling")))
+    .execute(&env.db)
+    .await
+    .unwrap();
+    std::fs::rename(files.join("alpha/.git"), files.join("alpha/former-git")).unwrap();
+    for (additional, label) in env.configs() {
+        let expected = node(&env, &additional);
+        assert_eq!(rust(&env, &additional).await, expected, "{label}");
+        assert!(
+            !names(&expected[0])
+                .iter()
+                .any(|name| { ["alpha", "alias", "dangling"].contains(name) })
+        );
+    }
+}
+
+/// Diagnostic benchmark: fixed isolated data and correctness checks on every
+/// sample. No wall-clock threshold, which would flake under concurrent lanes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repeated_load_latency_sample() {
+    let env = env().await;
+    let paths = WorkspacePaths {
+        root: s(&env.base().join("data")),
+        additional: vec![s(&env.base().join("extra"))],
+    };
+    let mut samples = Vec::new();
+    for _ in 0..32 {
+        let start = std::time::Instant::now();
+        let graph = load_repo_graph(&env.db, &paths, U1, None).await.unwrap();
+        samples.push(start.elapsed());
+        assert_eq!(
+            graph
+                .repos
+                .iter()
+                .map(|repo| repo.name.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha", "alias", "beta", "beta2"]
+        );
+    }
+    samples.sort_unstable();
+    eprintln!(
+        "load_repo_graph: 32 samples, 15 stored rows; min={:?} median={:?} max={:?}",
+        samples[0], samples[16], samples[31]
+    );
+}
