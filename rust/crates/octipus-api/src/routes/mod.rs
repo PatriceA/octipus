@@ -1,6 +1,7 @@
 //! Native contract route groups (one module per `OpenAPI` tag).
 
 pub(crate) mod artifact_client;
+pub(crate) mod artifacts;
 pub(crate) mod audit;
 pub(crate) mod cases;
 pub(crate) mod companion;

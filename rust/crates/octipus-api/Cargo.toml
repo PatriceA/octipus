@@ -13,6 +13,7 @@ octipus-db.workspace = true
 octipus-security.workspace = true
 octipus-models.workspace = true
 octipus-tools = { path = "../octipus-tools" }
+octipus-artifacts = { path = "../octipus-artifacts" }
 octipus-memory = { path = "../octipus-memory" }
 octipus-rag = { path = "../octipus-rag" }
 # The gateway sockets fan out the agent runtime's event hub.

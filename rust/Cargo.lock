@@ -2249,6 +2249,7 @@ dependencies = [
  "hyper-util",
  "ipnet",
  "octipus-agent",
+ "octipus-artifacts",
  "octipus-core",
  "octipus-db",
  "octipus-memory",
