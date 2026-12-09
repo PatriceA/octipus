@@ -274,3 +274,28 @@ Review finding: the 128 MiB cap came from Bun's default `maxRequestBodySize`, bu
 ### Parked follow-ups
 
 - `tests/common/mod.rs` Node peer startup: the chosen port can be taken by another binary before Node binds (`EADDRINUSE` in `cron_fire_interop::n8n_workflows_match_node`); retry on a fresh port.
+
+## QA validation — 2026-12-09 (base f91ed7d6)
+
+Strengthened `voice_bodies_node_accepts_reach_the_handler` in commit `4460590e`: all four fixture-driven requests now run with both fixed-size bodies and unknown-size streams split into 64 KiB chunks. Eight requests exercise transcribe authorization (403), oversized profile-clip validation (422), and disabled carrier webhook/status handling (200), including 134217729-byte bodies. Stream chunks share the original allocation; test data stays in an isolated migrated database. Existing tests also cover happy paths, invalid schemas, Unicode boundaries, signatures, nonce/token replay, expiration and an observational call-list benchmark without a timing threshold.
+
+### Gate record — scoped QA validation
+
+Test source: `4460590e` (base `f91ed7d6074609571d5ddd224c7153af5ff52e73` plus the committed test change). Commands run from `rust/` unless stated otherwise.
+
+| Command | Exit | Evidence |
+| --- | --- | --- |
+| `cargo fmt --all --check` | 0 | Passed before and after the test edit. Initial post-edit check exited 1 for tuple wrapping; corrected before passing recheck. |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Baseline run `20261209T124622Z-839266-4738`; final run `20261209T124812Z-845538-30442`; cleanup ok. |
+| `cargo nextest run -p octipus-api -E 'binary(voice_dark) \| test(body_limit_is_nodes_recorded_ceiling)'` | 0 | Baseline `20261209T124622Z-839300-8223`: 4 passed, 502 skipped; cleanup ok. |
+| `cargo deny check` | 0 | Before and after edit: advisories, bans, licenses, sources ok. |
+| `cargo nextest run -p octipus-api --no-fail-fast` | 100 | First expanded run `20261209T124812Z-845576-27265`: 462 passed, 42 failed, 2 skipped; cleanup ok. Detached tests inherited the shell's deleted private TMPDIR, producing `No such file or directory` under `/tmp/octipus-owned-temp-1000/run-cjlY7P/files/`. |
+| `env TMPDIR="/home/patrice/.octipus/worktrees/lane-bb22d6cb-50e30551/rust/target/qa-bb22d6cb-tmp" scripts/gate-run.sh start -- cargo nextest run -p octipus-api --no-fail-fast` | 0 | Launcher exit 0; actual command exit 0 confirmed by `scripts/gate-run.sh wait 20261209T124920Z-913187-31983 30`: **504 passed, 2 skipped**, 148.519 s; cleanup ok. Telephony parsing/signature/call-flow Node fixture tests and all voice boundary tests passed. |
+| `npm run coverage` (`conformance/`) | 0 | HTTP 679/797 (85.2%); WS c2s 26/26, s2c 24/24; MCP 88/88. npm warned: `Unknown env config "store-dir". This will stop working in the next major version of npm.` |
+| `git diff --check` (repository root) | 0 | No whitespace errors. |
+
+All long commands used `scripts/gate-run.sh start -- <command>` and their real exits were collected through `wait`; wait exit 124 meant still running, not a test failure. Corrected scratch lifetime rather than changing unrelated failing tests. No Rust line/branch coverage collected; contract coverage is a separate measure. Existing voice HTTP evidence remains 19/19 operations; no conformance compare or full-workspace rerun in this scoped validation.
+
+Cleanup verified: all five gate runs report `cleanup=ok`; `docker ps -a --filter label=octipus-rust-test=1` returned no containers; process inspection found no remaining process referencing this worktree. `OCTIPUS_LANE_ID` was unset, so cleanup used exact gate-run ownership and the Rust-test label. Removed only this stage's persistent scratch directory after the run. Gate logs remain under `rust/target/gate-runs/` as evidence.
+
+Partial close remains unchanged: criterion 1 belongs to `c3815e7e`; coordinator must add it to `c9764a53.dependsOn`. Above-ceiling response/UTF-16 deviations and deferred runtime ownership remain as previously recorded. Voice stays dark; `native-routes.json`, baselines and `src/` unchanged. No push or GitHub actions.
