@@ -579,6 +579,89 @@ async fn scoped_connection_refusal_preserves_chat_correlation() {
     assert_eq!(recorder.0.lock().unwrap().len(), 1);
 }
 
+/// Carried room posts are passthrough: scope checks must preserve JSON types
+/// before dispatch, including falsey but non-null inline UI values.
+#[tokio::test]
+async fn carried_room_post_scope_checks_preserve_json_types_over_socket() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let gateway = f.state.gateway().unwrap();
+    let connection = gateway.connections_by_user(ADMIN).pop().unwrap();
+    gateway.with_context(&connection.connection_id, |c| {
+        c.scopes = vec!["api:read".into()];
+    });
+
+    let mut cases = vec![(json!({"addressed": true}), false)];
+    for content in [
+        json!(null),
+        json!(false),
+        json!(true),
+        json!(0),
+        json!([]),
+        json!({}),
+    ] {
+        cases.push((json!({"content": content, "addressed": true}), false));
+    }
+    for (content, blocked) in [
+        ("", true),
+        ("hello", true),
+        ("/help", false),
+        (" 	/help", false),
+    ] {
+        cases.push((json!({"content": content, "addressed": true}), blocked));
+    }
+    for addressed in [json!(null), json!(false), json!(1), json!("true")] {
+        cases.push((json!({"content": "hello", "addressed": addressed}), false));
+    }
+    cases.push((json!({"content": "@octipus help"}), true));
+    cases.push((json!({"content": "hello", "inlineUi": null}), false));
+    for inline_ui in [json!(false), json!(0), json!(""), json!([]), json!({})] {
+        // Any non-null inlineUi independently asks for api:chat, even
+        // with non-string content or a slash command.
+        cases.push((json!({"content": 0, "inlineUi": inline_ui}), true));
+        cases.push((json!({"content": "/help", "inlineUi": inline_ui}), true));
+    }
+
+    for (mut inner, blocked) in cases {
+        inner["type"] = json!("room.post");
+        inner["roomId"] = json!(MISSING);
+        let frame = json!({"type": "remote.frame", "remoteSpaceId": MISSING, "frame": inner});
+        send(&mut ws, frame.clone()).await;
+        let reply = until(&mut ws, &mut got, |v| {
+            v["type"] == "error" || v["type"] == "remote.event"
+        })
+        .await;
+        let expected = if blocked {
+            json!({"type": "error", "code": "FORBIDDEN",
+                "message": r#"API token missing required scope "api:chat""#})
+        } else {
+            json!({"type": "remote.event", "remoteSpaceId": MISSING,
+                "event": {"type": "error", "code": "FORBIDDEN",
+                    "message": "This install does not join spaces on other installs (federation.mode)"}})
+        };
+        assert_eq!(reply, expected, "{frame}");
+    }
+    // Same agent-driving frame reaches remote dispatch once scope is granted.
+    gateway.with_context(&connection.connection_id, |c| {
+        c.scopes = vec!["api:chat".into()];
+    });
+    send(
+        &mut ws,
+        json!({"type": "remote.frame", "remoteSpaceId": MISSING,
+        "frame": {"type": "room.post", "content": "hello", "addressed": true}}),
+    )
+    .await;
+    let reply = until(&mut ws, &mut got, |v| {
+        v["type"] == "error" || v["type"] == "remote.event"
+    })
+    .await;
+    assert_eq!(reply["type"], "remote.event");
+    assert_eq!(reply["event"]["code"], "FORBIDDEN");
+    ws.close(None).await.unwrap();
+}
+
 #[tokio::test]
 async fn voice_switch_and_close_preserve_another_connections_hold() {
     let (_pg, pool) = world().await;
