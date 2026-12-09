@@ -11,11 +11,9 @@
 //! the owner's sockets (`publishPersonalTaskChanged`, core/tasks/live.ts)
 //! through the Rust hub.
 //!
-//! Node keeps: `POST /`, `PATCH /{id}` and the note links (`NoteService`
-//! and the note-line ticks), `PUT /role-agents` (the in-process heartbeat
-//! service), a delete of an active repeating occurrence (the series goes on
-//! with the deleted row's note links, [`super::to_node`]), every request in
-//! a space ([`super::node_scope`]), and the in-process close listeners
+//! `POST /`, `PATCH /{id}`, the note links and turning a role agent off
+//! are in [`super::upsert`]. Node keeps every request in a space
+//! ([`super::node_scope`]) and the in-process close listeners
 //! (`notifyTaskClosed`) of a delete.
 
 use std::sync::Arc;
@@ -33,6 +31,7 @@ use super::{IN_WORKSPACE, ROW_JSON, list_rows, not_found, scope};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
+use crate::reminders::Carry;
 use crate::routes::notes::{body_object, rows, utf16_len};
 use crate::task_wakeups::Cause;
 
@@ -65,7 +64,7 @@ pub(crate) fn changed_event(user: &str, task: &str) -> NewEvent {
 }
 
 /// `afterWrite` / `changed` of a personal task row: its owner hears it.
-fn publish_row(state: &AppState, row: &Value) {
+pub(super) fn publish_row(state: &AppState, row: &Value) {
     if let (Some(user), Some(id)) = (str_of(row, "userId"), str_of(row, "id")) {
         publish_changed(state, user, id);
     }
@@ -74,7 +73,7 @@ fn publish_row(state: &AppState, row: &Value) {
 /// `auditUserTaskMutation`: filed under the task's owner; the actor is the
 /// caller, `onBehalfOf` the owner when they differ (an admin on someone
 /// else's task). No run. A failed write is logged, the mutation kept.
-async fn audit(db: &PgPool, actor: &str, task: &Value, op: &str, change: &[&str]) {
+pub(super) async fn audit(db: &PgPool, actor: &str, task: &Value, op: &str, change: &[&str]) {
     let owner = str_of(task, "userId").unwrap_or_default();
     let id = str_of(task, "id").unwrap_or_default();
     let who = if actor == owner {
@@ -98,18 +97,18 @@ async fn audit(db: &PgPool, actor: &str, task: &Value, op: &str, change: &[&str]
     }
 }
 
-fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
 // ── schema helpers (TypeBox: a failure is 422) ───────────────────────────
 
-fn invalid() -> Failure {
+pub(super) fn invalid() -> Failure {
     Failure::Validation("body".into())
 }
 
 /// `t.String({ minLength, maxLength })`, UTF-16 units.
-fn bounded(v: Option<&Value>, min: usize, max: usize) -> Result<&str, Failure> {
+pub(super) fn bounded(v: Option<&Value>, min: usize, max: usize) -> Result<&str, Failure> {
     match v {
         Some(Value::String(s)) if (min..=max).contains(&utf16_len(s)) => Ok(s),
         _ => Err(invalid()),
@@ -117,7 +116,7 @@ fn bounded(v: Option<&Value>, min: usize, max: usize) -> Result<&str, Failure> {
 }
 
 /// `t.Optional(t.String({ maxLength }))`.
-fn opt_bounded<'a>(
+pub(super) fn opt_bounded<'a>(
     b: &'a Map<String, Value>,
     key: &str,
     max: usize,
@@ -126,7 +125,7 @@ fn opt_bounded<'a>(
 }
 
 /// `t.Optional(t.Boolean())`.
-fn opt_bool(b: &Map<String, Value>, key: &str) -> Result<Option<bool>, Failure> {
+pub(super) fn opt_bool(b: &Map<String, Value>, key: &str) -> Result<Option<bool>, Failure> {
     match b.get(key) {
         None => Ok(None),
         Some(Value::Bool(v)) => Ok(Some(*v)),
@@ -144,7 +143,7 @@ fn opt_body(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
 }
 
 /// The 400 of a thrown repository error.
-fn bad_request(message: impl Into<String>) -> Reply {
+pub(super) fn bad_request(message: impl Into<String>) -> Reply {
     Reply::status(StatusCode::BAD_REQUEST, json!({ "error": message.into() }))
 }
 
@@ -346,14 +345,20 @@ pub(crate) async fn move_to_list(
 // ── one task ─────────────────────────────────────────────────────────────
 
 /// The by-id scope of a request: the caller, their workspace, an admin's
-/// reach.
-fn by_id<'a>(db: &'a PgPool, (user, ws, admin): (&'a str, Option<&'a str>, bool)) -> Scope<'a> {
-    Scope {
-        db,
+/// reach, the zone it reported, and the hub its writes are told on.
+pub(super) fn by_id<'a>(
+    state: &'a AppState,
+    (user, ws, admin): (&'a str, Option<&'a str>, bool),
+    tz: Option<&'a str>,
+) -> Result<Scope<'a>, Failure> {
+    Ok(Scope {
+        db: state.db()?,
         user,
         ws,
         admin,
-    }
+        tz,
+        hub: state.gateway().map(|g| g.hub().as_ref()),
+    })
 }
 
 /// `DELETE /api/tasks/{id}`.
@@ -363,11 +368,23 @@ pub(crate) async fn delete(
     Path(id): Path<String>,
 ) -> Result<Reply, Failure> {
     let scoped = scope_or_reply!(principal);
-    let db = state.db()?;
-    let s = by_id(db, scoped);
+    let s = by_id(&state, scoped, None)?;
+    let db = s.db;
     // Read first: the audit row is filed under the task's owner.
     let Some(existing) = s.find(&id).await.map_err(fail)? else {
         return Ok(not_found());
+    };
+    // A repeating occurrence's note links go with its row: read first, so
+    // the next one can take them on (by id alone, as Node).
+    let carry: Vec<Carry> = if is_uuid(&id) {
+        sqlx::query_as(
+            "SELECT note_id::text, anchor, created_by::text FROM task_note_links WHERE task_id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_all(db)
+        .await?
+    } else {
+        vec![]
     };
     let owner = if scoped.2 {
         "TRUE"
@@ -390,6 +407,10 @@ pub(crate) async fn delete(
         return Ok(not_found());
     };
     let status = str_of(&gone, "status").unwrap_or_default().to_owned();
+    // Deleting an occurrence of a series skips it: the series goes on.
+    if is_active(&status) && gone.get("repeat").is_some_and(|r| !r.is_null()) {
+        s.next_after_delete(&gone, &carry).await;
+    }
     if is_active(&status) {
         // `wakeAfter({ ...gone, updatedAt: new Date() }, gone.status, 'deleted')`.
         let mut closed = gone.clone();
@@ -407,7 +428,7 @@ pub(crate) async fn delete(
 
 /// A repository failure: a thrown message is Node's 500 here too (the
 /// routes below catch nothing), a database error likewise.
-fn fail(f: super::tool::Fail) -> Failure {
+pub(super) fn fail(f: super::tool::Fail) -> Failure {
     Failure::internal(f.message())
 }
 
@@ -428,13 +449,11 @@ pub(crate) async fn checkout(
     let actor = given.map_or_else(|| format!("user:{}", scoped.0), str::to_owned);
     // The user claiming it themselves, or a runner told so, may take a future occurrence now.
     let early = early.unwrap_or(given.is_none());
-    let s = by_id(state.db()?, scoped);
+    let s = by_id(&state, scoped, None)?;
     Ok(
         match s.checkout(&id, &actor, run, early).await.map_err(fail)? {
-            Claim::Ok(task) => {
-                publish_row(&state, &task);
-                Reply::ok(task)
-            }
+            // The scope told the owner (`changed`).
+            Claim::Ok(task) => Reply::ok(task),
             Claim::NotFound | Claim::Unheld(_) => not_found(),
             Claim::Blocked((blockers, open_children)) => Reply::status(
                 StatusCode::CONFLICT,
@@ -481,19 +500,16 @@ pub(crate) async fn release(
         .map(js_trim)
         .filter(|a| !a.is_empty())
         .map_or_else(|| format!("user:{}", scoped.0), str::to_owned);
-    let s = by_id(state.db()?, scoped);
+    let s = by_id(&state, scoped, None)?;
     Ok(
         match s
             .release(&id, &actor, force == Some(true))
             .await
             .map_err(fail)?
         {
-            Claim::Ok(task) => {
-                publish_row(&state, &task);
-                Reply::ok(task)
-            }
-            // Releasing a task nobody holds writes nothing and tells nobody.
-            Claim::Unheld(task) => Reply::ok(task),
+            // The scope told the owner; releasing a task nobody holds
+            // writes nothing and tells nobody.
+            Claim::Ok(task) | Claim::Unheld(task) => Reply::ok(task),
             Claim::Conflict(holder, _) => {
                 let shown = match &holder {
                     Value::String(h) => h.clone(),
@@ -520,8 +536,9 @@ pub(crate) async fn comment(
     let b = body_object(&bytes)?;
     let body = bounded(b.get("body"), 1, 10_000)?;
     let scoped = scope_or_reply!(principal);
-    let db = state.db()?;
-    let Some(task) = by_id(db, scoped).find(&id).await.map_err(fail)? else {
+    let s = by_id(&state, scoped, None)?;
+    let db = s.db;
+    let Some(task) = s.find(&id).await.map_err(fail)? else {
         return Ok(not_found());
     };
     let text: String = sqlx::query_scalar(AssertSqlSafe(format!(

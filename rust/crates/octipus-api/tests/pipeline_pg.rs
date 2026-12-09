@@ -9659,22 +9659,23 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
         .await
         .into_parts3();
     assert_eq!(s, StatusCode::NOT_FOUND);
-    // An active repeating occurrence goes to Node (its series goes on there); nothing deleted here.
-    let (s, _, kind) = w
+    // An active repeating occurrence is deleted here too (3j-3b-8b); its rule is
+    // not one `normalizeRepeat` reads, so the series makes no next one (logged).
+    let (s, body, kind) = w
         .call("DELETE", &format!("/api/tasks/{SERIES}"), &alice)
         .await
         .into_parts3();
     assert_eq!(
-        (s, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        (s, body, kind),
+        (StatusCode::OK, json!({ "deleted": true }), None)
     );
     assert_eq!(
-        w.scalar(&format!("SELECT id::text FROM tasks WHERE id = '{SERIES}'"))
+        w.scalar("SELECT count(*)::text FROM tasks WHERE title = 'Daily'")
             .await
             .as_deref(),
-        Some(SERIES)
+        Some("0")
     );
-    assert!(take().is_empty());
+    assert_eq!(told(take()), [changed(ALICE, SERIES)]);
 
     // Without the switch every one of these writes is Node's.
     let (plain, _) = dark_world(pool, &[]);
@@ -9702,6 +9703,1001 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
             "{method} {uri}"
         );
     }
+}
+
+async fn line_status(
+    w: &World,
+    uri: &str,
+    headers: &[(&str, &str)],
+    status: &str,
+) -> (StatusCode, Value, Option<RouteKind>) {
+    w.call_json("PATCH", uri, headers, &json!({ "status": status }))
+        .await
+}
+
+async fn role_put(w: &World, bearer: &str, body: Value) -> (StatusCode, Value, Option<RouteKind>) {
+    w.call_json(
+        "PUT",
+        "/api/tasks/role-agents",
+        &[("authorization", bearer)],
+        &body,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One database: the note-line tick and the role turn-on, then their hand-overs.
+async fn dark_task_writes_8b_note_line_tick_and_role_turn_on() {
+    const NOTE: &str = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
+    const LINE: &str = "c6c6c6c6-c6c6-4c6c-8c6c-c6c6c6c6c6c6";
+    const BODY: &str =
+        "# Plan\n- [ ] call ^todo-abc123\n- [ ] copy ^todo-abc123\n- [ ] stray ^todo-zzz999";
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool.clone(), &["tasks"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256, tags) VALUES
+           ('{NOTE}', '{ALICE}', NULL, 'plan', 'Plan', '{BODY}', encode(sha256('{BODY}'), 'hex'), '{{keep}}');
+         INSERT INTO tasks (id, user_id, title) VALUES ('{LINE}', '{ALICE}', 'call');
+         INSERT INTO task_note_links (task_id, note_id, anchor, pending_checked) VALUES ('{LINE}', '{NOTE}', 'abc123', false);
+         INSERT INTO pipeline_templates (id, user_id, name, parameters) VALUES
+           ('c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7', '{ALICE}', 'Review Flow', '[{{\"key\": \"repo\", \"requirement\": \"optional\"}}, {{\"key\": \"depth\", \"default\": 2}}]'),
+           (gen_random_uuid(), '{ALICE}', 'Needs Input', '[{{\"key\": \"target\"}}, {{\"key\": \"scope\", \"requirement\": \"required\"}}]'),
+           (gen_random_uuid(), '{BOB}', 'Bobs', '[]');"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-root", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let note_sql = format!(
+        "SELECT concat_ws('|', body, body_sha256 = encode(sha256(body::bytea), 'hex'), tags::text,
+           (SELECT pending_checked::text FROM task_note_links WHERE task_id = '{LINE}')) FROM notes WHERE id = '{NOTE}'"
+    );
+    let note = || w.scalar(&note_sql);
+
+    // Done ticks the line (stray and copied markers come off, as a save does); the owed tick is cleared.
+    let line_uri = format!("/api/tasks/{LINE}");
+    let patch = |status: &'static str| line_status(&w, &line_uri, &alice, status);
+    let (s, got, kind) = patch("done").await;
+    assert_eq!(
+        (s, kind, &got["status"]),
+        (StatusCode::OK, None, &json!("done"))
+    );
+    assert_eq!(
+        note().await.as_deref(),
+        Some("# Plan\n- [x] call ^todo-abc123\n- [ ] copy\n- [ ] stray|t|{keep}")
+    );
+    // Reopening unticks it; a second reopen writes nothing.
+    let (s, _, _) = patch("open").await;
+    assert_eq!(s, StatusCode::OK);
+    let unticked = Some("# Plan\n- [ ] call ^todo-abc123\n- [ ] copy\n- [ ] stray|t|{keep}");
+    assert_eq!(note().await.as_deref(), unticked);
+    let (s, _, _) = patch("in_progress").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(note().await.as_deref(), unticked);
+    // A note that is gone owes nothing and fails nothing.
+    w.exec(&format!(
+        "UPDATE notes SET user_id = '{BOB}' WHERE id = '{NOTE}'"
+    ))
+    .await;
+    let (s, _, _) = patch("done").await;
+    assert_eq!(s, StatusCode::OK);
+    w.exec(&format!("UPDATE notes SET user_id = '{ALICE}' WHERE id = '{NOTE}'; UPDATE tasks SET status = 'open', completed_at = NULL WHERE id = '{LINE}'")).await;
+    // With an embedding model the save would re-index: Node's.
+    w.exec("INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('kb-embed', 'openai', 'qa', '{\"embedding\":\"primary\"}')").await;
+    let (s, _, kind) = patch("done").await;
+    assert_eq!(
+        (s, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    let (s, _, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{LINE}"),
+            &alice,
+            &json!({ "title": "call" }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind),
+        (StatusCode::OK, None),
+        "a field edit stays native"
+    );
+
+    // Role turn-on: a new enabled hook, due now; idempotent.
+    let on = |who: &'static str, body: Value| role_put(&w, who, body);
+    let (s, first, kind) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": true }),
+    )
+    .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{first}");
+    let hook = first["hookId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        first,
+        json!({ "role": "coding", "enabled": true, "hookId": hook })
+    );
+    let row_sql = format!(
+        "SELECT concat_ws('|', name, description, is_enabled, next_run_at IS NOT NULL, action, action_config::text, trigger_config::text)
+           FROM hooks WHERE id = '{hook}'"
+    );
+    let row = || w.scalar(&row_sql);
+    assert_eq!(
+        row().await.as_deref(),
+        Some(
+            "Heartbeat (coding)|The coding agent: wakes on the heartbeat, checks out ready tasks assigned to the coding role and works them.|t|t|spawn_agent|{\"agentPrompt\": \"\", \"orchestrated\": false}|{\"role\": \"coding\"}"
+        )
+    );
+    let (_, again, _) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": true }),
+    )
+    .await;
+    assert_eq!(again["hookId"], first["hookId"]);
+    // Off then on re-enables the same row.
+    let (s, _, _) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": false }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, again, _) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": true }),
+    )
+    .await;
+    assert_eq!(again["hookId"], first["hookId"]);
+    assert_eq!(
+        w.scalar(&format!("SELECT count(*)::text FROM hooks WHERE user_id = '{ALICE}' AND trigger_config->>'role' = 'coding' AND is_enabled")).await.as_deref(),
+        Some("1")
+    );
+
+    // Pipeline templates: by name (case and spaces aside), unknown, needing input, someone else's.
+    let (s, got, _) = on(
+        "Bearer tok-alice",
+        json!({ "role": "coding", "enabled": true, "pipelineTemplate": "  review flow " }),
+    )
+    .await;
+    assert_eq!(
+        (s, got),
+        (
+            StatusCode::OK,
+            json!({ "role": "coding", "enabled": true, "hookId": hook, "pipelineTemplate": "c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7" })
+        )
+    );
+    assert!(row().await.unwrap().ends_with(
+        "{\"role\": \"coding\", \"pipelineTemplate\": \"c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7\"}"
+    ));
+    for (wanted, error) in [
+        ("nope", "Unknown pipeline template \"nope\""),
+        ("Bobs", "Unknown pipeline template \"Bobs\""),
+        (
+            "needs input",
+            "Pipeline template \"Needs Input\" needs \"target\", \"scope\" filled in, which no one can do for a role agent",
+        ),
+    ] {
+        let (s, got, kind) = on(
+            "Bearer tok-alice",
+            json!({ "role": "coding", "enabled": true, "pipelineTemplate": wanted }),
+        )
+        .await;
+        assert_eq!(
+            (s, got, kind),
+            (StatusCode::BAD_REQUEST, json!({ "error": error }), None)
+        );
+    }
+    for cleared in [Value::Null, json!("")] {
+        let (s, got, _) = on(
+            "Bearer tok-alice",
+            json!({ "role": "coding", "enabled": true, "pipelineTemplate": cleared }),
+        )
+        .await;
+        assert_eq!(
+            (s, got),
+            (
+                StatusCode::OK,
+                json!({ "role": "coding", "enabled": true, "hookId": hook, "pipelineTemplate": null })
+            )
+        );
+    }
+    assert!(row().await.unwrap().ends_with("{\"role\": \"coding\"}"));
+    // A non-admin leaves the server's heartbeat switch alone; an admin turns it on.
+    let switch = || w.scalar("SELECT value FROM settings WHERE key = 'heartbeat.enabled'");
+    assert_eq!(switch().await, None);
+    let (s, _, _) = on(
+        "Bearer tok-root",
+        json!({ "role": "review", "enabled": true }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(switch().await.as_deref(), Some("true"));
+
+    // Without the switch both are Node's.
+    let (plain, _) = dark_world(pool, &[]);
+    for (uri, body) in [
+        (format!("/api/tasks/{LINE}"), json!({ "status": "open" })),
+        (
+            "/api/tasks/role-agents".to_owned(),
+            json!({ "role": "coding", "enabled": true }),
+        ),
+    ] {
+        let method = if body.get("role").is_some() {
+            "PUT"
+        } else {
+            "PATCH"
+        };
+        let (s, _, kind) = plain.call_json(method, &uri, &alice, &body).await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{uri}"
+        );
+    }
+}
+
+/// Existing enabled hooks win over older disabled rows. Re-enabling after
+/// disabling all chooses the oldest row without overwriting its payload.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dark_task_writes_8b_role_enable_selects_existing_hooks_without_crossing_owners() {
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool, &["tasks"]);
+    seed(&w).await;
+    w.session("role-selection", ALICE, 3_600_000, 0).await;
+    let ids = [
+        "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1",
+        "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2",
+        "d3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3",
+    ];
+    for (i, id) in ids.iter().enumerate() {
+        w.exec(&format!(
+            "INSERT INTO hooks (id, user_id, name, trigger, trigger_config, action, action_config, is_enabled, created_at, next_run_at)
+             VALUES ('{id}', '{ALICE}', 'Existing {i}', 'heartbeat', '{{\"role\":\"coding\",\"keep\":{i}}}',
+                     'spawn_agent', '{{\"agentPrompt\":\"preserve {i}\"}}', {}, '2020-01-0{}', '2030-01-01')",
+            i != 0, i + 1
+        )).await;
+    }
+    w.exec(&format!(
+        "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config, is_enabled)
+         VALUES ('{BOB}', 'Foreign', 'heartbeat', '{{\"role\":\"coding\"}}', 'spawn_agent', '{{}}', false)"
+    )).await;
+    let snapshot = format!(
+        "SELECT jsonb_agg(to_jsonb(h) ORDER BY h.id)::text FROM hooks h WHERE user_id IN ('{ALICE}', '{BOB}')"
+    );
+    let before = w.scalar(&snapshot).await;
+    for (body, expected) in [
+        (
+            json!({ "role": "coding", "enabled": "true" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({ "role": "coding", "enabled": true, "pipelineTemplate": "x".repeat(201) }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({ "role": "coding", "enabled": true, "pipelineTemplate": "does-not-exist" }),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, _, kind) = role_put(&w, "Bearer role-selection", body).await;
+        assert_eq!((status, kind), (expected, None));
+        assert_eq!(w.scalar(&snapshot).await, before, "refusal mutated hooks");
+    }
+    for _ in 0..2 {
+        let (status, body, kind) = role_put(
+            &w,
+            "Bearer role-selection",
+            json!({ "role": "coding", "enabled": true }),
+        )
+        .await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["hookId"], ids[1]);
+        assert_eq!(
+            w.scalar(&snapshot).await,
+            before,
+            "enabled hook was rewritten"
+        );
+    }
+    let (status, _, _) = role_put(
+        &w,
+        "Bearer role-selection",
+        json!({ "role": "coding", "enabled": false }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body, _) = role_put(
+        &w,
+        "Bearer role-selection",
+        json!({ "role": "coding", "enabled": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["hookId"], ids[0]);
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM hooks WHERE user_id = '{ALICE}' AND is_enabled"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+    assert_eq!(w.scalar(&format!(
+        "SELECT concat_ws('|', name, action_config->>'agentPrompt', trigger_config->>'keep', next_run_at < '2030-01-01') FROM hooks WHERE id = '{}'", ids[0]
+    )).await.as_deref(), Some("Existing 0|preserve 0|0|t"));
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT is_enabled::text FROM hooks WHERE user_id = '{BOB}' AND name = 'Foreign'"
+        ))
+        .await
+        .as_deref(),
+        Some("false")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One database: every 3j-3b-8b write, its push, audit and hand-over.
+async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
+    use std::sync::Mutex;
+    const NOTE: &str = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
+    const BOB_NOTE: &str = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
+    const LINE: &str = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3";
+    const SERIES: &str = "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4";
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool.clone(), &["tasks", "gateway"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', NULL, 'plan', 'Plan', 'x', encode(sha256('x'), 'hex')),
+           ('{BOB_NOTE}', '{BOB}', NULL, 'bob', 'Bob', 'x', encode(sha256('x'), 'hex'));
+         INSERT INTO tasks (id, user_id, title) VALUES ('{LINE}', '{ALICE}', 'From a line');
+         INSERT INTO task_note_links (task_id, note_id, anchor) VALUES ('{LINE}', '{NOTE}', 'abc123');
+         INSERT INTO tasks (id, user_id, title, repeat, due_at) VALUES
+           ('{SERIES}', '{ALICE}', 'Water plants', '{{\"unit\": \"day\", \"interval\": 1}}', now());
+         INSERT INTO task_note_links (task_id, note_id) VALUES ('{SERIES}', '{NOTE}');"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let bob = [("authorization", "Bearer tok-bob")];
+    let hub = Arc::clone(state.gateway().expect("a dark gateway").hub());
+    let events: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    hub.bus().subscribe(
+        "tasks.changed",
+        Arc::new(move |e| {
+            let e = e.to_json();
+            sink.lock().unwrap().push((
+                e["userId"].as_str().unwrap_or_default().to_owned(),
+                e["payload"]["taskId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ));
+        }),
+    );
+    let take = || std::mem::take(&mut *events.lock().unwrap());
+    let ch = |task: &str| (ALICE.to_owned(), task.to_owned());
+    let audits = |op: &str| {
+        format!(
+            "SELECT count(*)::text FROM audit_log WHERE action = 'task_mutated' AND details->>'op' = '{op}' AND user_id = '{ALICE}'"
+        )
+    };
+
+    // POST: created, starred and placed (the create, then the caller's layer, are told).
+    let (s, made, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &alice,
+            &json!({ "title": " Alpha ", "important": true, "sortOrder": 5, "priority": 2, "blockedBy": [] }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{made}");
+    let alpha = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (
+            &made["title"],
+            &made["important"],
+            &made["sortOrder"],
+            &made["source"],
+            &made["linkedNotes"]
+        ),
+        (
+            &json!("Alpha"),
+            &json!(true),
+            &json!(5),
+            &json!("user"),
+            &json!([])
+        )
+    );
+    assert_eq!(take(), [ch(&alpha), ch(&alpha)]);
+    assert_eq!(w.scalar(&audits("create")).await.as_deref(), Some("1"));
+    let change = w
+        .scalar(&format!(
+            "SELECT details->>'change' FROM audit_log WHERE resource_id = '{alpha}'"
+        ))
+        .await;
+    assert_eq!(
+        change.as_deref(),
+        Some(r#"["title", "priority", "source"]"#)
+    );
+    // A capture line, and a note linked on create.
+    let (s, quick, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &alice,
+            &json!({ "quick": "buy milk !high", "noteId": NOTE }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{quick}");
+    assert_eq!(
+        (&quick["title"], &quick["priority"]),
+        (&json!("buy milk"), &json!(3))
+    );
+    assert_eq!(quick["linkedNotes"][0]["id"], NOTE);
+    assert_eq!(take(), [ch(quick["id"].as_str().unwrap())]);
+    // Refusals: someone else's note, an anchor without a note, no title, a schema miss.
+    for (body, want) in [
+        (
+            json!({ "title": "x", "noteId": BOB_NOTE }),
+            (
+                StatusCode::NOT_FOUND,
+                json!({ "error": "Note not found", "code": "not_found" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "noteId": NOTE, "noteAnchor": "abc123" }),
+            (
+                StatusCode::CONFLICT,
+                json!({ "error": "That line of the note is already another to-do", "code": "anchor_taken" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "noteAnchor": "abc123" }),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "noteAnchor needs noteId" }),
+            ),
+        ),
+        (
+            json!({ "title": "   " }),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "title or quick is required" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "repeat": "fortnightly" }),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "Invalid repeat \"fortnightly\" — expected one of daily, weekdays, weekly, monthly, yearly or { unit, interval, weekdays? }" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "dueAt": "soon" }),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "Invalid dueAt \"soon\" — expected an ISO 8601 date" }),
+            ),
+        ),
+        (
+            json!({ "title": "x", "priority": 1.5 }),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({ "error": "Invalid request data" }),
+            ),
+        ),
+    ] {
+        let (s, body2, _) = w.call_json("POST", "/api/tasks", &alice, &body).await;
+        assert_eq!((s, body2), want, "{body}");
+    }
+    assert!(take().is_empty(), "a refused create tells nobody");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM tasks WHERE title = 'x'")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+
+    // PATCH: done (completedAt, audit `complete`), then the caller's star alone (no audit).
+    let (s, done, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{alpha}"),
+            &alice,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(
+        (s, &done["status"]),
+        (StatusCode::OK, &json!("done")),
+        "{done}"
+    );
+    assert!(done["completedAt"].is_string());
+    assert_eq!(take(), [ch(&alpha)]);
+    assert_eq!(w.scalar(&audits("complete")).await.as_deref(), Some("1"));
+    let (s, starred, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{alpha}"),
+            &alice,
+            &json!({ "important": false, "myDay": true }),
+        )
+        .await;
+    assert_eq!((s, &starred["important"]), (StatusCode::OK, &json!(false)));
+    assert!(starred["myDayOn"].is_string());
+    assert_eq!(take(), [ch(&alpha)]);
+    assert_eq!(w.scalar(&audits("update")).await.as_deref(), Some("0"));
+    for (body, want) in [
+        (json!({ "status": "paused" }), StatusCode::BAD_REQUEST),
+        (json!({ "parentId": alpha }), StatusCode::BAD_REQUEST),
+        (
+            json!({ "title": "x".repeat(501) }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (s, _, _) = w
+            .call_json("PATCH", &format!("/api/tasks/{alpha}"), &alice, &body)
+            .await;
+        assert_eq!(s, want, "{body}");
+    }
+    let (s, _, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{alpha}"),
+            &bob,
+            &json!({ "title": "y" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert!(take().is_empty());
+    // A status change of a to-do made from a note line is native without an
+    // embedding model (its line: dark_task_writes_8b_note_line_tick_and_role_turn_on).
+    let (s, _, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{LINE}"),
+            &alice,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None));
+    assert_eq!(take(), [ch(LINE)]);
+    let (s, _, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{LINE}"),
+            &alice,
+            &json!({ "title": "Renamed line" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None));
+    assert_eq!(take(), [ch(LINE)]);
+    // Completing a series: the next occurrence, then the row, are told.
+    let (s, finished, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{SERIES}"),
+            &alice,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{finished}");
+    let next = finished["repeatNextId"]
+        .as_str()
+        .expect("next occurrence")
+        .to_owned();
+    assert_eq!(take(), [ch(&next), ch(SERIES)]);
+
+    // Note links: an existing note, a new one, unlink, refusals.
+    let (s, linked, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{alpha}/notes"),
+            &alice,
+            &json!({ "noteId": NOTE }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        linked,
+        json!({ "note": { "id": NOTE, "title": "Plan", "slug": "plan", "noteKind": "note", "noteDate": null, "archived": false, "anchor": null } })
+    );
+    let (s, fresh, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{alpha}/notes"),
+            &alice,
+            &json!({ "title": " Alpha notes " }),
+        )
+        .await;
+    assert_eq!(
+        (s, &fresh["note"]["title"]),
+        (StatusCode::OK, &json!("Alpha notes")),
+        "{fresh}"
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT body FROM notes WHERE id = '{}'",
+            fresh["note"]["id"].as_str().unwrap()
+        ))
+        .await
+        .as_deref(),
+        Some("Alpha notes\n\n")
+    );
+    for (body, want) in [
+        (
+            json!({}),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "Give noteId or title" }),
+            ),
+        ),
+        (
+            json!({ "noteId": BOB_NOTE }),
+            (
+                StatusCode::NOT_FOUND,
+                json!({ "error": "Note not found", "code": "not_found" }),
+            ),
+        ),
+    ] {
+        let (s, got, _) = w
+            .call_json("POST", &format!("/api/tasks/{alpha}/notes"), &alice, &body)
+            .await;
+        assert_eq!((s, got), want);
+    }
+    let (s, got, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{alpha}/notes"),
+            &bob,
+            &json!({ "noteId": BOB_NOTE }),
+        )
+        .await;
+    assert_eq!(
+        (s, got),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Task not found", "code": "not_found" })
+        )
+    );
+    let (s, got, _) = w
+        .call(
+            "DELETE",
+            &format!("/api/tasks/{alpha}/notes/{NOTE}"),
+            &alice,
+        )
+        .await
+        .into_parts3();
+    assert_eq!((s, got), (StatusCode::OK, json!({ "unlinked": true })));
+    let (s, got, _) = w
+        .call(
+            "DELETE",
+            &format!("/api/tasks/{alpha}/notes/{NOTE}"),
+            &alice,
+        )
+        .await
+        .into_parts3();
+    assert_eq!(
+        (s, got),
+        (StatusCode::NOT_FOUND, json!({ "error": "Link not found" }))
+    );
+    let (s, _, _) = w
+        .call("DELETE", &format!("/api/tasks/{alpha}/notes/x"), &alice)
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(take().is_empty(), "links tell nobody, as in Node");
+
+    // Role agents: off natively (a disabled hook is written).
+    let (s, got, kind) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &alice,
+            &json!({ "role": "coding", "enabled": false }),
+        )
+        .await;
+    assert_eq!(
+        (s, got, kind),
+        (
+            StatusCode::OK,
+            json!({ "role": "coding", "enabled": false }),
+            None
+        )
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT concat_ws(' ', name, is_enabled, action, action_config::text) FROM hooks WHERE user_id = '{ALICE}' AND trigger_config->>'role' = 'coding'")).await.as_deref(),
+        Some(r#"Heartbeat (coding) f spawn_agent {"agentPrompt": ""}"#)
+    );
+    let (s, got, _) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &alice,
+            &json!({ "role": "Bad Role", "enabled": false }),
+        )
+        .await;
+    assert_eq!(
+        (s, got),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Invalid role \"Bad Role\"" })
+        )
+    );
+    let (s, _, _) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &alice,
+            &json!({ "role": "coding" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    // A role that is not built in may be a plugin's: Node's registry.
+    let (s, _, kind) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &alice,
+            &json!({ "role": "plugin-role", "enabled": true }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+
+    // Deleting the active next occurrence: the series goes on with its note links.
+    let (s, _, kind) = w
+        .call("DELETE", &format!("/api/tasks/{next}"), &alice)
+        .await
+        .into_parts3();
+    assert_eq!((s, kind), (StatusCode::OK, None));
+    let heard = take();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert_eq!(heard[1], ch(&next));
+    let after = &heard[0].1;
+    assert_eq!(
+        w.scalar(&format!("SELECT concat_ws(' ', title, status, (SELECT count(*) FROM task_note_links WHERE task_id = t.id)) FROM tasks t WHERE id = '{after}'")).await.as_deref(),
+        Some("Water plants open 1")
+    );
+
+    // The tasks tool publishes its writes on the hub it is given.
+    let group: Arc<dyn octipus_tools::ToolGroup> =
+        Arc::new(octipus_api::Tasks::new(pool.clone()).with_hub(Arc::clone(&hub)));
+    let ctx = octipus_tools::ToolContext {
+        agent_id: "agent-1".into(),
+        user_id: ALICE.into(),
+        role: "general".into(),
+        ..octipus_tools::ToolContext::default()
+    };
+    let args = json!({ "title": "From the tool" })
+        .as_object()
+        .cloned()
+        .unwrap();
+    let made = tokio::task::spawn_blocking(move || {
+        octipus_tools::call(group.as_ref(), "create_task", &args, &ctx)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(take(), [ch(made["task"]["id"].as_str().unwrap())]);
+
+    // Without the switch every one of these writes is Node's.
+    let (plain, _) = dark_world(pool, &[]);
+    for (method, uri) in [
+        ("POST", "/api/tasks".to_owned()),
+        ("PATCH", format!("/api/tasks/{alpha}")),
+        ("POST", format!("/api/tasks/{alpha}/notes")),
+        ("DELETE", format!("/api/tasks/{alpha}/notes/{NOTE}")),
+        ("PUT", "/api/tasks/role-agents".to_owned()),
+    ] {
+        let (s, _, kind) = plain
+            .call_json(
+                method,
+                &uri,
+                &alice,
+                &json!({ "title": "x", "role": "coding", "enabled": false, "noteId": NOTE }),
+            )
+            .await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{method} {uri}"
+        );
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One isolated series exercises retries, audit, access and reopening.
+async fn dark_task_writes_8b_completion_retries_preserve_edited_successors() {
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool, &["tasks"]);
+    seed(&w).await;
+    w.session("retry-alice", ALICE, 3_600_000, 0).await;
+    w.session("retry-bob", BOB, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer retry-alice")];
+    let bob = [("authorization", "Bearer retry-bob")];
+    let (status, task, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &alice,
+            &json!({ "title": "Repeat", "repeat": "daily", "dueAt": "2030-01-01T10:00:00Z" }),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{task}");
+    let id = task["id"].as_str().unwrap();
+    let uri = format!("/api/tasks/{id}");
+    let (status, done, kind) = w
+        .call_json("PATCH", &uri, &alice, &json!({ "status": "done" }))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{done}");
+    let next = done["repeatNextId"].as_str().unwrap();
+    let began = Instant::now();
+    for _ in 0..10 {
+        let (status, retried, kind) = w
+            .call_json("PATCH", &uri, &alice, &json!({ "status": "done" }))
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{retried}");
+        assert_eq!(retried["repeatNextId"], next);
+        assert_eq!(retried["completedAt"], done["completedAt"]);
+    }
+    eprintln!("10 isolated completion retries: {:?}", began.elapsed());
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM tasks")
+            .await
+            .as_deref(),
+        Some("2")
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM audit_log WHERE resource_id = '{id}' AND details->>'op' = 'complete'"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+    // Neither another owner nor invalid input may reopen the completed occurrence.
+    for (auth, body, expected) in [
+        (&bob, json!({ "status": "open" }), StatusCode::NOT_FOUND),
+        (
+            &alice,
+            json!({ "status": "paused" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            &alice,
+            json!({ "priority": 4 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, response, kind) = w.call_json("PATCH", &uri, auth, &body).await;
+        assert_eq!((status, kind), (expected, None), "{response}");
+    }
+    assert_eq!(
+        w.scalar(&format!("SELECT status FROM tasks WHERE id = '{id}'"))
+            .await
+            .as_deref(),
+        Some("done")
+    );
+    // An edited successor belongs to its user: reopening must not retract it.
+    let (status, edited, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{next}"),
+            &alice,
+            &json!({ "title": "Keep my edit" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    // Make the edit marker distinct even when both requests share one millisecond.
+    w.exec(&format!(
+        "UPDATE tasks SET updated_at = created_at + interval '1 second' WHERE id = '{next}'"
+    ))
+    .await;
+    let (status, reopened, kind) = w
+        .call_json("PATCH", &uri, &alice, &json!({ "status": "open" }))
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{reopened}");
+    assert_eq!(reopened["completedAt"], Value::Null);
+    assert_eq!(reopened["repeatNextId"], next);
+    assert_eq!(
+        w.scalar(&format!("SELECT title FROM tasks WHERE id = '{next}'"))
+            .await
+            .as_deref(),
+        Some("Keep my edit")
+    );
+    // Completing again must reuse the preserved occurrence.
+    let (status, completed, _) = w
+        .call_json("PATCH", &uri, &alice, &json!({ "status": "done" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    assert_eq!(completed["repeatNextId"], next);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM tasks")
+            .await
+            .as_deref(),
+        Some("2")
+    );
+}
+
+#[tokio::test]
+async fn dark_task_writes_8b_role_disable_is_idempotent_and_owner_scoped() {
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool, &["tasks"]);
+    seed(&w).await;
+    w.session("roles-alice", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer roles-alice")];
+    w.exec(&format!(
+        "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config, is_enabled) VALUES
+         ('{ALICE}', 'First', 'heartbeat', '{{\"role\":\"coding\"}}', 'spawn_agent', '{{\"agentPrompt\":\"keep\"}}', true),
+         ('{ALICE}', 'Second', 'heartbeat', '{{\"role\":\"coding\"}}', 'spawn_agent', '{{\"agentPrompt\":\"keep\"}}', true),
+         ('{ALICE}', 'Other role', 'heartbeat', '{{\"role\":\"review\"}}', 'spawn_agent', '{{}}', true),
+         ('{BOB}', 'Other owner', 'heartbeat', '{{\"role\":\"coding\"}}', 'spawn_agent', '{{}}', true)"
+    ))
+    .await;
+    for _ in 0..2 {
+        let (status, body, kind) = w
+            .call_json(
+                "PUT",
+                "/api/tasks/role-agents",
+                &auth,
+                &json!({ "role": "coding", "enabled": false, "pipelineTemplate": "ignored-while-off" }),
+            )
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body, json!({ "role": "coding", "enabled": false }));
+    }
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM hooks WHERE user_id = '{ALICE}' AND trigger_config->>'role' = 'coding' AND NOT is_enabled AND action_config->>'agentPrompt' = 'keep'"
+        ))
+        .await
+        .as_deref(),
+        Some("2")
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM hooks WHERE is_enabled")
+            .await
+            .as_deref(),
+        Some("2")
+    );
+    // Inclusive role length, then overflow and invalid grammar, without creating hooks.
+    let longest = "a".repeat(64);
+    let (status, body, kind) = w
+        .call_json(
+            "PUT",
+            "/api/tasks/role-agents",
+            &auth,
+            &json!({ "role": longest, "enabled": false }),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    for (role, expected) in [
+        ("a".repeat(65), StatusCode::UNPROCESSABLE_ENTITY),
+        (String::new(), StatusCode::UNPROCESSABLE_ENTITY),
+        ("a.b".into(), StatusCode::BAD_REQUEST),
+        ("1coding".into(), StatusCode::BAD_REQUEST),
+    ] {
+        let (status, body, kind) = w
+            .call_json(
+                "PUT",
+                "/api/tasks/role-agents",
+                &auth,
+                &json!({ "role": role, "enabled": false }),
+            )
+            .await;
+        assert_eq!((status, kind), (expected, None), "{body}");
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM hooks")
+            .await
+            .as_deref(),
+        Some("5")
+    );
 }
 
 /// 3j-3b-8c: the personal-scope notes merge, revision restore and proposal
@@ -9937,6 +10933,196 @@ async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_s
             "{uri}"
         );
     }
+}
+
+/// Concurrent `POST /api/tasks` for the same note line: one to-do wins the
+/// line, every other caller gets `anchor_taken` and leaves no to-do, link or
+/// `create` audit behind (`discardNew`). Relinking a note is idempotent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // One isolated database: the race, its leftovers and the relink.
+async fn dark_task_writes_8b_racing_line_creates_leave_one_todo() {
+    use std::sync::Mutex;
+    const NOTE: &str = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
+    const RACERS: usize = 8;
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool.clone(), &["tasks", "gateway"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', NULL, 'race', 'Race', 'x', encode(sha256('x'), 'hex'));"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let hub = Arc::clone(state.gateway().expect("a dark gateway").hub());
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&told);
+    hub.bus().subscribe(
+        "tasks.changed",
+        Arc::new(move |e| {
+            let e = e.to_json();
+            sink.lock().unwrap().push(
+                e["payload"]["taskId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            );
+        }),
+    );
+
+    let body = json!({ "title": "Racer", "noteId": NOTE, "noteAnchor": "line01" });
+    let replies = futures_util::future::join_all(
+        (0..RACERS).map(|_| w.call_json("POST", "/api/tasks", &alice, &body)),
+    )
+    .await;
+    let taken = json!({ "error": "That line of the note is already another to-do", "code": "anchor_taken" });
+    let mut winners = Vec::new();
+    for (s, got, kind) in replies {
+        assert_eq!(kind, None, "served natively: {got}");
+        match s {
+            StatusCode::OK => winners.push(got),
+            StatusCode::CONFLICT => assert_eq!(got, taken),
+            other => panic!("unexpected {other}: {got}"),
+        }
+    }
+    assert_eq!(winners.len(), 1, "exactly one racer owns the line");
+    let winner = winners[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        winners[0]["linkedNotes"],
+        json!([{ "id": NOTE, "title": "Race", "slug": "race", "noteKind": "note", "noteDate": null, "archived": false, "anchor": "line01" }])
+    );
+    let rows = format!(
+        "SELECT (SELECT count(*) FROM tasks WHERE user_id = '{ALICE}' AND title = 'Racer')::text || '/' ||
+                (SELECT count(*) FROM task_note_links WHERE note_id = '{NOTE}')::text || '/' ||
+                (SELECT count(*) FROM audit_log WHERE action = 'task_mutated' AND details->>'op' = 'create'
+                   AND user_id = '{ALICE}')::text"
+    );
+    assert_eq!(w.scalar(&rows).await.as_deref(), Some("1/1/1"));
+    // Every frame names the winner or a discarded to-do (told on make and on discard).
+    let frames = std::mem::take(&mut *told.lock().unwrap());
+    assert!(frames.contains(&winner), "{frames:?}");
+    for id in frames.iter().filter(|id| **id != winner) {
+        let left = w
+            .scalar(&format!(
+                "SELECT count(*)::text FROM tasks WHERE id = '{id}'"
+            ))
+            .await;
+        assert_eq!(left.as_deref(), Some("0"), "discarded {id} is gone");
+        assert_eq!(
+            frames.iter().filter(|f| *f == id).count(),
+            2,
+            "a discarded to-do is told when made and when taken back: {frames:?}"
+        );
+    }
+
+    // Relinking the same note keeps one link and its anchor; nobody is told.
+    for _ in 0..2 {
+        let (s, got, _) = w
+            .call_json(
+                "POST",
+                &format!("/api/tasks/{winner}/notes"),
+                &alice,
+                &json!({ "noteId": NOTE }),
+            )
+            .await;
+        assert_eq!(
+            (s, &got["note"]["anchor"]),
+            (StatusCode::OK, &json!("line01")),
+            "{got}"
+        );
+    }
+    assert_eq!(w.scalar(&rows).await.as_deref(), Some("1/1/1"));
+    assert!(told.lock().unwrap().is_empty(), "links tell nobody");
+    // Unlinking frees the line for a new to-do; the note stays.
+    let (s, _, _) = w
+        .call(
+            "DELETE",
+            &format!("/api/tasks/{winner}/notes/{NOTE}"),
+            &alice,
+        )
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::OK);
+    let (s, again, _) = w.call_json("POST", "/api/tasks", &alice, &body).await;
+    assert_eq!(s, StatusCode::OK, "{again}");
+    assert_eq!(again["linkedNotes"][0]["anchor"], "line01");
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM notes WHERE id = '{NOTE}'"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+}
+
+/// Anchor uniqueness belongs to one note, while unanchored links may repeat.
+#[tokio::test]
+async fn dark_task_writes_8b_anchor_uniqueness_is_scoped_to_its_note() {
+    const FIRST: &str = "d5d5d5d5-d5d5-4d5d-8d5d-d5d5d5d5d5d5";
+    const SECOND: &str = "d6d6d6d6-d6d6-4d6d-8d6d-d6d6d6d6d6d6";
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool, &["tasks"]);
+    seed(&w).await;
+    for (id, slug) in [(FIRST, "first"), (SECOND, "second")] {
+        w.exec(&format!(
+            "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256)
+             VALUES ('{id}', '{ALICE}', NULL, '{slug}', 'Anchor scope', 'x', encode(sha256('x'), 'hex'))"
+        ))
+        .await;
+    }
+    w.session("anchor-scope", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer anchor-scope")];
+    let mut ids = std::collections::BTreeSet::new();
+    for (note, anchor) in [
+        (FIRST, json!("line01")),
+        (SECOND, json!("line01")),
+        (FIRST, json!("line02")),
+        (FIRST, Value::Null),
+        (FIRST, Value::Null),
+    ] {
+        let mut request = json!({ "title": "Anchor scope", "noteId": note });
+        if !anchor.is_null() {
+            request["noteAnchor"] = anchor.clone();
+        }
+        let (status, body, kind) = w.call_json("POST", "/api/tasks", &auth, &request).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body["linkedNotes"][0]["id"], note);
+        assert_eq!(body["linkedNotes"][0]["anchor"], anchor);
+        assert!(ids.insert(body["id"].as_str().unwrap().to_owned()));
+    }
+    let snapshot = format!(
+        "SELECT (SELECT count(*) FROM tasks WHERE user_id = '{ALICE}')::text || '/' ||
+                (SELECT count(*) FROM task_note_links)::text || '/' ||
+                (SELECT count(*) FROM audit_log WHERE action = 'task_mutated'
+                 AND details->>'op' = 'create' AND user_id = '{ALICE}')::text"
+    );
+    assert_eq!(w.scalar(&snapshot).await.as_deref(), Some("5/5/5"));
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &auth,
+            &json!({ "title": "Duplicate", "noteId": FIRST, "noteAnchor": "line01" }),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+    assert_eq!(body["code"], "anchor_taken");
+    assert_eq!(w.scalar(&snapshot).await.as_deref(), Some("5/5/5"));
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &auth,
+            &json!({ "title": "Invalid anchor", "noteId": FIRST, "noteAnchor": null }),
+        )
+        .await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::UNPROCESSABLE_ENTITY, None),
+        "{body}"
+    );
+    assert_eq!(w.scalar(&snapshot).await.as_deref(), Some("5/5/5"));
 }
 
 #[tokio::test]
