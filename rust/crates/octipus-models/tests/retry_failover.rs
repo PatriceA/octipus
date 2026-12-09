@@ -605,3 +605,242 @@ async fn rate_limited_call_backs_off_its_lane() {
         (1, 5)
     );
 }
+
+#[tokio::test]
+async fn empty_stream_settles_once_without_charging_prompt_tokens() {
+    let body = "data: [DONE]\n\n";
+    let p = openai_at(serve_sse(body, body.len()).await);
+    let (b, _) = breakers();
+    let limits = RateLimitManager::default();
+    let mut s = octipus_models::stream_guarded(
+        &b,
+        &limits,
+        "openai",
+        &p,
+        None,
+        &req(),
+        Priority::Interactive,
+    )
+    .await
+    .unwrap();
+    assert!(s.next().await.is_none());
+    assert!(s.next().await.is_none());
+    drop(s);
+    assert_eq!(
+        (b.status("openai").successes, b.status("openai").failures),
+        (1, 0)
+    );
+    let stats = limits.stats("openai");
+    assert_eq!(
+        (
+            stats.current_concurrency,
+            stats.metrics.total_requests,
+            stats.metrics.total_errors
+        ),
+        (0, 1, 0)
+    );
+    assert_tpm_used(&limits, 0);
+}
+
+#[tokio::test]
+async fn dropping_unpolled_stream_releases_global_slot_without_a_verdict() {
+    let p = openai_at(serve_sse(SSE_HI, SSE_HI.len()).await);
+    let (b, _) = breakers();
+    let limits = RateLimitManager::new(Arc::new(|| 1_000_000), Some(1), None);
+    let s = octipus_models::stream_guarded(
+        &b,
+        &limits,
+        "openai",
+        &p,
+        None,
+        &req(),
+        Priority::Interactive,
+    )
+    .await
+    .unwrap();
+    assert!(
+        limits
+            .acquire("other", Priority::Interactive)
+            .await
+            .is_err()
+    );
+    drop(s);
+    assert_eq!(
+        (b.status("openai").successes, b.status("openai").failures),
+        (0, 0)
+    );
+    assert_eq!(limits.stats("openai").metrics.total_requests, 0);
+    assert_eq!(limits.stats("openai").current_concurrency, 0);
+    assert_tpm_used(&limits, 0);
+    drop(
+        limits
+            .acquire("other", Priority::Interactive)
+            .await
+            .unwrap(),
+    );
+}
+
+#[tokio::test]
+async fn dropping_after_usage_counts_provider_tokens_once_without_success() {
+    let body = Box::leak(format!("{SSE_HI}{SSE_END}").into_boxed_str());
+    let p = openai_at(serve_sse(body, body.len()).await);
+    let (b, _) = breakers();
+    let limits = RateLimitManager::default();
+    let mut s = octipus_models::stream_guarded(
+        &b,
+        &limits,
+        "openai",
+        &p,
+        None,
+        &req(),
+        Priority::Interactive,
+    )
+    .await
+    .unwrap();
+    loop {
+        let chunk = s.next().await.expect("usage must precede EOF").unwrap();
+        if chunk.usage.is_some() {
+            break;
+        }
+    }
+    drop(s);
+    assert_eq!(
+        (b.status("openai").successes, b.status("openai").failures),
+        (0, 0)
+    );
+    let stats = limits.stats("openai");
+    assert_eq!(
+        (stats.current_concurrency, stats.metrics.total_requests),
+        (0, 0)
+    );
+    assert_tpm_used(&limits, 10);
+}
+
+#[tokio::test]
+async fn stream_open_bad_request_releases_token_without_tripping_breaker() {
+    let (url, hits) = serve(vec![(
+        400,
+        vec![],
+        r#"{"error":{"message":"bad request"}}"#,
+    )])
+    .await;
+    let p = openai_at(url);
+    let (b, _) = breakers();
+    let limits = RateLimitManager::new(Arc::new(|| 1_000_000), Some(1), None);
+    let err = octipus_models::stream_guarded(
+        &b,
+        &limits,
+        "openai",
+        &p,
+        None,
+        &req(),
+        Priority::Interactive,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(err.status, Some(400));
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        (b.status("openai").successes, b.status("openai").failures),
+        (0, 0)
+    );
+    let stats = limits.stats("openai");
+    assert_eq!(
+        (
+            stats.current_concurrency,
+            stats.metrics.total_requests,
+            stats.metrics.total_errors
+        ),
+        (0, 1, 1)
+    );
+    assert_tpm_used(&limits, 0);
+    drop(
+        limits
+            .acquire("other", Priority::Interactive)
+            .await
+            .unwrap(),
+    );
+}
+
+#[tokio::test]
+async fn refused_stream_acquire_sends_no_request_and_records_no_outcome() {
+    let (url, hits) = serve(vec![(200, vec![], OPENAI_OK)]).await;
+    let p = openai_at(url);
+    let (b, _) = breakers();
+    let limits = RateLimitManager::new(Arc::new(|| 1_000_000), Some(0), None);
+    let err = octipus_models::stream_guarded(
+        &b,
+        &limits,
+        "openai",
+        &p,
+        None,
+        &req(),
+        Priority::Interactive,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(err.reason, FailoverReason::RateLimit);
+    assert_eq!(
+        err.message,
+        "[openai] Rate limit: Global concurrency limit reached (0)"
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        (b.status("openai").successes, b.status("openai").failures),
+        (0, 0)
+    );
+    assert_eq!(limits.stats("openai").metrics.total_requests, 0);
+}
+
+#[tokio::test]
+async fn rate_limited_fallback_releases_primary_before_taking_global_slot() {
+    let (url, primary_hits) = serve(vec![(429, vec![("x-should-retry", "false")], LIMITED)]).await;
+    let p = Provider::new("litellm", Dialect::OpenAi, url, None).unwrap();
+    let (url, proxy_hits) = serve(vec![(200, vec![], OPENAI_OK)]).await;
+    let proxy = Provider::new("litellm", Dialect::OpenAi, url, None).unwrap();
+    let (b, _) = breakers();
+    let limits = RateLimitManager::new(Arc::new(|| 1_000_000), Some(1), None);
+    // Model-specific lane differs from the shared proxy lane, like resolveRateLimitKey.
+    let result = octipus_models::complete_guarded(
+        &b,
+        &limits,
+        "litellm:bound",
+        &p,
+        Some(&proxy),
+        &req(),
+        Priority::Background,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.content, "hi");
+    assert_eq!(
+        (
+            primary_hits.load(Ordering::SeqCst),
+            proxy_hits.load(Ordering::SeqCst)
+        ),
+        (1, 1)
+    );
+    let primary = limits.stats("litellm:bound");
+    let fallback = limits.stats("litellm");
+    assert_eq!(
+        (primary.current_concurrency, primary.metrics.total_errors),
+        (0, 1)
+    );
+    assert_eq!(
+        (
+            fallback.current_concurrency,
+            fallback.metrics.total_requests,
+            fallback.metrics.total_errors
+        ),
+        (0, 1, 0)
+    );
+    assert_eq!(b.status("litellm").successes, 1);
+    drop(
+        limits
+            .acquire("other", Priority::Interactive)
+            .await
+            .unwrap(),
+    );
+}
