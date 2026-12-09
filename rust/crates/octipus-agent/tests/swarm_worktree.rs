@@ -616,6 +616,7 @@ async fn cancel_mid_checkout(
     root: &Path,
     id: &str,
     gate: &(PathBuf, PathBuf),
+    check_reaper: bool,
 ) -> PathBuf {
     let (started, release) = gate.clone();
     let mut fut = Box::pin(create_worktree(repo, id, Some(root), false, None));
@@ -636,11 +637,27 @@ async fn cancel_mid_checkout(
         is_worktree_live(id),
         root.join(format!("{id}.pid")).exists(),
     );
+    let index_lock = repo.join(".git/worktrees").join(id).join("index.lock");
+    let locked = index_lock.exists();
+    // Exercise the real reaper while checkout is blocked, but never let a
+    // broken ownership assertion strand git behind the FIFO.
+    let reaped = if check_reaper && owned == (true, true) {
+        Some(reap_stale_worktrees(root, Duration::ZERO, None).await)
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || std::fs::write(release, "go\n"))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(owned, (true, true), "{id} released while git still runs");
+    assert!(locked, "checkout gate must hold the index lock");
+    if let Some(reaped) = reaped {
+        assert!(
+            reaped.pruned.is_empty() && reaped.reported.is_empty(),
+            "reaper judged an in-flight checkout: {reaped:?}"
+        );
+    }
     // Wait for a state, not a duration: ownership goes once git has exited.
     for _ in 0..6000 {
         if !is_worktree_live(id) {
@@ -648,6 +665,9 @@ async fn cancel_mid_checkout(
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(!is_worktree_live(id), "{id} ownership never released");
+    assert!(!root.join(format!("{id}.pid")).exists(), "{id} pid kept");
+    assert!(!index_lock.exists(), "{id} released before index unlock");
     root.join(id)
 }
 
@@ -655,8 +675,8 @@ async fn cancel_mid_checkout(
 async fn cancelled_create_releases_ownership_and_tree_is_recoverable() {
     let (_t, repo, root) = setup();
     let gate = gate_checkout(&repo);
-    let clean = cancel_mid_checkout(&repo, &root, "cancel1", &gate).await;
-    let worked = cancel_mid_checkout(&repo, &root, "cancel2", &gate).await;
+    let clean = cancel_mid_checkout(&repo, &root, "cancel1", &gate, true).await;
+    let worked = cancel_mid_checkout(&repo, &root, "cancel2", &gate, false).await;
     for id in ["cancel1", "cancel2"] {
         assert!(!is_worktree_live(id), "{id} still owned");
         assert!(!root.join(format!("{id}.pid")).exists(), "{id} pid kept");
@@ -672,4 +692,106 @@ async fn cancelled_create_releases_ownership_and_tree_is_recoverable() {
     assert_eq!(out.reported[0].id, "cancel2");
     assert!(!clean.exists() && !branch_exists(&repo, "octipus/cancel1"));
     assert!(worked.join("w.txt").exists() && branch_exists(&repo, "octipus/cancel2"));
+}
+
+#[tokio::test]
+async fn cancelled_create_preserves_uncommitted_child_work() {
+    let (_t, repo, root) = setup();
+    let gate = gate_checkout(&repo);
+    let path = cancel_mid_checkout(&repo, &root, "cancel-dirty", &gate, true).await;
+    let head = git(&path, &["rev-parse", "HEAD"]);
+    std::fs::write(path.join("a.txt"), "child edit\n").unwrap();
+    std::fs::write(path.join("untracked.txt"), "child draft\n").unwrap();
+
+    let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
+    assert!(out.pruned.is_empty(), "{out:?}");
+    assert_eq!(out.reported.len(), 1, "{out:?}");
+    assert_eq!(out.reported[0].id, "cancel-dirty");
+    assert_eq!(out.reported[0].reason, "uncommitted changes");
+    assert_eq!(
+        std::fs::read_to_string(path.join("a.txt")).unwrap(),
+        "child edit\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(path.join("untracked.txt")).unwrap(),
+        "child draft\n"
+    );
+    assert_eq!(git(&path, &["rev-parse", "HEAD"]), head);
+    assert!(branch_exists(&repo, "octipus/cancel-dirty"));
+
+    // Save the abandoned work, then prove the ordinary finish/merge path can
+    // recover it and remove the temporary worktree without a stale lock.
+    git(&repo, &["config", "--unset", "filter.gate.smudge"]);
+    let h = octipus_agent::swarm::WorktreeHandle {
+        id: "cancel-dirty".into(),
+        repo_root: repo.clone(),
+        path: path.clone(),
+        branch: "octipus/cancel-dirty".into(),
+        base_sha: head,
+    };
+    assert_eq!(
+        finish_worktree(&h, true, None, None).await.unwrap().merge,
+        MergeOutcome::Merged
+    );
+    assert!(
+        remove_worktree(&h.id, &repo, &path, &h.branch, true)
+            .await
+            .removed
+    );
+    assert!(!path.exists());
+    assert_eq!(
+        std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+        "child edit\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("untracked.txt")).unwrap(),
+        "child draft\n"
+    );
+}
+
+#[tokio::test]
+async fn cancelled_create_releases_owner_when_checkout_fails() {
+    let (_t, repo, root) = setup();
+    let gate = gate_checkout(&repo);
+    let smudge = git(&repo, &["config", "--get", "filter.gate.smudge"]);
+    git(
+        &repo,
+        &["config", "filter.gate.smudge", &format!("{smudge}; exit 1")],
+    );
+    git(&repo, &["config", "filter.gate.required", "true"]);
+    let path = cancel_mid_checkout(&repo, &root, "cancel-failed", &gate, true).await;
+    // Git rolls back the failed checkout itself but retains the new branch.
+    // The detached task must still await that rollback before releasing its
+    // owner, with no phantom worktree for the reaper to report.
+    let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
+    assert!(out.pruned.is_empty() && out.reported.is_empty(), "{out:?}");
+    assert!(!path.exists());
+    assert!(!repo.join(".git/worktrees/cancel-failed").exists());
+    assert_eq!(
+        git(&repo, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+    assert!(branch_exists(&repo, "octipus/cancel-failed"));
+    assert_eq!(
+        git(&repo, &["rev-parse", "octipus/cancel-failed"]),
+        git(&repo, &["rev-parse", "HEAD"])
+    );
+
+    // Remove only the unchanged test branch, fix the filter, and reuse the
+    // same id to prove cancellation left neither an owner nor a Git lock.
+    git(&repo, &["branch", "-d", "octipus/cancel-failed"]);
+    git(&repo, &["config", "--unset", "filter.gate.smudge"]);
+    git(&repo, &["config", "--unset", "filter.gate.required"]);
+    let h = create_worktree(&repo, "cancel-failed", Some(&root), false, None)
+        .await
+        .unwrap();
+    assert!(is_worktree_live(&h.id));
+    release_worktree(&h.id);
+    let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
+    assert_eq!(out.pruned, ["cancel-failed"]);
+    assert!(out.reported.is_empty(), "{out:?}");
+    assert!(!path.exists());
+    assert!(!branch_exists(&repo, "octipus/cancel-failed"));
 }
