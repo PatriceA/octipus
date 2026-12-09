@@ -888,7 +888,7 @@
    "response": {
     "result": {
      "executable": "sh",
-     "path": "/usr/bin/sh"
+     "path": "<work>/bin/sh"
     }
    },
    "status": 200
