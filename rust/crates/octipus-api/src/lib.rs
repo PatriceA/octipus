@@ -25,6 +25,7 @@ pub mod oauth;
 pub mod pipeline;
 mod proxy;
 pub mod reminders;
+pub mod repo_graph;
 mod routes;
 pub mod schedule_fire;
 mod settings_registry;

@@ -1,0 +1,293 @@
+{
+  "additional": [
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "name": "alpha"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "name": "alias"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000a",
+          "name": "beta"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000b",
+          "name": "beta2"
+        }
+      ],
+      "edges": [
+        {
+          "from": "a0000000-0000-4000-8000-000000000002",
+          "to": "a0000000-0000-4000-8000-000000000001",
+          "via": "alpha-pkg",
+          "version": "^1.0.0"
+        }
+      ],
+      "ambiguousPackages": [
+        "beta-pkg"
+      ]
+    },
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-00000000000a",
+          "name": "beta"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000b",
+          "name": "beta2"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000c",
+          "name": "w1-root"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000d",
+          "name": "delta"
+        }
+      ],
+      "edges": [],
+      "ambiguousPackages": [
+        "beta-pkg"
+      ]
+    },
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-00000000000e",
+          "name": "eps"
+        }
+      ],
+      "edges": [],
+      "ambiguousPackages": []
+    },
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "name": "alpha"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "name": "alias"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000a",
+          "name": "beta"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000b",
+          "name": "beta2"
+        }
+      ],
+      "edges": [
+        {
+          "from": "a0000000-0000-4000-8000-000000000002",
+          "to": "a0000000-0000-4000-8000-000000000001",
+          "via": "alpha-pkg",
+          "version": "^1.0.0"
+        }
+      ],
+      "ambiguousPackages": [
+        "beta-pkg"
+      ]
+    },
+    {
+      "error": "workspace 99999999-9999-4999-8999-999999999992 of user 11111111-1111-4111-8111-111111111111 is not loaded; resolve it through the workspace manager first"
+    },
+    {
+      "error": "The repo registry of a space needs your membership of it"
+    },
+    {
+      "error": "workspace not-a-uuid of user 11111111-1111-4111-8111-111111111111 is not loaded; resolve it through the workspace manager first"
+    }
+  ],
+  "removed root": [
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "name": "alpha"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "name": "alias"
+        }
+      ],
+      "edges": [
+        {
+          "from": "a0000000-0000-4000-8000-000000000002",
+          "to": "a0000000-0000-4000-8000-000000000001",
+          "via": "alpha-pkg",
+          "version": "^1.0.0"
+        }
+      ],
+      "ambiguousPackages": []
+    },
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-00000000000c",
+          "name": "w1-root"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000d",
+          "name": "delta"
+        }
+      ],
+      "edges": [],
+      "ambiguousPackages": []
+    },
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-00000000000e",
+          "name": "eps"
+        }
+      ],
+      "edges": [],
+      "ambiguousPackages": []
+    },
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "name": "alpha"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "name": "alias"
+        }
+      ],
+      "edges": [
+        {
+          "from": "a0000000-0000-4000-8000-000000000002",
+          "to": "a0000000-0000-4000-8000-000000000001",
+          "via": "alpha-pkg",
+          "version": "^1.0.0"
+        }
+      ],
+      "ambiguousPackages": []
+    },
+    {
+      "error": "workspace 99999999-9999-4999-8999-999999999992 of user 11111111-1111-4111-8111-111111111111 is not loaded; resolve it through the workspace manager first"
+    },
+    {
+      "error": "The repo registry of a space needs your membership of it"
+    },
+    {
+      "error": "workspace not-a-uuid of user 11111111-1111-4111-8111-111111111111 is not loaded; resolve it through the workspace manager first"
+    }
+  ],
+  "symlinked root": [
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "name": "alpha"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "name": "alias"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000a",
+          "name": "beta"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000b",
+          "name": "beta2"
+        }
+      ],
+      "edges": [
+        {
+          "from": "a0000000-0000-4000-8000-000000000002",
+          "to": "a0000000-0000-4000-8000-000000000001",
+          "via": "alpha-pkg",
+          "version": "^1.0.0"
+        }
+      ],
+      "ambiguousPackages": [
+        "beta-pkg"
+      ]
+    },
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-00000000000a",
+          "name": "beta"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000b",
+          "name": "beta2"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000c",
+          "name": "w1-root"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000d",
+          "name": "delta"
+        }
+      ],
+      "edges": [],
+      "ambiguousPackages": [
+        "beta-pkg"
+      ]
+    },
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-00000000000e",
+          "name": "eps"
+        }
+      ],
+      "edges": [],
+      "ambiguousPackages": []
+    },
+    {
+      "repos": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "name": "alpha"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "name": "alias"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000a",
+          "name": "beta"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-00000000000b",
+          "name": "beta2"
+        }
+      ],
+      "edges": [
+        {
+          "from": "a0000000-0000-4000-8000-000000000002",
+          "to": "a0000000-0000-4000-8000-000000000001",
+          "via": "alpha-pkg",
+          "version": "^1.0.0"
+        }
+      ],
+      "ambiguousPackages": [
+        "beta-pkg"
+      ]
+    },
+    {
+      "error": "workspace 99999999-9999-4999-8999-999999999992 of user 11111111-1111-4111-8111-111111111111 is not loaded; resolve it through the workspace manager first"
+    },
+    {
+      "error": "The repo registry of a space needs your membership of it"
+    },
+    {
+      "error": "workspace not-a-uuid of user 11111111-1111-4111-8111-111111111111 is not loaded; resolve it through the workspace manager first"
+    }
+  ]
+}
